@@ -1,0 +1,223 @@
+"""
+Job Manager for background task processing
+Handles job queue, state management, and progress tracking
+"""
+
+import uuid
+import asyncio
+from enum import Enum
+from typing import Dict, Callable, Any, Optional
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from core.logger import logger
+from config.settings import settings
+
+
+class JobStatus(Enum):
+    """Job status enumeration"""
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass
+class JobProgress:
+    """Job progress information"""
+    current: int = 0
+    total: int = 0
+    message: str = ""
+    percentage: float = 0.0
+    
+    def update(self, current: int, total: int, message: str = ""):
+        """Update progress"""
+        self.current = current
+        self.total = total
+        self.message = message
+        self.percentage = (current / total * 100) if total > 0 else 0
+
+
+@dataclass
+class Job:
+    """Represents a background job"""
+    id: str
+    name: str
+    status: JobStatus = JobStatus.QUEUED
+    progress: JobProgress = field(default_factory=JobProgress)
+    result: Any = None
+    error: Optional[str] = None
+    created_at: datetime = field(default_factory=datetime.now)
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    
+    def to_dict(self) -> Dict:
+        """Convert job to dictionary"""
+        return {
+            'id': self.id,
+            'name': self.name,
+            'status': self.status.value,
+            'progress': {
+                'current': self.progress.current,
+                'total': self.progress.total,
+                'message': self.progress.message,
+                'percentage': self.progress.percentage
+            },
+            'error': self.error,
+            'created_at': self.created_at.isoformat(),
+            'started_at': self.started_at.isoformat() if self.started_at else None,
+            'completed_at': self.completed_at.isoformat() if self.completed_at else None
+        }
+
+
+class JobManager:
+    """Manages background jobs and task execution"""
+    
+    def __init__(self, max_workers: int = None):
+        self.jobs: Dict[str, Job] = {}
+        self.executor = ThreadPoolExecutor(
+            max_workers=max_workers or settings.MAX_CONCURRENT_JOBS
+        )
+        self._cleanup_task: Optional[asyncio.Task] = None
+        logger.info(f"JobManager initialized with {self.executor._max_workers} workers")
+    
+    def create_job(self, name: str) -> Job:
+        """
+        Create a new job
+        
+        Args:
+            name: Job name
+        
+        Returns:
+            Created job instance
+        """
+        job = Job(
+            id=str(uuid.uuid4()),
+            name=name
+        )
+        self.jobs[job.id] = job
+        logger.info(f"Created job: {job.id} - {name}")
+        return job
+    
+    async def submit_job(self, job: Job, func: Callable, *args, **kwargs) -> str:
+        """
+        Submit a job for execution
+        
+        Args:
+            job: Job instance
+            func: Function to execute
+            *args: Function arguments
+            **kwargs: Function keyword arguments
+        
+        Returns:
+            Job ID
+        """
+        loop = asyncio.get_event_loop()
+        
+        def wrapped_func():
+            """Wrapper to handle job execution and state updates"""
+            try:
+                job.status = JobStatus.RUNNING
+                job.started_at = datetime.now()
+                logger.info(f"Starting job: {job.id} - {job.name}")
+                
+                # Execute the function
+                result = func(job, *args, **kwargs)
+                
+                # Mark as completed
+                job.result = result
+                job.status = JobStatus.COMPLETED
+                job.completed_at = datetime.now()
+                logger.info(f"Completed job: {job.id} - {job.name}")
+                
+                return result
+                
+            except Exception as e:
+                job.status = JobStatus.FAILED
+                job.error = str(e)
+                job.completed_at = datetime.now()
+                logger.error(f"Job failed: {job.id} - {job.name}: {str(e)}")
+                raise
+        
+        # Submit to executor
+        future = loop.run_in_executor(self.executor, wrapped_func)
+        
+        return job.id
+    
+    def get_job(self, job_id: str) -> Optional[Job]:
+        """Get job by ID"""
+        return self.jobs.get(job_id)
+    
+    def get_all_jobs(self) -> list[Job]:
+        """Get all jobs"""
+        return list(self.jobs.values())
+    
+    def get_active_jobs(self) -> list[Job]:
+        """Get all active (queued or running) jobs"""
+        return [
+            job for job in self.jobs.values()
+            if job.status in [JobStatus.QUEUED, JobStatus.RUNNING]
+        ]
+    
+    def cancel_job(self, job_id: str) -> bool:
+        """
+        Cancel a job
+        
+        Args:
+            job_id: Job ID
+        
+        Returns:
+            True if cancelled, False otherwise
+        """
+        job = self.jobs.get(job_id)
+        if job and job.status in [JobStatus.QUEUED, JobStatus.RUNNING]:
+            job.status = JobStatus.CANCELLED
+            job.completed_at = datetime.now()
+            logger.info(f"Cancelled job: {job_id}")
+            return True
+        return False
+    
+    def cleanup_old_jobs(self, hours: int = None):
+        """
+        Remove completed jobs older than specified hours
+        
+        Args:
+            hours: Hours threshold (default from settings)
+        """
+        hours = hours or settings.JOB_CLEANUP_HOURS
+        cutoff = datetime.now() - timedelta(hours=hours)
+        
+        to_remove = [
+            job_id for job_id, job in self.jobs.items()
+            if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]
+            and job.completed_at and job.completed_at < cutoff
+        ]
+        
+        for job_id in to_remove:
+            del self.jobs[job_id]
+        
+        if to_remove:
+            logger.info(f"Cleaned up {len(to_remove)} old jobs")
+    
+    async def start_cleanup_task(self):
+        """Start periodic cleanup task"""
+        async def cleanup_loop():
+            while True:
+                await asyncio.sleep(3600)  # Run every hour
+                self.cleanup_old_jobs()
+        
+        self._cleanup_task = asyncio.create_task(cleanup_loop())
+        logger.info("Started job cleanup task")
+    
+    def shutdown(self):
+        """Shutdown the job manager"""
+        if self._cleanup_task:
+            self._cleanup_task.cancel()
+        
+        self.executor.shutdown(wait=True)
+        logger.info("JobManager shut down")
+
+
+# Global job manager instance
+job_manager = JobManager()

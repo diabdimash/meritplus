@@ -1,0 +1,17 @@
+# Core Framework
+nicegui>=1.4.0
+
+# API and HTTP
+requests>=2.31.0
+
+# Excel Processing
+openpyxl>=3.1.0
+
+# Image Processing
+Pillow>=10.0.0
+
+# Data Processing
+python-dateutil>=2.8.2
+
+# Async Support
+aiofiles>=23.0.0

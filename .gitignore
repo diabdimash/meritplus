@@ -1,0 +1,63 @@
+# Credentials and Secrets
+config/credentials.json
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Output Files
+outputs/*
+!outputs/.gitkeep
+temp_databooks/
+*.xlsx
+*.xls
+*.xlsm
+downloaded_images/
+
+# ...but the report templates ARE required at runtime (settings.TEMPLATE_FILE,
+# settings.HMH_TEMPLATE_FILE). Without these the app deploys and then fails.
+!templates/
+!templates/*.xlsx
+!templates/*.txt
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary Files
+temp/
+tmp/
+*.tmp
+
+# NiceGUI
+.nicegui/
+
+# Cached client/site roster - regenerated from the Merit API after login
+# (fetch_and_save_sites). Kept out of the repo so the client list is not
+# stored in version control.
+config/sites.json
