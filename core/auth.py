@@ -19,8 +19,7 @@
 #         self.cookies: Dict[str, str] = {}
 #         self._is_authenticated = False
 #         self.base_url = settings.BASE_URL
-#         self.credentials_file = settings.CREDENTIALS_FILE
-    
+#     
 #     def is_authenticated(self) -> bool:
 #         """Check if user is authenticated"""
 #         return self._is_authenticated 
@@ -223,7 +222,6 @@ class AuthManager:
         self._is_authenticated = False
         self._user_email: Optional[str] = None
         self.base_url = settings.BASE_URL
-        self.credentials_file = settings.CREDENTIALS_FILE
         self._sites_cache: List[Dict] = []
     
     def is_authenticated(self) -> bool:
@@ -241,15 +239,6 @@ class AuthManager:
     def get_user_email(self) -> Optional[str]:
         """Get logged in user email"""
         return self._user_email
-
-    def clear_saved_credentials(self):
-        """Clear saved credentials file"""
-        try:
-            if self.credentials_file.exists():
-                self.credentials_file.unlink()
-                logger.info("Saved credentials cleared")
-        except Exception as e:
-            logger.error(f"Error clearing credentials: {e}")
 
     def login(self, email: str, password: str, remember: bool = False) -> bool:
         """
@@ -311,8 +300,10 @@ class AuthManager:
                         self._is_authenticated = True
                         self._user_email = email
                         
-                        if remember:
-                            self._save_credentials(email, password)
+                        # Nothing is persisted here. The caller decides
+                        # whether to remember the address for its own browser
+                        # (core.session.remember_email); passwords are never
+                        # written to disk.
                         
                         return True
                     elif 'error' in result:
@@ -323,8 +314,10 @@ class AuthManager:
                         self._is_authenticated = True
                         self._user_email = email
                         
-                        if remember:
-                            self._save_credentials(email, password)
+                        # Nothing is persisted here. The caller decides
+                        # whether to remember the address for its own browser
+                        # (core.session.remember_email); passwords are never
+                        # written to disk.
                         
                         return True
                         
@@ -334,8 +327,10 @@ class AuthManager:
                         self._is_authenticated = True
                         self._user_email = email
                         
-                        if remember:
-                            self._save_credentials(email, password)
+                        # Nothing is persisted here. The caller decides
+                        # whether to remember the address for its own browser
+                        # (core.session.remember_email); passwords are never
+                        # written to disk.
                         
                         return True
                     else:
@@ -363,39 +358,7 @@ class AuthManager:
         self._is_authenticated = False
         self._user_email = None
         self._sites_cache = []
-        self.clear_saved_credentials()
         logger.info("Logged out successfully")
-    
-    def _save_credentials(self, email: str, password: str):
-        """Save credentials to file"""
-        try:
-            credentials = {
-                'email': email,
-                'password': password,
-                'remember': True
-            }
-            
-            with open(self.credentials_file, 'w') as f:
-                json.dump(credentials, f, indent=4)
-            
-            logger.info("Credentials saved")
-        except Exception as e:
-            logger.error(f"Failed to save credentials: {str(e)}")
-    
-    def load_saved_credentials(self) -> Optional[Dict[str, str]]:
-        """Load saved credentials if they exist"""
-        try:
-            if self.credentials_file.exists():
-                with open(self.credentials_file, 'r') as f:
-                    creds = json.load(f)
-                    
-                if creds.get('email') and creds.get('password') and creds.get('remember'):
-                    logger.info("Loaded saved credentials")
-                    return creds
-        except Exception as e:
-            logger.error(f"Failed to load credentials: {str(e)}")
-        
-        return None
     
     def get_session_headers(self) -> Dict[str, str]:
         """Get headers for API requests"""

@@ -126,6 +126,36 @@ def end_current():
         pass
 
 
+def remember_email(email: str):
+    """
+    Remember a login email for this browser so it can be pre-filled.
+
+    Only the address: passwords are never persisted. The previous behaviour
+    wrote email and password to a shared config/credentials.json and logged
+    everyone in from it, which on a server means one person's account is used
+    by whoever opens the page.
+    """
+    try:
+        app.storage.user['email'] = email
+    except Exception:
+        pass
+
+
+def remembered_email() -> Optional[str]:
+    """The email last used from this browser, if any."""
+    try:
+        return app.storage.user.get('email')
+    except Exception:
+        return None
+
+
+def forget_email():
+    try:
+        app.storage.user.pop('email', None)
+    except Exception:
+        pass
+
+
 def prune(idle_timeout: timedelta = SESSION_IDLE_TIMEOUT) -> int:
     """Drop sessions idle beyond the timeout. Returns how many were removed."""
     cutoff = datetime.now() - idle_timeout

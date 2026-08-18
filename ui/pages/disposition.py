@@ -770,7 +770,8 @@ def show_login_dialog(auth_status=None, login_btn=None, logout_btn=None):
             
             email_input = ui.input(
                 label='Email',
-                placeholder='your@email.com'
+                placeholder='your@email.com',
+                value=session.remembered_email() or ''
             ).props('outlined dense').classes('w-full')
             
             password_input = ui.input(
@@ -883,7 +884,24 @@ def fetch_and_save_sites(auth) -> list:
         return load_sites()  # Fall back to cached
 
 def load_sites():
-    """Load sites from JSON (cached)"""
+    """
+    The cached site roster -- empty unless this browser is signed in.
+
+    The roster names real customers and rigs, and the dropdown used to be
+    populated while the page was being built, before any authentication check.
+    On a public URL that showed the client list to anyone who opened the page.
+
+    Gated here rather than at each call site so a new caller cannot reintroduce
+    the leak by forgetting the check. Inside a worker thread there is no request
+    context to consult; callers there (fetch_and_save_sites) have already
+    verified authentication, so the cache is returned.
+    """
+    try:
+        if not session.current().auth.is_authenticated():
+            return []
+    except session.NoRequestContext:
+        pass
+
     try:
         if settings.SITES_FILE.exists():
             with open(settings.SITES_FILE, 'r') as f:
@@ -1246,15 +1264,10 @@ def create_disposition_page():
         #         progress_bar = ui.linear_progress(0, show_value=True).classes('w-full')
         #         progress_message = ui.label('Initializing...').classes('text-caption text-grey-7')
     
-    # Wire up authentication
-    creds = auth_manager.load_saved_credentials()
-    if creds:
-        asyncio.create_task(async_login_and_refresh_sites(
-            creds['email'],
-            creds['password'],
-            True,
-            ui_state  # ← This function accepts ui_state
-        ))
+    # No auto-login. Credentials were previously read from a shared
+    # config/credentials.json and signed in automatically, which on a server
+    # logs every visitor in as whoever's password that file held. Only the
+    # address is remembered now, per browser, to pre-fill the login form.
 
     # # Wire up generate button
     # generate_button.on('click', lambda: start_generation(
@@ -1304,15 +1317,6 @@ def create_disposition_page():
     ui.timer(3.0, lambda: update_results_list(results_container))
 
 
-def load_sites():
-    """Load sites from JSON"""
-    try:
-        with open(settings.SITES_FILE, 'r') as f:
-            return json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading sites: {e}")
-        return []
-
 async def async_login_and_refresh_sites(email, password, remember, ui_state):
     """Async login handler that also refreshes sites"""
     
@@ -1325,6 +1329,8 @@ async def async_login_and_refresh_sites(email, password, remember, ui_state):
     )
     
     if success:
+        if remember:
+            session.remember_email(email)  # address only; never the password
         if ui_state.get('auth_status'):
             ui_state['auth_status'].text = f'{email.split("@")[0]}'
         

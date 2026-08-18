@@ -17,7 +17,24 @@ from modules.databook.databook_uploader import DataBookUploader
 
 
 def load_sites():
-    """Load sites from JSON (cached)"""
+    """
+    The cached site roster -- empty unless this browser is signed in.
+
+    The roster names real customers and rigs, and the dropdown used to be
+    populated while the page was being built, before any authentication check.
+    On a public URL that showed the client list to anyone who opened the page.
+
+    Gated here rather than at each call site so a new caller cannot reintroduce
+    the leak by forgetting the check. Inside a worker thread there is no request
+    context to consult; callers there (fetch_and_save_sites) have already
+    verified authentication, so the cache is returned.
+    """
+    try:
+        if not session.current().auth.is_authenticated():
+            return []
+    except session.NoRequestContext:
+        pass
+
     try:
         if settings.SITES_FILE.exists():
             with open(settings.SITES_FILE, 'r') as f:
@@ -25,7 +42,6 @@ def load_sites():
     except Exception as e:
         logger.error(f"Error loading sites: {e}")
     return []
-
 
 def fetch_and_save_sites(auth) -> list:
     """
@@ -419,10 +435,7 @@ The serial number is extracted from the filename automatically. You can edit it 
                             ui.label('No files uploaded yet').classes('text-center text-grey-6 py-4')
                         ui_state['files_container'] = files_container
     
-    # Auto-login with saved credentials
-    creds = auth_manager.load_saved_credentials()
-    if creds:
-        asyncio.create_task(auto_login(creds['email'], creds['password'], ui_state))
+    # No auto-login -- see the note in disposition.py.
 
 
 def handle_file_upload(e: events.UploadEventArguments, ui_state: dict):
@@ -845,7 +858,8 @@ def show_login_dialog(ui_state: dict):
             
             ui.separator()
             
-            email_input = ui.input(label='Email', placeholder='your@email.com').props('outlined dense').classes('w-full')
+            email_input = ui.input(label='Email', placeholder='your@email.com',
+                                   value=session.remembered_email() or '').props('outlined dense').classes('w-full')
             password_input = ui.input(label='Password', password=True, password_toggle_button=True).props('outlined dense').classes('w-full')
             remember_me = ui.checkbox('Remember me', value=True).props('dense')
             
@@ -889,6 +903,8 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
     )
 
     if success:
+        if remember:
+            session.remember_email(email)  # address only; never the password
         login_message.text = '✓ Login successful!'
         login_message.classes(replace='text-caption text-positive text-center')
         
@@ -912,33 +928,6 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
     else:
         login_message.text = '✗ Invalid email or password'
         login_message.classes(replace='text-caption text-negative text-center')
-
-
-async def auto_login(email: str, password: str, ui_state: dict):
-    """Auto login with saved credentials"""
-    auth = session.get_auth()
-    success = await asyncio.get_event_loop().run_in_executor(
-        None,
-        lambda: auth.login(email, password, True)
-    )
-
-    if success:
-        if ui_state.get('auth_status'):
-            ui_state['auth_status'].text = email.split('@')[0]
-        if ui_state.get('login_btn'):
-            ui_state['login_btn'].visible = False
-        if ui_state.get('logout_btn'):
-            ui_state['logout_btn'].visible = True
-        
-        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
-        
-        # Refresh site select
-        sites = load_sites()
-        site_options = {s['id']: s['name'] for s in sites} if sites else {}
-        if ui_state.get('site_select'):
-            ui_state['site_select'].options = site_options
-        
-        logger.info(f"Auto-login successful: {email}")
 
 
 def handle_logout(ui_state: dict):

@@ -57,7 +57,6 @@ class Settings:
     
     # File paths
     SITES_FILE = CONFIG_DIR / "sites.json"
-    CREDENTIALS_FILE = CONFIG_DIR / "credentials.json"
     TEMPLATE_FILE = BASE_DIR /"templates/CVD Riser Joint Disposition Auto Version DA.xlsx"
     HMH_TEMPLATE_FILE = BASE_DIR / 'templates' / 'HMHtemplate.xlsx'
 
