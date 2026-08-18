@@ -1,20 +1,48 @@
 """
 Application Settings and Configuration
+
+Values are read from the environment so the same image can run locally and on
+a host. Local development uses a .env file (gitignored); the host supplies real
+environment variables.
 """
 
 import os
+import secrets
 from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent / '.env')
+except ImportError:  # dotenv is optional; real env vars still work without it
+    pass
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    """Read a boolean env var. Accepts true/1/yes/on in any case."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
 
 
 class Settings:
     """Application settings"""
-    
+
     # Application
     APP_TITLE = "Merit +"
     VERSION = "1.0.0"
-    PORT = 8080
-    DEBUG = True
-    
+    # Hosts (Railway among them) inject PORT and expect the app to bind to it.
+    PORT = int(os.environ.get('PORT', 8080))
+    # Default off: reload must never be on in a deployed container. Local
+    # development opts in via DEBUG=true in .env.
+    DEBUG = _env_bool('DEBUG', False)
+
+    # Signs NiceGUI session cookies, which is what keeps one user's Merit
+    # session from being forgeable by another. A generated per-boot fallback
+    # is fine for local use (it just logs everyone out on restart), but a
+    # deployment must set this explicitly or sessions break on every redeploy.
+    STORAGE_SECRET = os.environ.get('STORAGE_SECRET') or secrets.token_urlsafe(32)
+
     # Paths
     BASE_DIR = Path(__file__).resolve().parent.parent
     CONFIG_DIR = BASE_DIR / "config"
@@ -54,7 +82,21 @@ class Settings:
     def __init__(self):
         """Initialize settings and create directories"""
         self._create_directories()
-    
+        self._warn_on_generated_secret()
+
+    def _warn_on_generated_secret(self):
+        """A generated secret is fine locally but wrong for a deployment."""
+        if not os.environ.get('STORAGE_SECRET'):
+            import warnings
+            warnings.warn(
+                "STORAGE_SECRET is not set; a random one was generated for this "
+                "process. Sessions will be invalidated on every restart and "
+                "cannot be shared across instances. Set STORAGE_SECRET in the "
+                "environment before deploying.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     def _create_directories(self):
         """Create necessary directories if they don't exist"""
         for directory in [self.OUTPUTS_DIR, self.TEMP_DIR, self.IMAGES_DIR]:

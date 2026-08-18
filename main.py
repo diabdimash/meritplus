@@ -87,13 +87,14 @@ def main():
     # Run the app
     ui.run(
         title=settings.APP_TITLE,
+        host='0.0.0.0',      # containers must bind all interfaces, not loopback
         port=settings.PORT,
         reload=settings.DEBUG,
-        show=True,
+        show=settings.DEBUG,  # never try to open a browser on a server
         native=False,  # Set to True for desktop app
         favicon='🔧',
         dark=False,
-        storage_secret='my-riser-suite-secret-2025'
+        storage_secret=settings.STORAGE_SECRET,
     )
 
 
