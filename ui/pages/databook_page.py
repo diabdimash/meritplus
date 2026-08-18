@@ -11,11 +11,9 @@ from nicegui import ui, events, app
 from datetime import datetime
 from core.logger import logger
 from config.settings import settings
-from core.auth import AuthManager
+from core import session
+from core.session import auth_manager  # resolves to the calling browser's session
 from modules.databook.databook_uploader import DataBookUploader
-
-# Global state - singleton auth
-auth_manager = AuthManager()
 
 
 def load_sites():
@@ -29,15 +27,21 @@ def load_sites():
     return []
 
 
-def fetch_and_save_sites() -> list:
-    """Fetch sites from API and save to JSON file"""
+def fetch_and_save_sites(auth) -> list:
+    """
+    Fetch sites from the API and cache them.
+
+    Takes the AuthManager explicitly because this runs in a worker thread via
+    run_in_executor, where the request context -- and therefore the session --
+    is not available.
+    """
     try:
-        if not auth_manager.is_authenticated():
+        if not auth.is_authenticated():
             logger.warning("Cannot fetch sites - not authenticated")
             return load_sites()
-        
+
         from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth_manager)
+        api = MeritAPIClient(auth)
         sites = api.get_sites()
         
         if sites:
@@ -438,7 +442,7 @@ def handle_file_upload(e: events.UploadEventArguments, ui_state: dict):
         logger.info(f"File uploaded: {filename}")
         
         # Extract serial from filename
-        uploader = DataBookUploader(auth_manager)
+        uploader = DataBookUploader(session.get_auth())
         extracted_serial = uploader.extract_serial_from_filename(filename)
         
         # Add to files list
@@ -744,8 +748,10 @@ async def do_upload(files: list, site_id: str, issued_by: str, progress, progres
     """Perform the actual upload"""
     start_btn.disable()
     cancel_btn.disable()
-    
-    uploader = DataBookUploader(auth_manager)
+
+    # Concrete AuthManager: upload_databook() below runs in a worker thread, so
+    # the uploader must not hold the request-scoped proxy.
+    uploader = DataBookUploader(session.get_auth())
     
     total = len(files)
     success_count = 0
@@ -874,11 +880,14 @@ def do_login(email: str, password: str, remember: bool, login_message, dialog, u
 
 async def async_do_login(email: str, password: str, remember: bool, login_message, dialog, ui_state: dict):
     """Async login"""
+    # Bind the concrete AuthManager here, while the request context still
+    # exists; the lambda below runs in a worker thread where it would not.
+    auth = session.get_auth()
     success = await asyncio.get_event_loop().run_in_executor(
         None,
-        lambda: auth_manager.login(email, password, remember)
+        lambda: auth.login(email, password, remember)
     )
-    
+
     if success:
         login_message.text = '✓ Login successful!'
         login_message.classes(replace='text-caption text-positive text-center')
@@ -891,7 +900,7 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
             ui_state['logout_btn'].visible = True
         
         logger.info(f"User logged in: {email}")
-        await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
         # Refresh site select
         sites = load_sites()
@@ -907,11 +916,12 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
 
 async def auto_login(email: str, password: str, ui_state: dict):
     """Auto login with saved credentials"""
+    auth = session.get_auth()
     success = await asyncio.get_event_loop().run_in_executor(
         None,
-        lambda: auth_manager.login(email, password, True)
+        lambda: auth.login(email, password, True)
     )
-    
+
     if success:
         if ui_state.get('auth_status'):
             ui_state['auth_status'].text = email.split('@')[0]
@@ -920,7 +930,7 @@ async def auto_login(email: str, password: str, ui_state: dict):
         if ui_state.get('logout_btn'):
             ui_state['logout_btn'].visible = True
         
-        await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
         # Refresh site select
         sites = load_sites()
@@ -933,8 +943,9 @@ async def auto_login(email: str, password: str, ui_state: dict):
 
 def handle_logout(ui_state: dict):
     """Handle logout"""
-    auth_manager.logout()
-    
+    # Discards this browser's whole session, not just the Merit cookies.
+    session.end_current()
+
     if ui_state.get('auth_status'):
         ui_state['auth_status'].text = 'Not logged in'
     if ui_state.get('login_btn'):

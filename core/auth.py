@@ -492,6 +492,6 @@ class AuthManager:
         search_lower = search_term.lower()
         return [s for s in sites if search_lower in s['name'].lower()]
 
-
-# ⭐ Create singleton instance for app-wide use
-auth_service = AuthManager()
+# No module-level instance: an AuthManager holds one person's Merit cookies, so
+# a shared one means a shared login. Instances are created per browser session
+# in core/session.py -- use session.get_auth().

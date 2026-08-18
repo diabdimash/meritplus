@@ -18,3 +18,6 @@ aiofiles>=23.0.0
 
 # Environment variable support
 python-dotenv>=1.0.0
+
+# Development / tests only
+pytest>=8.0.0

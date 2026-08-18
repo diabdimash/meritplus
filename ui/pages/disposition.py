@@ -735,7 +735,8 @@ from pathlib import Path
 from nicegui import ui, app
 from datetime import datetime, timedelta
 from ui.components.forms import create_checkbox, create_button
-from core.auth import AuthManager
+from core import session
+from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
 from modules.disposition.module import DispositionModule
 from config.settings import settings
@@ -743,10 +744,18 @@ from core.logger import logger
 from modules.disposition.hmh_module import HMHDispositionModule
 
 
-# Global state
-auth_manager = AuthManager()
-disposition_module = None
-hmh_module = None
+def _build_modules():
+    """
+    Bind the report modules to the calling browser's Merit session.
+
+    Each module holds a MeritAPIClient built from an AuthManager, so they are
+    per-session too -- as globals they belonged to whoever logged in last.
+    """
+    user = session.current()
+    user.disposition_module = DispositionModule(user.auth)
+    user.hmh_module = HMHDispositionModule(user.auth)
+    logger.info(f"Report modules bound to session {user.id[:8]}")
+    return user.disposition_module, user.hmh_module
 
 
 def show_login_dialog(auth_status=None, login_btn=None, logout_btn=None):
@@ -809,7 +818,6 @@ def do_login(email, password, remember, auth_status, login_message, dialog, logi
 
 async def async_do_login(email, password, remember, auth_status, login_message, dialog, login_btn, logout_btn, site_select=None):
     """Async login"""
-    global disposition_module, hmh_module
     
     success = await asyncio.get_event_loop().run_in_executor(
         None,
@@ -820,8 +828,7 @@ async def async_do_login(email, password, remember, auth_status, login_message, 
     )
     
     if success:
-        disposition_module = DispositionModule(auth_manager)
-        hmh_module = HMHDispositionModule(auth_manager)
+        _build_modules()
         
         if auth_status:
             auth_status.text = f'{email.split("@")[0]}'
@@ -838,22 +845,27 @@ async def async_do_login(email, password, remember, auth_status, login_message, 
         if site_select:
             await asyncio.get_event_loop().run_in_executor(
                 None,
-                lambda: refresh_sites(site_select)
+                lambda: refresh_sites(site_select, session.get_auth())
             )
     else:
         login_message.text = '⚠️ Invalid email or password'
         login_message.classes(replace='text-caption text-negative text-center')
 
-def fetch_and_save_sites() -> list:
-    """Fetch sites from API and save to JSON file"""
+def fetch_and_save_sites(auth) -> list:
+    """
+    Fetch sites from the API and cache them.
+
+    Takes the AuthManager explicitly: this is reached from a worker thread,
+    where the request context -- and therefore the session -- is unavailable.
+    """
     try:
-        if not auth_manager.is_authenticated():
+        if not auth.is_authenticated():
             logger.warning("Cannot fetch sites - not authenticated")
             return load_sites()  # Fall back to cached
-        
+
         # Create API client and fetch sites
         from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth_manager)
+        api = MeritAPIClient(auth)
         sites = api.get_sites()
         
         if sites:
@@ -951,7 +963,7 @@ def create_disposition_page():
                         # ⭐ ADD: Refresh button
                         refresh_sites_btn = ui.button(
                             icon='refresh',
-                            on_click=lambda: refresh_sites(ui_state['site_select'])
+                            on_click=lambda: refresh_sites(ui_state['site_select'], session.get_auth())
                         ).props('flat dense size=sm').tooltip('Refresh sites from server')
                     
                     sites = load_sites()
@@ -1303,7 +1315,6 @@ def load_sites():
 
 async def async_login_and_refresh_sites(email, password, remember, ui_state):
     """Async login handler that also refreshes sites"""
-    global disposition_module, hmh_module
     
     success = await asyncio.get_event_loop().run_in_executor(
         None,
@@ -1322,22 +1333,22 @@ async def async_login_and_refresh_sites(email, password, remember, ui_state):
         if ui_state.get('logout_btn'):
             ui_state['logout_btn'].visible = True
         
-        disposition_module = DispositionModule(auth_manager)
-        hmh_module = HMHDispositionModule(auth_manager)
+        _build_modules()
         
         logger.info(f"User logged in: {email}")
         
         # ⭐ Refresh sites after login
+        auth = session.get_auth()
         await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: refresh_sites(ui_state.get('site_select'))
+            lambda: refresh_sites(ui_state.get('site_select'), auth)
         )
 
 
-def refresh_sites(site_select):
-    """Refresh sites from API and update dropdown"""
+def refresh_sites(site_select, auth):
+    """Refresh sites from API and update dropdown. `auth` per fetch_and_save_sites."""
     try:
-        sites = fetch_and_save_sites()
+        sites = fetch_and_save_sites(auth)
         
         if sites and site_select:
             # Update dropdown options
@@ -1354,7 +1365,6 @@ def refresh_sites(site_select):
 
 async def async_login(email, password, remember, auth_status, login_btn, logout_btn):
     """Async login handler"""
-    global disposition_module, hmh_module
     
     success = await asyncio.get_event_loop().run_in_executor(
         None,
@@ -1367,8 +1377,7 @@ async def async_login(email, password, remember, auth_status, login_btn, logout_
     if success:
         auth_status.text = f'{email.split("@")[0]}'
         auth_status.classes(replace='text-body2 text-weight-bold')
-        disposition_module = DispositionModule(auth_manager)
-        hmh_module = HMHDispositionModule(auth_manager)
+        _build_modules()
         
         # Update button visibility
         if login_btn:
@@ -1381,13 +1390,12 @@ async def async_login(email, password, remember, auth_status, login_btn, logout_
 
 def handle_logout(auth_status, login_btn=None, logout_btn=None):
     """Handle logout"""
-    global disposition_module, hmh_module
-    
-    auth_manager.logout()
-    
-    disposition_module = None
-    hmh_module = None
-    
+
+    # Discards this browser's session entirely: Merit cookies and the report
+    # modules bound to them. (The previous assignments here were local
+    # variables that did nothing, since the globals were never rebound.)
+    session.end_current()
+
     auth_status.text = 'Not logged in'
     auth_status.classes(replace='text-body2 text-weight-medium')
     
@@ -1446,9 +1454,12 @@ def start_generation(
     status_message, results_container, ui_state  
 ):
     """Start report generation"""
-    
-    # Validation
-    if not disposition_module or not hmh_module or not auth_manager.is_authenticated():
+
+    # Resolve this browser's session here, while the request context exists.
+    # The modules are handed to async_generate_report explicitly rather than
+    # looked up there, because the work ends up on a worker thread.
+    user = session.current()
+    if not user.disposition_module or not user.hmh_module or not user.auth.is_authenticated():
         status_message.text = '⚠️ Please login first'
         status_message.classes(replace='text-caption text-negative text-center')
         show_login_dialog(ui_state['auth_status'], ui_state['login_btn'], ui_state['logout_btn'])
@@ -1484,7 +1495,9 @@ def start_generation(
         include_major=include_major,
         confirmed_only=confirmed_only,
         latest_only=latest_only,
-        results_container=results_container
+        results_container=results_container,
+        disposition_module=user.disposition_module,
+        hmh_module=user.hmh_module,
     ))
 
 
@@ -1556,9 +1569,16 @@ async def async_generate_report(
     site_ids, start_date, end_date, report_type, include_images,
     min_riser_condition, min_notes_condition,
     include_adhoc, include_annual, include_major,
-    confirmed_only, latest_only, results_container
+    confirmed_only, latest_only, results_container,
+    disposition_module, hmh_module,
 ):
-    """Generate report in background"""
+    """
+    Generate report in background.
+
+    The report modules are passed in rather than resolved here: this runs as a
+    detached task and the work is handed to a thread pool, neither of which
+    carries the request context the session lookup needs.
+    """
     try:
         # Create job
         job = job_manager.create_job(f'{report_type} Disposition Report')

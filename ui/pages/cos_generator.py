@@ -3948,7 +3948,7 @@
 #     """Async login"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, remember)
+#         lambda: auth.login(email, password, remember)
 #     )
     
 #     if success:
@@ -3965,7 +3965,7 @@
 #         logger.info(f"User logged in: {email}")
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         dialog.close()
 #     else:
@@ -3977,7 +3977,7 @@
 #     """Auto login with saved credentials"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, True)
+#         lambda: auth.login(email, password, True)
 #     )
     
 #     if success:
@@ -3989,14 +3989,14 @@
 #             ui_state['logout_btn'].visible = True
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         logger.info(f"Auto-login successful: {email}")
 
 
 # def handle_logout(ui_state: dict):
 #     """Handle logout"""
-#     auth_manager.logout()
+#     session.end_current()
     
 #     if ui_state.get('auth_status'):
 #         ui_state['auth_status'].text = 'Not logged in'
@@ -4901,7 +4901,7 @@
 #     """Async login"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, remember)
+#         lambda: auth.login(email, password, remember)
 #     )
     
 #     if success:
@@ -4918,7 +4918,7 @@
 #         logger.info(f"User logged in: {email}")
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         dialog.close()
 #     else:
@@ -4930,7 +4930,7 @@
 #     """Auto login with saved credentials"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, True)
+#         lambda: auth.login(email, password, True)
 #     )
     
 #     if success:
@@ -4942,14 +4942,14 @@
 #             ui_state['logout_btn'].visible = True
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         logger.info(f"Auto-login successful: {email}")
 
 
 # def handle_logout(ui_state: dict):
 #     """Handle logout"""
-#     auth_manager.logout()
+#     session.end_current()
     
 #     if ui_state.get('auth_status'):
 #         ui_state['auth_status'].text = 'Not logged in'
@@ -5950,7 +5950,7 @@
 #     """Async login"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, remember)
+#         lambda: auth.login(email, password, remember)
 #     )
     
 #     if success:
@@ -5967,7 +5967,7 @@
 #         logger.info(f"User logged in: {email}")
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         dialog.close()
 #     else:
@@ -5979,7 +5979,7 @@
 #     """Auto login with saved credentials"""
 #     success = await asyncio.get_event_loop().run_in_executor(
 #         None,
-#         lambda: auth_manager.login(email, password, True)
+#         lambda: auth.login(email, password, True)
 #     )
     
 #     if success:
@@ -5991,14 +5991,14 @@
 #             ui_state['logout_btn'].visible = True
         
 #         # Refresh sites after login
-#         await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+#         await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         
 #         logger.info(f"Auto-login successful: {email}")
 
 
 # def handle_logout(ui_state: dict):
 #     """Handle logout"""
-#     auth_manager.logout()
+#     session.end_current()
     
 #     if ui_state.get('auth_status'):
 #         ui_state['auth_status'].text = 'Not logged in'
@@ -6488,12 +6488,13 @@ from nicegui import ui, events, app
 from datetime import datetime
 from core.logger import logger
 from config.settings import settings
-from core.auth import AuthManager
+from core import session
+from core.session import auth_manager  # resolves to the calling browser's session
 from modules.cos.cos_generator import COSGenerator
 from modules.cos.cos_uploader import COSUploader
 
-# Global state - singleton auth like disposition
-auth_manager = AuthManager()
+# Stateless with respect to authentication (paths and templating only), so a
+# single shared instance is fine; the Merit session is per browser.
 cos_generator = COSGenerator()
 
 
@@ -6508,15 +6509,20 @@ def load_sites():
     return []
 
 
-def fetch_and_save_sites() -> list:
-    """Fetch sites from API and save to JSON file - same as disposition"""
+def fetch_and_save_sites(auth) -> list:
+    """
+    Fetch sites from the API and cache them.
+
+    Takes the AuthManager explicitly: reached from a worker thread, where the
+    request context -- and therefore the session -- is unavailable.
+    """
     try:
-        if not auth_manager.is_authenticated():
+        if not auth.is_authenticated():
             logger.warning("Cannot fetch sites - not authenticated")
             return load_sites()
-        
+
         from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth_manager)
+        api = MeritAPIClient(auth)
         sites = api.get_sites()
         
         if sites:
@@ -7082,9 +7088,12 @@ def do_login(email: str, password: str, remember: bool, login_message, dialog, u
 
 async def async_do_login(email: str, password: str, remember: bool, login_message, dialog, ui_state: dict):
     """Async login"""
+    # Bind the concrete AuthManager while the request context still exists;
+    # the lambdas below run in worker threads where it would not.
+    auth = session.get_auth()
     success = await asyncio.get_event_loop().run_in_executor(
         None,
-        lambda: auth_manager.login(email, password, remember)
+        lambda: auth.login(email, password, remember)
     )
     
     if success:
@@ -7099,7 +7108,7 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
             ui_state['logout_btn'].visible = True
         
         logger.info(f"User logged in: {email}")
-        await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         dialog.close()
     else:
         login_message.text = '✗ Invalid email or password'
@@ -7108,9 +7117,10 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
 
 async def auto_login(email: str, password: str, ui_state: dict):
     """Auto login with saved credentials"""
+    auth = session.get_auth()
     success = await asyncio.get_event_loop().run_in_executor(
         None,
-        lambda: auth_manager.login(email, password, True)
+        lambda: auth.login(email, password, True)
     )
     
     if success:
@@ -7121,13 +7131,13 @@ async def auto_login(email: str, password: str, ui_state: dict):
         if ui_state.get('logout_btn'):
             ui_state['logout_btn'].visible = True
         
-        await asyncio.get_event_loop().run_in_executor(None, fetch_and_save_sites)
+        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
         logger.info(f"Auto-login successful: {email}")
 
 
 def handle_logout(ui_state: dict):
     """Handle logout"""
-    auth_manager.logout()
+    session.end_current()
     
     if ui_state.get('auth_status'):
         ui_state['auth_status'].text = 'Not logged in'
@@ -7174,7 +7184,7 @@ def show_upload_dialog(ui_state: dict):
                 ).props('outlined dense use-input').classes('flex-1')
                 
                 def do_refresh():
-                    new_sites = fetch_and_save_sites()
+                    new_sites = fetch_and_save_sites(session.get_auth())
                     if new_sites:
                         site_select.options = {site['id']: f"{site['name']} ({site.get('account', '')})" for site in new_sites}
                         site_select.update()
@@ -7223,6 +7233,10 @@ def show_upload_dialog(ui_state: dict):
                 ui.button('Cancel', on_click=dialog.close).props('flat')
                 
                 async def do_upload():
+                    # This browser's Merit session, bound before any work crosses onto a
+                    # worker thread. Merit attributes an upload to whoever these cookies
+                    # belong to, so they must be the pressing user's.
+                    upload_auth = session.get_auth()
                     if not site_select.value:
                         overall_status.text = '⚠️ Please select a site'
                         overall_status.classes(replace='text-caption text-warning text-center')
@@ -7250,7 +7264,7 @@ def show_upload_dialog(ui_state: dict):
                         # Perform upload
                         result = await asyncio.get_event_loop().run_in_executor(
                             None,
-                            lambda r=row: upload_single_row(r, site_select.value, issued_by_input.value)
+                            lambda r=row: upload_single_row(r, site_select.value, issued_by_input.value, upload_auth)
                         )
                         
                         # Update file status
@@ -7315,12 +7329,18 @@ def parse_date_from_row(value) -> datetime:
     
     return None
 
-def upload_single_row(row: dict, site_id: str, issued_by: str) -> dict:
-    """Upload a single row's PDF and return result"""
+def upload_single_row(row: dict, site_id: str, issued_by: str, auth) -> dict:
+    """
+    Upload a single row's PDF and return result.
+
+    Takes the AuthManager explicitly because this runs in a worker thread; the
+    cookies must be this browser's, so that Merit attributes the upload to the
+    person who actually pressed the button.
+    """
     try:
         uploader = COSUploader()
-        uploader.cookies = auth_manager.cookies
-        uploader.session.cookies.update(auth_manager.cookies)
+        uploader.cookies = auth.cookies
+        uploader.session.cookies.update(auth.cookies)
         
         serial = row.get('SerialNum', '')
         
