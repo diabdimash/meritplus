@@ -39,7 +39,7 @@ def create_login_page(redirect_to: str = '/'):
                 ui.label('Riser tooling').classes('app-brand-sub')
 
             with ui.element('div').classes('panel w-full'):
-                with ui.element('div').classes('app-nav').style('padding: 26px 26px 22px;'):
+                with ui.element('div').style('padding: 26px 26px 22px;'):
                     with ui.column().classes('w-full gap-4'):
 
                         ui.label('Sign in with your Merit account') \

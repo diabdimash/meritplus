@@ -48,7 +48,6 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
             .classes('app-sidebar').style('padding: 0;'):
         with ui.element('div').classes('app-brand'):
             ui.label('Merit Plus').classes('app-brand-name')
-            ui.label('Riser tooling').classes('app-brand-sub')
         _nav(current)
         _profile()
 
@@ -127,27 +126,25 @@ def _nav(current: Optional[str]):
                 entry.on('click', lambda r=feature.route: ui.navigate.to(r))
 
 
-def require_sign_in(what: str = 'this tool') -> bool:
+def require_sign_in() -> bool:
     """
-    Show a sign in prompt in place of a tool, and report whether to continue.
+    Send a signed out visitor to the sign in screen.
 
-    A page calls this after app_shell() and returns early when it is False, so
-    an unauthenticated visitor sees an explanation rather than a form that
-    cannot be used.
+    Nothing here works without Merit, so there is no useful half state to show.
+    Call this *before* drawing anything, so a signed out visitor never sees a
+    shell flash past on the way to the sign in screen.
+
+    The redirect is queued on connect rather than issued inline: while a page is
+    still being built there is no client to send the command to, so an inline
+    ui.navigate.to() here does nothing at all.
     """
     if session.get_auth().is_authenticated():
         return True
 
-    with ui.element('div').classes('panel w-full'):
-        with ui.element('div').classes('panel-body'):
-            with ui.column().classes('gap-3'):
-                ui.label('Sign in to use ' + what) \
-                    .style('font-weight: 560; font-size: 0.95rem;')
-                ui.label('This tool reads and writes your Merit account, so it '
-                         'needs your Merit credentials.') \
-                    .style('font-size: 0.83rem; color: var(--text-muted);')
-                ui.button('Sign in', on_click=lambda: ui.navigate.to('/login')) \
-                    .props('unelevated no-caps').classes('self-start')
+    try:
+        ui.context.client.on_connect(lambda: ui.navigate.to('/login'))
+    except Exception:
+        ui.navigate.to('/login')
     return False
 
 

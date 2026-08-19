@@ -212,10 +212,11 @@ def create_databook_page():
 
 
 
+    if not require_sign_in():
+        return
+
     app_shell('Databook Uploader',
               'Upload databooks to a riser library in Merit')
-    if not require_sign_in('the databook uploader'):
-        return
     
     # Main wrapper
     with ui.element('div').classes('databook-page-wrapper'):

@@ -231,10 +231,11 @@ def create_cos_page():
     
     # Header with login
 
+    if not require_sign_in():
+        return
+
     app_shell('COS Generator',
               'Generate Certificate of Service letters and file them to Merit')
-    if not require_sign_in('the COS generator'):
-        return
     
     # Wrapper for zoom-based scaling
     with ui.element('div').classes('cos-page-wrapper'):

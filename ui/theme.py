@@ -48,22 +48,23 @@ body, .q-page, .nicegui-content {
 
 /* Layout ---------------------------------------------------------------- */
 
-.app-shell        { display: flex; min-height: 100vh; align-items: stretch; }
 .app-sidebar {
-    width: var(--sidebar-width);
-    min-width: var(--sidebar-width);
     background: var(--surface);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    position: sticky;
-    top: 0;
-    height: 100vh;
+    /* The drawer's own column styling leaves children shrink to fit, which
+       made every divider stop partway across the sidebar. */
+    align-items: stretch;
 }
-.app-main         { flex: 1; min-width: 0; padding: 28px 32px; }
+.app-sidebar > * { width: 100%; flex-shrink: 0; }
+.app-sidebar > .app-nav { flex: 1 1 auto; }
+
+/* Cards stretch to absurd widths on a large monitor otherwise. */
+.nicegui-content { max-width: 1480px; padding: 26px 30px; }
 
 .app-brand {
-    padding: 22px 20px 18px;
+    padding: 20px 18px;
     border-bottom: 1px solid var(--border);
 }
 .app-brand-name {
@@ -72,12 +73,6 @@ body, .q-page, .nicegui-content {
     letter-spacing: 0.02em;
     color: var(--text);
 }
-.app-brand-sub {
-    font-size: 0.75rem;
-    color: var(--text-faint);
-    margin-top: 2px;
-}
-
 .app-nav          { padding: 12px 12px; flex: 1; overflow-y: auto; }
 .app-nav-label {
     font-size: 0.68rem;
@@ -109,6 +104,7 @@ body, .q-page, .nicegui-content {
 .app-profile {
     border-top: 1px solid var(--border);
     padding: 14px 16px;
+    margin-top: auto;
 }
 .app-avatar {
     width: 32px; height: 32px;

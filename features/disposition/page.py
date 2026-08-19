@@ -40,10 +40,11 @@ def create_disposition_page():
     """Create professional disposition page"""
     ui_state = {'site_select': None}
 
+    if not require_sign_in():
+        return
+
     app_shell('Disposition Report',
               'Generate riser disposition reports from Merit inspections')
-    if not require_sign_in('the disposition report'):
-        return
 
     # Signing in happens on /login, so the page binds its own dependencies on
     # arrival rather than waiting for a callback that fires on another screen.
