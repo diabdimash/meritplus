@@ -3,6 +3,8 @@ Home Page
 Welcome screen and module selection
 """
 
+from features import registry
+
 from nicegui import ui
 from config.settings import settings
 
@@ -30,66 +32,18 @@ def create_home_page():
         ui.label('Modules').classes('text-h5 text-weight-bold text-grey-8 px-2')
         
         with ui.grid(columns=3).classes('w-full gap-4'):
-            
-            # Module 1: Disposition Report (Active)
-            create_module_card(
-                title='Disposition Report',
-                description='Generate comprehensive riser disposition reports with inspection data and condition assessments',
-                icon='assessment',
-                icon_color='primary',
-                route='/disposition',
-                status='active'
-            )
-            
-            # Module 2: Assessment Creator (Coming Soon)
-            create_module_card(
-                title='Assessment Creator',
-                description='Create and manage riser joint assessments with guided workflows and data validation',
-                icon='edit_note',
-                icon_color='secondary',
-                route=None,
-                status='coming_soon'
-            )
-            
-            # Module 3: COS Generator + Uploader (Coming Soon)
-            create_module_card(
-                title='COS Generator',
-                description='Generate Certificate of Service documents and upload them directly to the system',
-                icon='upload_file',
-                icon_color='positive',
-                route='/cos',
-                status='active'
-            )
-            
-            # Module 4: Databook Uploader (Coming Soon)
-            create_module_card(
-                title='Databook Uploader',
-                description='Upload and manage riser databooks with batch processing and validation',
-                icon='cloud_upload',
-                icon_color='orange',
-                route='/databook',
-                status='active'
-            )
-            
-            # Module 5: Inspection Scheduler (Planned)
-            create_module_card(
-                title='Inspection Scheduler',
-                description='Schedule and track upcoming inspections with automated reminders and notifications',
-                icon='event',
-                icon_color='info',
-                route=None,
-                status='planned'
-            )
-            
-            # Module 6: Analytics Dashboard (Planned)
-            create_module_card(
-                title='Analytics Dashboard',
-                description='Visualize inspection trends, condition statistics, and fleet health metrics',
-                icon='bar_chart',
-                icon_color='deep-purple',
-                route=None,
-                status='planned'
-            )
+            # Drawn from features/registry.py, which is also what main.py uses
+            # to register routes -- so a card cannot point at a route that does
+            # not exist, and a new tool appears here by being declared once.
+            for feature in registry.FEATURES:
+                create_module_card(
+                    title=feature.title,
+                    description=feature.description,
+                    icon=feature.icon,
+                    icon_color=feature.colour,
+                    route=feature.route,
+                    status=feature.status,
+                )
 
 
 def create_module_card(title, description, icon, icon_color, route=None, status='active'):

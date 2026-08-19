@@ -1,0 +1,124 @@
+"""
+Every tool the app offers, declared once.
+
+Adding a tool used to mean three edits in three places: create the feature, add
+a route to main.py, and add a card to the home page -- with nothing keeping the
+route in main.py and the route on the card in agreement.
+
+A feature is described here once. main.py registers routes by walking this
+list, and the home page renders its cards from the same list, so a tool cannot
+appear on the home page pointing at a route that does not exist.
+
+This module is the one place allowed to know about every feature. Features
+themselves must not import each other -- if two need the same thing it belongs
+in core/ or ui/. features/home is deliberately absent: it reads this list to
+draw its cards, so listing it here would be circular.
+"""
+
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from features.cos.page import create_cos_page
+from features.databook.page import create_databook_page
+from features.disposition.page import create_disposition_page
+
+
+@dataclass(frozen=True)
+class Feature:
+    """One tool, as the router and the home page both need to see it."""
+
+    title: str
+    description: str
+    icon: str
+    colour: str
+
+    #: URL path without the leading slash. None for a tool not built yet.
+    slug: Optional[str] = None
+
+    #: Builds the page. None for a tool not built yet.
+    build: Optional[Callable[[], None]] = None
+
+    #: 'active', 'coming_soon' or 'planned'. Drives how the card is drawn.
+    status: str = 'planned'
+
+    @property
+    def route(self) -> Optional[str]:
+        return f'/{self.slug}' if self.slug else None
+
+    @property
+    def is_built(self) -> bool:
+        return self.build is not None and self.slug is not None
+
+    def __post_init__(self):
+        if self.is_built and self.status != 'active':
+            raise ValueError(
+                f"{self.title!r} has a page but status {self.status!r}; "
+                "a reachable tool should be 'active'"
+            )
+        if self.status == 'active' and not self.is_built:
+            raise ValueError(
+                f"{self.title!r} is marked active but has no page to open"
+            )
+
+
+FEATURES = [
+    Feature(
+        title='Disposition Report',
+        description='Generate comprehensive riser disposition reports with '
+                    'inspection data and condition assessments',
+        icon='assessment',
+        colour='primary',
+        slug='disposition',
+        build=create_disposition_page,
+        status='active',
+    ),
+    Feature(
+        title='COS Generator',
+        description='Generate Certificate of Service documents and upload them '
+                    'directly to the system',
+        icon='upload_file',
+        colour='positive',
+        slug='cos',
+        build=create_cos_page,
+        status='active',
+    ),
+    Feature(
+        title='Databook Uploader',
+        description='Upload and manage riser databooks with batch processing '
+                    'and validation',
+        icon='cloud_upload',
+        colour='orange',
+        slug='databook',
+        build=create_databook_page,
+        status='active',
+    ),
+    Feature(
+        title='Assessment Creator',
+        description='Create and manage riser joint assessments with guided '
+                    'workflows and data validation',
+        icon='edit_note',
+        colour='secondary',
+        status='coming_soon',
+    ),
+    Feature(
+        title='Inspection Scheduler',
+        description='Schedule and track upcoming inspections with automated '
+                    'reminders and notifications',
+        icon='event',
+        colour='info',
+        status='planned',
+    ),
+    Feature(
+        title='Analytics Dashboard',
+        description='Visualize inspection trends, condition statistics, and '
+                    'fleet health metrics',
+        icon='bar_chart',
+        colour='deep-purple',
+        status='planned',
+    ),
+]
+
+
+def built() -> list:
+    """Features with a page, i.e. those that need a route."""
+    return [f for f in FEATURES if f.is_built]

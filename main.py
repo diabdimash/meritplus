@@ -5,13 +5,11 @@ Enterprise-grade modular application for riser inspection management
 
 from nicegui import ui, app
 from features.home.page import create_home_page
-from features.disposition.page import create_disposition_page
+from features import registry
 from core.logger import setup_logger
 from config.settings import settings
 from core.job_manager import job_manager
 import asyncio
-from features.cos.page import create_cos_page
-from features.databook.page import create_databook_page
 
 # Setup logging
 logger = setup_logger()
@@ -63,19 +61,18 @@ def home():
     create_home_page()
 
 
-@ui.page('/disposition')
-def disposition():
-    """Disposition module route"""
-    create_disposition_page()
+def register_feature_routes():
+    """
+    One route per built feature, from features/registry.py.
 
-@ui.page('/cos')
-def cos():
-    create_cos_page() 
+    Previously each tool needed a hand-written @ui.page block here as well as a
+    card on the home page, with nothing keeping the two in agreement.
+    """
+    for feature in registry.built():
+        ui.page(feature.route)(feature.build)
+        logger.info(f"Registered {feature.route} -> {feature.title}")
 
-@ui.page('/databook')
-def databook_page():
-    create_databook_page()
-    
+
 def main():
     """Main entry point"""
     logger.info("Starting Merton Plus Application")
@@ -83,6 +80,7 @@ def main():
     logger.info(f"Port: {settings.PORT}")
     
     init_app()
+    register_feature_routes()
     
     # Run the app
     ui.run(
