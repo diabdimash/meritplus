@@ -11,12 +11,12 @@ is written as a sentence rather than a labelled box:
 
 1. **Which report.** Two cards, each saying what it does. You choose after
    reading rather than choosing and then reading a hint.
-2. **Which inspections.** Sites, dates, types, and whether Merit has confirmed
-   them.
+2. **Which inspections.** Sites, dates and types.
 3. **How much detail.** "Show notes for damage graded 3 and worse" is one
    sentence with a picker in the middle of it. It replaces a labelled dropdown
    of six of Merit's long condition descriptions, which hid the only thing being
-   chosen, and then a terse grade toggle, which hid the meaning.
+   chosen, and then a terse grade toggle, which hid the meaning. The switches
+   that leave things out of the document sit together underneath it.
 
 The two short halves sit side by side on a wide screen, so the card is wide and
 shallow instead of narrow and tall, and the results sit underneath at the same
@@ -25,6 +25,7 @@ competes: you read down, you press the button, the answer appears below it.
 """
 
 import asyncio
+import calendar
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -287,7 +288,7 @@ def _period_row() -> dict:
     """
     The inspection date range, with the three spans anyone actually asks for.
 
-    Typing two dates to mean "this year" is work the page can do.
+    Typing two dates to mean "the last three months" is work the page can do.
     """
     with _row('Inspected'):
         with ui.row().classes('w-full items-center gap-2 no-wrap'):
@@ -295,10 +296,10 @@ def _period_row() -> dict:
             ui.label('to').classes('form-hint')
             end = _date_input()
         with ui.row().classes('items-center gap-1 no-wrap'):
-            for label, years in (('This year', 0), ('12 months', 1),
-                                 ('5 years', 5)):
+            for label, months in (('This year', 0), ('12 months', 12),
+                                  ('3 months', 3)):
                 ui.button(label,
-                          on_click=lambda y=years: _set_period(start, end, y)) \
+                          on_click=lambda m=months: _set_period(start, end, m)) \
                     .props('flat dense no-caps size=sm') \
                     .style(f'color: {ACCENT}; padding: 0 6px;')
 
@@ -306,13 +307,27 @@ def _period_row() -> dict:
     return {'start': start, 'end': end}
 
 
-def _set_period(start, end, years: int):
-    """Fill the range. Zero years means the current year so far."""
+def _set_period(start, end, months: int):
+    """Fill the range, ending today. Zero months means the current year so far."""
     today = datetime.now()
-    first = (today.replace(month=1, day=1) if years == 0
-             else today.replace(year=today.year - years))
+    first = today.replace(month=1, day=1) if months == 0 else _months_before(today, months)
     start.value = first.strftime('%Y-%m-%d')
     end.value = today.strftime('%Y-%m-%d')
+
+
+def _months_before(moment: datetime, months: int) -> datetime:
+    """
+    The same day, `months` months earlier.
+
+    Calendar months, not thirty day blocks, because "3 months" is read off a
+    calendar. The day is clamped to the length of the month it lands in, so
+    three months before 31 May is 28 February rather than an invalid date.
+    """
+    index = moment.month - 1 - months
+    year = moment.year + index // 12
+    month = index % 12 + 1
+    day = min(moment.day, calendar.monthrange(year, month)[1])
+    return moment.replace(year=year, month=month, day=day)
 
 
 def _date_input():
@@ -330,17 +345,14 @@ def _date_input():
 
 def _types_row() -> dict:
     """
-    Inspection types as chips, and the one thing that qualifies them.
+    Inspection types as one band of options rather than three checkboxes.
 
-    Three checkboxes in a row read as three unrelated questions. A chip is
+    Three checkboxes in a row read as three unrelated questions. A cell is
     either lit or it is not, and the set of lit ones is the answer.
     """
     with _row('Types'):
         types = _Segmented({name: name for name in TYPES}, multiple=True)
-        confirmed = ui.checkbox('Only inspections Merit has confirmed',
-                                value=True).props('dense') \
-            .style('font-size: 0.82rem; margin-left: -6px;')
-    return {'types': types, 'confirmed': confirmed}
+    return {'types': types}
 
 
 def _detail_rows(fmt: "_FormatChoice") -> dict:
@@ -365,6 +377,12 @@ def _detail_rows(fmt: "_FormatChoice") -> dict:
             .style('font-size: 0.82rem; margin-left: -6px;')
         images = ui.checkbox('Include inspection photographs', value=False) \
             .props('dense').style('font-size: 0.82rem; margin-left: -6px;')
+        # Sits with the other two rather than beside the type picker: all three
+        # are the same kind of switch, and one of them being elsewhere meant
+        # looking in two places to see what a report would leave out.
+        confirmed = ui.checkbox('Only inspections Merit has confirmed',
+                                value=True).props('dense') \
+            .style('font-size: 0.82rem; margin-left: -6px;')
 
     def describe():
         notes_meaning.text = catalog.condition_summary(notes.value)
@@ -382,7 +400,8 @@ def _detail_rows(fmt: "_FormatChoice") -> dict:
     apply_format()
     fmt.on_change(apply_format)
 
-    return {'notes': notes, 'joint': joint, 'latest': latest, 'images': images}
+    return {'notes': notes, 'joint': joint, 'latest': latest,
+            'images': images, 'confirmed': confirmed}
 
 
 def _threshold_row(sentence: str):
