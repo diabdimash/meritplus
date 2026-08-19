@@ -21,6 +21,7 @@ Three severity scales exist and they are not the same:
 
 import json
 import pathlib
+import re
 from typing import Dict, Optional
 
 _DATA = pathlib.Path(__file__).parent / 'catalogs.json'
@@ -89,6 +90,31 @@ def condition_summary(code) -> str:
     # acceptable limits, fit for use." Keep the leading clause only.
     head = (rest or text).split(',')[0].split('.')[0]
     return ' '.join(head.split()).strip()
+
+
+def condition_short(code) -> str:
+    """
+    The severity in a word: Slight, Moderate, Significant, Severe.
+
+    Merit writes every grade as "<severity> damage or deterioration, <what to do
+    about it>". That is worth reading once in a form, where the choice is being
+    made, and is noise in a chart legend where the grade number is already
+    beside it.
+
+    Derived from Merit's own text rather than kept as a second table, so
+    refreshing catalogs.json cannot leave the two disagreeing. Two grades do not
+    follow the pattern and are not forced into it: grade 1 shortens to a bare
+    "No", which says nothing, and grade 0 is Access Not Permitted, which is not
+    a severity at all.
+    """
+    summary = condition_summary(code)
+    if not summary:
+        return ''
+    head = re.sub(r'\s*damage or deterioration.*$', '', summary,
+                  flags=re.IGNORECASE).strip()
+    if head.lower() == 'no':
+        return 'No damage'
+    return head or summary
 
 
 def is_access_not_permitted(code) -> bool:

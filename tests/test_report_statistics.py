@@ -171,13 +171,29 @@ def test_breakdowns_are_ordered_worst_grade_first_then_detail():
     ]
 
 
-def test_bands_carry_merits_own_wording_for_a_grade():
+def test_a_band_is_labelled_with_the_severity_in_a_word():
+    """A legend carries "3 Moderate"; the whole sentence goes on the segment."""
     stats = ReportStatistics()
     stats.add_components(components('3'))
     band = stats.breakdowns()['Worst grade per joint'][0]
-    assert band.label.startswith('3 Moderate damage')
+    assert band.label == '3 Moderate'
+    assert 'Moderate damage or deterioration' in band.detail
     assert band.count == 1
     assert band.colour.startswith('#')
+
+
+@pytest.mark.parametrize('grade, label', [
+    (0, '0 Access Not Permitted'),   # not a severity, so not shortened to one
+    (1, '1 No damage'),              # "1 No" would say nothing
+    (2, '2 Slight'),
+    (3, '3 Moderate'),
+    (4, '4 Significant'),
+    (5, '5 Severe'),
+])
+def test_every_grade_has_a_legend_label(grade, label):
+    stats = ReportStatistics()
+    stats.add_components(components(str(grade)))
+    assert stats.breakdowns()['Worst grade per joint'][0].label == label
 
 
 def test_empty_statistics_produce_no_breakdowns_at_all():

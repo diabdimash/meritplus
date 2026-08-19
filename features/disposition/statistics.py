@@ -62,10 +62,17 @@ _TYPE_NAMES = {'major': 'Major', 'annual': 'Annual',
 
 @dataclass(frozen=True)
 class Band:
-    """One segment of a breakdown: what it is, how many, what colour."""
+    """
+    One segment of a breakdown: what it is, how many, what colour.
+
+    `label` is what a legend can carry, so it is a word rather than a sentence.
+    `detail` is the whole of Merit's wording, shown on hovering the segment, so
+    shortening the legend loses nothing.
+    """
     label: str
     count: int
     colour: str
+    detail: str = ''
 
 
 def _grade(value) -> Optional[int]:
@@ -240,10 +247,17 @@ class ReportStatistics:
 
 
 def _condition_bands(counts: Counter) -> List[Band]:
-    """Condition grades in Merit's order, with Merit's own wording."""
+    """
+    Condition grades in Merit's order.
+
+    The severity in a word, because "3 Moderate damage or deterioration" beside
+    a colour dot is mostly the same six words repeated down the legend. Merit's
+    full sentence for the grade goes on the segment instead.
+    """
     return [
-        Band(f"{grade} {catalog.condition_summary(grade) or 'Grade ' + str(grade)}",
-             counts[grade], CONDITION_COLOURS[grade])
+        Band(f"{grade} {catalog.condition_short(grade) or 'Grade ' + str(grade)}",
+             counts[grade], CONDITION_COLOURS[grade],
+             detail=catalog.condition_name(grade))
         for grade in sorted(counts)
         if counts[grade]
     ]

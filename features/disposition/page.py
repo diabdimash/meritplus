@@ -593,7 +593,7 @@ def _breakdown(name: str, bands):
                 ui.element('div').style(
                     f'width: {band.count / total * 100:.4f}%;'
                     f'background: {band.colour};'
-                ).tooltip(f'{band.label}: {band.count}')
+                ).tooltip(f'{band.detail or band.label} ({band.count})')
 
         with ui.element('div').classes('stat-legend'):
             for band in bands:
