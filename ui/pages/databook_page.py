@@ -12,6 +12,7 @@ from datetime import datetime
 from core.logger import logger
 from config.settings import settings
 from core import session, sites
+from ui.auth_panel import AuthPanel
 from core.session import auth_manager  # resolves to the calling browser's session
 from modules.databook.databook_uploader import DataBookUploader
 
@@ -22,9 +23,6 @@ def create_databook_page():
     # State
     ui_state = {
         'files': [],  # List of {path, filename, serial, serial_edited, status, error, riser_info, selected}
-        'login_btn': None,
-        'logout_btn': None,
-        'auth_status': None,
         'files_container': None,
         'upload_area': None,
         'selected_label': None,
@@ -213,6 +211,13 @@ def create_databook_page():
     
 
 
+    def on_signed_in():
+        # The roster is empty until someone is signed in; fill the dropdown now.
+        sites.refresh_into(ui_state.get('site_select'), session.get_auth())
+
+    auth_panel = AuthPanel(on_login=on_signed_in)
+    ui_state['auth_panel'] = auth_panel
+
     with ui.header().classes('items-center justify-between shadow-md').style(
         'background: linear-gradient(135deg, #f46b45 0%, #eea849 100%); padding: 0.5rem 1.5rem;'
     ):
@@ -221,26 +226,7 @@ def create_databook_page():
             ui.icon('cloud_upload').classes('text-xl')
             ui.label('Data Book Uploader').classes('text-h6 text-weight-medium')
         
-        with ui.row().classes('items-center gap-2 px-2 py-1 rounded').style('background: rgba(255,255,255,0.25);'):
-            ui.icon('account_circle').classes('text-lg').style('color: white;')
-            auth_status = ui.label('Not logged in').classes('text-body2 text-weight-bold').style('color: white;')
-            
-            login_btn = ui.button(
-                'Login',
-                icon='login',
-                on_click=lambda: show_login_dialog(ui_state)
-            ).props('flat dense size=sm').style('color: white;')
-            
-            logout_btn = ui.button(
-                'Logout',
-                icon='logout',
-                on_click=lambda: handle_logout(ui_state)
-            ).props('flat dense size=sm').style('color: white;')
-            logout_btn.visible = False
-            
-            ui_state['auth_status'] = auth_status
-            ui_state['login_btn'] = login_btn
-            ui_state['logout_btn'] = logout_btn
+        auth_panel.render()
     
     # Main wrapper
     with ui.element('div').classes('databook-page-wrapper'):
@@ -788,99 +774,3 @@ async def do_upload(files: list, site_id: str, issued_by: str, progress, progres
 
 
 # ==================== AUTH FUNCTIONS ====================
-
-def show_login_dialog(ui_state: dict):
-    """Show login dialog"""
-    with ui.dialog() as dialog, ui.card().classes('p-6').style('min-width: 400px;'):
-        with ui.column().classes('w-full gap-4'):
-            with ui.row().classes('items-center gap-2'):
-                ui.icon('login').classes('text-primary text-2xl')
-                ui.label('Login to Merit').classes('text-h5 text-weight-bold')
-            
-            ui.separator()
-            
-            email_input = ui.input(label='Email', placeholder='your@email.com',
-                                   value=session.remembered_email() or '').props('outlined dense').classes('w-full')
-            password_input = ui.input(label='Password', password=True, password_toggle_button=True).props('outlined dense').classes('w-full')
-            remember_me = ui.checkbox('Remember me', value=True).props('dense')
-            
-            login_message = ui.label().classes('text-caption text-center')
-            
-            with ui.row().classes('w-full justify-end gap-2'):
-                ui.button('Cancel', on_click=dialog.close).props('flat')
-                ui.button(
-                    'Login',
-                    icon='login',
-                    on_click=lambda: do_login(
-                        email_input.value, password_input.value, remember_me.value,
-                        login_message, dialog, ui_state
-                    )
-                ).props('color=primary')
-    
-    dialog.open()
-
-
-def do_login(email: str, password: str, remember: bool, login_message, dialog, ui_state: dict):
-    """Perform login"""
-    if not email or not password:
-        login_message.text = '⚠️ Please enter email and password'
-        login_message.classes(replace='text-caption text-warning text-center')
-        return
-    
-    login_message.text = 'Logging in...'
-    login_message.classes(replace='text-caption text-info text-center')
-    
-    asyncio.create_task(async_do_login(email, password, remember, login_message, dialog, ui_state))
-
-
-async def async_do_login(email: str, password: str, remember: bool, login_message, dialog, ui_state: dict):
-    """Async login"""
-    # Bind the concrete AuthManager here, while the request context still
-    # exists; the lambda below runs in a worker thread where it would not.
-    auth = session.get_auth()
-    success = await asyncio.get_event_loop().run_in_executor(
-        None,
-        lambda: auth.login(email, password, remember)
-    )
-
-    if success:
-        if remember:
-            session.remember_email(email)  # address only; never the password
-        login_message.text = '✓ Login successful!'
-        login_message.classes(replace='text-caption text-positive text-center')
-        
-        if ui_state.get('auth_status'):
-            ui_state['auth_status'].text = email.split('@')[0]
-        if ui_state.get('login_btn'):
-            ui_state['login_btn'].visible = False
-        if ui_state.get('logout_btn'):
-            ui_state['logout_btn'].visible = True
-        
-        logger.info(f"User logged in: {email}")
-        await asyncio.get_event_loop().run_in_executor(None, lambda: sites.refresh(auth))
-        
-        # Refresh site select
-        site_options = sites.options()
-        if ui_state.get('site_select'):
-            ui_state['site_select'].options = site_options
-        
-        dialog.close()
-    else:
-        login_message.text = '✗ Invalid email or password'
-        login_message.classes(replace='text-caption text-negative text-center')
-
-
-def handle_logout(ui_state: dict):
-    """Handle logout"""
-    # Discards this browser's whole session, not just the Merit cookies.
-    session.end_current()
-
-    if ui_state.get('auth_status'):
-        ui_state['auth_status'].text = 'Not logged in'
-    if ui_state.get('login_btn'):
-        ui_state['login_btn'].visible = True
-    if ui_state.get('logout_btn'):
-        ui_state['logout_btn'].visible = False
-    
-    logger.info("User logged out")
-    ui.notify('Logged out successfully')

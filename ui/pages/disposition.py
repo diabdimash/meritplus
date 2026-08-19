@@ -12,6 +12,7 @@ from nicegui import ui, app
 from datetime import datetime, timedelta
 from ui.components.forms import create_checkbox, create_button
 from core import session, sites
+from ui.auth_panel import AuthPanel
 from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
 from modules.disposition.module import DispositionModule
@@ -35,103 +36,25 @@ def _build_modules():
     return user.disposition_module, user.hmh_module
 
 
-def show_login_dialog(auth_status=None, login_btn=None, logout_btn=None):
-    """Show login dialog"""
-    with ui.dialog() as dialog, ui.card().classes('p-6').style('min-width: 400px;'):
-        with ui.column().classes('w-full gap-4'):
-            with ui.row().classes('items-center gap-2'):
-                ui.icon('login').classes('text-primary text-2xl')
-                ui.label('Login').classes('text-h5 text-weight-bold')
-            
-            ui.separator()
-            
-            email_input = ui.input(
-                label='Email',
-                placeholder='your@email.com',
-                value=session.remembered_email() or ''
-            ).props('outlined dense').classes('w-full')
-            
-            password_input = ui.input(
-                label='Password',
-                password=True,
-                password_toggle_button=True
-            ).props('outlined dense').classes('w-full')
-            
-            remember_me = ui.checkbox('Remember me', value=True).props('dense')
-            
-            login_message = ui.label().classes('text-caption text-center')
-            
-            with ui.row().classes('w-full justify-end gap-2'):
-                ui.button('Cancel', on_click=dialog.close).props('flat')
-                ui.button(
-                    'Login',
-                    icon='login',
-                    on_click=lambda: do_login(
-                        email_input.value,
-                        password_input.value,
-                        remember_me.value,
-                        auth_status,
-                        login_message,
-                        dialog,
-                        login_btn,      # ← ADD
-                        logout_btn      # ← ADD
-                    )
-                ).props('color=primary')
-    
-    dialog.open()
-
-def do_login(email, password, remember, auth_status, login_message, dialog, login_btn, logout_btn):
-    """Perform login"""
-    if not email or not password:
-        login_message.text = '⚠️ Please enter email and password'
-        login_message.classes(replace='text-caption text-warning text-center')
-        return
-    
-    login_message.text = 'Logging in...'
-    login_message.classes(replace='text-caption text-info text-center')
-    
-    asyncio.create_task(async_do_login(
-        email, password, remember, auth_status, login_message, dialog, login_btn, logout_btn
-    ))
-
-async def async_do_login(email, password, remember, auth_status, login_message, dialog, login_btn, logout_btn, site_select=None):
-    """Async login"""
-    
-    success = await asyncio.get_event_loop().run_in_executor(
-        None,
-        auth_manager.login,
-        email,
-        password,
-        remember
-    )
-    
-    if success:
-        _build_modules()
-        
-        if auth_status:
-            auth_status.text = f'{email.split("@")[0]}'
-        
-        if login_btn:
-            login_btn.visible = False
-        if logout_btn:
-            logout_btn.visible = True
-        
-        logger.info(f"User logged in: {email}")
-        dialog.close()
-        
-        # ⭐ ADD: Refresh sites after login
-        if site_select:
-            await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: sites.refresh_into(site_select, session.get_auth())
-            )
-    else:
-        login_message.text = '⚠️ Invalid email or password'
-        login_message.classes(replace='text-caption text-negative text-center')
-
 def create_disposition_page():
     """Create professional disposition page"""
-    ui_state = {'login_btn': None, 'logout_btn': None, 'auth_status': None, 'site_select': None} 
+    ui_state = {'site_select': None}
+
+    def on_signed_in():
+        # Runs in the request context after a successful login. The report
+        # modules are bound to this browser's Merit session, and the site
+        # dropdown is filled -- the roster is empty until someone is signed in,
+        # so this is what makes it appear.
+        _build_modules()
+        sites.refresh_into(ui_state.get('site_select'), session.get_auth())
+
+    def on_signed_out():
+        if ui_state.get('site_select') is not None:
+            ui_state['site_select'].options = {}
+            ui_state['site_select'].update()
+
+    auth_panel = AuthPanel(on_login=on_signed_in, on_logout=on_signed_out)
+    ui_state['auth_panel'] = auth_panel
 
     # Compact professional header
     with ui.header().classes('items-center justify-between shadow-md').style('background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 0.75rem 2rem;'):
@@ -140,30 +63,8 @@ def create_disposition_page():
             ui.icon('assessment').classes('text-2xl')
             ui.label('Disposition Report Generator').classes('text-h6 text-weight-medium')
         
-        with ui.row().classes('items-center gap-2 px-3 py-1 rounded').style('background: rgba(255,255,255,0.25);'):
-            ui.icon('account_circle').classes('text-xl').style('color: white;')
-            auth_status = ui.label('Not logged in').classes('text-body2 text-weight-bold').style('color: white;')
-            
-            # Login button
-            login_btn = ui.button(
-                'Login', 
-                icon='login', 
-                on_click=lambda: show_login_dialog(auth_status, login_btn, logout_btn)  # ← Pass buttons
-            ).props('flat dense size=sm').style('color: white;')
-            
-            # Logout button  
-            logout_btn = ui.button(
-                'Logout', 
-                icon='logout', 
-                on_click=lambda: handle_logout(auth_status, login_btn, logout_btn)
-            ).props('flat dense size=sm').style('color: white;')
-            logout_btn.visible = False
+        auth_panel.render()
 
-            ui_state['auth_status'] = auth_status
-            ui_state['login_btn'] = login_btn
-            ui_state['logout_btn'] = logout_btn
-
-    
     # Main container - Two columns
     with ui.row().classes('w-full max-w-7xl mx-auto p-6 gap-6'):
         
@@ -412,86 +313,6 @@ def create_disposition_page():
     ui.timer(3.0, lambda: update_results_list(results_container))
 
 
-async def async_login_and_refresh_sites(email, password, remember, ui_state):
-    """Async login handler that also refreshes sites"""
-    
-    success = await asyncio.get_event_loop().run_in_executor(
-        None,
-        auth_manager.login,
-        email,
-        password,
-        remember
-    )
-    
-    if success:
-        if remember:
-            session.remember_email(email)  # address only; never the password
-        if ui_state.get('auth_status'):
-            ui_state['auth_status'].text = f'{email.split("@")[0]}'
-        
-        if ui_state.get('login_btn'):
-            ui_state['login_btn'].visible = False
-        if ui_state.get('logout_btn'):
-            ui_state['logout_btn'].visible = True
-        
-        _build_modules()
-        
-        logger.info(f"User logged in: {email}")
-        
-        # ⭐ Refresh sites after login
-        auth = session.get_auth()
-        await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: sites.refresh_into(ui_state.get('site_select'), auth)
-        )
-
-
-async def async_login(email, password, remember, auth_status, login_btn, logout_btn):
-    """Async login handler"""
-    
-    success = await asyncio.get_event_loop().run_in_executor(
-        None,
-        auth_manager.login,
-        email,
-        password,
-        remember
-    )
-    
-    if success:
-        auth_status.text = f'{email.split("@")[0]}'
-        auth_status.classes(replace='text-body2 text-weight-bold')
-        _build_modules()
-        
-        # Update button visibility
-        if login_btn:
-            login_btn.visible = False
-        if logout_btn:
-            logout_btn.visible = True
-        
-        logger.info(f"User logged in: {email}")
-
-
-def handle_logout(auth_status, login_btn=None, logout_btn=None):
-    """Handle logout"""
-
-    # Discards this browser's session entirely: Merit cookies and the report
-    # modules bound to them. (The previous assignments here were local
-    # variables that did nothing, since the globals were never rebound.)
-    session.end_current()
-
-    auth_status.text = 'Not logged in'
-    auth_status.classes(replace='text-body2 text-weight-medium')
-    
-    # Update button visibility
-    if login_btn:
-        login_btn.visible = True
-    if logout_btn:
-        logout_btn.visible = False
-    
-    ui.notify('Logged out', type='info')
-
-
-
 def start_generation(
     site_ids, start_date_input, end_date_input, report_type, include_images,
     min_riser_condition, min_notes_condition,
@@ -507,7 +328,7 @@ def start_generation(
     if not user.disposition_module or not user.hmh_module or not user.auth.is_authenticated():
         status_message.text = '⚠️ Please login first'
         status_message.classes(replace='text-caption text-negative text-center')
-        show_login_dialog(ui_state['auth_status'], ui_state['login_btn'], ui_state['logout_btn'])
+        ui_state['auth_panel'].open_dialog()
         return
     
     if not site_ids:

@@ -158,3 +158,56 @@ def test_prune_drops_idle_sessions_only(alice, bob):
     assert session.active_count() == 1
     with as_browser(bob):
         assert session.current() is not None
+
+
+# --- the shared sign-in panel --------------------------------------------
+
+def test_no_page_defines_its_own_sign_in_flow():
+    """
+    The login dialog, its handler and logout lived in all three pages as
+    near-identical copies, and disposition.py had accumulated three login
+    handlers of which two were unreachable. One module owns this now.
+    """
+    import importlib
+    for name in ('ui.pages.disposition', 'ui.pages.cos_generator', 'ui.pages.databook_page'):
+        page = importlib.import_module(name)
+        for gone in ('show_login_dialog', 'do_login', 'async_do_login',
+                     'async_login', 'async_login_and_refresh_sites', 'handle_logout'):
+            assert not hasattr(page, gone), f"{name} still defines {gone}"
+
+
+def test_auth_panel_logout_ends_only_the_calling_session(alice, bob):
+    from ui.auth_panel import AuthPanel
+
+    with as_browser(alice):
+        _sign_in(session.get_auth(), 'alice@example.com', 'alice-cookie')
+    with as_browser(bob):
+        _sign_in(session.get_auth(), 'bob@example.com', 'bob-cookie')
+
+    with as_browser(alice):
+        AuthPanel().log_out()
+
+    with as_browser(bob):
+        assert session.get_auth().get_user_email() == 'bob@example.com'
+    assert session.active_count() == 1
+
+
+def test_auth_panel_reports_the_calling_browsers_state(alice, bob):
+    from ui.auth_panel import AuthPanel
+    panel = AuthPanel()
+
+    with as_browser(alice):
+        _sign_in(session.get_auth(), 'alice@example.com', 'alice-cookie')
+        assert panel.is_authenticated is True
+
+    with as_browser(bob):
+        assert panel.is_authenticated is False
+
+
+def test_on_logout_callback_runs():
+    from ui.auth_panel import AuthPanel
+    called = []
+    panel = AuthPanel(on_logout=lambda: called.append(True))
+    with as_browser({}):
+        panel.log_out()
+    assert called == [True]
