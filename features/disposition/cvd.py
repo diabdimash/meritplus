@@ -13,6 +13,7 @@ from features.disposition.filters import apply_filters
 from features.disposition.processing import DataProcessor
 from features.disposition.excel import ExcelGenerator
 from features.disposition.images import ImageHandler
+from features.disposition.statistics import ReportStatistics, components_of
 from config.settings import settings
 from datetime import datetime
 
@@ -152,7 +153,7 @@ class DispositionModule:
             
             inspections = search_result.get('data', {}).get('inspections', [])
             logger.info(f"Found {len(inspections)} inspections")
-            job.record("Inspections found", len(inspections))
+            found_in_merit = len(inspections)
             
             if not inspections:
                 raise Exception("No inspections found for selected sites")
@@ -165,7 +166,6 @@ class DispositionModule:
                 confirmed_only=confirmed_only
             )
             logger.info(f"After type/status filter: {len(inspections)} inspections")
-            job.record("Passed type and status filter", len(inspections))
             
             if not inspections:
                 raise Exception("No inspections match type/status filters")
@@ -184,9 +184,13 @@ class DispositionModule:
             )
             
             logger.info(f"Filtered to {len(filtered_inspections)} inspections for detail sheets")
-            job.record("Risers with a detail sheet", len(filtered_inspections))
             logger.info(f"Total valid inspections for overview: {len(all_valid_inspections)}")
-            job.record("Risers in the overview", len(all_valid_inspections))
+
+            # Counted from what goes into the workbook, not from what Merit
+            # returned: the overview sheet is the report's own population.
+            stats = ReportStatistics()
+            for overview_inspection in all_valid_inspections:
+                stats.add_inspection(overview_inspection)
             
             if not filtered_inspections and not all_valid_inspections:
                 raise Exception("No inspections passed filters")
@@ -211,11 +215,11 @@ class DispositionModule:
                 detail = self.api.get_inspection_detail(inspection_id)
                 if detail:
                     inspection_details.append(detail)
+                    stats.add_components(components_of(detail))
                 else:
                     logger.warning(f"Failed to fetch detail for inspection {inspection_id}")
             
             logger.info(f"Successfully fetched {len(inspection_details)} detailed inspections")
-            job.record("Inspection details fetched", len(inspection_details))
             
             if not inspection_details:
                 raise Exception("Failed to fetch any inspection details")
@@ -282,6 +286,11 @@ class DispositionModule:
 
             job.progress.update(100, 100, "Report generated successfully!")
             logger.info(f"Disposition report completed: {report_path}")
+
+            stats.publish(job)
+            excluded = found_in_merit - len(all_valid_inspections)
+            if excluded > 0:
+                job.record("Filtered out", excluded)
 
             return report_path
 

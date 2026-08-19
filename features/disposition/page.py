@@ -1,17 +1,29 @@
 """
-Disposition Report: choose what to include, generate, collect the workbook.
+Disposition Report: choose what to include, generate, read what came back.
 
-The page is a form and a results list. It was one 260 line function mixing
-layout, wiring and job handling; it is now composed from small pieces that each
-build one section and hand back the controls they own.
+The page is a settings sheet and a results column. Two decisions shape it.
 
-Two report formats share the form. CVD filters risers by joint condition and can
-embed inspection photographs; HMH lists every riser and uses the condition only
-to decide which notes appear. Controls that apply to one format only are shown
-for that format rather than shown and quietly ignored.
+**The form is a sheet, not a stack.** Every control had its own floating label
+and its own full width box, so eight settings filled a column taller than the
+screen and each one looked like the most important thing on the page. Labels now
+sit in their own column and the controls are as small as they can be and still
+be hit, so the whole definition of a report is readable at a glance.
+
+**The results column earns its width.** A finished report used to be a filename
+and a download button, which is why it looked oversized. It now carries what the
+document contains: how many joints came back at each condition grade, how the
+inspections split by type, what Merit holds as each riser's status. That is the
+first thing anyone asks of a disposition report, and it was being computed and
+then discarded.
+
+Two report formats share the form. Transocean filters risers by joint condition
+and can embed inspection photographs; HMH lists every riser and uses the
+condition only to decide which notes appear. Controls that apply to one format
+only are shown for that format rather than shown and quietly ignored.
 """
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -30,9 +42,13 @@ from ui.layout import app_shell, panel, require_sign_in, status
 ACCENT = '#2c5f8a'
 
 #: Format names as they appear on the toggle. CVD is a rig code (Deepwater
-#: Corcovado) rather than a format name, so this one is named for the
-#: customer whose layout it is.
+#: Corcovado) rather than a format name, so this one is named for the customer
+#: whose layout it is.
 HMH, TRANSOCEAN = 'HMH', 'Transocean'
+
+#: Inspection types, as this app writes them. Merit spells them MAJOR, ANNUAL
+#: and ADHOC, and the report modules match on the same three words.
+TYPES = ('Ad hoc', 'Annual', 'Major')
 
 
 def _build_modules():
@@ -62,24 +78,23 @@ def create_disposition_page():
     if not user.disposition_module or not user.hmh_module:
         _build_modules()
 
-    # The form is the work; the results are a short list that rarely holds more
-    # than a couple of entries. So the form takes the room and the results get a
-    # fixed column, rather than a narrow form beside a mostly empty panel.
     with ui.row().classes('w-full gap-5 items-start no-wrap'):
-        # Capped: a column of single fields stretched to 1400px on a wide
-        # monitor, which is not a form any more.
-        with ui.column().classes('gap-5') \
-                .style('flex: 1; min-width: 400px; max-width: 720px;'):
+        # The form is a fixed column: it holds a known set of controls and
+        # gains nothing from being wider. The results grow instead, because
+        # what they hold varies with the report.
+        with ui.column().classes('gap-4').style('width: 452px; flex-shrink: 0;'):
             form = _report_form()
-        with ui.column().classes('gap-5') \
-                .style('width: 440px; flex-shrink: 0;'):
-            results = _results_panel()
+        with ui.column().classes('gap-4') \
+                .style('flex: 1; min-width: 400px; max-width: 820px;'):
+            results = _results_panel(user.id)
 
     form['generate'].on('click', lambda: _generate(form, results))
 
-    # Poll only while something is running. The old page refreshed every three
-    # seconds forever, which redrew an idle list all day.
-    ui.timer(2.0, lambda: _refresh_if_busy(results))
+    # Redraw when something has actually changed, rather than on a schedule.
+    # The previous version polled only while a job was RUNNING, so the moment
+    # one finished the polling stopped and the completed report, its figures
+    # and its download button never appeared until the page was reloaded.
+    ui.timer(1.0, lambda: _refresh(results))
     _render_results(results)
 
 
@@ -89,246 +104,384 @@ def _report_form() -> dict:
     """Every control the report needs, returned by name."""
     controls = {}
 
-    with panel('Report'):
-        with ui.column().classes('w-full gap-5'):
-            controls.update(_format_field())
-            controls.update(_site_field())
-            controls.update(_date_fields())
-
-    with panel('Filters'):
-        with ui.column().classes('w-full gap-5'):
-            controls.update(_inspection_filters())
-            controls.update(_condition_filters(controls['format']))
+    with panel('New report'):
+        with ui.column().classes('w-full gap-0'):
+            with _group():
+                controls.update(_format_row())
+                controls.update(_sites_row())
+                controls.update(_period_row())
+            with _group():
+                controls.update(_types_row())
+                controls.update(_confirmed_row())
+            with _group():
+                controls.update(_condition_rows(controls['format']))
+                controls.update(_options_row(controls['format']))
 
     controls['status'] = ui.element('div').classes('status status-neutral')
     controls['generate'] = ui.button('Generate report', icon='play_arrow') \
         .props('unelevated no-caps').classes('w-full') \
-        .style(f'background: {ACCENT}; height: 40px;')
+        .style(f'background: {ACCENT}; height: 38px;')
     return controls
 
 
-def _section(label: str):
-    """A labelled group inside a panel."""
-    ui.label(label).style(
-        'font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em;'
-        'text-transform: uppercase; color: var(--text-faint);')
+@contextmanager
+def _group():
+    """A band of related rows, ruled off from the band before it."""
+    with ui.element('div').classes('form-group w-full'):
+        yield
 
 
-def _format_field() -> dict:
-    _section('Format')
-    fmt = ui.toggle([HMH, TRANSOCEAN], value=HMH).props('spread no-caps').classes('w-full')
-    hint = ui.label().style('font-size: 0.78rem; color: var(--text-muted);')
+@contextmanager
+def _row(label: str):
+    """One setting: its name on the left, its control and any hint on the right."""
+    with ui.element('div').classes('form-row w-full') as row:
+        ui.label(label).classes('form-label')
+        with ui.column().classes('gap-1 w-full min-w-0'):
+            yield row
 
-    def describe():
-        hint.text = ('Lists every riser; the condition filter decides which notes appear.'
-                     if fmt.value == HMH else
-                     'Filters risers by joint condition and can embed inspection photographs.')
-    describe()
-    fmt.on('update:model-value', lambda: describe())
+
+def _hint(text: str = ''):
+    return ui.label(text).classes('form-hint')
+
+
+def _format_row() -> dict:
+    with _row('Format'):
+        fmt = ui.toggle([HMH, TRANSOCEAN], value=HMH) \
+            .props('no-caps dense unelevated').style('align-self: flex-start;')
+        note = _hint()
+
+        def describe():
+            note.text = (
+                'Every riser listed; condition decides which notes appear.'
+                if fmt.value == HMH else
+                'Filtered by joint condition. Photographs can be embedded.'
+            )
+        describe()
+        fmt.on('update:model-value', lambda: describe())
     return {'format': fmt}
 
 
-def _site_field() -> dict:
-    with ui.row().classes('w-full items-center justify-between no-wrap'):
-        _section('Sites')
-        refresh = ui.button(icon='refresh').props('flat dense size=sm') \
-            .tooltip('Reload the site list from Merit')
-
-    select = ui.select(label='Search and select sites',
-                       options=sites.options(), multiple=True, with_input=True) \
-        .props('outlined dense use-chips use-input').classes('w-full')
-
-    refresh.on('click', lambda: sites.refresh_into(select, session.get_auth()))
+def _sites_row() -> dict:
+    with _row('Sites'):
+        with ui.row().classes('w-full items-center gap-1 no-wrap'):
+            select = ui.select(options=sites.options(), multiple=True,
+                               with_input=True) \
+                .props('outlined dense use-chips use-input hide-bottom-space') \
+                .classes('flex-1 min-w-0')
+            refresh = ui.button(icon='refresh').props('flat dense size=sm') \
+                .tooltip('Reload the site list from Merit')
+        refresh.on('click', lambda: sites.refresh_into(select, session.get_auth()))
     return {'sites': select}
 
 
-def _date_fields() -> dict:
-    _section('Inspection date range')
-    with ui.row().classes('w-full gap-3 no-wrap'):
-        start = _date_input('From', datetime.now().replace(month=1, day=1))
-        end = _date_input('To', datetime.now())
+def _period_row() -> dict:
+    """
+    The inspection date range, with the three spans anyone actually asks for.
+
+    Typing two dates to mean "this year" is work the page can do.
+    """
+    with _row('Period'):
+        with ui.row().classes('w-full items-center gap-2 no-wrap'):
+            start = _date_input()
+            ui.label('to').classes('form-hint')
+            end = _date_input()
+        with ui.row().classes('items-center gap-1 no-wrap'):
+            for label, years in (('This year', 0), ('12 months', 1),
+                                 ('5 years', 5)):
+                ui.button(label,
+                          on_click=lambda y=years: _set_period(start, end, y)) \
+                    .props('flat dense no-caps size=sm') \
+                    .style('color: var(--text-faint); padding: 0 6px;')
+
+    _set_period(start, end, 0)
     return {'start': start, 'end': end}
 
 
-def _date_input(label: str, default: datetime):
-    """A text field with a calendar in its append slot."""
-    field = ui.input(label).props('outlined dense').classes('flex-1')
-    field.value = default.strftime('%Y-%m-%d')
+def _set_period(start, end, years: int):
+    """Fill the range. Zero years means the current year so far."""
+    today = datetime.now()
+    first = (today.replace(month=1, day=1) if years == 0
+             else today.replace(year=today.year - years))
+    start.value = first.strftime('%Y-%m-%d')
+    end.value = today.strftime('%Y-%m-%d')
+
+
+def _date_input():
+    """A short text field with a calendar in its append slot."""
+    field = ui.input().props('outlined dense hide-bottom-space') \
+        .classes('flex-1 min-w-0')
     with field:
         with ui.menu().props('no-parent-event') as menu:
             ui.date().bind_value(field)
         with field.add_slot('append'):
-            ui.icon('event').classes('cursor-pointer').on('click', menu.open)
+            ui.icon('event').classes('cursor-pointer text-sm') \
+                .style('color: var(--text-faint);').on('click', menu.open)
     return field
 
 
-def _inspection_filters() -> dict:
-    _section('Inspections to include')
-    with ui.row().classes('w-full gap-4 flex-wrap'):
-        adhoc = ui.checkbox('Ad hoc', value=True).props('dense')
-        annual = ui.checkbox('Annual', value=True).props('dense')
-        major = ui.checkbox('Major', value=True).props('dense')
-    confirmed = ui.checkbox('Confirmed inspections only', value=True).props('dense')
-    return {'adhoc': adhoc, 'annual': annual, 'major': major, 'confirmed': confirmed}
-
-
-def _condition_filters(fmt) -> dict:
+def _types_row() -> dict:
     """
-    Condition thresholds, plus the controls each format alone supports.
+    Inspection types as chips rather than checkboxes.
 
-    Wording comes from Merit's catalogue. The page used to label grade 2 as
-    "Good+" where Merit defines it as slight damage, which is the wrong thing to
-    tell someone deciding whether a riser may keep running.
+    Three checkboxes in a row read as three unrelated questions. A chip is
+    either lit or it is not, and the set of lit ones is the answer.
     """
-    grades = catalog.condition_threshold_options()
+    with _row('Types'):
+        with ui.row().classes('items-center gap-2 no-wrap'):
+            chips = {
+                name: ui.chip(name, selectable=True, selected=True)
+                        .props('outline dense square')
+                for name in TYPES
+            }
+    return {'types': chips}
 
-    _section('Condition')
-    joint = ui.select(label='Minimum joint condition', options=grades, value=1) \
-        .props('outlined dense').classes('w-full')
-    notes = ui.select(label='Minimum condition for notes', options=grades, value=1) \
-        .props('outlined dense').classes('w-full')
 
-    # Only HMH keeps the latest inspection per riser; only CVD embeds images.
-    # Both used to be offered for either format and silently ignored by one.
-    latest = ui.checkbox('Latest inspection per riser only', value=False).props('dense')
-    images = ui.checkbox('Include inspection photographs', value=False).props('dense')
+def _confirmed_row() -> dict:
+    with _row('Status'):
+        confirmed = ui.switch('Confirmed only', value=True).props('dense') \
+            .style('font-size: 0.82rem;')
+        _hint('Drafts, pending and rejected inspections are left out.')
+    return {'confirmed': confirmed}
+
+
+def _condition_rows(fmt) -> dict:
+    """
+    The two condition thresholds, as grades rather than sentences.
+
+    A dropdown of six long sentences hid the only thing being chosen, which is a
+    number from one to five. The grade is now picked directly and Merit's own
+    wording for it is shown underneath, so the control stays compact without the
+    page inventing vocabulary: it once offered "2 - Good+" for a grade Merit
+    defines as slight damage, on a tool that decides whether a riser may run.
+    """
+    grades = {grade: str(grade) for grade in range(1, 6)}
+
+    with _row('Joints') as joint_row:
+        joint = ui.toggle(grades, value=1).props('no-caps dense unelevated') \
+            .style('align-self: flex-start;')
+        joint_note = _hint()
+
+    with _row('Notes'):
+        notes = ui.toggle(grades, value=1).props('no-caps dense unelevated') \
+            .style('align-self: flex-start;')
+        notes_note = _hint()
+
+    def describe():
+        joint_note.text = _grade_wording('Joints graded', joint.value)
+        notes_note.text = _grade_wording('Notes from grade', notes.value)
+    describe()
+    joint.on('update:model-value', lambda: describe())
+    notes.on('update:model-value', lambda: describe())
+
+    def apply_format():
+        # HMH lists every riser, so a joint threshold would be ignored.
+        joint_row.visible = fmt.value != HMH
+    apply_format()
+    fmt.on('update:model-value', lambda: apply_format())
+
+    return {'joint': joint, 'notes': notes}
+
+
+def _grade_wording(prefix: str, grade) -> str:
+    meaning = catalog.condition_summary(grade)
+    return (f'{prefix} {grade} and above. {meaning}.' if meaning
+            else f'{prefix} {grade} and above.')
+
+
+def _options_row(fmt) -> dict:
+    with _row('Options'):
+        # Only HMH keeps the latest inspection per riser; only Transocean
+        # embeds images. Both used to be offered for either format and silently
+        # ignored by one.
+        latest = ui.checkbox('Latest inspection per riser only', value=False) \
+            .props('dense').style('font-size: 0.82rem;')
+        images = ui.checkbox('Include inspection photographs', value=False) \
+            .props('dense').style('font-size: 0.82rem;')
 
     def apply_format():
         is_hmh = fmt.value == HMH
-        joint.visible = not is_hmh
         latest.visible = is_hmh
         images.visible = not is_hmh
-
     apply_format()
     fmt.on('update:model-value', lambda: apply_format())
-    return {'joint': joint, 'notes': notes, 'latest': latest, 'images': images}
+    return {'latest': latest, 'images': images}
 
 
 # ------------------------------------------------------------- the results
 
-def _results_panel() -> dict:
+def _results_panel(owner: str) -> dict:
+    """
+    The reports column.
+
+    Holds the owning session id rather than resolving it per redraw: the redraw
+    runs on a timer, and a background redraw should not depend on request state.
+    """
     with ui.element('div').classes('panel w-full'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
-                .style('padding: 12px 18px; border-bottom: 1px solid var(--border);'):
+                .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             ui.label('Reports').classes('panel-header') \
                 .style('padding: 0; border: none;')
             refresh = ui.button(icon='refresh').props('flat dense size=sm') \
                 .tooltip('Refresh')
         body = ui.column().classes('w-full gap-0')
 
-    handles = {'body': body}
+    handles = {'body': body, 'owner': owner, 'signature': None}
     refresh.on('click', lambda: _render_results(handles))
     return handles
 
 
-def _refresh_if_busy(results: dict):
-    """Redraw only while a job of this session's is still running."""
-    owner = session.current_id()
-    if any(j.status in (JobStatus.QUEUED, JobStatus.RUNNING)
-           for j in job_manager.get_jobs_for(owner)):
+def _jobs(results: dict) -> list:
+    jobs = job_manager.get_jobs_for(results.get('owner'))
+    order = {JobStatus.RUNNING: 0, JobStatus.QUEUED: 1,
+             JobStatus.COMPLETED: 2, JobStatus.FAILED: 3}
+    jobs.sort(key=lambda j: (order.get(j.status, 9), -j.created_at.timestamp()))
+    return jobs
+
+
+def _signature(jobs) -> tuple:
+    """What the rendered list depends on. Redraw only when this changes."""
+    return tuple((job.id, job.status, job.progress.current,
+                  job.progress.message, bool(job.result)) for job in jobs)
+
+
+def _refresh(results: dict):
+    if _signature(_jobs(results)) != results.get('signature'):
         _render_results(results)
 
 
 def _render_results(results: dict):
     body = results['body']
+    jobs = _jobs(results)
+    results['signature'] = _signature(jobs)
     body.clear()
-
-    try:
-        jobs = job_manager.get_jobs_for(session.current_id())
-    except session.NoRequestContext:
-        jobs = []
 
     if not jobs:
         with body:
             with ui.row().classes('w-full items-center gap-2 no-wrap') \
-                    .style('padding: 16px 18px;'):
+                    .style('padding: 15px 18px;'):
                 ui.icon('description').classes('text-base') \
                     .style('color: var(--text-faint);')
                 ui.label('Reports you generate will appear here') \
                     .style('font-size: 0.82rem; color: var(--text-muted);')
         return
 
-    order = {JobStatus.RUNNING: 0, JobStatus.QUEUED: 1,
-             JobStatus.COMPLETED: 2, JobStatus.FAILED: 3}
-    jobs.sort(key=lambda j: (order.get(j.status, 9), -j.created_at.timestamp()))
-
+    opened = next((job.id for job in jobs
+                   if job.status == JobStatus.COMPLETED), None)
     with body:
         for index, job in enumerate(jobs):
-            _job_row(job, first=index == 0)
+            _job_entry(job, first=index == 0, opened=job.id == opened)
 
 
-def _job_row(job, first: bool):
+def _job_entry(job, first: bool, opened: bool = True):
     """One report: what it is, how it is doing, what it found, how to get it."""
     if not first:
-        ui.element('div').style(
-            'width: 100%; border-top: 1px solid var(--border);')
-    with ui.row().classes('w-full items-center gap-3 no-wrap') \
-            .style('padding: 14px 18px 10px;'):
+        ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
 
-        icon, colour = {
-            JobStatus.RUNNING: ('sync', ACCENT),
-            JobStatus.QUEUED: ('schedule', 'var(--text-faint)'),
-            JobStatus.COMPLETED: ('check_circle', 'var(--positive)'),
-            JobStatus.FAILED: ('cancel', 'var(--critical)'),
-        }.get(job.status, ('help_outline', 'var(--text-faint)'))
-        ui.icon(icon).classes('text-lg').style(f'color: {colour};')
+    with ui.column().classes('w-full gap-0').style('padding: 13px 18px 16px;'):
+        with ui.row().classes('w-full items-center gap-3 no-wrap'):
+            icon, colour = {
+                JobStatus.RUNNING: ('sync', ACCENT),
+                JobStatus.QUEUED: ('schedule', 'var(--text-faint)'),
+                JobStatus.COMPLETED: ('check_circle', 'var(--positive)'),
+                JobStatus.FAILED: ('cancel', 'var(--critical)'),
+            }.get(job.status, ('help_outline', 'var(--text-faint)'))
+            ui.icon(icon).classes('text-lg').style(f'color: {colour};')
 
-        with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
-            name = Path(job.result).name if job.result else job.name
-            ui.label(name).style(
-                'font-size: 0.85rem; font-weight: 540; overflow: hidden;'
-                'text-overflow: ellipsis; white-space: nowrap;')
+            with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
+                name = Path(job.result).name if job.result else job.name
+                ui.label(name).style(
+                    'font-size: 0.85rem; font-weight: 540; overflow: hidden;'
+                    'text-overflow: ellipsis; white-space: nowrap;')
+                _subtitle(job)
 
-            if job.status in (JobStatus.RUNNING, JobStatus.QUEUED):
-                ui.label(job.progress.message or 'Waiting to start') \
-                    .style('font-size: 0.76rem; color: var(--text-muted);')
-            elif job.status == JobStatus.FAILED:
-                ui.label(job.error or 'Generation failed') \
-                    .style('font-size: 0.76rem; color: var(--critical);')
-            else:
-                ui.label(job.created_at.strftime('%d %b %Y at %H:%M')) \
-                    .style('font-size: 0.76rem; color: var(--text-muted);')
+            if job.status == JobStatus.COMPLETED and job.result:
+                ui.button('Download', icon='download',
+                          on_click=lambda j=job: _download(j)) \
+                    .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
 
         if job.status == JobStatus.RUNNING:
-            ui.circular_progress(value=job.progress.percentage / 100, size='24px',
-                                 show_value=False).props(f'color=primary')
-        elif job.status == JobStatus.COMPLETED and job.result:
-            ui.button('Download', icon='download',
-                      on_click=lambda j=job: _download(j)) \
-                .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
+            ui.linear_progress(value=job.progress.percentage / 100,
+                               show_value=False, size='4px') \
+                .props('rounded color=primary').classes('mt-3')
 
-    if job.status == JobStatus.COMPLETED:
-        _job_summary(job)
+        if job.status == JobStatus.COMPLETED:
+            _job_figures(job)
+            if opened:
+                _job_breakdowns(job)
 
 
-def _job_summary(job):
-    """
-    What the report actually returned.
-
-    The modules counted all of this while working and wrote it only to the log,
-    so finishing a report told you a file existed but nothing about what went
-    into it.
-    """
-    stats = dict(job.summary)
-    size = _file_size(job.result)
-    if size:
-        stats['File size'] = size
-    if not stats:
+def _subtitle(job):
+    """The line under a report's name: where it has got to, or when and how big."""
+    muted = 'font-size: 0.76rem; color: var(--text-muted);'
+    if job.status in (JobStatus.RUNNING, JobStatus.QUEUED):
+        ui.label(job.progress.message or 'Waiting to start').style(muted)
         return
+    if job.status == JobStatus.FAILED:
+        ui.label(job.error or 'Generation failed').style(
+            'font-size: 0.76rem; color: var(--critical);')
+        return
+    with ui.row().classes('items-baseline gap-3 no-wrap'):
+        ui.label(job.created_at.strftime('%d %b %Y at %H:%M')).style(muted)
+        size = _file_size(job.result)
+        if size:
+            ui.label(size).style('font-size: 0.76rem; color: var(--text-faint);')
 
-    with ui.element('div').style(
-        # Two columns: max-content sizing collapsed to one, because a stat
-        # like "96 Kept latest per riser" is wider than the minimum.
-        'padding: 0 18px 14px 49px; display: grid; gap: 7px 18px;'
-        'grid-template-columns: repeat(2, minmax(0, 1fr));'
-    ):
-        for label, value in stats.items():
-            with ui.row().classes('items-baseline gap-2 no-wrap'):
+
+def _job_figures(job):
+    """The headline numbers, on one line."""
+    if not job.summary:
+        return
+    with ui.row().classes('items-baseline gap-x-6 gap-y-1 flex-wrap') \
+            .style('padding: 13px 0 0 31px;'):
+        for label, value in job.summary.items():
+            with ui.row().classes('items-baseline gap-1.5 no-wrap'):
                 ui.label(str(value)).style(
-                    f'font-size: 0.9rem; font-weight: 620; color: {ACCENT};'
+                    f'font-size: 0.95rem; font-weight: 620; color: {ACCENT};'
                     'font-variant-numeric: tabular-nums;')
                 ui.label(label).style(
-                    'font-size: 0.75rem; color: var(--text-muted);')
+                    'font-size: 0.74rem; color: var(--text-muted);')
+
+
+def _job_breakdowns(job):
+    """
+    Each distribution as a proportion first and a count second.
+
+    A column of numbers makes the reader do the arithmetic. The bar answers
+    "how bad is this batch" before any of the numbers are read, which is the
+    question a disposition report exists to answer.
+    """
+    for name, bands in (job.breakdowns or {}).items():
+        bands = [band for band in bands if getattr(band, 'count', 0) > 0]
+        if not bands:
+            continue
+        total = sum(band.count for band in bands)
+
+        with ui.column().classes('w-full gap-1.5').style('padding: 15px 0 0 31px;'):
+            with ui.row().classes('w-full items-baseline justify-between no-wrap'):
+                ui.label(name).style(
+                    'font-size: 0.71rem; font-weight: 600; letter-spacing: 0.04em;'
+                    'text-transform: uppercase; color: var(--text-faint);')
+                ui.label(str(total)).style(
+                    'font-size: 0.72rem; color: var(--text-faint);'
+                    'font-variant-numeric: tabular-nums;')
+
+            with ui.element('div').classes('stat-bar'):
+                for band in bands:
+                    ui.element('div').style(
+                        f'width: {band.count / total * 100:.4f}%;'
+                        f'background: {band.colour};'
+                    ).tooltip(f'{band.label}: {band.count}')
+
+            with ui.element('div').classes('stat-legend'):
+                for band in bands:
+                    with ui.row().classes('items-center gap-1.5 no-wrap'):
+                        ui.element('div').classes('stat-dot') \
+                            .style(f'background: {band.colour};')
+                        ui.label(band.label).style(
+                            'font-size: 0.74rem; color: var(--text-muted);')
+                        ui.label(str(band.count)).style(
+                            'font-size: 0.74rem; font-weight: 620; color: var(--text);'
+                            'font-variant-numeric: tabular-nums;')
 
 
 def _file_size(path) -> str:
@@ -374,6 +527,7 @@ def _generate(form: dict, results: dict):
         status(form['status'], 'Select at least one site', 'caution')
         return
 
+    chosen = {name: bool(chip.selected) for name, chip in form['types'].items()}
     is_hmh = form['format'].value == HMH
     try:
         request = ReportRequest(
@@ -383,9 +537,9 @@ def _generate(form: dict, results: dict):
             min_notes_condition=form['notes'].value,
             # HMH lists every riser, so it applies no joint threshold.
             min_joint_condition=None if is_hmh else form['joint'].value,
-            include_adhoc=form['adhoc'].value,
-            include_annual=form['annual'].value,
-            include_major=form['major'].value,
+            include_adhoc=chosen['Ad hoc'],
+            include_annual=chosen['Annual'],
+            include_major=chosen['Major'],
             confirmed_only=form['confirmed'].value,
             latest_only=form['latest'].value if is_hmh else False,
             include_images=False if is_hmh else form['images'].value,

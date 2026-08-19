@@ -13,6 +13,7 @@ from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
 from core.files import reserve_unique_path
+from features.disposition.statistics import ReportStatistics, components_of
 from openpyxl.cell.text import InlineFont
 from openpyxl.cell.rich_text import TextBlock, CellRichText
 
@@ -90,7 +91,7 @@ class HMHDispositionModule:
             
             inspections = search_result.get('data', {}).get('inspections', [])
             logger.info(f"Found {len(inspections)} total inspections")
-            job.record("Inspections found", len(inspections))
+            found_in_merit = len(inspections)
             
             if not inspections:
                 raise Exception("No inspections found for selected sites")
@@ -105,17 +106,21 @@ class HMHDispositionModule:
                 confirmed_only=confirmed_only
             )
             logger.info(f"After filtering: {len(inspections)} inspections")
-            job.record("Passed filters", len(inspections))
 
             if latest_only:
                 inspections = self._keep_latest_per_joint(inspections)
                 logger.info(f"After latest-only filter: {len(inspections)} inspections")
-                job.record("Kept latest per riser", len(inspections))
 
             # Step 2: Fetch detailed data
             job.progress.update(30, 100, "Fetching inspection details...")
             inspection_details = []
-            
+
+            # Counted from the inspections that survived every filter: these
+            # are exactly the rows the workbook will carry.
+            stats = ReportStatistics()
+            for kept in inspections:
+                stats.add_inspection(kept)
+
             for idx, insp in enumerate(inspections):
                 detail = self.api.get_inspection_detail(insp['id'])
                 if detail:
@@ -123,6 +128,7 @@ class HMHDispositionModule:
                         'meta': insp,
                         'detail': detail
                     })
+                    stats.add_components(components_of(detail))
                 
                 if idx % 10 == 0:
                     progress = 30 + int((idx / len(inspections)) * 40)
@@ -155,6 +161,12 @@ class HMHDispositionModule:
             )
             
             job.progress.update(100, 100, "Complete!")
+
+            stats.publish(job)
+            excluded = found_in_merit - len(inspections)
+            if excluded > 0:
+                job.record("Filtered out", excluded)
+
             return output_path
             
         except Exception as e:

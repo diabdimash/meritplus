@@ -55,13 +55,25 @@ class Job:
     #: computes and used to only write to the log, so finishing a report told
     #: you a file exists but nothing about what went into it.
     summary: Dict[str, Any] = field(default_factory=dict)
+    #: Named distributions, e.g. how many joints came back at each condition
+    #: grade. Ordered: the page draws them in the order they were added.
+    breakdowns: Dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=datetime.now)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
 
     def record(self, key: str, value: Any):
-        """Note something worth telling the user when this finishes."""
+        """Note a single figure worth telling the user when this finishes."""
         self.summary[key] = value
+
+    def breakdown(self, name: str, bands: Any):
+        """
+        Note a distribution under `name`.
+
+        Deliberately untyped here: what a band means belongs to whichever
+        feature produced it, and this class carries results for all of them.
+        """
+        self.breakdowns[name] = bands
 
     def to_dict(self) -> Dict:
         """Convert job to dictionary"""

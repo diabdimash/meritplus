@@ -186,6 +186,58 @@ body, .q-page, .nicegui-content {
 }
 .panel-body { padding: 18px; }
 
+/* Forms ----------------------------------------------------------------- */
+
+/* A settings sheet rather than a stack of full width boxes. The label has its
+   own column, so the control needs no floating label of its own and can be
+   short: a form of eight settings then reads in one glance instead of
+   scrolling. */
+.form-row {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+    padding: 7px 0;
+}
+.form-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    line-height: 1.25;
+}
+.form-hint {
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    line-height: 1.4;
+}
+.form-group + .form-group {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+
+/* Quasar's "dense" field is still 40px tall, which only spread these forms
+   down the page. */
+.form-row .q-field--dense .q-field__control,
+.form-row .q-field--dense .q-field__marginal { height: 32px; min-height: 32px; }
+.form-row .q-field--dense .q-field__native,
+.form-row .q-field--dense .q-field__input { font-size: 0.84rem; }
+.form-row .q-btn-group .q-btn { padding: 0 12px; min-height: 28px; }
+.form-row .q-chip { margin: 0; font-size: 0.76rem; }
+
+/* Distributions ---------------------------------------------------------- */
+
+.stat-bar {
+    display: flex;
+    width: 100%;
+    height: 7px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--surface-sunken);
+}
+.stat-bar > * { height: 100%; flex-shrink: 0; }
+.stat-legend { display: flex; flex-wrap: wrap; gap: 3px 14px; }
+.stat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
 /* Status text: a colour and an icon, never a symbol in the string. */
 .status          { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; }
 .status-neutral  { color: var(--text-muted); }
