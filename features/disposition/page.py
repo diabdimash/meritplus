@@ -1,45 +1,52 @@
 """
-Disposition Page - Professional redesigned interface
+Disposition Report: choose what to include, generate, collect the workbook.
+
+The page is a form and a results list. It was one 260 line function mixing
+layout, wiring and job handling; it is now composed from small pieces that each
+build one section and hand back the controls they own.
+
+Two report formats share the form. CVD filters risers by joint condition and can
+embed inspection photographs; HMH lists every riser and uses the condition only
+to decide which notes appear. Controls that apply to one format only are shown
+for that format rather than shown and quietly ignored.
 """
 
-import json
 import asyncio
-import os
-import subprocess
-import sys
+from datetime import datetime
 from pathlib import Path
-from nicegui import ui, app
-from datetime import datetime, timedelta
-from ui.forms import create_checkbox, create_button
+
+from nicegui import ui
+
 from core import session, sites
-from ui.layout import app_shell, require_sign_in
-from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
-from features.disposition.cvd import DispositionModule
-from config.settings import settings
 from core.logger import logger
+from domain import catalog
+from features.disposition.cvd import DispositionModule
 from features.disposition.hmh import HMHDispositionModule
 from features.disposition.request import ReportRequest
+from ui.layout import app_shell, panel, require_sign_in, status
+
+#: This tool's accent, matching its card and sidebar entry.
+ACCENT = '#2c5f8a'
+
+HMH, CVD = 'HMH', 'CVD'
 
 
 def _build_modules():
     """
     Bind the report modules to the calling browser's Merit session.
 
-    Each module holds a MeritAPIClient built from an AuthManager, so they are
-    per-session too -- as globals they belonged to whoever logged in last.
+    Each holds a MeritAPIClient built from an AuthManager, so they are
+    per session; as globals they belonged to whoever signed in last.
     """
     user = session.current()
     user.disposition_module = DispositionModule(user.auth)
     user.hmh_module = HMHDispositionModule(user.auth)
     logger.info(f"Report modules bound to session {user.id[:8]}")
-    return user.disposition_module, user.hmh_module
 
 
 def create_disposition_page():
-    """Create professional disposition page"""
-    ui_state = {'site_select': None}
-
+    """Compose the page."""
     if not require_sign_in():
         return
 
@@ -51,521 +58,313 @@ def create_disposition_page():
     user = session.current()
     if not user.disposition_module or not user.hmh_module:
         _build_modules()
-    # Main container - Two columns
-    with ui.row().classes('w-full max-w-7xl mx-auto p-6 gap-6'):
-        
-        # LEFT: Configuration Card
-        config_card = ui.card().classes('flex-1').style('min-height: 1000px;')
-        with config_card:
-            # Card Header
-            with ui.row().classes('w-full items-center justify-between p-4 bg-grey-1'):
-                with ui.row().classes('items-center gap-2'):
-                    ui.icon('settings').classes('text-h5 text-primary')
-                    ui.label('Configuration').classes('text-h6 text-weight-bold')
-            
-            with ui.column().classes('w-full p-6 gap-6'):
-                
-                with ui.column().classes('w-full gap-2'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('location_on').classes('text-primary')
-                        ui.label('Site Selection').classes('text-subtitle1 text-weight-medium')  #: Refresh button
-                        refresh_sites_btn = ui.button(
-                            icon='refresh',
-                            on_click=lambda: sites.refresh_into(ui_state['site_select'], session.get_auth())
-                        ).props('flat dense size=sm').tooltip('Refresh sites from server')
-                    
-                    site_select = ui.select(
-                        label='Search and select sites',
-                        options=sites.options(),
-                        multiple=True,
-                        with_input=True
-                    ).props('outlined use-chips use-input').classes('w-full')  #: Store reference
-                    ui_state['site_select'] = site_select
-                
-                ui.separator()
-                
-                # Date Range
-                with ui.column().classes('w-full gap-2'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('date_range').classes('text-primary')
-                        ui.label('Date Range').classes('text-subtitle1 text-weight-medium')
-                    
-                    with ui.row().classes('w-full gap-4'):
-                        with ui.input('Start Date').props('outlined dense').classes('flex-1') as start_input:
-                            with ui.menu().props('no-parent-event') as start_menu:
-                                with ui.date().bind_value(start_input):
-                                    pass
-                            with start_input.add_slot('append'):
-                                ui.icon('event').on('click', start_menu.open).classes('cursor-pointer')
-                        
-                        with ui.input('End Date').props('outlined dense').classes('flex-1') as end_input:
-                            with ui.menu().props('no-parent-event') as end_menu:
-                                with ui.date().bind_value(end_input):
-                                    pass
-                            with end_input.add_slot('append'):
-                                ui.icon('event').on('click', end_menu.open).classes('cursor-pointer')
-                        
-                        # Set default values
-                        start_input.value = datetime.now().replace(month=1, day=1).strftime('%Y-%m-%d')
-                        end_input.value = datetime.now().strftime('%Y-%m-%d')
-                
-                ui.separator()
-                
-                with ui.column().classes('w-full gap-2'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('description').classes('text-primary')
-                        ui.label('Report Type').classes('text-subtitle1 text-weight-medium')
-                    
-                    report_type = ui.toggle(
-                        ['HMH', 'CVD'],
-                        value='HMH'
-                    ).props('spread').classes('w-full')
-                
-                ui.separator()
-                
-                # ========== INSPECTION FILTERS ==========
-                with ui.column().classes('w-full gap-3'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('filter_list').classes('text-primary')
-                        ui.label('Inspection Filters').classes('text-subtitle1 text-weight-medium')
-                    
-                    # Nice card-style container
-                    with ui.card().classes('w-full').props('flat bordered'):
-                        with ui.row().classes('w-full p-3 gap-6'):
-                            # Inspection Types - horizontal chips style
-                            with ui.column().classes('flex-1'):
-                                ui.label('Inspection Types').classes('text-caption text-weight-medium text-grey-8')
-                                with ui.row().classes(' flex-wrap'):
-                                    include_adhoc = ui.checkbox('Ad Hoc', value=True).props('dense color=primary')
-                                    include_annual = ui.checkbox('Annual', value=True).props('dense color=primary')
-                                    include_major = ui.checkbox('Major', value=True).props('dense color=primary')
-                            
-                            # Vertical divider
-                            ui.separator().props('vertical')
-                            
-                            # Status Filter
-                            with ui.column().classes(''):
-                                ui.label('Status').classes('text-caption text-weight-medium text-grey-8')
-                                confirmed_only = ui.checkbox('Confirmed Only', value=True).props('dense color=teal')
-                                latest_only = ui.checkbox('Latest Only', value=False).props('dense color=teal') 
-                         
-                                
-                ui.separator()
-                
-                # ========== CONDITION FILTERS (Dynamic based on report type) ==========
-                # condition_section = ui.column().classes('w-full gap-2')
-                
-                # HMH Condition Filter
-                hmh_filter_container = ui.column().classes('w-full gap-3')
-                with hmh_filter_container:
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('tune').classes('text-primary')
-                        ui.label('Notes Filter').classes('text-subtitle1 text-weight-medium')
-                    
-                    ui.label('HMH reports show ALL joints. This filter only affects the notes/details column.').classes('text-caption text-grey-7 bg-blue-50 p-2 rounded')
-                    
-                    min_notes_condition = ui.select(
-                        label='Minimum Notes Condition',
-                        options={
-                            1: '1 - Show All',
-                            2: '2 - Good+',
-                            3: '3 - Moderate+',
-                            4: '4 - Significant+',
-                            5: '5 - Severe Only'
-                        },
-                        value=1
-                    ).props('outlined dense').classes('w-full')
-                
-                # Transocean Condition Filters
-                trans_filter_container = ui.column().classes('w-full gap-3')
-                trans_filter_container.visible = False
-                with trans_filter_container:
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('tune').classes('text-primary')
-                        ui.label('Condition Filters').classes('text-subtitle1 text-weight-medium')
-                    
-                    ui.label('CVD reports can filter which joints to include AND which notes to show.').classes('text-caption text-grey-7 bg-orange-50 p-2 rounded')
-                    
-                    with ui.row().classes('w-full gap-4'):
-                        min_riser_condition = ui.select(
-                            label='Min Joint Condition',
-                            options={
-                                1: '1 - Show All',
-                                2: '2 - Good+',
-                                3: '3 - Moderate+',
-                                4: '4 - Significant+',
-                                5: '5 - Severe Only'
-                            },
-                            value=1
-                        ).props('outlined dense').classes('flex-1')
-                        
-                        min_subcomp_condition = ui.select(
-                            label='Min Notes Condition',
-                            options={
-                                1: '1 - Show All',
-                                2: '2 - Good+',
-                                3: '3 - Moderate+',
-                                4: '4 - Significant+',
-                                5: '5 - Severe Only'
-                            },
-                            value=1
-                        ).props('outlined dense').classes('flex-1')
-                    
-                    ui.separator().classes('my-2')
-                    
-                    # Images option (Transocean only)
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon('image').classes('text-primary')
-                        ui.label('Images').classes('text-subtitle1 text-weight-medium')
-                    
-                    include_images = ui.checkbox('Include inspection images', value=False).props('dense')
-                
-                # Toggle visibility based on report type
-                def update_filter_visibility():
-                    is_hmh = report_type.value == 'HMH'
-                    hmh_filter_container.visible = is_hmh
-                    trans_filter_container.visible = not is_hmh
-                
-                report_type.on('update:model-value', lambda: update_filter_visibility())
-                
-                ui.separator()
-                
-                # Status message
-                status_message = ui.label().classes('text-caption text-center')
-                
-                # Generate Button
-                generate_button = ui.button(
-                    'Generate Report',
-                    icon='play_arrow',
-                    color='positive'
-                ).props('no-caps').classes('w-full').style('height: 40px; font-size: 0.95rem; font-weight: 500;')
-        
-        # RIGHT: Results Card
-        results_card = ui.card().classes('flex-1').style('min-height: 1000px;')
-        with results_card:
-            # Card Header
-            with ui.row().classes('w-full items-center justify-between p-4 bg-grey-1'):
-                with ui.row().classes('items-center gap-2'):
-                    ui.icon('folder_open').classes('text-h5 text-positive')
-                    ui.label('Generated Reports').classes('text-h6 text-weight-bold')
-                
-                ui.button(
-                    'Refresh',
-                    icon='refresh',
-                    on_click=lambda: update_results_list(results_container)
-                ).props('flat dense')
-            
-            # Results container
-            results_container = ui.column().classes('w-full p-4 gap-3')
-            with results_container:
-                ui.label('No reports yet').classes('text-center text-grey-6')
-        
-    def on_generate():
-        # Get values based on report type
-        if report_type.value == 'HMH':
-            riser_cond = 1  # HMH shows all joints
-            notes_cond = min_notes_condition.value
-            images = False
-        else:
-            riser_cond = min_riser_condition.value
-            notes_cond = min_subcomp_condition.value
-            images = include_images.value
-        
-        start_generation(
-            site_ids=site_select.value,
-            start_date_input=start_input,
-            end_date_input=end_input,
-            report_type=report_type.value,
-            include_images=images,
-            min_riser_condition=riser_cond,
-            min_notes_condition=notes_cond,
-            include_adhoc=include_adhoc.value,
-            include_annual=include_annual.value,
-            include_major=include_major.value,
-            confirmed_only=confirmed_only.value,
-            latest_only=latest_only.value, 
-            status_message=status_message,
-            results_container=results_container,
-            ui_state=ui_state
-        )
-    
-    generate_button.on('click', on_generate)
-    
-    # Auto-refresh results
-    ui.timer(3.0, lambda: update_results_list(results_container))
+
+    with ui.row().classes('w-full gap-5 items-start no-wrap'):
+        with ui.column().classes('gap-5').style('width: 420px; flex-shrink: 0;'):
+            form = _report_form()
+        with ui.column().classes('gap-5').style('flex: 1; min-width: 0;'):
+            results = _results_panel()
+
+    form['generate'].on('click', lambda: _generate(form, results))
+
+    # Poll only while something is running. The old page refreshed every three
+    # seconds forever, which redrew an idle list all day.
+    ui.timer(2.0, lambda: _refresh_if_busy(results))
+    _render_results(results)
 
 
-def start_generation(
-    site_ids, start_date_input, end_date_input, report_type, include_images,
-    min_riser_condition, min_notes_condition,
-    include_adhoc, include_annual, include_major, confirmed_only, latest_only,
-    status_message, results_container, ui_state  
-):
-    """Start report generation"""
+# ---------------------------------------------------------------- the form
 
-    # Resolve this browser's session here, while the request context exists.
-    # The modules are handed to async_generate_report explicitly rather than
-    # looked up there, because the work ends up on a worker thread.
-    user = session.current()
-    if not user.disposition_module or not user.hmh_module or not user.auth.is_authenticated():
-        status_message.text = 'Please login first'
-        status_message.classes(replace='text-caption text-negative text-center')
-        ui.navigate.to('/login')
-        return
-    
-    if not site_ids:
-        status_message.text = 'Please select at least one site'
-        status_message.classes(replace='text-caption text-warning text-center')
-        return
-    
-    
-    
-    # Build the request. Validation that belongs to the request itself lives
-    # in ReportRequest; anything the user can fix is reported here first so they
-    # get a message rather than an exception.
-    if not include_adhoc and not include_annual and not include_major:
-        status_message.text = 'Please select at least one inspection type'
-        status_message.classes(replace='text-caption text-warning text-center')
-        return
+def _report_form() -> dict:
+    """Every control the report needs, returned by name."""
+    controls = {}
+
+    with panel('Report'):
+        with ui.column().classes('w-full gap-5'):
+            controls.update(_format_field())
+            controls.update(_site_field())
+            controls.update(_date_fields())
+
+    with panel('Filters'):
+        with ui.column().classes('w-full gap-5'):
+            controls.update(_inspection_filters())
+            controls.update(_condition_filters(controls['format']))
+
+    controls['status'] = ui.element('div').classes('status status-neutral')
+    controls['generate'] = ui.button('Generate report', icon='play_arrow') \
+        .props('unelevated no-caps').classes('w-full') \
+        .style(f'background: {ACCENT}; height: 40px;')
+    return controls
+
+
+def _section(label: str):
+    """A labelled group inside a panel."""
+    ui.label(label).style(
+        'font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em;'
+        'text-transform: uppercase; color: var(--text-faint);')
+
+
+def _format_field() -> dict:
+    _section('Format')
+    fmt = ui.toggle([HMH, CVD], value=HMH).props('spread no-caps').classes('w-full')
+    hint = ui.label().style('font-size: 0.78rem; color: var(--text-muted);')
+
+    def describe():
+        hint.text = ('Lists every riser; the condition filter decides which notes appear.'
+                     if fmt.value == HMH else
+                     'Filters risers by joint condition and can embed inspection photographs.')
+    describe()
+    fmt.on('update:model-value', lambda: describe())
+    return {'format': fmt}
+
+
+def _site_field() -> dict:
+    with ui.row().classes('w-full items-center justify-between no-wrap'):
+        _section('Sites')
+        refresh = ui.button(icon='refresh').props('flat dense size=sm') \
+            .tooltip('Reload the site list from Merit')
+
+    select = ui.select(label='Search and select sites',
+                       options=sites.options(), multiple=True, with_input=True) \
+        .props('outlined dense use-chips use-input').classes('w-full')
+
+    refresh.on('click', lambda: sites.refresh_into(select, session.get_auth()))
+    return {'sites': select}
+
+
+def _date_fields() -> dict:
+    _section('Inspection date range')
+    with ui.row().classes('w-full gap-3 no-wrap'):
+        start = _date_input('From', datetime.now().replace(month=1, day=1))
+        end = _date_input('To', datetime.now())
+    return {'start': start, 'end': end}
+
+
+def _date_input(label: str, default: datetime):
+    """A text field with a calendar in its append slot."""
+    field = ui.input(label).props('outlined dense').classes('flex-1')
+    field.value = default.strftime('%Y-%m-%d')
+    with field:
+        with ui.menu().props('no-parent-event') as menu:
+            ui.date().bind_value(field)
+        with field.add_slot('append'):
+            ui.icon('event').classes('cursor-pointer').on('click', menu.open)
+    return field
+
+
+def _inspection_filters() -> dict:
+    _section('Inspections to include')
+    with ui.row().classes('w-full gap-4 flex-wrap'):
+        adhoc = ui.checkbox('Ad hoc', value=True).props('dense')
+        annual = ui.checkbox('Annual', value=True).props('dense')
+        major = ui.checkbox('Major', value=True).props('dense')
+    confirmed = ui.checkbox('Confirmed inspections only', value=True).props('dense')
+    return {'adhoc': adhoc, 'annual': annual, 'major': major, 'confirmed': confirmed}
+
+
+def _condition_filters(fmt) -> dict:
+    """
+    Condition thresholds, plus the controls each format alone supports.
+
+    Wording comes from Merit's catalogue. The page used to label grade 2 as
+    "Good+" where Merit defines it as slight damage, which is the wrong thing to
+    tell someone deciding whether a riser may keep running.
+    """
+    grades = catalog.condition_threshold_options()
+
+    _section('Condition')
+    joint = ui.select(label='Minimum joint condition', options=grades, value=1) \
+        .props('outlined dense').classes('w-full')
+    notes = ui.select(label='Minimum condition for notes', options=grades, value=1) \
+        .props('outlined dense').classes('w-full')
+
+    # Only HMH keeps the latest inspection per riser; only CVD embeds images.
+    # Both used to be offered for either format and silently ignored by one.
+    latest = ui.checkbox('Latest inspection per riser only', value=False).props('dense')
+    images = ui.checkbox('Include inspection photographs', value=False).props('dense')
+
+    def apply_format():
+        is_hmh = fmt.value == HMH
+        joint.visible = not is_hmh
+        latest.visible = is_hmh
+        images.visible = not is_hmh
+
+    apply_format()
+    fmt.on('update:model-value', lambda: apply_format())
+    return {'joint': joint, 'notes': notes, 'latest': latest, 'images': images}
+
+
+# ------------------------------------------------------------- the results
+
+def _results_panel() -> dict:
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center justify-between no-wrap') \
+                .style('padding: 12px 18px; border-bottom: 1px solid var(--border);'):
+            ui.label('Reports').classes('panel-header') \
+                .style('padding: 0; border: none;')
+            refresh = ui.button(icon='refresh').props('flat dense size=sm') \
+                .tooltip('Refresh')
+        body = ui.column().classes('w-full gap-0')
+
+    handles = {'body': body}
+    refresh.on('click', lambda: _render_results(handles))
+    return handles
+
+
+def _refresh_if_busy(results: dict):
+    """Redraw only while a job of this session's is still running."""
+    owner = session.current_id()
+    if any(j.status in (JobStatus.QUEUED, JobStatus.RUNNING)
+           for j in job_manager.get_jobs_for(owner)):
+        _render_results(results)
+
+
+def _render_results(results: dict):
+    body = results['body']
+    body.clear()
 
     try:
-        request = ReportRequest(
-            site_ids=list(site_ids),
-            start_date=datetime.strptime(start_date_input.value, '%Y-%m-%d'),
-            end_date=datetime.strptime(end_date_input.value, '%Y-%m-%d'),
-            min_notes_condition=min_notes_condition,
-            # HMH lists every joint; only the CVD report filters on joint condition.
-            min_joint_condition=None if report_type == 'HMH' else min_riser_condition,
-            include_adhoc=include_adhoc,
-            include_annual=include_annual,
-            include_major=include_major,
-            confirmed_only=confirmed_only,
-            latest_only=latest_only,
-            include_images=include_images,
-        )
-    except ValueError as e:
-        status_message.text = f'{e}'
-        status_message.classes(replace='text-caption text-warning text-center')
+        jobs = job_manager.get_jobs_for(session.current_id())
+    except session.NoRequestContext:
+        jobs = []
+
+    if not jobs:
+        with body:
+            with ui.column().classes('w-full items-center gap-2') \
+                    .style('padding: 44px 18px;'):
+                ui.icon('description').classes('text-3xl') \
+                    .style('color: var(--text-faint);')
+                ui.label('Reports you generate will appear here') \
+                    .style('font-size: 0.84rem; color: var(--text-muted);')
         return
 
-    report = user.hmh_module if report_type == 'HMH' else user.disposition_module
+    order = {JobStatus.RUNNING: 0, JobStatus.QUEUED: 1,
+             JobStatus.COMPLETED: 2, JobStatus.FAILED: 3}
+    jobs.sort(key=lambda j: (order.get(j.status, 9), -j.created_at.timestamp()))
 
-    status_message.text = 'Job started! Check "Generated Reports" for progress.'
-    status_message.classes(replace='text-caption text-info text-center')
+    with body:
+        for index, job in enumerate(jobs):
+            _job_row(job, first=index == 0)
 
-    asyncio.create_task(async_generate_report(
+
+def _job_row(job, first: bool):
+    """One report: what it is, how it is doing, and how to get it."""
+    border = '' if first else 'border-top: 1px solid var(--border);'
+    with ui.row().classes('w-full items-center gap-3 no-wrap') \
+            .style(f'padding: 14px 18px; {border}'):
+
+        icon, colour = {
+            JobStatus.RUNNING: ('sync', ACCENT),
+            JobStatus.QUEUED: ('schedule', 'var(--text-faint)'),
+            JobStatus.COMPLETED: ('check_circle', 'var(--positive)'),
+            JobStatus.FAILED: ('cancel', 'var(--critical)'),
+        }.get(job.status, ('help_outline', 'var(--text-faint)'))
+        ui.icon(icon).classes('text-lg').style(f'color: {colour};')
+
+        with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
+            name = Path(job.result).name if job.result else job.name
+            ui.label(name).style(
+                'font-size: 0.85rem; font-weight: 540; overflow: hidden;'
+                'text-overflow: ellipsis; white-space: nowrap;')
+
+            if job.status in (JobStatus.RUNNING, JobStatus.QUEUED):
+                ui.label(job.progress.message or 'Waiting to start') \
+                    .style('font-size: 0.76rem; color: var(--text-muted);')
+            elif job.status == JobStatus.FAILED:
+                ui.label(job.error or 'Generation failed') \
+                    .style('font-size: 0.76rem; color: var(--critical);')
+            else:
+                ui.label(job.created_at.strftime('%d %b %Y at %H:%M')) \
+                    .style('font-size: 0.76rem; color: var(--text-muted);')
+
+        if job.status == JobStatus.RUNNING:
+            ui.circular_progress(value=job.progress.percentage / 100, size='24px',
+                                 show_value=False).props(f'color=primary')
+        elif job.status == JobStatus.COMPLETED and job.result:
+            ui.button('Download', icon='download',
+                      on_click=lambda j=job: _download(j)) \
+                .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
+
+
+def _download(job):
+    """
+    Send the workbook to the browser.
+
+    It used to be moved into the *server's* Downloads folder and revealed in
+    the server's file manager, which is invisible to anyone using the app from
+    another machine.
+    """
+    path = Path(job.result)
+    if not path.exists():
+        ui.notify('That report is no longer on disk', type='negative')
+        return
+    ui.download.file(path, path.name)
+
+
+# ------------------------------------------------------------- generating
+
+def _generate(form: dict, results: dict):
+    """Validate the form, then start a job."""
+    user = session.current()
+    if not user.disposition_module or not user.hmh_module:
+        _build_modules()
+        user = session.current()
+
+    if not form['sites'].value:
+        status(form['status'], 'Select at least one site', 'caution')
+        return
+
+    is_hmh = form['format'].value == HMH
+    try:
+        request = ReportRequest(
+            site_ids=list(form['sites'].value),
+            start_date=datetime.strptime(form['start'].value, '%Y-%m-%d'),
+            end_date=datetime.strptime(form['end'].value, '%Y-%m-%d'),
+            min_notes_condition=form['notes'].value,
+            # HMH lists every riser, so it applies no joint threshold.
+            min_joint_condition=None if is_hmh else form['joint'].value,
+            include_adhoc=form['adhoc'].value,
+            include_annual=form['annual'].value,
+            include_major=form['major'].value,
+            confirmed_only=form['confirmed'].value,
+            latest_only=form['latest'].value if is_hmh else False,
+            include_images=False if is_hmh else form['images'].value,
+        )
+    except ValueError as exc:
+        status(form['status'], str(exc), 'caution')
+        return
+    except Exception:
+        status(form['status'], 'Enter a valid date range', 'caution')
+        return
+
+    report = user.hmh_module if is_hmh else user.disposition_module
+    status(form['status'], 'Report started', 'positive')
+
+    asyncio.create_task(_run(
         request=request,
         report=report,
-        # Needs the roster, which is only readable from this request context.
+        # Needs the roster, readable only from this request context.
         output_stem=request.output_stem(sites.roster(), report.label),
-        results_container=results_container,
         owner=user.id,
+        results=results,
     ))
 
 
-async def async_generate_report(request, report, output_stem, results_container, owner):
+async def _run(request, report, output_stem, owner, results):
     """
-    Generate a report in the background.
+    Generate in the background.
 
-    Everything needed is resolved by the caller, which still has a request
-    context: `report` is the chosen implementation, `output_stem` needs the site
-    roster to build, and `owner` scopes the job to the session that started it.
-    This task is detached and the work runs on a thread pool, so none of them
-    can be looked up here.
+    Everything is resolved by the caller, which still has a request context:
+    this task is detached and the work runs on a thread pool, so neither the
+    session nor the roster can be looked up here.
     """
     try:
-        # Create job
-        # `owner` is passed in: this task is detached from the request, so the
-        # session cannot be resolved here.
         job = job_manager.create_job(f'{report.name} Disposition Report', owner=owner)
         logger.info(
             f"Generating {report.name} report for "
             f"{request.start_date:%Y-%m-%d}..{request.end_date:%Y-%m-%d} "
-            f"over {len(request.site_ids)} site(s)"
-        )
-
-        # One call for both report types: the page no longer needs to know how
-        # they differ, only which one was chosen.
+            f"over {len(request.site_ids)} site(s)")
+        _render_results(results)
         await job_manager.submit_job(job, report.run, request, output_stem)
-
-    except Exception as e:
-        logger.error(f"Generation error: {e}")
-
-def cancel_generation(progress_overlay):
-    """Cancel ongoing generation"""
-    progress_overlay.style('display: none;')
-
-
-
-def update_results_list(container):
-    """Update the reports list with this browser's jobs only."""
-    container.clear()
-
-    # Scoped to the calling session: listing every job in the process showed
-    # each user everyone else's reports, and offered them for download.
-    try:
-        all_jobs = job_manager.get_jobs_for(session.current_id())
-    except session.NoRequestContext:
-        all_jobs = []
-    
-    # Separate running and completed
-    running_jobs = [j for j in all_jobs if j.status in [JobStatus.QUEUED, JobStatus.RUNNING]]
-    completed_jobs = [j for j in all_jobs if j.status == JobStatus.COMPLETED]
-    failed_jobs = [j for j in all_jobs if j.status == JobStatus.FAILED]
-    
-    # Sort
-    running_jobs.sort(key=lambda j: j.created_at, reverse=True)
-    completed_jobs.sort(key=lambda j: j.completed_at, reverse=True)
-    failed_jobs.sort(key=lambda j: j.completed_at, reverse=True)
-    
-    if not all_jobs:
-        with container:
-            with ui.column().classes('w-full items-center justify-center p-8'):
-                ui.icon('folder_off').classes('text-6xl text-grey-4')
-                ui.label('No reports yet').classes('text-grey-6')
-        return
-    
-    with container:
-        # Show running jobs first
-        if running_jobs:
-            ui.label('In Progress').classes('text-subtitle2 text-weight-bold text-primary')
-            for job in running_jobs:
-                create_running_job_item(job)
-            ui.separator().classes('my-2')
-        
-        # Show failed jobs
-        if failed_jobs:
-            ui.label('Failed').classes('text-subtitle2 text-weight-bold text-negative')
-            for job in failed_jobs[:3]:
-                create_failed_job_item(job)
-            ui.separator().classes('my-2')
-        
-        # Show completed jobs
-        if completed_jobs:
-            ui.label('Completed').classes('text-subtitle2 text-weight-bold text-positive')
-            for job in completed_jobs[:10]:
-                create_result_item(job)
-
-def create_running_job_item(job):
-    """Create a running job item with progress"""
-    with ui.card().classes('w-full bg-blue-50'):
-        with ui.column().classes('w-full p-3 gap-2'):
-            with ui.row().classes('w-full items-center justify-between'):
-                ui.label(job.name).classes('text-subtitle2 text-weight-bold')
-                ui.spinner(size='sm', color='primary')
-            
-            # Progress bar
-            ui.linear_progress(
-                value=job.progress.percentage / 100,
-                show_value=True
-            ).classes('w-full')
-            
-            # Progress message
-            if job.progress.message:
-                ui.label(job.progress.message).classes('text-caption text-grey-7')
-
-
-def create_failed_job_item(job):
-    """Create a failed job item"""
-    with ui.card().classes('w-full bg-red-50'):
-        with ui.column().classes('w-full p-3 gap-2'):
-            with ui.row().classes('w-full items-center justify-between'):
-                ui.label(job.name).classes('text-subtitle2 text-weight-bold')
-                ui.icon('error').classes('text-negative')
-            
-            if job.error:
-                ui.label(f'Error: {job.error}').classes('text-caption text-negative')
-
-def create_result_item(job):
-    """Create a result item card"""
-    with ui.card().classes('w-full '):
-        with ui.row().classes('w-full items-center justify-between p-3'):
-            with ui.column().classes('flex-grow'):
-                # Filename
-                filename = Path(job.result).name if job.result else 'Unknown'
-                ui.label(filename).classes('text-subtitle2 text-weight-bold')
-                
-                # Timestamp
-                time_str = job.completed_at.strftime('%Y-%m-%d %H:%M:%S') if job.completed_at else 'Unknown'
-                ui.label(time_str).classes('text-caption text-grey-7')
-            
-            # Action buttons
-            with ui.row().classes('gap-2'):
-                ui.button(
-                    icon='folder_open',
-                    on_click=lambda: open_file_location(job)
-                ).props('flat dense color=primary').tooltip('Open folder')
-                
-                ui.button(
-                    icon='download',
-                    on_click=lambda: download_to_folder(job)
-                ).props('flat dense color=positive').tooltip('Move to Downloads')
-
-
-def download_to_folder(job):
-    """Move file to Downloads folder and open it"""
-    try:
-        import shutil
-        from pathlib import Path
-        
-        source_path = Path(job.result)
-        
-        # Get user's Downloads folder
-        if os.name == 'nt':  # Windows
-            downloads_folder = Path.home() / 'Downloads'
-        elif sys.platform == 'darwin':  # Mac
-            downloads_folder = Path.home() / 'Downloads'
-        else:  # Linux
-            downloads_folder = Path.home() / 'Downloads'
-        
-        # Ensure Downloads folder exists
-        downloads_folder.mkdir(exist_ok=True)
-        
-        # Destination path
-        dest_path = downloads_folder / source_path.name
-        
-        # Handle duplicate filenames
-        counter = 1
-        while dest_path.exists():
-            stem = source_path.stem
-            suffix = source_path.suffix
-            dest_path = downloads_folder / f"{stem}_{counter}{suffix}"
-            counter += 1
-        
-        # Move file
-        shutil.move(str(source_path), str(dest_path))
-        
-        # Update job result path
-        job.result = str(dest_path)
-        
-        logger.info(f"Moved file to: {dest_path}")
-        
-        # Open the Downloads folder
-        if os.name == 'nt':  # Windows
-            subprocess.Popen(f'explorer /select,"{dest_path}"')
-        elif sys.platform == 'darwin':  # Mac
-            subprocess.Popen(['open', '-R', str(dest_path)])
-        else:  # Linux
-            subprocess.Popen(['xdg-open', str(downloads_folder)])
-        
-        ui.notify(f'File moved to Downloads folder', type='positive')
-        
-    except Exception as e:
-        logger.error(f"Error moving file to Downloads: {e}")
-        ui.notify(f'Error: {str(e)}', type='negative')
-
-
-def open_file_location(job):
-    """Open file location"""
-    try:
-        file_path = job.result
-        
-        if os.name == 'nt':  # Windows
-            subprocess.Popen(f'explorer /select,"{file_path}"')
-        elif sys.platform == 'darwin':  # Mac
-            subprocess.Popen(['open', '-R', file_path])
-        else:  # Linux
-            subprocess.Popen(['xdg-open', os.path.dirname(file_path)])
-    except Exception as e:
-        logger.error(f"Error opening location: {e}")
-        ui.notify(f'Error: {str(e)}', type='negative')
+    except Exception as exc:
+        logger.error(f"Generation error: {exc}")

@@ -85,7 +85,10 @@ def condition_summary(code) -> str:
     if not text:
         return ''
     _, _, rest = text.partition('- ')
-    return (rest or text).split(',')[0].strip().rstrip('.')
+    # Merit's wording runs on: "3- Moderate damage or deterioration, within
+    # acceptable limits, fit for use." Keep the leading clause only.
+    head = (rest or text).split(',')[0].split('.')[0]
+    return ' '.join(head.split()).strip()
 
 
 def is_access_not_permitted(code) -> bool:
@@ -99,6 +102,23 @@ def is_access_not_permitted(code) -> bool:
         return int(code) == ACCESS_NOT_PERMITTED
     except (TypeError, ValueError):
         return False
+
+
+def condition_threshold_options() -> Dict[int, str]:
+    """
+    Condition grades, for a minimum condition filter.
+
+    Merit's own wording, because inventing it goes wrong: the disposition page
+    used to offer "2 - Good+" for a grade Merit defines as slight damage, on a
+    tool that decides whether a riser is fit to run.
+
+    Grade 0 is excluded. It means Access Not Permitted rather than a severity,
+    so it does not belong on a scale of "and worse".
+    """
+    return {
+        grade: f'{grade} · {condition_summary(grade) or "Grade " + str(grade)}'
+        for grade in range(1, 6)
+    }
 
 
 def anomaly_name(code) -> str:
