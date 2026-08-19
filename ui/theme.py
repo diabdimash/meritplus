@@ -60,8 +60,18 @@ body, .q-page, .nicegui-content {
 .app-sidebar > * { width: 100%; flex-shrink: 0; }
 .app-sidebar > .app-nav { flex: 1 1 auto; }
 
-/* Cards stretch to absurd widths on a large monitor otherwise. */
-.nicegui-content { max-width: 1480px; padding: 26px 30px; }
+/* Content stretches to absurd widths on a large monitor without a cap, and
+   pins itself to the left edge without the auto margins. Centring here works
+   for both layouts: on a tool page the page container already reserves the
+   sidebar's width, so this centres within what is left; on the sign in screen
+   there is no sidebar and it centres in the viewport. */
+.nicegui-content {
+    max-width: 1480px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 26px 30px;
+    width: 100%;
+}
 
 .app-brand {
     padding: 20px 18px;

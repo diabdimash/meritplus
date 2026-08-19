@@ -24,7 +24,11 @@ def create_home_page():
               'Tools for riser inspection reporting and certification',
               current='/')
 
-    with ui.grid(columns=3).classes('w-full gap-4 items-stretch'):
+    # items-stretch levels cards within a row; grid-auto-rows levels the rows
+    # against each other, which a shorter footer on the unbuilt tools would
+    # otherwise throw out by a couple of pixels.
+    with ui.grid(columns=3).classes('w-full gap-4 items-stretch') \
+            .style('grid-auto-rows: 1fr;'):
         for feature in registry.FEATURES:
             _tool_card(feature)
 
@@ -66,7 +70,11 @@ def _tool_card(feature):
                 ui.label(feature.description).style(
                     'font-size: 0.8rem; color: var(--text-muted); line-height: 1.5;')
 
-            with ui.row().classes('items-center gap-1').style('margin-top: auto;'):
+            # A fixed height, because "Open" with its arrow and the smaller
+            # uppercase "Planned" do not occupy the same line box, and that
+            # two pixel difference propagates to the whole row of cards.
+            with ui.row().classes('items-center gap-1') \
+                    .style('margin-top: auto; min-height: 22px;'):
                 if available:
                     ui.label('Open').style(
                         f'font-size: 0.8rem; font-weight: 550; color: {feature.colour};')

@@ -23,6 +23,12 @@ def create_login_page(redirect_to: str = '/'):
     """The sign in screen."""
     theme.apply()
 
+    # This screen has no sidebar and fills the viewport, so it opts out of the
+    # content column the tool pages sit in; its own padding would otherwise
+    # push a full height panel into a scrollbar.
+    ui.query('.nicegui-content').style(
+        'padding: 0; max-width: none; width: 100%; gap: 0;')
+
     if session.get_auth().is_authenticated():
         ui.navigate.to(redirect_to)
         return
