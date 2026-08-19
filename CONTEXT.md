@@ -67,7 +67,25 @@ any photographs.
 
 **Attachment**:
 A file recorded against a sub-component during an inspection, most often a
-photograph.
+photograph. Merit stores a thumbnail alongside each one.
+
+**Assessment**:
+The judgement made about a riser from its inspection history: what condition
+each part is in, how much life remains, and when it must next be inspected.
+Where an inspection records what was found, an assessment records what was
+decided.
+
+**Anomaly**:
+A condition recorded against one part of a riser at one end -- box or pin --
+during an assessment. Distinct from a sub-component Condition, which comes from
+an inspection.
+
+**Remaining Life**:
+How much service life an assessment judges a part to have left.
+
+**Asset Summary**:
+What a riser has been through in service -- days wet, mud weights, wave heights
+and angles -- used as evidence for an assessment.
 
 ### Where work happens
 
@@ -101,6 +119,19 @@ inspected and is fit for service, issued per riser and filed back to Merit.
 
 **Databook**:
 A compiled document pack for a riser, uploaded to that riser's library in Merit.
+
+### Not yet pinned down
+
+Merit sends several values as bare integers with no accompanying name, and the
+meanings are not recorded anywhere we can read. They are carried through the
+model as integers rather than guessed at:
+
+- an assessment's `status`, `riserState`, `presentRiserStatus`, `auxLinesStatus`
+- `nextInspectionType` and `zoneAssessedAgainst`
+- a riser's `status` and `riserType`
+
+What distinguishes a rejected assessment from a reviewed one is also open: both
+samples carry a `rejectedBy` id with no rejection reason.
 
 **Library Document**:
 Any file filed against a riser in Merit — what a COS or databook becomes once

@@ -1,0 +1,143 @@
+{
+  "assessment": {
+    "assessedDate": 1760590800,
+    "assessor": "Drew  Freeman",
+    "auxLinesStatus": 4,
+    "chokeLineBoxAnomaly": 3,
+    "chokeLinePinAnomaly": 3,
+    "chokeLineRemainingLife": null,
+    "currentExpiry": null,
+    "hydraulicLine1BoxAnomaly": 3,
+    "hydraulicLine1PinAnomaly": 3,
+    "hydraulicLine1RemainingLife": null,
+    "hydraulicLine2BoxAnomaly": 2,
+    "hydraulicLine2PinAnomaly": 2,
+    "hydraulicLine2RemainingLife": null,
+    "id": "38b9aaa6-cecf-11ef-9c2a-0242ac120003",
+    "killLineBoxAnomaly": 3,
+    "killLinePinAnomaly": 3,
+    "killLineRemainingLife": null,
+    "lastAnnualInspectionDate": 1733810400,
+    "lastCKInspectionDate": null,
+    "lastMajorInspectionDate": null,
+    "mainTubeBoxAnomaly": 3,
+    "mainTubePinAnomaly": 2,
+    "mainTubeRemainingLife": null,
+    "mudBoostBoxAnomaly": 3,
+    "mudBoostPinAnomaly": 4,
+    "mudBoostRemainingLife": null,
+    "newExpiry": null,
+    "nextCKInspectionDate": 1765346400,
+    "nextInspectionDate": 1765346400,
+    "nextInspectionType": 1,
+    "nextMajorInspectionDate": 1765346400,
+    "nextStandardInspectionDate": 1765346400,
+    "nonDeferredMajorInspectionDate": 1765346400,
+    "notes": "This joint was repaired at AFG and is fit for service.  Repairs included clamp hardware replacement, seal sub replacement and repairs to pin end flange seal area.  The joint is due for robotic inspection in December '25.",
+    "presentRiserStatus": 4,
+    "rejectedBy": "ffd034ca-5f4d-11eb-b830-0e6ba5b74c62",
+    "rejectionNotes": null,
+    "rejectionReason": {
+      "id": null,
+      "name": null
+    },
+    "riserId": "4ed98cc8-cd2d-11ef-b15e-0242ac120003",
+    "riserState": 3,
+    "status": 3,
+    "thicknessCondition": null,
+    "thicknessLife": null,
+    "wallStatus": null,
+    "weldACondition": null,
+    "weldALife": null,
+    "weldBCondition": null,
+    "weldBLife": null,
+    "weldCCondition": null,
+    "weldCLife": null,
+    "weldsStatus": null,
+    "zoneAssessedAgainst": 1
+  },
+  "assetSummary": {
+    "Above2Kts": null,
+    "AvgMaxOverpull": null,
+    "AvgMaxRiserAngle": 0.3677884651921116,
+    "AvgMaxWaveHeight": 4.609580087661743,
+    "AvgMinOverpull": null,
+    "AvgMudWeight": 9.53691286688683,
+    "AvgWavePeriod": 10.092050209205022,
+    "DaysWet": 293,
+    "MaxMaxOverpull": null,
+    "MaxMaxRiserAngle": 0.6,
+    "MaxMaxWaveHeight": 26.24672,
+    "MaxMinOverpull": null,
+    "MaxMudWeight": 11,
+    "MaxWavePeriod": 16,
+    "MinimumLifeRemainingFatigue": null,
+    "MinimumLifeRemainingGML": null,
+    "ZoneDays": [
+      402,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "inspections": [
+    {
+      "components": {
+        "box": {
+          "name": "Box-End",
+          "subComponents": {
+            "ariserHardware": {
+              "attachments": [],
+              "condition": {
+                "id": "2"
+              },
+              "name": "Riser Hardware",
+              "notes": "Condition 2: Retaining Washer - fit for service."
+            }
+          }
+        }
+      },
+      "createdBy": "Dinmukhammed Abdimash",
+      "dateCreated": 1781406000,
+      "id": "52acdde2-690c-11f1-92d1-0242ac120002",
+      "preserved": false,
+      "rejectedBy": "dfb05954-2ad4-11e9-97be-0e6ba5b74c62",
+      "rejectionReason": {
+        "id": null,
+        "name": null
+      },
+      "status": {
+        "id": 3,
+        "name": "CONFIRMED"
+      },
+      "type": {
+        "id": 2,
+        "name": "Annual"
+      }
+    }
+  ],
+  "riser": {
+    "account": {
+      "id": "08476b3c",
+      "name": "Transocean"
+    },
+    "attachment": {
+      "certificateNumber": "1001-CVD-017-200844712885-26-1",
+      "certificateIssuedBy": "Merton Riser",
+      "certificateIssueDate": 1781758800,
+      "certificateExpirationDate": 1788152400,
+      "originalFilename": "COS Letter_1001-CVD-017.pdf"
+    },
+    "buoyancy": null,
+    "id": "4ed98cc8-cd2d-11ef-b15e-0242ac120003",
+    "jointNumber": "17",
+    "rig": {
+      "id": "7fe0acc0",
+      "name": "Deepwater Corcovado - Offshore"
+    },
+    "serialNumber": "20084471-2885",
+    "status": 3,
+    "waterDepth": null
+  }
+}

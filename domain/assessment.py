@@ -1,0 +1,270 @@
+"""
+Assessments: the judgement made about a riser from its inspection history.
+
+Where an Inspection records what was found, an Assessment records what was
+decided -- how much life is left, when the riser must next be looked at, and
+whether it may keep running.
+
+Merit flattens two collections into field names here. Per-part anomalies arrive
+as ``chokeLineBoxAnomaly``, ``chokeLinePinAnomaly``, ``chokeLineRemainingLife``
+and the same triple for five other parts; welds arrive as ``weldACondition`` and
+``weldALife`` for A, B and C. Eighteen and six flat keys respectively, for what
+are really two lists. They are gathered back into lists here so a caller can
+iterate rather than name every field.
+
+Several values are bare integers whose meanings Merit does not send -- `status`,
+`riserState`, `presentRiserStatus`, `auxLinesStatus`, `nextInspectionType`,
+`zoneAssessedAgainst`. They are kept as integers rather than guessed at; see
+CONTEXT.md.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from domain.model import Inspection, Riser, _named
+
+#: The parts Merit records a box/pin anomaly against, keyed as they appear.
+ANOMALY_PARTS = (
+    ('chokeLine', 'Choke Line'),
+    ('hydraulicLine1', 'Hydraulic Line 1'),
+    ('hydraulicLine2', 'Hydraulic Line 2'),
+    ('killLine', 'Kill Line'),
+    ('mainTube', 'Main Tube'),
+    ('mudBoost', 'Mud Boost'),
+)
+
+WELDS = ('A', 'B', 'C')
+
+
+def _epoch(value) -> Optional[datetime]:
+    """A Merit timestamp. Assessment dates are epoch seconds."""
+    if value in (None, ''):
+        return None
+    try:
+        return datetime.fromtimestamp(float(value))
+    except (TypeError, ValueError, OSError, OverflowError):
+        return None
+
+
+def _number(value) -> Optional[float]:
+    if value in (None, ''):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _int(value) -> Optional[int]:
+    if value in (None, ''):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass(frozen=True)
+class Anomaly:
+    """The condition found at each end of one part, and its remaining life."""
+
+    part: str
+    box: Optional[int] = None
+    pin: Optional[int] = None
+    remaining_life: Optional[float] = None
+
+    @property
+    def worst(self) -> Optional[int]:
+        """The worse of the two ends, which is what drives a decision."""
+        grades = [g for g in (self.box, self.pin) if g is not None]
+        return max(grades) if grades else None
+
+    @property
+    def is_recorded(self) -> bool:
+        return self.worst is not None
+
+
+@dataclass(frozen=True)
+class Weld:
+    """A weld's condition and remaining life. A, B or C."""
+
+    name: str
+    condition: Optional[int] = None
+    life: Optional[float] = None
+
+    @property
+    def is_recorded(self) -> bool:
+        return self.condition is not None or self.life is not None
+
+
+@dataclass(frozen=True)
+class AssetSummary:
+    """
+    Service history behind an assessment: what the riser has been through.
+
+    Merit sends these in PascalCase, unlike every other response.
+    """
+
+    days_wet: Optional[int] = None
+    zone_days: List[int] = field(default_factory=list)
+    avg_mud_weight: Optional[float] = None
+    max_mud_weight: Optional[float] = None
+    avg_max_wave_height: Optional[float] = None
+    max_max_wave_height: Optional[float] = None
+    avg_wave_period: Optional[float] = None
+    max_wave_period: Optional[float] = None
+    avg_max_riser_angle: Optional[float] = None
+    max_max_riser_angle: Optional[float] = None
+    minimum_life_remaining_fatigue: Optional[float] = None
+    minimum_life_remaining_gml: Optional[float] = None
+
+    @classmethod
+    def from_merit(cls, source: Optional[Dict]) -> Optional['AssetSummary']:
+        if not source:
+            return None
+        return cls(
+            days_wet=_int(source.get('DaysWet')),
+            zone_days=[d for d in (source.get('ZoneDays') or []) if d is not None],
+            avg_mud_weight=_number(source.get('AvgMudWeight')),
+            max_mud_weight=_number(source.get('MaxMudWeight')),
+            avg_max_wave_height=_number(source.get('AvgMaxWaveHeight')),
+            max_max_wave_height=_number(source.get('MaxMaxWaveHeight')),
+            avg_wave_period=_number(source.get('AvgWavePeriod')),
+            max_wave_period=_number(source.get('MaxWavePeriod')),
+            avg_max_riser_angle=_number(source.get('AvgMaxRiserAngle')),
+            max_max_riser_angle=_number(source.get('MaxMaxRiserAngle')),
+            minimum_life_remaining_fatigue=_number(source.get('MinimumLifeRemainingFatigue')),
+            minimum_life_remaining_gml=_number(source.get('MinimumLifeRemainingGML')),
+        )
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """What was decided about a riser, and when it must next be looked at."""
+
+    id: str
+    riser_id: str = ''
+    assessor: str = ''
+    assessed_date: Optional[datetime] = None
+    notes: str = ''
+
+    rejected_by: str = ''
+    rejection_reason: str = ''
+    rejection_notes: str = ''
+
+    #: Bare integers; Merit does not send names for these.
+    status: Optional[int] = None
+    riser_state: Optional[int] = None
+    present_riser_status: Optional[int] = None
+    aux_lines_status: Optional[int] = None
+    zone_assessed_against: Optional[int] = None
+    next_inspection_type: Optional[int] = None
+
+    last_annual_inspection: Optional[datetime] = None
+    last_major_inspection: Optional[datetime] = None
+    next_inspection: Optional[datetime] = None
+    next_major_inspection: Optional[datetime] = None
+    current_expiry: Optional[datetime] = None
+    new_expiry: Optional[datetime] = None
+
+    anomalies: List[Anomaly] = field(default_factory=list)
+    welds: List[Weld] = field(default_factory=list)
+
+    #: Present when parsed from a getAssessment response.
+    asset_summary: Optional[AssetSummary] = None
+    inspections: List[Inspection] = field(default_factory=list)
+    riser: Optional[Riser] = None
+
+    @classmethod
+    def from_merit(cls, source: Dict) -> 'Assessment':
+        """
+        Parse a getAssessment response, or a bare assessment body.
+
+        The response carries the assessment, the riser it concerns, its service
+        history and its inspections. The embedded inspections carry no riser of
+        their own -- it sits at the top level -- so they are parsed as-is and
+        the riser is attached here.
+        """
+        body = source.get('assessment') if isinstance(source.get('assessment'), dict) else source
+
+        return cls(
+            id=str(body.get('id', '')),
+            riser_id=str(body.get('riserId', '')),
+            # Merit has been seen sending a doubled space in this name.
+            assessor=' '.join(str(body.get('assessor') or '').split()),
+            assessed_date=_epoch(body.get('assessedDate')),
+            notes=str(body.get('notes') or '').strip(),
+
+            rejected_by=str(body.get('rejectedBy') or ''),
+            rejection_reason=_named(body.get('rejectionReason')),
+            rejection_notes=str(body.get('rejectionNotes') or '').strip(),
+
+            status=_int(body.get('status')),
+            riser_state=_int(body.get('riserState')),
+            present_riser_status=_int(body.get('presentRiserStatus')),
+            aux_lines_status=_int(body.get('auxLinesStatus')),
+            zone_assessed_against=_int(body.get('zoneAssessedAgainst')),
+            next_inspection_type=_int(body.get('nextInspectionType')),
+
+            last_annual_inspection=_epoch(body.get('lastAnnualInspectionDate')),
+            last_major_inspection=_epoch(body.get('lastMajorInspectionDate')),
+            next_inspection=_epoch(body.get('nextInspectionDate')),
+            next_major_inspection=_epoch(body.get('nextMajorInspectionDate')),
+            current_expiry=_epoch(body.get('currentExpiry')),
+            new_expiry=_epoch(body.get('newExpiry')),
+
+            anomalies=cls._anomalies(body),
+            welds=cls._welds(body),
+
+            asset_summary=AssetSummary.from_merit(source.get('assetSummary')),
+            inspections=[Inspection.from_merit(i) for i in (source.get('inspections') or [])],
+            riser=Riser.from_merit(source.get('riser')),
+        )
+
+    @staticmethod
+    def _anomalies(body: Dict[str, Any]) -> List[Anomaly]:
+        """Gather the flattened per-part anomaly fields back into a list."""
+        return [
+            Anomaly(
+                part=label,
+                box=_int(body.get(f'{key}BoxAnomaly')),
+                pin=_int(body.get(f'{key}PinAnomaly')),
+                remaining_life=_number(body.get(f'{key}RemainingLife')),
+            )
+            for key, label in ANOMALY_PARTS
+        ]
+
+    @staticmethod
+    def _welds(body: Dict[str, Any]) -> List[Weld]:
+        return [
+            Weld(
+                name=name,
+                condition=_int(body.get(f'weld{name}Condition')),
+                life=_number(body.get(f'weld{name}Life')),
+            )
+            for name in WELDS
+        ]
+
+    @property
+    def recorded_anomalies(self) -> List[Anomaly]:
+        """Only the parts an anomaly was actually recorded against."""
+        return [a for a in self.anomalies if a.is_recorded]
+
+    @property
+    def worst_anomaly(self) -> Optional[Anomaly]:
+        """The part in the worst condition, which drives the decision."""
+        recorded = self.recorded_anomalies
+        return max(recorded, key=lambda a: a.worst) if recorded else None
+
+    @property
+    def is_rejected(self) -> bool:
+        """
+        Whether this assessment was rejected.
+
+        Merit records the rejector's id rather than a flag; both fixtures carry
+        a `rejectedBy` with `rejectionReason` empty, so what distinguishes a
+        rejected assessment from a reviewed one is not yet established. Treated
+        as rejected only when a reason is actually given.
+        """
+        return bool(self.rejection_reason)
