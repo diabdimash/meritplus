@@ -44,6 +44,9 @@ class Job:
     """Represents a background job"""
     id: str
     name: str
+    #: Session that started this job. Jobs are listed per owner so one person's
+    #: reports are not visible or downloadable by everyone sharing the process.
+    owner: Optional[str] = None
     status: JobStatus = JobStatus.QUEUED
     progress: JobProgress = field(default_factory=JobProgress)
     result: Any = None
@@ -82,19 +85,21 @@ class JobManager:
         self._cleanup_task: Optional[asyncio.Task] = None
         logger.info(f"JobManager initialized with {self.executor._max_workers} workers")
     
-    def create_job(self, name: str) -> Job:
+    def create_job(self, name: str, owner: Optional[str] = None) -> Job:
         """
         Create a new job
-        
+
         Args:
             name: Job name
-        
+            owner: Session id of whoever started it, used to scope listings
+
         Returns:
             Created job instance
         """
         job = Job(
             id=str(uuid.uuid4()),
-            name=name
+            name=name,
+            owner=owner,
         )
         self.jobs[job.id] = job
         logger.info(f"Created job: {job.id} - {name}")
@@ -150,8 +155,21 @@ class JobManager:
         return self.jobs.get(job_id)
     
     def get_all_jobs(self) -> list[Job]:
-        """Get all jobs"""
+        """Every job in the process. For diagnostics -- not for the UI."""
         return list(self.jobs.values())
+
+    def get_jobs_for(self, owner: Optional[str]) -> list[Job]:
+        """
+        Jobs started by one session.
+
+        The reports list used to render get_all_jobs(), so everyone sharing the
+        process saw -- and could download -- everyone else's reports. An unset
+        owner matches nothing rather than everything, so a job that forgets to
+        claim one stays private instead of becoming visible to all.
+        """
+        if owner is None:
+            return []
+        return [job for job in self.jobs.values() if job.owner == owner]
     
     def get_active_jobs(self) -> list[Job]:
         """Get all active (queued or running) jobs"""

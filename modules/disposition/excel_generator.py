@@ -13,16 +13,21 @@ from openpyxl.styles import Font
 from PIL import Image as PILImage
 from core.logger import logger
 from config.settings import settings
+from core.files import reserve_unique_path
 from modules.disposition.data_processor import DataProcessor
 from datetime import datetime
 
 class ExcelGenerator:
     """Generates Excel reports for disposition"""
     
-    def __init__(self, template_path: Path, output_dir: Path = None):
+    def __init__(self, template_path: Path, output_dir: Path = None,
+                 images_dir: Path = None):
         self.template_path = template_path
         self.output_dir = output_dir or settings.OUTPUTS_DIR
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        # Images are downloaded into a directory owned by one job; reading from
+        # the shared default would pick up another run's files.
+        self.images_dir = images_dir or settings.IMAGES_DIR
         self.processor = DataProcessor()
     
     def generate_report(
@@ -80,18 +85,9 @@ class ExcelGenerator:
             # wb.save(output_path)
             timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
             base_name = output_filename.replace('.xlsx', '')
-            unique_filename = f"{base_name}_{timestamp}.xlsx"
-            output_path = self.output_dir / unique_filename
-
-            # Save with error handling
-            try:
-                wb.save(output_path)
-            except PermissionError:
-                # Try alternative name if still locked
-                import uuid
-                fallback_filename = f"{base_name}_{uuid.uuid4().hex[:8]}.xlsx"
-                output_path = self.output_dir / fallback_filename
-                wb.save(output_path)
+            output_path = reserve_unique_path(
+                self.output_dir, f"{base_name}_{timestamp}.xlsx")
+            wb.save(output_path)
             
             logger.info(f"Generated report: {output_path}")
             return str(output_path)
@@ -288,7 +284,7 @@ class ExcelGenerator:
         from PIL import Image as PILImage
         import io
         
-        path = settings.IMAGES_DIR / image_filename
+        path = self.images_dir / image_filename
         if not path.exists():
             return row
         

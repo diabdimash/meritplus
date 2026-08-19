@@ -1504,6 +1504,7 @@ def start_generation(
         results_container=results_container,
         disposition_module=user.disposition_module,
         hmh_module=user.hmh_module,
+        owner=user.id,
     ))
 
 
@@ -1576,7 +1577,7 @@ async def async_generate_report(
     min_riser_condition, min_notes_condition,
     include_adhoc, include_annual, include_major,
     confirmed_only, latest_only, results_container,
-    disposition_module, hmh_module,
+    disposition_module, hmh_module, owner,
 ):
     """
     Generate report in background.
@@ -1587,7 +1588,9 @@ async def async_generate_report(
     """
     try:
         # Create job
-        job = job_manager.create_job(f'{report_type} Disposition Report')
+        # `owner` is passed in: this task is detached from the request, so the
+        # session cannot be resolved here.
+        job = job_manager.create_job(f'{report_type} Disposition Report', owner=owner)
         start_dt = datetime.strptime(start_date, '%Y-%m-%d')
         end_dt = datetime.strptime(end_date, '%Y-%m-%d')
         
@@ -1697,10 +1700,15 @@ def cancel_generation(progress_overlay):
 #             create_result_item(job)
 
 def update_results_list(container):
-    """Update results list with running and completed jobs"""
+    """Update the reports list with this browser's jobs only."""
     container.clear()
-    
-    all_jobs = job_manager.get_all_jobs()
+
+    # Scoped to the calling session: listing every job in the process showed
+    # each user everyone else's reports, and offered them for download.
+    try:
+        all_jobs = job_manager.get_jobs_for(session.current_id())
+    except session.NoRequestContext:
+        all_jobs = []
     
     # Separate running and completed
     running_jobs = [j for j in all_jobs if j.status in [JobStatus.QUEUED, JobStatus.RUNNING]]

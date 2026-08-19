@@ -4,6 +4,7 @@ Handles image download, validation, and processing
 """
 
 import os
+import shutil
 from pathlib import Path
 from typing import List, Dict
 from PIL import Image as PILImage, UnidentifiedImageError
@@ -89,13 +90,18 @@ class ImageHandler:
             return False
     
     def cleanup(self):
-        """Clean up downloaded images"""
+        """
+        Remove this handler's download directory.
+
+        Only ever its own: when every job shared one directory, a job finishing
+        deleted the photos another job was still downloading, and that job then
+        produced a report with images silently missing -- a wrong document
+        rather than an error.
+        """
         try:
             if self.output_dir.exists():
-                for file in self.output_dir.iterdir():
-                    if file.is_file():
-                        file.unlink()
-                logger.info("Cleaned up downloaded images")
+                shutil.rmtree(self.output_dir, ignore_errors=True)
+                logger.info(f"Cleaned up {self.output_dir.name}")
         except Exception as e:
             logger.error(f"Error cleaning up images: {str(e)}")
     

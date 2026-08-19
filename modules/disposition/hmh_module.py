@@ -12,6 +12,7 @@ from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
+from core.files import reserve_unique_path
 from openpyxl.cell.text import InlineFont
 from openpyxl.cell.rich_text import TextBlock, CellRichText
 
@@ -552,8 +553,9 @@ class HMHDispositionModule:
             del wb['temp']
             logger.info("Deleted temp sheet")
         
-        # Save output
-        output_path = settings.OUTPUTS_DIR / output_filename
+        # Save output. reserve_unique_path claims the name atomically, so two
+        # runs of the same site cannot overwrite one another.
+        output_path = reserve_unique_path(settings.OUTPUTS_DIR, output_filename)
         wb.save(output_path)
         
         logger.info(f"Generated HMH report: {output_path}")

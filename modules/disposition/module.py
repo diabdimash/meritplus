@@ -23,8 +23,15 @@ class DispositionModule:
         self.auth = auth_manager
         self.api = MeritAPIClient(auth_manager)
         self.processor = DataProcessor()
-        self.image_handler = ImageHandler(self.api)
+        # No shared ImageHandler: each run gets its own download directory, so
+        # concurrent reports cannot delete one another's photos. See
+        # _job_image_handler().
+
     
+    def _job_image_handler(self, job) -> ImageHandler:
+        """An ImageHandler writing into a directory owned by this job alone."""
+        return ImageHandler(self.api, settings.TEMP_DIR / f"images_{job.id}")
+
     def _filter_by_type_and_status(
         self,
         inspections: List[Dict],
@@ -100,6 +107,9 @@ class DispositionModule:
         Returns:
             Path to generated report
         """
+        # Owned by this job: downloads land here and only this job deletes it.
+        image_handler = self._job_image_handler(job)
+
         try:
             job.progress.update(0, 100, "Starting disposition report...")
             
@@ -219,7 +229,7 @@ class DispositionModule:
                     
                     for comp_key, sub_key, sub_val, detailed_conditions in qualifying_subs:
                         attachments = sub_val.get('attachments', [])
-                        downloaded = self.image_handler.download_attachments(attachments, sub_key)
+                        downloaded = image_handler.download_attachments(attachments, sub_key)
                         logger.info(f"Downloaded {len(downloaded)} images for {sub_key}")
             else:
                 logger.info("Skipping image download (include_images=False)")
@@ -228,7 +238,8 @@ class DispositionModule:
             job.progress.update(85, 100, "Generating Excel report...")
             logger.info("Generating Excel report")
 
-            excel_gen = ExcelGenerator(Path(template_path))
+            excel_gen = ExcelGenerator(Path(template_path),
+                                       images_dir=image_handler.output_dir)
 
             # Get site names (limit to 2 for filename)
             site_names = []
@@ -261,13 +272,17 @@ class DispositionModule:
 
             # Step 7: Cleanup AFTER Excel is generated
             job.progress.update(95, 100, "Finalizing...")
-            self.image_handler.cleanup()
-            
+
             job.progress.update(100, 100, "Report generated successfully!")
             logger.info(f"Disposition report completed: {report_path}")
-            
+
             return report_path
-            
+
         except Exception as e:
             logger.error(f"Error in disposition report: {str(e)}")
             raise
+        finally:
+            # In finally, not just on success: a failed run had already
+            # downloaded photos, and its directory would otherwise be left
+            # behind. Full-resolution images run to hundreds of MB per report.
+            image_handler.cleanup()
