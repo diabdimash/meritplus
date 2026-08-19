@@ -11,67 +11,9 @@ from nicegui import ui, events, app
 from datetime import datetime
 from core.logger import logger
 from config.settings import settings
-from core import session
+from core import session, sites
 from core.session import auth_manager  # resolves to the calling browser's session
 from modules.databook.databook_uploader import DataBookUploader
-
-
-def load_sites():
-    """
-    The cached site roster -- empty unless this browser is signed in.
-
-    The roster names real customers and rigs, and the dropdown used to be
-    populated while the page was being built, before any authentication check.
-    On a public URL that showed the client list to anyone who opened the page.
-
-    Gated here rather than at each call site so a new caller cannot reintroduce
-    the leak by forgetting the check. Inside a worker thread there is no request
-    context to consult; callers there (fetch_and_save_sites) have already
-    verified authentication, so the cache is returned.
-    """
-    try:
-        if not session.current().auth.is_authenticated():
-            return []
-    except session.NoRequestContext:
-        pass
-
-    try:
-        if settings.SITES_FILE.exists():
-            with open(settings.SITES_FILE, 'r') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading sites: {e}")
-    return []
-
-def fetch_and_save_sites(auth) -> list:
-    """
-    Fetch sites from the API and cache them.
-
-    Takes the AuthManager explicitly because this runs in a worker thread via
-    run_in_executor, where the request context -- and therefore the session --
-    is not available.
-    """
-    try:
-        if not auth.is_authenticated():
-            logger.warning("Cannot fetch sites - not authenticated")
-            return load_sites()
-
-        from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth)
-        sites = api.get_sites()
-        
-        if sites:
-            with open(settings.SITES_FILE, 'w') as f:
-                json.dump(sites, f, indent=2)
-            logger.info(f"Saved {len(sites)} sites to {settings.SITES_FILE}")
-            return sites
-        else:
-            logger.warning("No sites fetched, using cached data")
-            return load_sites()
-            
-    except Exception as e:
-        logger.error(f"Error fetching sites: {e}")
-        return load_sites()
 
 
 def create_databook_page():
@@ -322,8 +264,7 @@ def create_databook_page():
                         
                         # Site Selection
                         ui.label('Target Site').classes('text-caption text-grey-7')
-                        sites = load_sites()
-                        site_options = {s['id']: s['name'] for s in sites} if sites else {}
+                        site_options = sites.options()
                         
                         site_select = ui.select(
                             options=site_options,
@@ -704,8 +645,8 @@ def show_upload_dialog(ui_state: dict, selected_files: list, site_id: str):
     else:
         issued_by = 'AFG'
     
-    sites = load_sites()
-    site_name = next((s['name'] for s in sites if s['id'] == site_id), site_id)
+    site_list = sites.roster()
+    site_name = next((s['name'] for s in site_list if s['id'] == site_id), site_id)
     
     with ui.dialog() as dialog, ui.card().classes('p-4').style('min-width: 500px; max-width: 700px;'):
         with ui.column().classes('w-full gap-4'):
@@ -916,11 +857,10 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
             ui_state['logout_btn'].visible = True
         
         logger.info(f"User logged in: {email}")
-        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
+        await asyncio.get_event_loop().run_in_executor(None, lambda: sites.refresh(auth))
         
         # Refresh site select
-        sites = load_sites()
-        site_options = {s['id']: s['name'] for s in sites} if sites else {}
+        site_options = sites.options()
         if ui_state.get('site_select'):
             ui_state['site_select'].options = site_options
         

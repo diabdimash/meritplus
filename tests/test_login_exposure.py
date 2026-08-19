@@ -5,8 +5,8 @@ Two behaviours are pinned here:
 
 1. The site roster names real customers and rigs. It used to be loaded while
    the page was being built, before any authentication check, so opening the
-   URL showed the client list to anyone. Gated in load_sites() rather than at
-   each call site, so a new caller cannot reintroduce the leak.
+   URL showed the client list to anyone. The gate now lives once, in
+   core.sites.roster(), rather than as a copy inside each page module.
 
 2. Email and password were written to a shared config/credentials.json and
    replayed as an automatic login on page load. On a server that signs every
@@ -49,27 +49,37 @@ def roster(tmp_path, monkeypatch):
     return path
 
 
-PAGES = ['ui.pages.disposition', 'ui.pages.cos_generator', 'ui.pages.databook_page']
-
-
-@pytest.mark.parametrize('module_name', PAGES)
-def test_site_roster_hidden_before_login(module_name, roster):
-    import importlib
-    page = importlib.import_module(module_name)
+def test_site_roster_hidden_before_login(roster):
+    """
+    The gate used to be copied into all three page modules. It now exists once,
+    so this is a single test rather than one per page -- which is the point:
+    a fix cannot land in one copy and miss the other two.
+    """
+    from core import sites
     with as_browser({}):
-        assert page.load_sites() == [], f"{module_name} exposed the roster pre-login"
+        assert sites.roster() == []
+        assert sites.options() == {}
 
 
-@pytest.mark.parametrize('module_name', PAGES)
-def test_site_roster_visible_after_login(module_name, roster):
-    import importlib
-    page = importlib.import_module(module_name)
-    store = {}
-    with as_browser(store):
+def test_site_roster_visible_after_login(roster):
+    from core import sites
+    with as_browser({}):
         session.get_auth()._is_authenticated = True
-        sites = page.load_sites()
-    assert len(sites) == 1
-    assert sites[0]['account'] == 'A Real Customer'
+        found = sites.roster()
+        options = sites.options()
+
+    assert len(found) == 1
+    assert found[0]['account'] == 'A Real Customer'
+    assert options == {'x': 'Deepwater Somewhere (A Real Customer)'}
+
+
+def test_no_page_module_defines_its_own_roster_loader():
+    """Guards against the duplication coming back."""
+    import importlib
+    for name in ('ui.pages.disposition', 'ui.pages.cos_generator', 'ui.pages.databook_page'):
+        page = importlib.import_module(name)
+        for gone in ('load_sites', 'fetch_and_save_sites', 'refresh_sites'):
+            assert not hasattr(page, gone), f"{name} still defines {gone}"
 
 
 def test_remembered_email_is_per_browser():

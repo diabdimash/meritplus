@@ -12,7 +12,7 @@ from nicegui import ui, events, app
 from datetime import datetime
 from core.logger import logger
 from config.settings import settings
-from core import session
+from core import session, sites
 from core.session import auth_manager  # resolves to the calling browser's session
 from modules.cos.cos_generator import COSGenerator
 from modules.cos.cos_uploader import COSUploader
@@ -20,63 +20,6 @@ from modules.cos.cos_uploader import COSUploader
 # Stateless with respect to authentication (paths and templating only), so a
 # single shared instance is fine; the Merit session is per browser.
 cos_generator = COSGenerator()
-
-
-def load_sites():
-    """
-    The cached site roster -- empty unless this browser is signed in.
-
-    The roster names real customers and rigs, and the dropdown used to be
-    populated while the page was being built, before any authentication check.
-    On a public URL that showed the client list to anyone who opened the page.
-
-    Gated here rather than at each call site so a new caller cannot reintroduce
-    the leak by forgetting the check. Inside a worker thread there is no request
-    context to consult; callers there (fetch_and_save_sites) have already
-    verified authentication, so the cache is returned.
-    """
-    try:
-        if not session.current().auth.is_authenticated():
-            return []
-    except session.NoRequestContext:
-        pass
-
-    try:
-        if settings.SITES_FILE.exists():
-            with open(settings.SITES_FILE, 'r') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading sites: {e}")
-    return []
-
-def fetch_and_save_sites(auth) -> list:
-    """
-    Fetch sites from the API and cache them.
-
-    Takes the AuthManager explicitly: reached from a worker thread, where the
-    request context -- and therefore the session -- is unavailable.
-    """
-    try:
-        if not auth.is_authenticated():
-            logger.warning("Cannot fetch sites - not authenticated")
-            return load_sites()
-
-        from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth)
-        sites = api.get_sites()
-        
-        if sites:
-            with open(settings.SITES_FILE, 'w') as f:
-                json.dump(sites, f, indent=2)
-            logger.info(f"Saved {len(sites)} sites to {settings.SITES_FILE}")
-            return sites
-        else:
-            logger.warning("No sites fetched, using cached data")
-            return load_sites()
-            
-    except Exception as e:
-        logger.error(f"Error fetching sites: {e}")
-        return load_sites()
 
 
 def create_cos_page():
@@ -628,7 +571,7 @@ async def async_do_login(email: str, password: str, remember: bool, login_messag
             ui_state['logout_btn'].visible = True
         
         logger.info(f"User logged in: {email}")
-        await asyncio.get_event_loop().run_in_executor(None, lambda: fetch_and_save_sites(auth))
+        await asyncio.get_event_loop().run_in_executor(None, lambda: sites.refresh(auth))
         dialog.close()
     else:
         login_message.text = '✗ Invalid email or password'
@@ -677,17 +620,13 @@ def show_upload_dialog(ui_state: dict):
                 ui.icon('location_on').classes('text-primary')
                 ui.label('Target Site:').classes('text-subtitle2')
                 
-                sites = load_sites()
                 site_select = ui.select(
-                    options={site['id']: f"{site['name']} ({site.get('account', '')})" for site in sites},
+                    options=sites.options(),
                     with_input=True
                 ).props('outlined dense use-input').classes('flex-1')
                 
                 def do_refresh():
-                    new_sites = fetch_and_save_sites(session.get_auth())
-                    if new_sites:
-                        site_select.options = {site['id']: f"{site['name']} ({site.get('account', '')})" for site in new_sites}
-                        site_select.update()
+                    sites.refresh_into(site_select, session.get_auth())
                 
                 ui.button(icon='refresh', on_click=do_refresh).props('flat dense')
             

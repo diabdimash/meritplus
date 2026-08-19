@@ -11,7 +11,7 @@ from pathlib import Path
 from nicegui import ui, app
 from datetime import datetime, timedelta
 from ui.components.forms import create_checkbox, create_button
-from core import session
+from core import session, sites
 from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
 from modules.disposition.module import DispositionModule
@@ -122,69 +122,11 @@ async def async_do_login(email, password, remember, auth_status, login_message, 
         if site_select:
             await asyncio.get_event_loop().run_in_executor(
                 None,
-                lambda: refresh_sites(site_select, session.get_auth())
+                lambda: sites.refresh_into(site_select, session.get_auth())
             )
     else:
         login_message.text = '⚠️ Invalid email or password'
         login_message.classes(replace='text-caption text-negative text-center')
-
-def fetch_and_save_sites(auth) -> list:
-    """
-    Fetch sites from the API and cache them.
-
-    Takes the AuthManager explicitly: this is reached from a worker thread,
-    where the request context -- and therefore the session -- is unavailable.
-    """
-    try:
-        if not auth.is_authenticated():
-            logger.warning("Cannot fetch sites - not authenticated")
-            return load_sites()  # Fall back to cached
-
-        # Create API client and fetch sites
-        from core.api_client import MeritAPIClient
-        api = MeritAPIClient(auth)
-        sites = api.get_sites()
-        
-        if sites:
-            # Save to JSON file
-            with open(settings.SITES_FILE, 'w') as f:
-                json.dump(sites, f, indent=2)
-            logger.info(f"Saved {len(sites)} sites to {settings.SITES_FILE}")
-            return sites
-        else:
-            logger.warning("No sites fetched, using cached data")
-            return load_sites()
-            
-    except Exception as e:
-        logger.error(f"Error fetching sites: {e}")
-        return load_sites()  # Fall back to cached
-
-def load_sites():
-    """
-    The cached site roster -- empty unless this browser is signed in.
-
-    The roster names real customers and rigs, and the dropdown used to be
-    populated while the page was being built, before any authentication check.
-    On a public URL that showed the client list to anyone who opened the page.
-
-    Gated here rather than at each call site so a new caller cannot reintroduce
-    the leak by forgetting the check. Inside a worker thread there is no request
-    context to consult; callers there (fetch_and_save_sites) have already
-    verified authentication, so the cache is returned.
-    """
-    try:
-        if not session.current().auth.is_authenticated():
-            return []
-    except session.NoRequestContext:
-        pass
-
-    try:
-        if settings.SITES_FILE.exists():
-            with open(settings.SITES_FILE, 'r') as f:
-                return json.load(f)
-    except Exception as e:
-        logger.error(f"Error loading sites: {e}")
-    return []
 
 def create_disposition_page():
     """Create professional disposition page"""
@@ -243,13 +185,12 @@ def create_disposition_page():
                         # ⭐ ADD: Refresh button
                         refresh_sites_btn = ui.button(
                             icon='refresh',
-                            on_click=lambda: refresh_sites(ui_state['site_select'], session.get_auth())
+                            on_click=lambda: sites.refresh_into(ui_state['site_select'], session.get_auth())
                         ).props('flat dense size=sm').tooltip('Refresh sites from server')
                     
-                    sites = load_sites()
                     site_select = ui.select(
                         label='Search and select sites',
-                        options={site['id']: f"{site['name']} ({site.get('account', '')})" for site in sites},
+                        options=sites.options(),
                         multiple=True,
                         with_input=True
                     ).props('outlined use-chips use-input').classes('w-full')
@@ -500,26 +441,8 @@ async def async_login_and_refresh_sites(email, password, remember, ui_state):
         auth = session.get_auth()
         await asyncio.get_event_loop().run_in_executor(
             None,
-            lambda: refresh_sites(ui_state.get('site_select'), auth)
+            lambda: sites.refresh_into(ui_state.get('site_select'), auth)
         )
-
-
-def refresh_sites(site_select, auth):
-    """Refresh sites from API and update dropdown. `auth` per fetch_and_save_sites."""
-    try:
-        sites = fetch_and_save_sites(auth)
-        
-        if sites and site_select:
-            # Update dropdown options
-            site_select.options = {
-                site['id']: f"{site['name']} ({site.get('account', '')})" 
-                for site in sites
-            }
-            site_select.update()
-            logger.info(f"Updated site dropdown with {len(sites)} sites")
-        
-    except Exception as e:
-        logger.error(f"Error refreshing sites: {e}")
 
 
 async def async_login(email, password, remember, auth_status, login_btn, logout_btn):
@@ -654,10 +577,10 @@ async def async_generate_report(
             
             # Generate filename
             from pathlib import Path
-            sites = load_sites()
+            site_list = sites.roster()
             site_names = []
             for site_id in site_ids[:2]:
-                site_name = next((s['name'] for s in sites if s['id'] == site_id), 'Unknown')
+                site_name = next((s['name'] for s in site_list if s['id'] == site_id), 'Unknown')
                 clean_name = site_name.split('(')[0].strip().replace(' ', '_')
                 site_names.append(clean_name)
             
