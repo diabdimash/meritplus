@@ -1,13 +1,15 @@
 """
 Merit's concepts as values. Terms follow CONTEXT.md.
 
-Every ``from_merit`` is a translation from one of Merit's response shapes.
+Every ``from_merit`` is a translation from one of Merit's response shapes,
+checked against real responses in tests/fixtures/.
 
-These were derived from the code that consumes Merit -- not from captured
-responses, which do not exist in this repo. Fields are therefore limited to
-those the working code is observed to read. Where Merit genuinely is
-inconsistent, that is settled here: a sub-component's grade arrives as
-``generalCondition`` or ``condition`` depending on the inspection.
+Merit returns the same entity differently depending on the endpoint, which is
+the reason this layer exists. A riser embedded in ``getInspection`` spells its
+serial number ``serialnumber`` and carries a ``site``; the same riser from
+``getRiser`` spells it ``serialNumber``, carries a ``rig``, and gives its status
+as a bare integer instead of an object. Nine files each guessing at that
+independently is how a report ends up printing "Unknown".
 
 Nothing in this module touches the network or the filesystem.
 """
@@ -26,9 +28,28 @@ def _first(source: Dict, *names: str, default=None):
     return default
 
 
+def _named(value) -> str:
+    """
+    A name out of a Merit reference.
+
+    Merit is not consistent about these: ``status`` is ``{"id": 2, "name":
+    "PENDING"}`` on an inspection but the bare integer ``4`` on a riser.
+    Anything that is not a dict is rendered as-is rather than crashing.
+    """
+    if isinstance(value, dict):
+        return str(value.get('name') or '').strip()
+    if value in (None, ''):
+        return ''
+    return str(value).strip()
+
+
 @dataclass(frozen=True)
 class Condition:
-    """A 0-5 grade recorded against a sub-component. Higher is worse."""
+    """
+    A grade recorded against a sub-component. Higher is worse.
+
+    Merit sends the grade as a string id (``{"id": "3"}``).
+    """
 
     grade: int
     name: str = ''
@@ -38,7 +59,8 @@ class Condition:
         if not source:
             return None
         raw = source.get('id')
-        if raw in (None, ''):
+        # Merit has been seen nesting this key into itself; that is not a grade.
+        if raw in (None, '') or isinstance(raw, dict):
             return None
         try:
             return cls(grade=int(raw), name=str(source.get('name', '')).strip())
@@ -60,19 +82,22 @@ class SubComponent:
     component: str
     condition: Optional[Condition] = None
     attachments: List[Dict] = field(default_factory=list)
+    notes: str = ''
 
     IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 
     @classmethod
-    def from_merit(cls, component: str, name: str, source: Dict) -> 'SubComponent':
+    def from_merit(cls, component: str, key: str, source: Dict) -> 'SubComponent':
         # Merit sends the grade under either key, depending on the inspection.
         condition = (Condition.from_merit(source.get('generalCondition'))
                      or Condition.from_merit(source.get('condition')))
         return cls(
-            name=name,
+            # "Riser Hardware" rather than the key "ariserHardware".
+            name=str(source.get('name') or key),
             component=component,
             condition=condition,
             attachments=list(source.get('attachments') or []),
+            notes=str(source.get('notes') or '').strip(),
         )
 
     @property
@@ -81,7 +106,12 @@ class SubComponent:
 
     @property
     def photographs(self) -> List[Dict]:
-        """Attachments that are images, judged by file extension."""
+        """
+        Attachments that are images, judged by file extension.
+
+        Not every attachment is a photograph -- inspection PDFs are filed here
+        too, and embedding one in a workbook would fail.
+        """
         return [
             a for a in self.attachments
             if str(a.get('originalFilename', '')).lower().endswith(self.IMAGE_SUFFIXES)
@@ -93,25 +123,29 @@ class Riser:
     """
     One section of drilling riser -- the thing inspected and certified.
 
-    Merit calls this a `riser` and hangs a `jointNumber` off it. The joint
-    number is its position in a string; the serial number identifies the
-    physical riser for life.
+    Merit returns risers in two shapes that do not agree (see tests/fixtures/):
 
-    Fields here are only those the working code is observed to read. Anything
-    Merit may also send but nothing consumes is deliberately absent rather than
-    guessed at -- an invented field that silently reads None is worse than no
-    field at all.
+    - embedded in getInspection: ``serialnumber`` lowercase, carries ``site``,
+      no ``jointNumber``
+    - from getRiser: ``serialNumber`` camelCase, has ``jointNumber``, carries
+      ``rig`` instead of ``site``, and ``status`` is an integer
+
+    Fields are limited to those observed in a real response.
     """
 
     id: str
     joint_number: str = ''
     serial_number: str = ''
     #: Merit sends `buoyancy` as a flag, not a rating. The rating printed on a
-    #: COS letter ("8000") comes from the Excel input, not from here.
+    #: COS letter ("8000") comes from the certificate data, not from here.
     has_buoyancy: bool = False
-    water_depth: str = ''
+    #: The rig this riser sits on. getInspection calls it `site`, getRiser calls
+    #: it `rig`; the glossary calls both a Site.
     site_name: str = ''
+    account: str = ''
     status: str = ''
+    #: Present on getRiser, null in every sample seen so far.
+    water_depth: str = ''
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
@@ -119,16 +153,16 @@ class Riser:
             return None
         return cls(
             id=str(source.get('id', '')),
-            joint_number=str(source.get('jointNumber', '')).strip(),
-            # Merit sends camelCase. The lowercase spelling appears once in the
-            # codebase, in a method with no callers, and reads a key that does
-            # not exist -- tolerated here so that mistake cannot be repeated.
+            joint_number=str(_first(source, 'jointNumber', 'jointnumber',
+                                    default='')).strip(),
+            # Genuinely both, depending on the endpoint. Not a typo.
             serial_number=str(_first(source, 'serialNumber', 'serialnumber',
                                      default='')).strip(),
             has_buoyancy=source.get('buoyancy') == 1,
-            water_depth=str(source.get('waterDepth', '')).strip(),
-            site_name=str((source.get('site') or {}).get('name', '')).strip(),
-            status=str((source.get('status') or {}).get('name', '')).strip(),
+            site_name=_named(_first(source, 'site', 'rig')),
+            account=_named(source.get('account')),
+            status=_named(source.get('status')),
+            water_depth=str(source.get('waterDepth') or '').strip(),
         )
 
 
@@ -159,27 +193,37 @@ class Inspection:
     date: Optional[datetime] = None
     type: str = InspectionType.AD_HOC
     status: str = ''
+    created_by: str = ''
     sub_components: List[SubComponent] = field(default_factory=list)
-
-    @classmethod
-    def from_merit(cls, source: Dict) -> 'Inspection':
-        """Parse a search result, or the `data.inspection` of a detail response."""
-        body = source
-        if 'data' in source and isinstance(source.get('data'), dict):
-            body = source['data'].get('inspection', source)
-
-        return cls(
-            id=str(body.get('id', '')),
-            riser=Riser.from_merit(body.get('riser')),
-            type=InspectionType.of((body.get('type') or {}).get('name', '')),
-            status=str((body.get('status') or {}).get('name', '')).upper(),
-            date=cls._date(body),
-            sub_components=cls._sub_components(body.get('components') or {}),
-        )
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
     #: ISO strings. Ported from the working filter in the HMH report.
     DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate')
+
+    @classmethod
+    def from_merit(cls, source: Dict) -> 'Inspection':
+        """
+        Parse an inspection out of whichever envelope Merit used.
+
+        getInspection returns ``{"inspection": {...}}``; some call sites see it
+        wrapped again as ``{"data": {"inspection": {...}}}``; a search result is
+        bare. Callers should not have to know which they hold.
+        """
+        body = source
+        if isinstance(body.get('data'), dict):
+            body = body['data']
+        if isinstance(body.get('inspection'), dict):
+            body = body['inspection']
+
+        return cls(
+            id=str(body.get('id', '')),
+            riser=Riser.from_merit(body.get('riser')),
+            type=InspectionType.of(_named(body.get('type'))),
+            status=_named(body.get('status')).upper(),
+            created_by=str(body.get('createdBy') or '').strip(),
+            date=cls._date(body),
+            sub_components=cls._sub_components(body.get('components') or {}),
+        )
 
     @classmethod
     def _date(cls, body: Dict) -> Optional[datetime]:
@@ -198,10 +242,19 @@ class Inspection:
 
     @staticmethod
     def _sub_components(components: Dict[str, Any]) -> List[SubComponent]:
+        """
+        Flatten components into their sub-components.
+
+        Both levels carry a readable ``name`` beside their key -- "Box-End" for
+        ``box``, "Riser Hardware" for ``ariserHardware`` -- and that is what
+        belongs in a report, so the key is only a fallback.
+        """
         found = []
-        for component_name, component in components.items():
-            for sub_name, sub in ((component or {}).get('subComponents') or {}).items():
-                found.append(SubComponent.from_merit(component_name, sub_name, sub))
+        for component_key, component in components.items():
+            component = component or {}
+            component_name = str(component.get('name') or component_key)
+            for sub_key, sub in (component.get('subComponents') or {}).items():
+                found.append(SubComponent.from_merit(component_name, sub_key, sub or {}))
         return found
 
     @property
@@ -234,7 +287,7 @@ class Site:
         return cls(
             id=str(source.get('id', '')),
             name=str(source.get('name', '')).strip(),
-            account=str(source.get('account', '')).strip(),
+            account=_named(source.get('account')) or str(source.get('account', '')).strip(),
             account_id=str(source.get('account_id', '')),
         )
 

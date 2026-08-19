@@ -21,9 +21,9 @@ _Avoid_: joint no, joint id
 
 **Serial Number**:
 The riser's permanent manufacturer identifier, e.g. `20091485-10632`. Unique to
-one physical riser for its whole life, unlike a joint number. Merit sends it as
-`serialNumber`.
-_Avoid_: serialnumber, serialNum, serial no
+one physical riser for its whole life, unlike a joint number. Merit spells it
+`serialNumber` from getRiser and `serialnumber` inside an inspection.
+_Avoid_: serialNum, serial no
 
 **Component**:
 A named part of a riser that is inspected, e.g. the main tube or a flange.

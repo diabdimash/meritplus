@@ -46,10 +46,16 @@ def test_riser_carries_the_fields_the_live_code_reads():
     riser = Riser.from_merit({
         'id': 'r1', 'waterDepth': '3000',
         'site': {'name': 'Amaralina Star'}, 'status': {'name': 'In Service'},
+        'account': {'name': 'Transocean'},
     })
     assert riser.water_depth == '3000'
     assert riser.site_name == 'Amaralina Star'
     assert riser.status == 'In Service'
+    assert riser.account == 'Transocean'
+
+
+def test_water_depth_is_blank_when_merit_sends_null():
+    assert Riser.from_merit({'id': 'r1', 'waterDepth': None}).water_depth == ''
 
 
 def test_riser_has_no_invented_fields():
@@ -210,3 +216,113 @@ def test_site_label_omits_an_empty_account():
 def test_site_short_name_is_filename_safe():
     site = Site.from_merit({'id': 'x', 'name': 'Amaralina Star (AMS)'})
     assert site.short_name == 'Amaralina_Star'
+
+
+# --- against real Merit responses -----------------------------------------
+#
+# tests/fixtures/ holds trimmed captures of getInspection and getRiser. Before
+# these existed the model was written from the code that consumes Merit, and
+# that guessing was wrong in both directions -- inventing fields Merit does not
+# send, and "correcting" a spelling that Merit really does use.
+
+import json
+import pathlib
+
+FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def test_get_inspection_response_parses():
+    inspection = Inspection.from_merit(load('get_inspection.json'))
+
+    assert inspection.id == 'cbe05260-927a-11f1-a0e6-0242ac120002'
+    assert inspection.type == InspectionType.ANNUAL
+    assert inspection.status == 'PENDING'
+    assert inspection.is_confirmed is False
+    assert inspection.created_by == 'Dinmukhammed Abdimash'
+    assert inspection.date.year == 2026
+
+
+def test_get_inspection_envelope_needs_no_data_wrapper():
+    """The real response is {"inspection": ...} -- not {"data": {"inspection": ...}}."""
+    raw = load('get_inspection.json')
+    assert 'data' not in raw
+    assert Inspection.from_merit(raw).id != ''
+
+
+def test_riser_embedded_in_an_inspection_uses_lowercase_serial():
+    """
+    Merit really does send `serialnumber` here, and `serialNumber` from
+    getRiser. An earlier version of this model treated the lowercase spelling
+    as a bug and nearly removed support for it.
+    """
+    riser = Inspection.from_merit(load('get_inspection.json')).riser
+    assert riser.serial_number == '11053607-001-76192'
+    # ...and this shape carries no joint number at all.
+    assert riser.joint_number == ''
+    assert riser.site_name == 'Deepwater Aquila'
+    assert riser.has_buoyancy is True
+
+
+def test_get_riser_response_parses():
+    riser = Riser.from_merit(load('get_riser.json')['riser'])
+
+    assert riser.joint_number == '9'
+    assert riser.serial_number == '20084578-2891'
+    assert riser.account == 'Transocean'
+    assert riser.has_buoyancy is False
+
+
+def test_get_riser_names_the_rig_where_an_inspection_names_the_site():
+    riser = Riser.from_merit(load('get_riser.json')['riser'])
+    assert riser.site_name == 'Deepwater Corcovado - Offshore'
+
+
+def test_integer_status_does_not_crash():
+    """
+    getRiser sends `status: 4`, an integer, where an inspection sends
+    `{"id": 2, "name": "PENDING"}`. Reaching for .name on the integer raised
+    AttributeError -- the model could not read a real riser at all.
+    """
+    riser = Riser.from_merit(load('get_riser.json')['riser'])
+    assert riser.status == '4'
+
+
+def test_component_and_sub_component_names_are_the_readable_ones():
+    """Merit ships "Box-End" beside the key `box`; a report wants the former."""
+    subs = Inspection.from_merit(load('get_inspection.json')).sub_components
+    assert {s.component for s in subs} == {'Box-End', 'Main Tube', 'Pin-End'}
+    assert 'Riser Hardware' in {s.name for s in subs}
+    assert 'ariserHardware' not in {s.name for s in subs}
+
+
+def test_grades_arrive_as_strings():
+    """Merit sends `{"id": "3"}`, not `{"id": 3}`."""
+    subs = Inspection.from_merit(load('get_inspection.json')).sub_components
+    assert any(s.grade == 3 for s in subs)
+
+
+def test_a_sub_component_without_a_condition_grades_zero():
+    """NDT rows carry no condition at all."""
+    subs = Inspection.from_merit(load('get_inspection.json')).sub_components
+    ndt = next(s for s in subs if s.name == 'NDT')
+    assert ndt.condition is None
+    assert ndt.grade == 0
+
+
+def test_self_nested_ids_are_not_read_as_a_grade():
+    """
+    A real response contains `preRepairThreadCondition: {"id": {"id": {...}}}`.
+    int() of a dict would raise; it is not a grade and must not become one.
+    """
+    from domain import Condition
+    assert Condition.from_merit({'id': {'id': {'id': None}}}) is None
+
+
+def test_notes_survive_the_translation():
+    subs = Inspection.from_merit(load('get_inspection.json')).sub_components
+    hardware = next(s for s in subs if s.name == 'Riser Hardware')
+    assert 'Thrust Collar' in hardware.notes

@@ -1,0 +1,52 @@
+{
+  "riser": {
+    "account": {
+      "id": "08476b3c",
+      "name": "Transocean"
+    },
+    "attachment": {
+      "certificateExpirationDate": 1813294800,
+      "certificateIssueDate": 1781758800,
+      "certificateIssuedBy": "Merton Riser",
+      "certificateNumber": "1001-CVD-009-200845782891-26-1",
+      "documentType": 1,
+      "generatedFilename": "b623bd20.pdf",
+      "id": "201b7d0e",
+      "originalFilename": "COS Letter_1001-CVD-009.pdf",
+      "sizeInBytes": 133657
+    },
+    "auxiliaryLines": {
+      "chokeLine": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 2
+        },
+        "pressure": 15000,
+        "size": 6.5,
+        "wallThickness": 1
+      }
+    },
+    "buoyancy": 0,
+    "dryWeight": 15917,
+    "flangeOd": 46.5,
+    "id": "739f9c9c-9613-11ef-947c-0242ac180002",
+    "inTransit": false,
+    "jointNumber": "9",
+    "length": 25,
+    "nominalDiameter": 21,
+    "numberOfBuoyancyModules": null,
+    "rig": {
+      "id": "7fe0acc0",
+      "name": "Deepwater Corcovado - Offshore"
+    },
+    "riserType": 2,
+    "scrapState": 0,
+    "serialNumber": "20084578-2891",
+    "status": 4,
+    "wallThickness": 0.9375,
+    "waterDepth": null,
+    "wetDaysTotal": 97
+  }
+}

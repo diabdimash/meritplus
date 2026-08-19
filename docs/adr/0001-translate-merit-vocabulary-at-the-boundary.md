@@ -9,13 +9,13 @@ work with those, so a change at Merit's end is a change to one parser.
 
 ## Considered options
 
-**Keep passing dicts around.** Free, and it is what the code does today. Rejected
-because the cost is already visible. `hmh.py` reads the same object as both
-`serialNumber` and `serialnumber`; the lowercase read is simply wrong and
-silently yields "Unknown". It survives only because it sits in
-`parse_hmh_inspection`, which has no callers. Nothing about spreading this
-knowledge across nine files makes that class of mistake findable, and three more
-tools are planned against the same website.
+**Keep passing dicts around.** Free, and it is what the code does today.
+Rejected because Merit returns the same entity differently per endpoint: a riser
+embedded in getInspection spells its serial `serialnumber` and carries a `site`,
+while getRiser spells it `serialNumber`, carries a `rig`, and gives `status` as
+a bare integer. Nine files each holding that knowledge separately is how a
+report ends up printing "Unknown", and three more tools are planned against the
+same website.
 
 **Generate types from an API schema.** Merit publishes none, and the responses
 are inconsistent enough (`generalCondition` vs `condition`) that a generated
@@ -34,15 +34,25 @@ produce documents clients receive, so they keep reading dicts until there is a
 verified baseline to compare against. `domain/` is introduced alongside them and
 adopted where it is safe first.
 
-## Correction, after the model was first written
+## Corrections, and why fixtures now exist
 
-The first version of `domain/` was built by reading the code that consumes
-Merit, not from captured responses -- none exist in this repo. That produced
-three invented fields and one wrong one: `buoyancy` was modelled as a rating
-when Merit sends it as a flag (`riser.buoyancy == 1`), and the rating printed on
-a COS letter comes from the certificate data instead. `Inspection.date` was
-declared and never parsed.
+The first version of `domain/` was written from the code that consumes Merit
+rather than from Merit. That guessed wrong in both directions.
 
-The model now carries only fields the working code is observed to read. Adding a
-field to `domain/` requires evidence that Merit sends it -- a guessed field that
-silently reads None is worse than an absent one, because callers trust it.
+It invented fields Merit does not send, and modelled `buoyancy` as a rating when
+Merit sends it as a flag (`riser.buoyancy == 1`) -- the "8000" on a COS letter
+comes from the certificate data instead. `Inspection.date` was declared and
+never parsed.
+
+Then, correcting that from log evidence, it went wrong the other way: the
+lowercase `serialnumber` was judged a bug and nearly dropped. It is not. The
+logs had only ever captured the getRiser path; real responses show Merit using
+both spellings, on the same entity, depending on the endpoint. The model would
+also have crashed outright on a real getRiser response, because it reached for
+`.name` on a status that is an integer.
+
+Reading code tells you what someone believed the API returns. Only a response
+tells you what it returns. `tests/fixtures/` now holds captures of getInspection
+and getRiser, and the translations are asserted against them. Adding a field
+requires evidence from a fixture; removing a tolerance requires evidence that
+the shape it handles does not occur.
