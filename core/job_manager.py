@@ -51,10 +51,18 @@ class Job:
     progress: JobProgress = field(default_factory=JobProgress)
     result: Any = None
     error: Optional[str] = None
+    #: What the job found, for showing afterwards. Counts the work already
+    #: computes and used to only write to the log, so finishing a report told
+    #: you a file exists but nothing about what went into it.
+    summary: Dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=datetime.now)
     started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
-    
+
+    def record(self, key: str, value: Any):
+        """Note something worth telling the user when this finishes."""
+        self.summary[key] = value
+
     def to_dict(self) -> Dict:
         """Convert job to dictionary"""
         return {

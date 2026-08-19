@@ -90,6 +90,7 @@ class HMHDispositionModule:
             
             inspections = search_result.get('data', {}).get('inspections', [])
             logger.info(f"Found {len(inspections)} total inspections")
+            job.record("Inspections found", len(inspections))
             
             if not inspections:
                 raise Exception("No inspections found for selected sites")
@@ -104,10 +105,12 @@ class HMHDispositionModule:
                 confirmed_only=confirmed_only
             )
             logger.info(f"After filtering: {len(inspections)} inspections")
+            job.record("Passed filters", len(inspections))
 
             if latest_only:
                 inspections = self._keep_latest_per_joint(inspections)
                 logger.info(f"After latest-only filter: {len(inspections)} inspections")
+                job.record("Kept latest per riser", len(inspections))
 
             # Step 2: Fetch detailed data
             job.progress.update(30, 100, "Fetching inspection details...")

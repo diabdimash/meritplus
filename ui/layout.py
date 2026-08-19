@@ -24,8 +24,12 @@ from typing import Optional
 from nicegui import ui
 
 from core import session
-from features import registry
 from ui import theme
+
+# features.registry is imported inside _nav() rather than here. The registry
+# imports every page, and the pages import this module, so importing it at the
+# top makes ui.layout unimportable except in the exact order main.py happens to
+# use -- a cycle that stays hidden until something imports a page directly.
 
 
 def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None):
@@ -101,6 +105,8 @@ def _nav(current: Optional[str]):
     well as on the overview made the two read as duplicates of each other, and
     a navigation entry that cannot be navigated to is not navigation.
     """
+    from features import registry  # deferred; see the note at the imports
+
     with ui.element('div').classes('app-nav'):
         overview = ui.element('div').classes('app-nav-item')
         with overview:

@@ -29,7 +29,10 @@ from ui.layout import app_shell, panel, require_sign_in, status
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#2c5f8a'
 
-HMH, CVD = 'HMH', 'CVD'
+#: Format names as they appear on the toggle. CVD is a rig code (Deepwater
+#: Corcovado) rather than a format name, so this one is named for the
+#: customer whose layout it is.
+HMH, TRANSOCEAN = 'HMH', 'Transocean'
 
 
 def _build_modules():
@@ -59,10 +62,17 @@ def create_disposition_page():
     if not user.disposition_module or not user.hmh_module:
         _build_modules()
 
+    # The form is the work; the results are a short list that rarely holds more
+    # than a couple of entries. So the form takes the room and the results get a
+    # fixed column, rather than a narrow form beside a mostly empty panel.
     with ui.row().classes('w-full gap-5 items-start no-wrap'):
-        with ui.column().classes('gap-5').style('width: 420px; flex-shrink: 0;'):
+        # Capped: a column of single fields stretched to 1400px on a wide
+        # monitor, which is not a form any more.
+        with ui.column().classes('gap-5') \
+                .style('flex: 1; min-width: 400px; max-width: 720px;'):
             form = _report_form()
-        with ui.column().classes('gap-5').style('flex: 1; min-width: 0;'):
+        with ui.column().classes('gap-5') \
+                .style('width: 440px; flex-shrink: 0;'):
             results = _results_panel()
 
     form['generate'].on('click', lambda: _generate(form, results))
@@ -106,7 +116,7 @@ def _section(label: str):
 
 def _format_field() -> dict:
     _section('Format')
-    fmt = ui.toggle([HMH, CVD], value=HMH).props('spread no-caps').classes('w-full')
+    fmt = ui.toggle([HMH, TRANSOCEAN], value=HMH).props('spread no-caps').classes('w-full')
     hint = ui.label().style('font-size: 0.78rem; color: var(--text-muted);')
 
     def describe():
@@ -230,12 +240,12 @@ def _render_results(results: dict):
 
     if not jobs:
         with body:
-            with ui.column().classes('w-full items-center gap-2') \
-                    .style('padding: 44px 18px;'):
-                ui.icon('description').classes('text-3xl') \
+            with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                    .style('padding: 16px 18px;'):
+                ui.icon('description').classes('text-base') \
                     .style('color: var(--text-faint);')
                 ui.label('Reports you generate will appear here') \
-                    .style('font-size: 0.84rem; color: var(--text-muted);')
+                    .style('font-size: 0.82rem; color: var(--text-muted);')
         return
 
     order = {JobStatus.RUNNING: 0, JobStatus.QUEUED: 1,
@@ -248,10 +258,12 @@ def _render_results(results: dict):
 
 
 def _job_row(job, first: bool):
-    """One report: what it is, how it is doing, and how to get it."""
-    border = '' if first else 'border-top: 1px solid var(--border);'
+    """One report: what it is, how it is doing, what it found, how to get it."""
+    if not first:
+        ui.element('div').style(
+            'width: 100%; border-top: 1px solid var(--border);')
     with ui.row().classes('w-full items-center gap-3 no-wrap') \
-            .style(f'padding: 14px 18px; {border}'):
+            .style('padding: 14px 18px 10px;'):
 
         icon, colour = {
             JobStatus.RUNNING: ('sync', ACCENT),
@@ -284,6 +296,54 @@ def _job_row(job, first: bool):
             ui.button('Download', icon='download',
                       on_click=lambda j=job: _download(j)) \
                 .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
+
+    if job.status == JobStatus.COMPLETED:
+        _job_summary(job)
+
+
+def _job_summary(job):
+    """
+    What the report actually returned.
+
+    The modules counted all of this while working and wrote it only to the log,
+    so finishing a report told you a file existed but nothing about what went
+    into it.
+    """
+    stats = dict(job.summary)
+    size = _file_size(job.result)
+    if size:
+        stats['File size'] = size
+    if not stats:
+        return
+
+    with ui.element('div').style(
+        # Two columns: max-content sizing collapsed to one, because a stat
+        # like "96 Kept latest per riser" is wider than the minimum.
+        'padding: 0 18px 14px 49px; display: grid; gap: 7px 18px;'
+        'grid-template-columns: repeat(2, minmax(0, 1fr));'
+    ):
+        for label, value in stats.items():
+            with ui.row().classes('items-baseline gap-2 no-wrap'):
+                ui.label(str(value)).style(
+                    f'font-size: 0.9rem; font-weight: 620; color: {ACCENT};'
+                    'font-variant-numeric: tabular-nums;')
+                ui.label(label).style(
+                    'font-size: 0.75rem; color: var(--text-muted);')
+
+
+def _file_size(path) -> str:
+    """Readable size of the generated workbook, if it is still on disk."""
+    try:
+        size = float(Path(path).stat().st_size)
+    except (OSError, TypeError):
+        return ''
+    if size < 1024:
+        return f'{size:.0f} bytes'
+    for unit in ('KB', 'MB', 'GB'):
+        size /= 1024
+        if size < 1024 or unit == 'GB':
+            return f'{size:.1f} {unit}'
+    return ''
 
 
 def _download(job):

@@ -17,9 +17,14 @@ from config.settings import settings
 from datetime import datetime
 
 class DispositionModule:
-    """The CVD disposition report."""
+    """
+    The Transocean disposition report.
 
-    name = 'CVD'
+    Named for the customer whose layout it is. It was briefly called CVD, which
+    is a rig code -- Deepwater Corcovado -- and not a format at all.
+    """
+
+    name = 'Transocean'
     label = 'Disposition'
 
     def run(self, job, request, output_stem: str) -> str:
@@ -147,6 +152,7 @@ class DispositionModule:
             
             inspections = search_result.get('data', {}).get('inspections', [])
             logger.info(f"Found {len(inspections)} inspections")
+            job.record("Inspections found", len(inspections))
             
             if not inspections:
                 raise Exception("No inspections found for selected sites")
@@ -159,6 +165,7 @@ class DispositionModule:
                 confirmed_only=confirmed_only
             )
             logger.info(f"After type/status filter: {len(inspections)} inspections")
+            job.record("Passed type and status filter", len(inspections))
             
             if not inspections:
                 raise Exception("No inspections match type/status filters")
@@ -177,7 +184,9 @@ class DispositionModule:
             )
             
             logger.info(f"Filtered to {len(filtered_inspections)} inspections for detail sheets")
+            job.record("Risers with a detail sheet", len(filtered_inspections))
             logger.info(f"Total valid inspections for overview: {len(all_valid_inspections)}")
+            job.record("Risers in the overview", len(all_valid_inspections))
             
             if not filtered_inspections and not all_valid_inspections:
                 raise Exception("No inspections passed filters")
@@ -206,6 +215,7 @@ class DispositionModule:
                     logger.warning(f"Failed to fetch detail for inspection {inspection_id}")
             
             logger.info(f"Successfully fetched {len(inspection_details)} detailed inspections")
+            job.record("Inspection details fetched", len(inspection_details))
             
             if not inspection_details:
                 raise Exception("Failed to fetch any inspection details")
