@@ -17,7 +17,30 @@ from config.settings import settings
 from datetime import datetime
 
 class DispositionModule:
-    """Main disposition module orchestrator"""
+    """The CVD/Transocean disposition report."""
+
+    name = 'Transocean'
+    label = 'Disposition'
+
+    def run(self, job, request, output_stem: str) -> str:
+        """Report protocol entry point. See modules/disposition/report.py."""
+        return self.run_disposition_report(
+            job=job,
+            site_ids=list(request.site_ids),
+            year_filter=True,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            condition_filter=request.filters_joint_condition,
+            min_condition=request.min_joint_condition,
+            sub_component_condition=request.min_notes_condition,
+            template_path=str(settings.TEMPLATE_FILE),
+            output_stem=output_stem,
+            include_images=request.include_images,
+            include_adhoc=request.include_adhoc,
+            include_annual=request.include_annual,
+            include_major=request.include_major,
+            confirmed_only=request.confirmed_only,
+        )
     
     def __init__(self, auth_manager: AuthManager):
         self.auth = auth_manager
@@ -84,6 +107,7 @@ class DispositionModule:
         min_condition: int,
         sub_component_condition: int,
         template_path: str,
+        output_stem: str = "Disposition",
         include_images: bool = True,
         end_date: datetime = None,
         include_adhoc: bool = True,          # ← ADD
@@ -227,22 +251,9 @@ class DispositionModule:
             excel_gen = ExcelGenerator(Path(template_path),
                                        images_dir=image_handler.output_dir)
 
-            # Get site names (limit to 2 for filename)
-            site_names = []
-            for site_id in site_ids[:2]:  # First 2 sites
-                # Load sites to get names
-                import json
-                with open(settings.SITES_FILE, 'r') as f:
-                    sites = json.load(f)
-                site_name = next((s['name'] for s in sites if s['id'] == site_id), 'Unknown')
-                # Clean name for filename
-                clean_name = site_name.split('(')[0].strip().replace(' ', '_')
-                site_names.append(clean_name)
-
-            site_part = '_'.join(site_names)
-            if len(site_ids) > 2:
-                site_part += f"_and_{len(site_ids)-2}_more"
-
+            # The caller supplies the stem: naming needs the site roster, and
+            # the roster is only readable from a request context. This used to
+            # re-open sites.json once per site from inside the worker thread.
             date_part = f"{start_date.strftime('%Y-%m-%d')}_to_{end_date.strftime('%Y-%m-%d')}" if year_filter and end_date else f"{start_date.year}" if year_filter else "all_years"
             timestamp = datetime.now().strftime('%Y%m%d_%H%M')
 
@@ -253,7 +264,7 @@ class DispositionModule:
                 all_valid_inspections=all_valid_inspections,
                 buoyancy_data=buoyancy_data,
                 condition_filter=sub_component_condition,
-                output_filename=f"{site_part}_Disposition_{date_part}_{timestamp}.xlsx"
+                output_filename=f"{output_stem}_{date_part}_{timestamp}.xlsx"
             )
 
             # Step 7: Cleanup AFTER Excel is generated

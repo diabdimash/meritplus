@@ -18,6 +18,26 @@ from openpyxl.cell.rich_text import TextBlock, CellRichText
 
 class HMHDispositionModule:
     """Generates HMH-format disposition reports"""
+
+    name = 'HMH'
+    label = 'HMH_Disposition'
+
+    def run(self, job, request, output_stem: str) -> str:
+        """Report protocol entry point. See modules/disposition/report.py."""
+        return self.run_hmh_report(
+            job=job,
+            site_ids=list(request.site_ids),
+            template_path=str(settings.HMH_TEMPLATE_FILE),
+            output_filename=f"{output_stem}.xlsx",
+            start_date=request.start_date,
+            end_date=request.end_date,
+            min_notes_condition=request.min_notes_condition,
+            include_adhoc=request.include_adhoc,
+            include_annual=request.include_annual,
+            include_major=request.include_major,
+            confirmed_only=request.confirmed_only,
+            latest_only=request.latest_only,
+        )
     
     def __init__(self, auth_manager):
         self.auth = auth_manager

@@ -18,6 +18,7 @@ from modules.disposition.module import DispositionModule
 from config.settings import settings
 from core.logger import logger
 from modules.disposition.hmh_module import HMHDispositionModule
+from modules.disposition.request import ReportRequest
 
 
 def _build_modules():
@@ -516,120 +517,74 @@ def start_generation(
     
     
     
-    # Check at least one inspection type selected
+    # Build the request. Validation that belongs to the request itself lives
+    # in ReportRequest; anything the user can fix is reported here first so they
+    # get a message rather than an exception.
     if not include_adhoc and not include_annual and not include_major:
         status_message.text = '⚠️ Please select at least one inspection type'
         status_message.classes(replace='text-caption text-warning text-center')
         return
-    
+
+    try:
+        request = ReportRequest(
+            site_ids=list(site_ids),
+            start_date=datetime.strptime(start_date_input.value, '%Y-%m-%d'),
+            end_date=datetime.strptime(end_date_input.value, '%Y-%m-%d'),
+            min_notes_condition=min_notes_condition,
+            # HMH lists every joint; only the CVD report filters on joint condition.
+            min_joint_condition=None if report_type == 'HMH' else min_riser_condition,
+            include_adhoc=include_adhoc,
+            include_annual=include_annual,
+            include_major=include_major,
+            confirmed_only=confirmed_only,
+            latest_only=latest_only,
+            include_images=include_images,
+        )
+    except ValueError as e:
+        status_message.text = f'⚠️ {e}'
+        status_message.classes(replace='text-caption text-warning text-center')
+        return
+
+    report = user.hmh_module if report_type == 'HMH' else user.disposition_module
+
     status_message.text = '✓ Job started! Check "Generated Reports" for progress.'
     status_message.classes(replace='text-caption text-info text-center')
-    
-    # Start async generation
+
     asyncio.create_task(async_generate_report(
-        site_ids=site_ids,
-        start_date=start_date_input.value,
-        end_date=end_date_input.value,
-        report_type=report_type,
-        include_images=include_images,
-        min_riser_condition=min_riser_condition,
-        min_notes_condition=min_notes_condition,
-        include_adhoc=include_adhoc,
-        include_annual=include_annual,
-        include_major=include_major,
-        confirmed_only=confirmed_only,
-        latest_only=latest_only,
+        request=request,
+        report=report,
+        # Needs the roster, which is only readable from this request context.
+        output_stem=request.output_stem(sites.roster(), report.label),
         results_container=results_container,
-        disposition_module=user.disposition_module,
-        hmh_module=user.hmh_module,
         owner=user.id,
     ))
 
 
-
-async def async_generate_report(
-    site_ids, start_date, end_date, report_type, include_images,
-    min_riser_condition, min_notes_condition,
-    include_adhoc, include_annual, include_major,
-    confirmed_only, latest_only, results_container,
-    disposition_module, hmh_module, owner,
-):
+async def async_generate_report(request, report, output_stem, results_container, owner):
     """
-    Generate report in background.
+    Generate a report in the background.
 
-    The report modules are passed in rather than resolved here: this runs as a
-    detached task and the work is handed to a thread pool, neither of which
-    carries the request context the session lookup needs.
+    Everything needed is resolved by the caller, which still has a request
+    context: `report` is the chosen implementation, `output_stem` needs the site
+    roster to build, and `owner` scopes the job to the session that started it.
+    This task is detached and the work runs on a thread pool, so none of them
+    can be looked up here.
     """
     try:
         # Create job
         # `owner` is passed in: this task is detached from the request, so the
         # session cannot be resolved here.
-        job = job_manager.create_job(f'{report_type} Disposition Report', owner=owner)
-        start_dt = datetime.strptime(start_date, '%Y-%m-%d')
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d')
-        
-        logger.info(f"Generating report for date range: {start_date} to {end_date}")
+        job = job_manager.create_job(f'{report.name} Disposition Report', owner=owner)
+        logger.info(
+            f"Generating {report.name} report for "
+            f"{request.start_date:%Y-%m-%d}..{request.end_date:%Y-%m-%d} "
+            f"over {len(request.site_ids)} site(s)"
+        )
 
-        if report_type == 'HMH':
-            # HMH Report
-            template_path = str(settings.HMH_TEMPLATE_FILE)
-            
-            # Generate filename
-            from pathlib import Path
-            site_list = sites.roster()
-            site_names = []
-            for site_id in site_ids[:2]:
-                site_name = next((s['name'] for s in site_list if s['id'] == site_id), 'Unknown')
-                clean_name = site_name.split('(')[0].strip().replace(' ', '_')
-                site_names.append(clean_name)
-            
-            site_part = '_'.join(site_names)
-            if len(site_ids) > 2:
-                site_part += f"_and_{len(site_ids)-2}_more"
-            
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M')
-            output_filename = f"{site_part}_HMH_Disposition_{timestamp}.xlsx"
-            
-            await job_manager.submit_job(
-                job,
-                hmh_module.run_hmh_report,
-                site_ids=site_ids,
-                template_path=template_path,
-                output_filename=output_filename,
-                start_date=start_dt,
-                end_date=end_dt,
-                min_notes_condition=min_notes_condition,  # ← Notes filter only
-                include_adhoc=include_adhoc,
-                include_annual=include_annual,
-                include_major=include_major,
-                confirmed_only=confirmed_only,
-                latest_only=latest_only,
-            )
-        else:
-            # Transocean Report
-            template_path = str(settings.TEMPLATE_FILE)
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d')
-            
-            await job_manager.submit_job(
-                job,
-                disposition_module.run_disposition_report,
-                site_ids=site_ids,
-                year_filter=True,
-                start_date=start_dt,
-                condition_filter=True,
-                min_condition=min_riser_condition,
-                sub_component_condition=min_notes_condition,
-                template_path=template_path,
-                include_images=include_images,
-                end_date=end_dt,
-                include_adhoc=include_adhoc,           # ← ADD
-                include_annual=include_annual,         # ← ADD
-                include_major=include_major,           # ← ADD
-                confirmed_only=confirmed_only  
-            )
+        # One call for both report types: the page no longer needs to know how
+        # they differ, only which one was chosen.
+        await job_manager.submit_job(job, report.run, request, output_stem)
 
-        
     except Exception as e:
         logger.error(f"Generation error: {e}")
 
