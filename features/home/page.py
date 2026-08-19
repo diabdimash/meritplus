@@ -1,9 +1,13 @@
 """
-Overview: what the app can do, and where to start.
+Overview: what is available, and what is coming.
 
-Draws its cards from features/registry.py, which is also what main.py uses to
-register routes, so a card cannot point at a route that does not exist and a new
-tool appears here by being declared once.
+Drawn from features/registry.py, which is also what main.py uses to register
+routes, so a card cannot point at a route that does not exist.
+
+The sidebar carries navigation. This page does not repeat it as a second list of
+the same names: built tools get a card with room for a description, and the
+unbuilt ones sit underneath as a quiet line each rather than as six cards
+competing for the same attention.
 """
 
 from nicegui import ui
@@ -11,13 +15,6 @@ from nicegui import ui
 from core import session
 from features import registry
 from ui.layout import app_shell
-
-#: How a card reads for each state a tool can be in.
-_STATE = {
-    'active': ('Open', 'var(--accent)'),
-    'coming_soon': ('In development', 'var(--text-faint)'),
-    'planned': ('Planned', 'var(--text-faint)'),
-}
 
 
 def create_home_page():
@@ -31,16 +28,25 @@ def create_home_page():
     if not signed_in:
         _sign_in_prompt()
 
-    with ui.grid(columns=3).classes('w-full gap-4'):
-        for feature in registry.FEATURES:
-            _module_card(feature, signed_in)
+    available = registry.built()
+    upcoming = [f for f in registry.FEATURES if not f.is_built]
+
+    with ui.grid(columns=3).classes('w-full gap-4 items-stretch'):
+        for feature in available:
+            _tool_card(feature, signed_in)
+
+    if upcoming:
+        ui.label('In development').classes('app-nav-label').style('margin-top: 28px;')
+        with ui.element('div').classes('panel w-full'):
+            for index, feature in enumerate(upcoming):
+                _upcoming_row(feature, first=index == 0)
 
 
 def _sign_in_prompt():
     """Shown until someone signs in, since every tool needs Merit."""
     with ui.element('div').classes('panel w-full mb-6'):
         with ui.element('div').classes('panel-body'):
-            with ui.row().classes('items-center justify-between w-full no-wrap'):
+            with ui.row().classes('items-center justify-between w-full no-wrap gap-4'):
                 with ui.column().classes('gap-0'):
                     ui.label('Sign in to continue') \
                         .style('font-weight: 560; font-size: 0.92rem;')
@@ -51,41 +57,58 @@ def _sign_in_prompt():
                     .props('unelevated no-caps')
 
 
-def _module_card(feature, signed_in: bool):
-    """One tool."""
-    action, action_colour = _STATE.get(feature.status, _STATE['planned'])
-    available = feature.is_built and signed_in
+def _tool_card(feature, signed_in: bool):
+    """
+    One available tool.
 
-    card = ui.element('div').classes('panel w-full')
-    if feature.is_built:
-        card.style('cursor: pointer;' if signed_in else 'cursor: default;')
-        if available:
-            card.on('click', lambda r=feature.route: ui.navigate.to(r))
+    Laid out as a column with the action pinned to the bottom, so cards in a row
+    end level regardless of how long their descriptions run.
+    """
+    card = ui.element('div').classes('panel w-full') \
+        .style('display: flex; flex-direction: column; height: 100%;')
+    if signed_in:
+        card.style('cursor: pointer;')
+        card.on('click', lambda r=feature.route: ui.navigate.to(r))
 
     with card:
-        with ui.element('div').classes('panel-body'):
-            with ui.column().classes('gap-3 w-full'):
+        with ui.element('div').classes('panel-body') \
+                .style('display: flex; flex-direction: column; flex: 1; gap: 14px;'):
 
-                with ui.row().classes('items-center justify-between w-full no-wrap'):
-                    ui.icon(feature.icon).classes('text-2xl').style(
-                        f"color: {'var(--accent)' if feature.is_built else 'var(--text-faint)'};")
-                    if not feature.is_built:
-                        ui.label(action).style(
-                            'font-size: 0.7rem; letter-spacing: 0.06em; '
-                            'text-transform: uppercase; color: var(--text-faint);')
+            # A tinted square rather than a bare icon, so the tool's colour
+            # registers without colouring the whole card.
+            with ui.element('div').style(
+                f'width: 38px; height: 38px; border-radius: 8px; flex-shrink: 0;'
+                f'background: {feature.colour}14; display: flex;'
+                f'align-items: center; justify-content: center;'
+            ):
+                ui.icon(feature.icon).classes('text-xl').style(f'color: {feature.colour};')
 
-                with ui.column().classes('gap-1'):
-                    ui.label(feature.title).style(
-                        'font-weight: 580; font-size: 0.95rem;')
-                    ui.label(feature.description).style(
-                        'font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;')
+            with ui.column().classes('gap-1').style('flex: 1;'):
+                ui.label(feature.title).style('font-weight: 580; font-size: 0.95rem;')
+                ui.label(feature.description).style(
+                    'font-size: 0.8rem; color: var(--text-muted); line-height: 1.5;')
 
-                if feature.is_built:
-                    label = action if signed_in else 'Sign in to open'
-                    colour = action_colour if signed_in else 'var(--text-faint)'
-                    with ui.row().classes('items-center gap-1'):
-                        ui.label(label).style(
-                            f'font-size: 0.8rem; font-weight: 550; color: {colour};')
-                        if signed_in:
-                            ui.icon('chevron_right').classes('text-base') \
-                                .style(f'color: {colour};')
+            with ui.row().classes('items-center gap-1').style('margin-top: auto;'):
+                if signed_in:
+                    ui.label('Open').style(
+                        f'font-size: 0.8rem; font-weight: 550; color: {feature.colour};')
+                    ui.icon('arrow_forward').classes('text-sm') \
+                        .style(f'color: {feature.colour};')
+                else:
+                    ui.label('Sign in to open').style(
+                        'font-size: 0.8rem; color: var(--text-faint);')
+
+
+def _upcoming_row(feature, first: bool):
+    """A tool that does not exist yet. One line, not a card."""
+    row = ui.row().classes('items-center gap-3 w-full no-wrap') \
+        .style('padding: 13px 18px;' + ('' if first else ' border-top: 1px solid var(--border);'))
+    with row:
+        ui.icon(feature.icon).classes('text-lg').style(f'color: {feature.colour};')
+        with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
+            ui.label(feature.title).style('font-size: 0.87rem; font-weight: 540;')
+            ui.label(feature.description).style(
+                'font-size: 0.78rem; color: var(--text-muted);')
+        ui.label('In development' if feature.status == 'coming_soon' else 'Planned') \
+            .style('font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase;'
+                   'color: var(--text-faint); white-space: nowrap;')

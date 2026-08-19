@@ -30,6 +30,8 @@ class Feature:
     title: str
     description: str
     icon: str
+    #: Accent for this tool. One hue per tool, same saturation across the
+    #: set, so the group reads as a palette rather than a rainbow.
     colour: str
 
     #: URL path without the leading slash. None for a tool not built yet.
@@ -67,7 +69,7 @@ FEATURES = [
         description='Generate comprehensive riser disposition reports with '
                     'inspection data and condition assessments',
         icon='assessment',
-        colour='primary',
+        colour='#2c5f8a',
         slug='disposition',
         build=create_disposition_page,
         status='active',
@@ -77,7 +79,7 @@ FEATURES = [
         description='Generate Certificate of Service documents and upload them '
                     'directly to the system',
         icon='upload_file',
-        colour='positive',
+        colour='#2f7d5f',
         slug='cos',
         build=create_cos_page,
         status='active',
@@ -87,7 +89,7 @@ FEATURES = [
         description='Upload and manage riser databooks with batch processing '
                     'and validation',
         icon='cloud_upload',
-        colour='orange',
+        colour='#9c6329',
         slug='databook',
         build=create_databook_page,
         status='active',
@@ -97,7 +99,7 @@ FEATURES = [
         description='Create and manage riser joint assessments with guided '
                     'workflows and data validation',
         icon='edit_note',
-        colour='secondary',
+        colour='#6b4c9a',
         status='coming_soon',
     ),
     Feature(
@@ -105,7 +107,7 @@ FEATURES = [
         description='Schedule and track upcoming inspections with automated '
                     'reminders and notifications',
         icon='event',
-        colour='info',
+        colour='#2b7a8c',
         status='planned',
     ),
     Feature(
@@ -113,7 +115,7 @@ FEATURES = [
         description='Visualize inspection trends, condition statistics, and '
                     'fleet health metrics',
         icon='bar_chart',
-        colour='deep-purple',
+        colour='#8a4a5f',
         status='planned',
     ),
 ]

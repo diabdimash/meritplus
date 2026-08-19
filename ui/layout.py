@@ -93,10 +93,14 @@ def _sign_out():
 
 
 def _nav(current: Optional[str]):
-    """Navigation, drawn from the feature registry."""
-    with ui.element('div').classes('app-nav'):
-        ui.label('Tools').classes('app-nav-label')
+    """
+    Navigation, drawn from the feature registry.
 
+    Only tools that can actually be opened. Listing the unbuilt ones here as
+    well as on the overview made the two read as duplicates of each other, and
+    a navigation entry that cannot be navigated to is not navigation.
+    """
+    with ui.element('div').classes('app-nav'):
         overview = ui.element('div').classes('app-nav-item')
         with overview:
             ui.icon('dashboard').classes('text-lg')
@@ -106,18 +110,19 @@ def _nav(current: Optional[str]):
         else:
             overview.on('click', lambda: ui.navigate.to('/'))
 
-        for feature in registry.FEATURES:
+        ui.label('Tools').classes('app-nav-label')
+
+        for feature in registry.built():
+            active = feature.route == current
             entry = ui.element('div').classes('app-nav-item')
             with entry:
-                ui.icon(feature.icon).classes('text-lg')
+                # The tool's own colour, so the sidebar carries the same coding
+                # as its card and its page.
+                ui.icon(feature.icon).classes('text-lg')                     .style(f'color: {feature.colour};')
                 ui.label(feature.title)
-                if not feature.is_built:
-                    ui.space()
-                    ui.label('Soon').classes('app-profile-meta')
-            if not feature.is_built:
-                entry.classes(add='disabled')
-            elif feature.route == current:
-                entry.classes(add='active')
+            if active:
+                entry.classes(add='active').style(
+                    f'background: {feature.colour}14; color: {feature.colour};')
             else:
                 entry.on('click', lambda r=feature.route: ui.navigate.to(r))
 

@@ -63,15 +63,22 @@ def create_login_page(redirect_to: str = '/'):
                         submit = ui.button('Sign in').props('unelevated no-caps') \
                             .classes('w-full')
 
-                        def attempt():
+                        async def attempt():
+                            """
+                            Awaited by NiceGUI as the event handler, not spawned
+                            as a task: a detached task loses the client context,
+                            and ui.navigate.to() then has nowhere to send the
+                            command -- the sign in succeeds and the page simply
+                            sits there.
+                            """
                             if not email.value or not password.value:
                                 _say(message, 'Enter your email and password', 'caution')
                                 return
                             submit.disable()
                             _say(message, 'Signing in', 'neutral')
-                            asyncio.create_task(
-                                _sign_in(email.value, password.value, remember.value,
-                                         message, submit, redirect_to))
+                            await _sign_in(email.value, password.value,
+                                           remember.value, message, submit,
+                                           redirect_to)
 
                         submit.on('click', attempt)
                         password.on('keydown.enter', attempt)
