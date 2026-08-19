@@ -39,10 +39,10 @@ def create_login_page(redirect_to: str = '/'):
 
         with ui.column().classes('gap-6 items-center').style('width: 380px;'):
 
-            with ui.column().classes('gap-1 items-center'):
-                ui.label('Merit Plus').classes('text-lg') \
+            with ui.row().classes('items-center gap-2 no-wrap'):
+                theme.logo(28)
+                ui.label('Merit +').classes('text-lg') \
                     .style('font-weight: 650; letter-spacing: 0.01em;')
-                ui.label('Riser tooling').classes('app-brand-sub')
 
             with ui.element('div').classes('panel w-full'):
                 with ui.element('div').style('padding: 26px 26px 22px;'):
@@ -90,8 +90,6 @@ def create_login_page(redirect_to: str = '/'):
                         password.on('keydown.enter', attempt)
                         email.on('keydown.enter', attempt)
 
-            ui.label('Your credentials go to Merit. This app stores no password.') \
-                .style('font-size: 0.74rem; color: var(--text-faint); text-align: center;')
 
 
 async def _sign_in(email: str, password: str, remember: bool,

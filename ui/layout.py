@@ -47,7 +47,9 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
             .props('width=248 :mini=false persistent show-if-above') \
             .classes('app-sidebar').style('padding: 0;'):
         with ui.element('div').classes('app-brand'):
-            ui.label('Merit Plus').classes('app-brand-name')
+            with ui.row().classes('items-center gap-2 no-wrap'):
+                theme.logo(22)
+                ui.label('Merit +').classes('app-brand-name')
         _nav(current)
         _profile()
 

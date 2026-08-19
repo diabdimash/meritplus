@@ -98,7 +98,7 @@ def main():
         reload=settings.DEBUG,
         show=settings.DEBUG,  # never try to open a browser on a server
         native=False,  # Set to True for desktop app
-        favicon='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%231f3a5f%22/><text x=%2216%22 y=%2221%22 font-family=%22system-ui%22 font-size=%2214%22 font-weight=%22600%22 fill=%22white%22 text-anchor=%22middle%22>M</text></svg>',
+        favicon=theme.FAVICON,
         dark=False,
         storage_secret=settings.STORAGE_SECRET,
     )

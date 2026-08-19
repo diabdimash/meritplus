@@ -24,11 +24,10 @@ def create_home_page():
               'Tools for riser inspection reporting and certification',
               current='/')
 
-    # items-stretch levels cards within a row; grid-auto-rows levels the rows
-    # against each other, which a shorter footer on the unbuilt tools would
-    # otherwise throw out by a couple of pixels.
-    with ui.grid(columns=3).classes('w-full gap-4 items-stretch') \
-            .style('grid-auto-rows: 1fr;'):
+    # A responsive grid rather than a fixed three columns: cards keep a readable
+    # width and a wide screen gains a column instead of stretching three cards
+    # across it, which left most of the space doing nothing.
+    with ui.element('div').classes('tool-grid'):
         for feature in registry.FEATURES:
             _tool_card(feature)
 

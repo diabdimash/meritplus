@@ -16,6 +16,29 @@ from nicegui import ui
 #: Quasar's primary, so built in components inherit the accent.
 PRIMARY = '#1f3a5f'
 
+#: The mark, drawn once and used everywhere: browser tab, sidebar, sign in.
+#: Defined here rather than inline in main.py so the tab icon and the on screen
+#: logo cannot drift apart.
+LOGO_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    f'<rect width="32" height="32" rx="7" fill="{PRIMARY}"/>'
+    '<text x="16" y="22" font-family="system-ui, sans-serif" font-size="16"'
+    ' font-weight="600" fill="#ffffff" text-anchor="middle">M</text>'
+    '</svg>'
+)
+
+#: The same mark as a data URI, for use as a favicon.
+FAVICON = 'data:image/svg+xml,' + (
+    LOGO_SVG.replace('#', '%23').replace('"', '%22').replace('<', '%3C')
+            .replace('>', '%3E').replace(' ', '%20')
+)
+
+
+def logo(size: int = 22):
+    """Render the mark inline at `size` pixels."""
+    ui.html(LOGO_SVG).style(
+        f'width: {size}px; height: {size}px; flex-shrink: 0; line-height: 0;')
+
 CSS = """
 :root {
     --surface:        #ffffff;
@@ -60,16 +83,26 @@ body, .q-page, .nicegui-content {
 .app-sidebar > * { width: 100%; flex-shrink: 0; }
 .app-sidebar > .app-nav { flex: 1 1 auto; }
 
-/* Content stretches to absurd widths on a large monitor without a cap, and
-   pins itself to the left edge without the auto margins. Centring here works
-   for both layouts: on a tool page the page container already reserves the
-   sidebar's width, so this centres within what is left; on the sign in screen
-   there is no sidebar and it centres in the viewport. */
+/* Generous but not unbounded: wide enough that a large monitor is used rather
+   than framed in empty margin, capped so a line of body text never runs the
+   full width of an ultrawide. The auto margins centre what is left over; on a
+   tool page the page container already reserves the sidebar's width, so this
+   centres within the remainder. */
 .nicegui-content {
-    max-width: 1480px;
+    max-width: 2200px;
     margin-left: auto;
     margin-right: auto;
-    padding: 26px 30px;
+    padding: 26px 32px;
+    width: 100%;
+}
+
+/* Cards keep a readable width and the row grows a column instead. Three fat
+   cards on a wide screen left most of the space doing nothing. */
+.tool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 16px;
+    align-items: stretch;
     width: 100%;
 }
 
