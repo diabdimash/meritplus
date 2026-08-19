@@ -41,7 +41,6 @@
       "id": "7fe0acc0",
       "name": "Deepwater Corcovado - Offshore"
     },
-    "riserType": 2,
     "scrapState": 0,
     "serialNumber": "20084578-2891",
     "status": 4,
@@ -69,7 +68,6 @@
     "riserModel": {
       "id": 31
     },
-    "riserdatecreated": 1699637671,
     "dateAssigned": null,
     "preservationDaysTotal": 0,
     "rfid1": null,

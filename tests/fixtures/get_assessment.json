@@ -115,6 +115,142 @@
         "id": 2,
         "name": "Annual"
       }
+    },
+    {
+      "components": {
+        "box": {
+          "name": "Box-End",
+          "subComponents": {
+            "chokeLine": {
+              "attachments": [],
+              "condition": {
+                "id": "3"
+              },
+              "innerSealDepth": "165.14",
+              "innerSealWidth": "165.14",
+              "innerThirdSeal1": "171.44",
+              "innerThirdSeal2": "165.04",
+              "lP": true,
+              "name": "Choke Line",
+              "notes": "Choke box with small scratch on the Groove (Seal Grooves \"A\").",
+              "outerSealDepth": "165.14",
+              "outerSealWidth": "165.14",
+              "outerThirdSeal1": "171.45",
+              "outerThirdSeal2": "165.04",
+              "preRepairReading": {
+                "degree0": {
+                  "A": "152.64",
+                  "B1": "152.65",
+                  "B2": "152.60",
+                  "C": "152.65"
+                },
+                "degree90": {
+                  "A": "152.64",
+                  "B1": "152.65",
+                  "B2": "152.60",
+                  "C": "152.70"
+                }
+              },
+              "preRepairSurfaceFinish": {
+                "pitting": {
+                  "A": {
+                    "id": "1"
+                  },
+                  "B": {
+                    "id": "1"
+                  },
+                  "C1": {
+                    "id": "1"
+                  },
+                  "C2": {
+                    "id": "1"
+                  }
+                },
+                "scoring": {
+                  "A": {
+                    "id": "2"
+                  },
+                  "B": {
+                    "id": "3"
+                  },
+                  "C1": {
+                    "id": "3"
+                  },
+                  "C2": {
+                    "id": "2"
+                  }
+                }
+              },
+              "sealChanged": false,
+              "sealChangedDate": null,
+              "sealPartNumber": null,
+              "repairPerformed": false,
+              "repairNotes": null
+            },
+            "mainTube": {
+              "attachments": [],
+              "condition": {
+                "id": "3"
+              },
+              "lP": true,
+              "liftingToolId": {
+                "degree0": {
+                  "A": "1",
+                  "B": "1"
+                },
+                "degree90": {
+                  "A": "1",
+                  "B": "1"
+                }
+              },
+              "name": "Main Tube",
+              "notes": "Score mark found on the active seal area.",
+              "throughBoreId": {
+                "degree0": {
+                  "A": "485.95",
+                  "B": "485.95"
+                },
+                "degree90": {
+                  "A": "485.77",
+                  "B": "485.77"
+                }
+              },
+              "repairPerformed": false
+            }
+          }
+        },
+        "mainTube": {
+          "name": "Main-Tube",
+          "subComponents": {
+            "weldA": {
+              "attachments": [],
+              "name": "Weld A Pin-End",
+              "notes": "UT test did not produce any findings, accepted as is",
+              "postRepairCondition": {
+                "id": null
+              },
+              "repairPerformed": false
+            }
+          }
+        }
+      },
+      "createdBy": "Client Inspections",
+      "dateCreated": 1733724000,
+      "id": "1923c2bc-cd30-11ef-a011-0242ac120003",
+      "preserved": false,
+      "rejectedBy": "dfb05954-2ad4-11e9-97be-0e6ba5b74c62",
+      "rejectionReason": {
+        "id": null,
+        "name": null
+      },
+      "status": {
+        "id": 3,
+        "name": "CONFIRMED"
+      },
+      "type": {
+        "id": 3,
+        "name": "Ad Hoc"
+      }
     }
   ],
   "riser": {
@@ -138,6 +274,8 @@
     },
     "serialNumber": "20084471-2885",
     "status": 3,
-    "waterDepth": null
+    "waterDepth": null,
+    "riserType": 2,
+    "riserdatecreated": 1736279187
   }
 }
