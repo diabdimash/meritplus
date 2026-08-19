@@ -6,6 +6,8 @@ Enterprise-grade modular application for riser inspection management
 from nicegui import ui, app
 from features.home.page import create_home_page
 from features import registry
+from ui import theme
+from ui.login import create_login_page
 from core.logger import setup_logger
 from config.settings import settings
 from core.job_manager import job_manager
@@ -61,6 +63,12 @@ def home():
     create_home_page()
 
 
+@ui.page('/login')
+def login():
+    """Sign in screen. Sign out returns here."""
+    create_login_page()
+
+
 def register_feature_routes():
     """
     One route per built feature, from features/registry.py.
@@ -90,7 +98,7 @@ def main():
         reload=settings.DEBUG,
         show=settings.DEBUG,  # never try to open a browser on a server
         native=False,  # Set to True for desktop app
-        favicon='🔧',
+        favicon='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%231f3a5f%22/><text x=%2216%22 y=%2221%22 font-family=%22system-ui%22 font-size=%2214%22 font-weight=%22600%22 fill=%22white%22 text-anchor=%22middle%22>M</text></svg>',
         dark=False,
         storage_secret=settings.STORAGE_SECRET,
     )

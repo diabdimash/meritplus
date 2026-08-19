@@ -1,0 +1,172 @@
+"""
+The app shell: one sidebar, one content area, on every page.
+
+Each page used to draw its own header, with its own gradient and its own copy of
+the sign in controls. Navigation lived only on the overview, so moving between
+tools meant going back first. This puts navigation and identity in one place.
+
+A page calls ``app_shell(...)`` once and then builds its content as before::
+
+    def create_disposition_page():
+        app_shell('Disposition Report', 'Generate reports from inspections')
+        ...page content...
+
+The sidebar is a NiceGUI drawer, which renders outside the page's content slot,
+so adopting the shell does not mean re indenting a page.
+
+Navigation comes from features/registry.py, so a new tool appears in the sidebar
+by being declared, exactly as it already appears on the overview.
+"""
+
+from contextlib import contextmanager
+from typing import Optional
+
+from nicegui import ui
+
+from core import session
+from features import registry
+from ui import theme
+
+
+def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None):
+    """
+    Draw the sidebar, and the page heading if one is given.
+
+    `current` marks the active navigation entry, defaulting to the browser's
+    path so a page rarely passes it.
+    """
+    theme.apply()
+
+    if current is None:
+        try:
+            current = ui.context.client.page.path
+        except Exception:
+            current = None
+
+    with ui.left_drawer(fixed=True, bordered=False, elevated=False) \
+            .props('width=248 :mini=false persistent show-if-above') \
+            .classes('app-sidebar').style('padding: 0;'):
+        with ui.element('div').classes('app-brand'):
+            ui.label('Merit Plus').classes('app-brand-name')
+            ui.label('Riser tooling').classes('app-brand-sub')
+        _nav(current)
+        _profile()
+
+    if title:
+        with ui.column().classes('gap-0 mb-6 w-full'):
+            ui.label(title).classes('page-title')
+            if subtitle:
+                ui.label(subtitle).classes('page-subtitle')
+
+
+def _profile():
+    """Signed in identity, at the foot of the sidebar."""
+    auth = session.get_auth()
+    email = auth.get_user_email() or ''
+
+    with ui.element('div').classes('app-profile'):
+        if not auth.is_authenticated():
+            with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                ui.icon('person_outline').classes('text-lg') \
+                    .style('color: var(--text-faint);')
+                ui.label('Not signed in').classes('app-profile-meta')
+            ui.button('Sign in', on_click=lambda: ui.navigate.to('/login')) \
+                .props('flat dense no-caps size=sm').classes('mt-1') \
+                .style('color: var(--accent); padding-left: 0;')
+            return
+
+        with ui.row().classes('items-center gap-3 w-full no-wrap'):
+            with ui.element('div').classes('app-avatar'):
+                ui.label(theme.initials(email))
+            with ui.column().classes('gap-0 min-w-0'):
+                ui.label(email.split('@')[0]).classes('app-profile-name')
+                ui.label(email.split('@')[-1]).classes('app-profile-meta')
+
+        ui.button('Sign out', icon='logout', on_click=_sign_out) \
+            .props('flat dense no-caps size=sm').classes('mt-2') \
+            .style('color: var(--text-muted); padding-left: 0;')
+
+
+def _sign_out():
+    session.end_current()
+    ui.navigate.to('/login')
+
+
+def _nav(current: Optional[str]):
+    """Navigation, drawn from the feature registry."""
+    with ui.element('div').classes('app-nav'):
+        ui.label('Tools').classes('app-nav-label')
+
+        overview = ui.element('div').classes('app-nav-item')
+        with overview:
+            ui.icon('dashboard').classes('text-lg')
+            ui.label('Overview')
+        if current == '/':
+            overview.classes(add='active')
+        else:
+            overview.on('click', lambda: ui.navigate.to('/'))
+
+        for feature in registry.FEATURES:
+            entry = ui.element('div').classes('app-nav-item')
+            with entry:
+                ui.icon(feature.icon).classes('text-lg')
+                ui.label(feature.title)
+                if not feature.is_built:
+                    ui.space()
+                    ui.label('Soon').classes('app-profile-meta')
+            if not feature.is_built:
+                entry.classes(add='disabled')
+            elif feature.route == current:
+                entry.classes(add='active')
+            else:
+                entry.on('click', lambda r=feature.route: ui.navigate.to(r))
+
+
+def require_sign_in(what: str = 'this tool') -> bool:
+    """
+    Show a sign in prompt in place of a tool, and report whether to continue.
+
+    A page calls this after app_shell() and returns early when it is False, so
+    an unauthenticated visitor sees an explanation rather than a form that
+    cannot be used.
+    """
+    if session.get_auth().is_authenticated():
+        return True
+
+    with ui.element('div').classes('panel w-full'):
+        with ui.element('div').classes('panel-body'):
+            with ui.column().classes('gap-3'):
+                ui.label('Sign in to use ' + what) \
+                    .style('font-weight: 560; font-size: 0.95rem;')
+                ui.label('This tool reads and writes your Merit account, so it '
+                         'needs your Merit credentials.') \
+                    .style('font-size: 0.83rem; color: var(--text-muted);')
+                ui.button('Sign in', on_click=lambda: ui.navigate.to('/login')) \
+                    .props('unelevated no-caps').classes('self-start')
+    return False
+
+
+@contextmanager
+def panel(heading: str = ''):
+    """A bordered section. Replaces the ad hoc cards pages were drawing."""
+    with ui.element('div').classes('panel w-full'):
+        if heading:
+            ui.label(heading).classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            yield
+
+
+def status(container, text: str, tone: str = 'neutral'):
+    """
+    Set a status line: an icon and a sentence, never a symbol in the string.
+
+    tone is neutral, positive, caution or critical.
+    """
+    icons = {'neutral': '', 'positive': 'check_circle',
+             'caution': 'error_outline', 'critical': 'cancel'}
+    container.clear()
+    container.classes(replace=f'status status-{tone}')
+    with container:
+        if icons.get(tone):
+            ui.icon(icons[tone]).classes('text-base')
+        ui.label(text)

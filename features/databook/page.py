@@ -12,7 +12,7 @@ from datetime import datetime
 from core.logger import logger
 from config.settings import settings
 from core import session, sites
-from ui.auth_panel import AuthPanel
+from ui.layout import app_shell, require_sign_in
 from core.session import auth_manager  # resolves to the calling browser's session
 from features.databook.uploader import DataBookUploader
 
@@ -211,22 +211,11 @@ def create_databook_page():
     
 
 
-    def on_signed_in():
-        # The roster is empty until someone is signed in; fill the dropdown now.
-        sites.refresh_into(ui_state.get('site_select'), session.get_auth())
 
-    auth_panel = AuthPanel(on_login=on_signed_in)
-    ui_state['auth_panel'] = auth_panel
-
-    with ui.header().classes('items-center justify-between shadow-md').style(
-        'background: linear-gradient(135deg, #f46b45 0%, #eea849 100%); padding: 0.5rem 1.5rem;'
-    ):
-        with ui.row().classes('items-center gap-2'):
-            ui.button(icon='arrow_back', on_click=lambda: ui.navigate.to('/')).props('flat dense').classes('text-white')
-            ui.icon('cloud_upload').classes('text-xl')
-            ui.label('Data Book Uploader').classes('text-h6 text-weight-medium')
-        
-        auth_panel.render()
+    app_shell('Databook Uploader',
+              'Upload databooks to a riser library in Merit')
+    if not require_sign_in('the databook uploader'):
+        return
     
     # Main wrapper
     with ui.element('div').classes('databook-page-wrapper'):
@@ -728,7 +717,7 @@ async def do_upload(files: list, site_id: str, issued_by: str, progress, progres
                 success_count += 1
                 
                 if '_dialog_status' in file_entry:
-                    file_entry['_dialog_status'].text = '✓ Success'
+                    file_entry['_dialog_status'].text = 'Success'
                     file_entry['_dialog_status'].classes(replace='text-caption text-positive')
                 
                 logger.info(f"Upload success: {file_entry['filename']}")
@@ -738,7 +727,7 @@ async def do_upload(files: list, site_id: str, issued_by: str, progress, progres
                 fail_count += 1
                 
                 if '_dialog_status' in file_entry:
-                    file_entry['_dialog_status'].text = f'✗ {error}'
+                    file_entry['_dialog_status'].text = f'{error}'
                     file_entry['_dialog_status'].classes(replace='text-caption text-negative')
                 
                 logger.error(f"Upload failed: {file_entry['filename']} - {error}")
@@ -749,7 +738,7 @@ async def do_upload(files: list, site_id: str, issued_by: str, progress, progres
             fail_count += 1
             
             if '_dialog_status' in file_entry:
-                file_entry['_dialog_status'].text = f'✗ {e}'
+                file_entry['_dialog_status'].text = f'{e}'
                 file_entry['_dialog_status'].classes(replace='text-caption text-negative')
             
             logger.error(f"Upload exception: {file_entry['filename']} - {e}")

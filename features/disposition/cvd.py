@@ -110,10 +110,10 @@ class DispositionModule:
         output_stem: str = "Disposition",
         include_images: bool = True,
         end_date: datetime = None,
-        include_adhoc: bool = True,          # ← ADD
-        include_annual: bool = True,         # ← ADD
-        include_major: bool = True,          # ← ADD
-        confirmed_only: bool = False         # ← ADD
+        include_adhoc: bool = True,  #
+        include_annual: bool = True,  #
+        include_major: bool = True,  #
+        confirmed_only: bool = False  #
     ) -> str:
         """
         Run the complete disposition report generation

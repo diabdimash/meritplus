@@ -321,17 +321,14 @@ class COSGenerator:
                 if word_app:
                     time.sleep(0.3)
         
-        finally:
-            # ⭐ Close Word FIRST
+        finally:  #Close Word FIRST
             if word_app:
                 try:
                     word_app.Quit()
                     word_app = None
                     logger.info("Word application closed")
                 except:
-                    pass
-                
-                # ⭐ Force cleanup
+                    pass  #Force cleanup
                 import gc
                 gc.collect()
                 time.sleep(1)  # Wait for Word to fully exit
@@ -340,9 +337,7 @@ class COSGenerator:
                     import pythoncom
                     pythoncom.CoUninitialize()
                 except:
-                    pass
-            
-            # ⭐ Cleanup leftover Word files if only PDF was requested
+                    pass  #Cleanup leftover Word files if only PDF was requested
             if output_pdf and not output_word:
                 time.sleep(0.5)  # Extra wait
                 for result in results:
@@ -372,7 +367,7 @@ class COSGenerator:
     ) -> Dict[str, str]:
         """Generate a single document"""
         results = {'pdf': None, 'word': None, 'error': None}
-        word_doc = None  # ⭐ Track document reference
+        word_doc = None  #Track document reference
         
         try:
             # Load template
@@ -426,21 +421,15 @@ class COSGenerator:
                             str(pdf_path.resolve()),
                             17,     # wdExportFormatPDF
                             False   # OpenAfterExport
-                        )
-                        
-                        # ⭐ Properly close and release
+                        )  #Properly close and release
                         word_doc.Close(0)  # 0 = wdDoNotSaveChanges
-                        word_doc = None
-                        
-                        # ⭐ Force garbage collection to release COM object
+                        word_doc = None  #Force garbage collection to release COM object
                         import gc
                         gc.collect()
                         
-                        time.sleep(0.3)  # ⭐ Wait for file handle to release
+                        time.sleep(0.3)  #Wait for file handle to release
                         
-                        results['pdf'] = str(pdf_path)
-                        
-                        # ⭐ Delete Word file if not needed
+                        results['pdf'] = str(pdf_path)  #Delete Word file if not needed
                         if not output_word:
                             try:
                                 if word_path.exists():
@@ -458,8 +447,7 @@ class COSGenerator:
                         
                         break  # Success
                         
-                    except Exception as e:
-                        # ⭐ Make sure to close doc on error too
+                    except Exception as e:  #Make sure to close doc on error too
                         if word_doc:
                             try:
                                 word_doc.Close(0)
@@ -490,8 +478,7 @@ class COSGenerator:
             logger.error(f"Error generating document: {e}")
             results['error'] = str(e)
         
-        finally:
-            # ⭐ Ensure document is closed
+        finally:  #Ensure document is closed
             if word_doc:
                 try:
                     word_doc.Close(0)

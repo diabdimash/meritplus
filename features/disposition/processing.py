@@ -141,8 +141,7 @@ class DataProcessor:
         qualifying = []
         
         for comp_key, comp_val in components.items():
-            for sub_key, sub_val in comp_val.get('subComponents', {}).items():
-                # ⭐ FIX: Check both generalCondition and condition fields
+            for sub_key, sub_val in comp_val.get('subComponents', {}).items():  #: Check both generalCondition and condition fields
                 condition_id = (
                     sub_val.get('generalCondition', {}).get('id') or 
                     sub_val.get('condition', {}).get('id') or 

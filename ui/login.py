@@ -1,0 +1,114 @@
+"""
+Signing in, as a screen rather than a dialog.
+
+The app has no accounts of its own: a person signs in with their Merit
+credentials and the cookies Merit returns authorise everything after. That is
+worth showing plainly on a page of its own, rather than in a dialog floating
+over a tool that cannot be used yet.
+
+Only the address is remembered, per browser. Passwords are never stored.
+"""
+
+import asyncio
+from typing import Optional
+
+from nicegui import ui
+
+from core import session, sites
+from core.logger import logger
+from ui import theme
+
+
+def create_login_page(redirect_to: str = '/'):
+    """The sign in screen."""
+    theme.apply()
+
+    if session.get_auth().is_authenticated():
+        ui.navigate.to(redirect_to)
+        return
+
+    with ui.element('div').classes(
+        'w-full min-h-screen flex items-center justify-center'
+    ).style('background: var(--surface-sunken);'):
+
+        with ui.column().classes('gap-6 items-center').style('width: 380px;'):
+
+            with ui.column().classes('gap-1 items-center'):
+                ui.label('Merit Plus').classes('text-lg') \
+                    .style('font-weight: 650; letter-spacing: 0.01em;')
+                ui.label('Riser tooling').classes('app-brand-sub')
+
+            with ui.element('div').classes('panel w-full'):
+                with ui.element('div').classes('app-nav').style('padding: 26px 26px 22px;'):
+                    with ui.column().classes('w-full gap-4'):
+
+                        ui.label('Sign in with your Merit account') \
+                            .style('font-size: 0.86rem; color: var(--text-muted);')
+
+                        email = ui.input(
+                            label='Email',
+                            value=session.remembered_email() or '',
+                        ).props('outlined dense autofocus').classes('w-full')
+
+                        password = ui.input(
+                            label='Password', password=True,
+                            password_toggle_button=True,
+                        ).props('outlined dense').classes('w-full')
+
+                        remember = ui.checkbox('Remember my email', value=True) \
+                            .props('dense').style('font-size: 0.82rem;')
+
+                        message = ui.element('div').classes('status status-neutral')
+
+                        submit = ui.button('Sign in').props('unelevated no-caps') \
+                            .classes('w-full')
+
+                        def attempt():
+                            if not email.value or not password.value:
+                                _say(message, 'Enter your email and password', 'caution')
+                                return
+                            submit.disable()
+                            _say(message, 'Signing in', 'neutral')
+                            asyncio.create_task(
+                                _sign_in(email.value, password.value, remember.value,
+                                         message, submit, redirect_to))
+
+                        submit.on('click', attempt)
+                        password.on('keydown.enter', attempt)
+                        email.on('keydown.enter', attempt)
+
+            ui.label('Your credentials go to Merit. This app stores no password.') \
+                .style('font-size: 0.74rem; color: var(--text-faint); text-align: center;')
+
+
+async def _sign_in(email: str, password: str, remember: bool,
+                   message, submit, redirect_to: str):
+    # Bind the concrete AuthManager before crossing onto a worker thread.
+    auth = session.get_auth()
+    ok = await asyncio.get_event_loop().run_in_executor(
+        None, lambda: auth.login(email, password, remember))
+
+    if not ok:
+        submit.enable()
+        _say(message, 'That email and password were not accepted', 'critical')
+        return
+
+    if remember:
+        session.remember_email(email)
+    logger.info(f"User signed in: {email}")
+
+    # Warm the roster while the request context still exists, so the first tool
+    # opened already has its sites.
+    await asyncio.get_event_loop().run_in_executor(None, lambda: sites.refresh(auth))
+
+    ui.navigate.to(redirect_to)
+
+
+def _say(container, text: str, tone: str):
+    icons = {'neutral': '', 'caution': 'error_outline', 'critical': 'cancel'}
+    container.clear()
+    container.classes(replace=f'status status-{tone}')
+    with container:
+        if icons.get(tone):
+            ui.icon(icons[tone]).classes('text-base')
+        ui.label(text)

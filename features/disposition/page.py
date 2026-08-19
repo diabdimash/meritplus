@@ -12,7 +12,7 @@ from nicegui import ui, app
 from datetime import datetime, timedelta
 from ui.forms import create_checkbox, create_button
 from core import session, sites
-from ui.auth_panel import AuthPanel
+from ui.layout import app_shell, require_sign_in
 from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
 from features.disposition.cvd import DispositionModule
@@ -40,31 +40,16 @@ def create_disposition_page():
     """Create professional disposition page"""
     ui_state = {'site_select': None}
 
-    def on_signed_in():
-        # Runs in the request context after a successful login. The report
-        # modules are bound to this browser's Merit session, and the site
-        # dropdown is filled -- the roster is empty until someone is signed in,
-        # so this is what makes it appear.
+    app_shell('Disposition Report',
+              'Generate riser disposition reports from Merit inspections')
+    if not require_sign_in('the disposition report'):
+        return
+
+    # Signing in happens on /login, so the page binds its own dependencies on
+    # arrival rather than waiting for a callback that fires on another screen.
+    user = session.current()
+    if not user.disposition_module or not user.hmh_module:
         _build_modules()
-        sites.refresh_into(ui_state.get('site_select'), session.get_auth())
-
-    def on_signed_out():
-        if ui_state.get('site_select') is not None:
-            ui_state['site_select'].options = {}
-            ui_state['site_select'].update()
-
-    auth_panel = AuthPanel(on_login=on_signed_in, on_logout=on_signed_out)
-    ui_state['auth_panel'] = auth_panel
-
-    # Compact professional header
-    with ui.header().classes('items-center justify-between shadow-md').style('background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 0.75rem 2rem;'):
-        with ui.row().classes('items-center gap-3'):
-            ui.button(icon='arrow_back', on_click=lambda: ui.navigate.to('/')).props('flat dense').classes('text-white')
-            ui.icon('assessment').classes('text-2xl')
-            ui.label('Disposition Report Generator').classes('text-h6 text-weight-medium')
-        
-        auth_panel.render()
-
     # Main container - Two columns
     with ui.row().classes('w-full max-w-7xl mx-auto p-6 gap-6'):
         
@@ -82,9 +67,7 @@ def create_disposition_page():
                 with ui.column().classes('w-full gap-2'):
                     with ui.row().classes('items-center gap-2'):
                         ui.icon('location_on').classes('text-primary')
-                        ui.label('Site Selection').classes('text-subtitle1 text-weight-medium')
-                        
-                        # ⭐ ADD: Refresh button
+                        ui.label('Site Selection').classes('text-subtitle1 text-weight-medium')  #: Refresh button
                         refresh_sites_btn = ui.button(
                             icon='refresh',
                             on_click=lambda: sites.refresh_into(ui_state['site_select'], session.get_auth())
@@ -95,9 +78,7 @@ def create_disposition_page():
                         options=sites.options(),
                         multiple=True,
                         with_input=True
-                    ).props('outlined use-chips use-input').classes('w-full')
-                    
-                    # ⭐ ADD: Store reference
+                    ).props('outlined use-chips use-input').classes('w-full')  #: Store reference
                     ui_state['site_select'] = site_select
                 
                 ui.separator()
@@ -326,13 +307,13 @@ def start_generation(
     # looked up there, because the work ends up on a worker thread.
     user = session.current()
     if not user.disposition_module or not user.hmh_module or not user.auth.is_authenticated():
-        status_message.text = '⚠️ Please login first'
+        status_message.text = 'Please login first'
         status_message.classes(replace='text-caption text-negative text-center')
-        ui_state['auth_panel'].open_dialog()
+        ui.navigate.to('/login')
         return
     
     if not site_ids:
-        status_message.text = '⚠️ Please select at least one site'
+        status_message.text = 'Please select at least one site'
         status_message.classes(replace='text-caption text-warning text-center')
         return
     
@@ -342,7 +323,7 @@ def start_generation(
     # in ReportRequest; anything the user can fix is reported here first so they
     # get a message rather than an exception.
     if not include_adhoc and not include_annual and not include_major:
-        status_message.text = '⚠️ Please select at least one inspection type'
+        status_message.text = 'Please select at least one inspection type'
         status_message.classes(replace='text-caption text-warning text-center')
         return
 
@@ -362,13 +343,13 @@ def start_generation(
             include_images=include_images,
         )
     except ValueError as e:
-        status_message.text = f'⚠️ {e}'
+        status_message.text = f'{e}'
         status_message.classes(replace='text-caption text-warning text-center')
         return
 
     report = user.hmh_module if report_type == 'HMH' else user.disposition_module
 
-    status_message.text = '✓ Job started! Check "Generated Reports" for progress.'
+    status_message.text = 'Job started! Check "Generated Reports" for progress.'
     status_message.classes(replace='text-caption text-info text-center')
 
     asyncio.create_task(async_generate_report(

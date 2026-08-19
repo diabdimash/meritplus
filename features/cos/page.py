@@ -13,7 +13,7 @@ from datetime import datetime
 from core.logger import logger
 from config.settings import settings
 from core import session, sites
-from ui.auth_panel import AuthPanel
+from ui.layout import app_shell, require_sign_in
 from core.session import auth_manager  # resolves to the calling browser's session
 from features.cos.generator import COSGenerator
 from features.cos.uploader import COSUploader
@@ -230,22 +230,11 @@ def create_cos_page():
     ''')
     
     # Header with login
-    def on_signed_in():
-        # The roster is empty until someone is signed in; fill the dropdown now.
-        sites.refresh_into(ui_state.get('site_select'), session.get_auth())
 
-    auth_panel = AuthPanel(on_login=on_signed_in)
-    ui_state['auth_panel'] = auth_panel
-
-    with ui.header().classes('items-center justify-between shadow-md').style(
-        'background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); padding: 0.5rem 1.5rem;'
-    ):
-        with ui.row().classes('items-center gap-2'):
-            ui.button(icon='arrow_back', on_click=lambda: ui.navigate.to('/')).props('flat dense').classes('text-white')
-            ui.icon('description').classes('text-xl')
-            ui.label('COS Generator').classes('text-h6 text-weight-medium')
-        
-        auth_panel.render()
+    app_shell('COS Generator',
+              'Generate Certificate of Service letters and file them to Merit')
+    if not require_sign_in('the COS generator'):
+        return
     
     # Wrapper for zoom-based scaling
     with ui.element('div').classes('cos-page-wrapper'):
@@ -492,7 +481,7 @@ def update_selected_count(ui_state: dict):
 def show_upload_dialog(ui_state: dict):
     """Show upload dialog with file selection and individual status"""
     if not auth_manager.is_authenticated():
-        ui_state['auth_panel'].open_dialog()
+        ui.navigate.to('/login')
         return
     
     # Get selected rows that haven't been uploaded
@@ -574,7 +563,7 @@ def show_upload_dialog(ui_state: dict):
                     # belong to, so they must be the pressing user's.
                     upload_auth = session.get_auth()
                     if not site_select.value:
-                        overall_status.text = '⚠️ Please select a site'
+                        overall_status.text = 'Please select a site'
                         overall_status.classes(replace='text-caption text-warning text-center')
                         return
                     
@@ -626,13 +615,13 @@ def show_upload_dialog(ui_state: dict):
                     
                     # Final status
                     if success_count == total:
-                        overall_status.text = f'✓ Successfully uploaded {success_count}/{total} certificates!'
+                        overall_status.text = f'Successfully uploaded {success_count}/{total} certificates!'
                         overall_status.classes(replace='text-caption text-positive text-center')
                     elif success_count > 0:
-                        overall_status.text = f'⚠️ Uploaded {success_count}/{total} - some failed'
+                        overall_status.text = f'Uploaded {success_count}/{total} - some failed'
                         overall_status.classes(replace='text-caption text-warning text-center')
                     else:
-                        overall_status.text = f'✗ All uploads failed'
+                        overall_status.text = f'All uploads failed'
                         overall_status.classes(replace='text-caption text-negative text-center')
                     
                     # Update results table
@@ -1084,17 +1073,17 @@ async def start_generation(ui_state, template_name, output_pdf, output_word, nam
     """Start document generation - optionally only for new/modified rows"""
     
     if not template_name or template_name == 'No templates found':
-        status_message.text = '⚠️ Please select a template'
+        status_message.text = 'Please select a template'
         status_message.classes(replace='text-caption text-warning text-center')
         return
     
     if not ui_state['data_rows']:
-        status_message.text = '⚠️ Please add data rows'
+        status_message.text = 'Please add data rows'
         status_message.classes(replace='text-caption text-warning text-center')
         return
     
     if not output_pdf and not output_word:
-        status_message.text = '⚠️ Select at least one output format'
+        status_message.text = 'Select at least one output format'
         status_message.classes(replace='text-caption text-warning text-center')
         return
     
@@ -1116,7 +1105,7 @@ async def start_generation(ui_state, template_name, output_pdf, output_word, nam
             row['_selected'] = False
     
     if not rows_to_generate:
-        status_message.text = '✓ All documents already generated!'
+        status_message.text = 'All documents already generated!'
         status_message.classes(replace='text-caption text-positive text-center')
         return
     
@@ -1175,15 +1164,15 @@ async def start_generation(ui_state, template_name, output_pdf, output_word, nam
             switch_tab(ui_state, 'results', ui_state['input_tab_btn'], ui_state['results_tab_btn'])
         
         if success_count == total:
-            status_message.text = f'✓ Generated {success_count} document(s)!'
+            status_message.text = f'Generated {success_count} document(s)!'
             status_message.classes(replace='text-caption text-positive text-center')
         else:
-            status_message.text = f'⚠️ {success_count}/{total} successful'
+            status_message.text = f'{success_count}/{total} successful'
             status_message.classes(replace='text-caption text-warning text-center')
         
     except Exception as e:
         logger.error(f"Generation error: {e}")
-        status_message.text = f'✗ Error: {str(e)}'
+        status_message.text = f'Error: {str(e)}'
         status_message.classes(replace='text-caption text-negative text-center')
     
     finally:

@@ -52,7 +52,7 @@ class HMHDispositionModule:
         output_filename: str,
         start_date: datetime = None,
         end_date: datetime = None,
-        min_notes_condition: int = 1,        # ← Renamed for clarity
+        min_notes_condition: int = 1,  #
         include_adhoc: bool = True,          
         include_annual: bool = True,         
         include_major: bool = True,          
@@ -197,7 +197,7 @@ class HMHDispositionModule:
                     try:
                         # Handle timestamp (SECONDS, not milliseconds)
                         if isinstance(inspection[field], (int, float)):
-                            inspection_date = datetime.fromtimestamp(inspection[field])  # ← Removed / 1000
+                            inspection_date = datetime.fromtimestamp(inspection[field])  #Removed / 1000
                         # Handle string date
                         elif isinstance(inspection[field], str):
                             inspection_date = datetime.fromisoformat(inspection[field].replace('Z', '+00:00'))
@@ -491,7 +491,7 @@ class HMHDispositionModule:
             
             ws.column_dimensions['H'].width = 80
             ws.column_dimensions['M'].width = 120
-            ws.cell(row=7, column=13).value = "DEBUG - All Conditions"  # ← ADD
+            ws.cell(row=7, column=13).value = "DEBUG - All Conditions"  #
             ws.cell(row=7, column=13).font = Font(bold=True, color='000000')
 
             # Add current date to H2
@@ -765,11 +765,11 @@ class HMHDispositionModule:
                 
                 # Output header
                 if subcomponent_mismatch:
-                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id} ❌ MISMATCH (Max={max_subfield_condition})")
+                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id} MISMATCH (Max={max_subfield_condition})")
                 elif has_critical_ndt:
-                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id} ✓ (NDT Fail recorded)")
+                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id}  (NDT Fail recorded)")
                 else:
-                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id} ✓")
+                    debug_lines.append(f"  {sub_name}: Gen={general_condition_id} ")
                 
                 # Output grouped fields horizontally
                 if grouped_fields:
@@ -781,7 +781,7 @@ class HMHDispositionModule:
                             field_lines.append(f"{group_name}({', '.join(parts)})")
                         else:
                             # Single value
-                            marker = " ❌REJECT" if (group_data == '5' and 'ndt' in group_name.lower()) else ""
+                            marker = "REJECT" if (group_data == '5' and 'ndt' in group_name.lower()) else ""
                             field_lines.append(f"{group_name}:{group_data}{marker}")
                     
                     # Join fields with semicolons - all on fewer lines
@@ -793,9 +793,9 @@ class HMHDispositionModule:
         
         # Summary
         if has_mismatch:
-            debug_lines[0] = "⚠️ MISMATCH DETECTED"
+            debug_lines[0] = "MISMATCH DETECTED"
         else:
-            debug_lines[0] = "✓ ALL OK"
+            debug_lines[0] = "ALL OK"
         
         return "\n".join(debug_lines)
 
@@ -1218,7 +1218,7 @@ class HMHDispositionModule:
                     latest[riser_id] = {'inspection': inspection, 'date': insp_date}
         
         result = [entry['inspection'] for entry in latest.values()]
-        logger.info(f"Latest-only: reduced {len(inspections)} → {len(result)} inspections")
+        logger.info(f"Latest-only: reduced {len(inspections)}  {len(result)} inspections")
         return result
 
     def _get_sort_key(self, insp_data: Dict):

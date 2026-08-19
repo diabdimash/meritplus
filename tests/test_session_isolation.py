@@ -160,24 +160,26 @@ def test_prune_drops_idle_sessions_only(alice, bob):
         assert session.current() is not None
 
 
-# --- the shared sign-in panel --------------------------------------------
+# --- the app shell ---------------------------------------------------------
 
 def test_no_page_defines_its_own_sign_in_flow():
     """
     The login dialog, its handler and logout lived in all three pages as
-    near-identical copies, and disposition.py had accumulated three login
-    handlers of which two were unreachable. One module owns this now.
+    near-identical copies. Signing in is now one screen, and the shell carries
+    identity, so no page may grow its own again.
     """
     import importlib
-    for name in ('features.disposition.page', 'features.cos.page', 'features.databook.page'):
+    for name in ('features.disposition.page', 'features.cos.page',
+                 'features.databook.page'):
         page = importlib.import_module(name)
         for gone in ('show_login_dialog', 'do_login', 'async_do_login',
                      'async_login', 'async_login_and_refresh_sites', 'handle_logout'):
             assert not hasattr(page, gone), f"{name} still defines {gone}"
 
 
-def test_auth_panel_logout_ends_only_the_calling_session(alice, bob):
-    from ui.auth_panel import AuthPanel
+def test_signing_out_ends_only_the_calling_session(alice, bob):
+    """What the sidebar's Sign out does."""
+    from ui import layout
 
     with as_browser(alice):
         _sign_in(session.get_auth(), 'alice@example.com', 'alice-cookie')
@@ -185,29 +187,25 @@ def test_auth_panel_logout_ends_only_the_calling_session(alice, bob):
         _sign_in(session.get_auth(), 'bob@example.com', 'bob-cookie')
 
     with as_browser(alice):
-        AuthPanel().log_out()
+        session.end_current()
 
     with as_browser(bob):
         assert session.get_auth().get_user_email() == 'bob@example.com'
     assert session.active_count() == 1
+    assert callable(layout._sign_out)
 
 
-def test_auth_panel_reports_the_calling_browsers_state(alice, bob):
-    from ui.auth_panel import AuthPanel
-    panel = AuthPanel()
-
+def test_the_shell_reports_the_calling_browsers_identity(alice, bob):
     with as_browser(alice):
         _sign_in(session.get_auth(), 'alice@example.com', 'alice-cookie')
-        assert panel.is_authenticated is True
+        assert session.get_auth().is_authenticated() is True
 
     with as_browser(bob):
-        assert panel.is_authenticated is False
+        assert session.get_auth().is_authenticated() is False
 
 
-def test_on_logout_callback_runs():
-    from ui.auth_panel import AuthPanel
-    called = []
-    panel = AuthPanel(on_logout=lambda: called.append(True))
-    with as_browser({}):
-        panel.log_out()
-    assert called == [True]
+def test_avatar_initials_come_from_the_address():
+    from ui.theme import initials
+    assert initials('di.abdimash@mertonriser.com') == 'DA'
+    assert initials('alice@example.com') == 'AL'
+    assert initials('') == '?'
