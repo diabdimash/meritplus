@@ -1,11 +1,13 @@
 """
 Merit's concepts as values. Terms follow CONTEXT.md.
 
-Every ``from_merit`` is a translation from one of Merit's response shapes. They
-are deliberately forgiving, because Merit is inconsistent in places: a
-sub-component's grade arrives as ``generalCondition`` or ``condition``, and a
-serial number has been seen as both ``serialNumber`` and ``serialnumber``.
-Settling that once, here, is the point of the layer.
+Every ``from_merit`` is a translation from one of Merit's response shapes.
+
+These were derived from the code that consumes Merit -- not from captured
+responses, which do not exist in this repo. Fields are therefore limited to
+those the working code is observed to read. Where Merit genuinely is
+inconsistent, that is settled here: a sub-component's grade arrives as
+``generalCondition`` or ``condition`` depending on the inspection.
 
 Nothing in this module touches the network or the filesystem.
 """
@@ -94,26 +96,39 @@ class Riser:
     Merit calls this a `riser` and hangs a `jointNumber` off it. The joint
     number is its position in a string; the serial number identifies the
     physical riser for life.
+
+    Fields here are only those the working code is observed to read. Anything
+    Merit may also send but nothing consumes is deliberately absent rather than
+    guessed at -- an invented field that silently reads None is worse than no
+    field at all.
     """
 
     id: str
     joint_number: str = ''
     serial_number: str = ''
-    riser_type: str = ''
-    buoyancy_rating: str = ''
+    #: Merit sends `buoyancy` as a flag, not a rating. The rating printed on a
+    #: COS letter ("8000") comes from the Excel input, not from here.
+    has_buoyancy: bool = False
+    water_depth: str = ''
+    site_name: str = ''
+    status: str = ''
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
         if not source:
             return None
         return cls(
-            id=str(_first(source, 'id', default='')),
-            joint_number=str(_first(source, 'jointNumber', 'jointnumber', default='')).strip(),
-            # Both spellings have been observed in the wild; settled here rather
-            # than guessed at each call site.
-            serial_number=str(_first(source, 'serialNumber', 'serialnumber', default='')).strip(),
-            riser_type=str(_first(source, 'type', 'riserType', default='')).strip(),
-            buoyancy_rating=str(_first(source, 'buoyancyRating', 'buoyancy', default='')).strip(),
+            id=str(source.get('id', '')),
+            joint_number=str(source.get('jointNumber', '')).strip(),
+            # Merit sends camelCase. The lowercase spelling appears once in the
+            # codebase, in a method with no callers, and reads a key that does
+            # not exist -- tolerated here so that mistake cannot be repeated.
+            serial_number=str(_first(source, 'serialNumber', 'serialnumber',
+                                     default='')).strip(),
+            has_buoyancy=source.get('buoyancy') == 1,
+            water_depth=str(source.get('waterDepth', '')).strip(),
+            site_name=str((source.get('site') or {}).get('name', '')).strip(),
+            status=str((source.get('status') or {}).get('name', '')).strip(),
         )
 
 
@@ -158,8 +173,28 @@ class Inspection:
             riser=Riser.from_merit(body.get('riser')),
             type=InspectionType.of((body.get('type') or {}).get('name', '')),
             status=str((body.get('status') or {}).get('name', '')).upper(),
+            date=cls._date(body),
             sub_components=cls._sub_components(body.get('components') or {}),
         )
+
+    #: Merit has used all of these for the inspection date, as epoch numbers or
+    #: ISO strings. Ported from the working filter in the HMH report.
+    DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate')
+
+    @classmethod
+    def _date(cls, body: Dict) -> Optional[datetime]:
+        for name in cls.DATE_FIELDS:
+            raw = body.get(name)
+            if raw in (None, ''):
+                continue
+            try:
+                if isinstance(raw, (int, float)):
+                    return datetime.fromtimestamp(raw)
+                if isinstance(raw, str):
+                    return datetime.fromisoformat(raw.replace('Z', '+00:00'))
+            except (ValueError, OSError, OverflowError):
+                continue
+        return None
 
     @staticmethod
     def _sub_components(components: Dict[str, Any]) -> List[SubComponent]:

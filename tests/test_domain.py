@@ -1,8 +1,10 @@
 """
 Translating Merit's responses into the model.
 
-Merit is inconsistent in ways the features used to each guess at separately.
-These pin the translations so the guessing happens once. Terms follow CONTEXT.md.
+The model was derived from the code that consumes Merit, not from captured
+responses -- none exist in this repo. These tests pin what that code is observed
+to read, so the translation is stated once instead of guessed per feature.
+Terms follow CONTEXT.md.
 """
 
 from domain import Condition, Inspection, InspectionType, Riser, Site, SubComponent
@@ -10,10 +12,12 @@ from domain import Condition, Inspection, InspectionType, Riser, Site, SubCompon
 
 # --- serial number casing -------------------------------------------------
 
-def test_serial_number_is_read_whichever_way_merit_spells_it():
+def test_serial_number_is_read_whichever_way_it_is_spelled():
     """
-    features/disposition/hmh.py reads both 'serialNumber' and 'serialnumber'
-    because nobody could be sure which Merit sends. Settled here instead.
+    Merit sends camelCase; the logs only ever show `serialNumber`. hmh.py also
+    reads `serialnumber` off the same object, which yields "Unknown" -- it
+    survives only because its method has no callers. Tolerated here so the
+    mistake cannot be repeated.
     """
     assert Riser.from_merit({'id': '1', 'serialNumber': '20091485-10632'}).serial_number \
         == '20091485-10632'
@@ -25,6 +29,51 @@ def test_riser_fields_are_stripped():
     riser = Riser.from_merit({'id': '1', 'jointNumber': '  AMS-106 ', 'serialNumber': ' X '})
     assert riser.joint_number == 'AMS-106'
     assert riser.serial_number == 'X'
+
+
+def test_buoyancy_is_a_flag_not_a_rating():
+    """
+    cvd.py reads `riser_info.get('buoyancy') == 1`. The "8000" on a COS letter
+    is a rating supplied with the certificate data -- a different thing that an
+    earlier version of this model conflated with Merit's flag.
+    """
+    assert Riser.from_merit({'id': '1', 'buoyancy': 1}).has_buoyancy is True
+    assert Riser.from_merit({'id': '1', 'buoyancy': 0}).has_buoyancy is False
+    assert Riser.from_merit({'id': '1'}).has_buoyancy is False
+
+
+def test_riser_carries_the_fields_the_live_code_reads():
+    riser = Riser.from_merit({
+        'id': 'r1', 'waterDepth': '3000',
+        'site': {'name': 'Amaralina Star'}, 'status': {'name': 'In Service'},
+    })
+    assert riser.water_depth == '3000'
+    assert riser.site_name == 'Amaralina Star'
+    assert riser.status == 'In Service'
+
+
+def test_riser_has_no_invented_fields():
+    """
+    The model is built from what the working code reads, not from what Merit
+    might send. A guessed field that silently reads None is worse than an
+    absent one, because callers trust it.
+    """
+    for invented in ('riser_type', 'buoyancy_rating'):
+        assert not hasattr(Riser(id='x'), invented)
+
+
+def test_inspection_date_is_parsed_from_any_field_merit_uses():
+    """Ported from the working HMH date filter: four names, epoch or ISO."""
+    from datetime import datetime
+    assert Inspection.from_merit({'id': 'i', 'dateCreated': 1770000000}).date is not None
+    assert Inspection.from_merit(
+        {'id': 'i', 'inspectionDate': '2026-02-12T00:00:00Z'}).date.year == 2026
+    assert Inspection.from_merit({'id': 'i', 'createdAt': '2026-03-01'}).date ==         datetime(2026, 3, 1)
+
+
+def test_absent_or_unparsable_date_is_none():
+    assert Inspection.from_merit({'id': 'i'}).date is None
+    assert Inspection.from_merit({'id': 'i', 'date': 'not a date'}).date is None
 
 
 def test_missing_riser_is_none():

@@ -21,7 +21,8 @@ _Avoid_: joint no, joint id
 
 **Serial Number**:
 The riser's permanent manufacturer identifier, e.g. `20091485-10632`. Unique to
-one physical riser for its whole life, unlike a joint number.
+one physical riser for its whole life, unlike a joint number. Merit sends it as
+`serialNumber`.
 _Avoid_: serialnumber, serialNum, serial no
 
 **Component**:
@@ -34,7 +35,12 @@ recorded.
 _Avoid_: subcomponent, subcomp, sub component
 
 **Buoyancy Rating**:
-The depth rating carried by a riser's buoyancy modules, e.g. `8000`.
+The depth rating carried by a riser's buoyancy modules, e.g. `8000`. Supplied
+with the certificate data, not held by Merit against the riser.
+
+**Buoyancy**:
+Whether a riser carries buoyancy modules at all. Merit records this as a flag,
+separately from any rating.
 
 ### Assessment
 
