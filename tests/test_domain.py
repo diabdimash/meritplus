@@ -326,3 +326,36 @@ def test_notes_survive_the_translation():
     subs = Inspection.from_merit(load('get_inspection.json')).sub_components
     hardware = next(s for s in subs if s.name == 'Riser Hardware')
     assert 'Thrust Collar' in hardware.notes
+
+
+# --- guarding the known gap -----------------------------------------------
+
+def test_sub_component_gap_is_still_recorded():
+    """
+    features/disposition/hmh.py reads sub-component fields the model drops, so
+    migrating the report onto SubComponent would silently lose workbook columns.
+    See domain/GAPS.md.
+
+    This fails when SubComponent grows those fields -- at which point delete it
+    and update GAPS.md, because the migration has become safe.
+    """
+    import inspect as pyinspect
+    from domain.model import SubComponent
+
+    source = pyinspect.getsource(SubComponent)
+    still_missing = [
+        f for f in ('preRepair', 'preRepairSurfaceFinish',
+                    'postRepairSurfaceFinish', 'liftingToolProfile')
+        if f"'{f}'" not in source
+    ]
+    assert still_missing, (
+        "SubComponent now carries the detailed-condition fields; the report "
+        "migration is unblocked. Update domain/GAPS.md and remove this test."
+    )
+
+
+def test_gaps_are_written_down():
+    """A model that looks finished is worse than one that admits its omissions."""
+    import pathlib
+    gaps = pathlib.Path(__file__).parent.parent / 'domain' / 'GAPS.md'
+    assert gaps.exists(), "domain/GAPS.md records what the model does not carry"
