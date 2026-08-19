@@ -209,6 +209,9 @@ body, .q-page, .nicegui-content {
     color: var(--text-faint);
     line-height: 1.4;
 }
+/* A setting written as a sentence, with its control inline: "show notes for
+   damage graded [3] and worse" needs no separate label to explain it. */
+.form-sentence { font-size: 0.84rem; color: var(--text); }
 .form-group + .form-group {
     margin-top: 14px;
     padding-top: 12px;
@@ -224,7 +227,64 @@ body, .q-page, .nicegui-content {
 .form-row .q-btn-group .q-btn { padding: 0 12px; min-height: 28px; }
 .form-row .q-chip { margin: 0; font-size: 0.76rem; }
 
+/* Choice cards: what each option does, before you pick it ---------------- */
+
+.choice-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+    width: 100%;
+}
+.choice {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.12s, background 0.12s;
+}
+.choice:hover                 { border-color: var(--border-strong); }
+.choice.selected              { border-color: var(--accent); background: var(--accent-soft); }
+.choice-name                  { font-size: 0.9rem; font-weight: 620; color: var(--text); }
+.choice.selected .choice-name { color: var(--accent); }
+.choice-note                  { font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
+
+.section-label {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    margin-bottom: 10px;
+}
+
+/* The two short halves of the form sit side by side on a wide screen, so the
+   card is wide and shallow rather than narrow and tall. */
+.setup-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: 8px 40px;
+    width: 100%;
+}
+
 /* Distributions ---------------------------------------------------------- */
+
+/* Two at a time. One column wastes a wide card; four makes a dashboard out of
+   what is really four short lists. */
+.stat-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px 44px;
+    width: 100%;
+}
+@media (min-width: 1100px) {
+    .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .stat-bar {
     display: flex;

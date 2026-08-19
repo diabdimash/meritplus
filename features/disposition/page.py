@@ -1,25 +1,27 @@
 """
-Disposition Report: choose what to include, generate, read what came back.
+Disposition Report: three questions, a button, and what came back.
 
-The page is a settings sheet and a results column. Two decisions shape it.
+The page had no reading order. Two columns competed for attention, eight
+settings sat at equal weight with no indication which mattered, and the ones
+that decided the most said the least: a row labelled "Joints" beside the digits
+one to five means nothing unless you already know the tool.
 
-**The form is a sheet, not a stack.** Every control had its own floating label
-and its own full width box, so eight settings filled a column taller than the
-screen and each one looked like the most important thing on the page. Labels now
-sit in their own column and the controls are as small as they can be and still
-be hit, so the whole definition of a report is readable at a glance.
+So the form asks three questions, in the order anyone would ask them, and each
+is written as a sentence rather than a labelled box:
 
-**The results column earns its width.** A finished report used to be a filename
-and a download button, which is why it looked oversized. It now carries what the
-document contains: how many joints came back at each condition grade, how the
-inspections split by type, what Merit holds as each riser's status. That is the
-first thing anyone asks of a disposition report, and it was being computed and
-then discarded.
+1. **Which report.** Two cards, each saying what it does. You choose after
+   reading rather than choosing and then reading a hint.
+2. **Which inspections.** Sites, dates, types, and whether Merit has confirmed
+   them.
+3. **How much detail.** "Show notes for damage graded 3 and worse" is one
+   sentence with a picker in the middle of it. It replaces a labelled dropdown
+   of six of Merit's long condition descriptions, which hid the only thing being
+   chosen, and then a terse grade toggle, which hid the meaning.
 
-Two report formats share the form. Transocean filters risers by joint condition
-and can embed inspection photographs; HMH lists every riser and uses the
-condition only to decide which notes appear. Controls that apply to one format
-only are shown for that format rather than shown and quietly ignored.
+The two short halves sit side by side on a wide screen, so the card is wide and
+shallow instead of narrow and tall, and the results sit underneath at the same
+width instead of beside it in a rail that is empty most of the time. Nothing
+competes: you read down, you press the button, the answer appears below it.
 """
 
 import asyncio
@@ -41,14 +43,24 @@ from ui.layout import app_shell, panel, require_sign_in, status
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#2c5f8a'
 
-#: Format names as they appear on the toggle. CVD is a rig code (Deepwater
+#: Format names as they appear on the cards. CVD is a rig code (Deepwater
 #: Corcovado) rather than a format name, so this one is named for the customer
 #: whose layout it is.
 HMH, TRANSOCEAN = 'HMH', 'Transocean'
 
+FORMATS = {
+    HMH: 'Every riser is listed. The condition decides which notes appear '
+         'beside each one.',
+    TRANSOCEAN: 'Only risers at or worse than a joint grade. Inspection '
+                'photographs can be embedded.',
+}
+
 #: Inspection types, as this app writes them. Merit spells them MAJOR, ANNUAL
 #: and ADHOC, and the report modules match on the same three words.
 TYPES = ('Ad hoc', 'Annual', 'Major')
+
+#: Widest the page goes. Beyond this a form stops reading as a form.
+MAX_WIDTH = 1360
 
 
 def _build_modules():
@@ -78,22 +90,17 @@ def create_disposition_page():
     if not user.disposition_module or not user.hmh_module:
         _build_modules()
 
-    with ui.row().classes('w-full gap-5 items-start no-wrap'):
-        # The form is a fixed column: it holds a known set of controls and
-        # gains nothing from being wider. The results grow instead, because
-        # what they hold varies with the report.
-        with ui.column().classes('gap-4').style('width: 452px; flex-shrink: 0;'):
-            form = _report_form()
-        with ui.column().classes('gap-4') \
-                .style('flex: 1; min-width: 400px; max-width: 820px;'):
-            results = _results_panel(user.id)
+    with ui.column().classes('w-full gap-4') \
+            .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
+        form = _report_form()
+        results = _results_panel(user.id)
 
     form['generate'].on('click', lambda: _generate(form, results))
 
     # Redraw when something has actually changed, rather than on a schedule.
-    # The previous version polled only while a job was RUNNING, so the moment
-    # one finished the polling stopped and the completed report, its figures
-    # and its download button never appeared until the page was reloaded.
+    # An earlier version polled only while a job was RUNNING, so the moment one
+    # finished the polling stopped and the completed report, its figures and
+    # its download button never appeared until the page was reloaded.
     ui.timer(1.0, lambda: _refresh(results))
     _render_results(results)
 
@@ -107,21 +114,35 @@ def _report_form() -> dict:
     with panel('New report'):
         with ui.column().classes('w-full gap-0'):
             with _group():
-                controls.update(_format_row())
-                controls.update(_sites_row())
-                controls.update(_period_row())
-            with _group():
-                controls.update(_types_row())
-                controls.update(_confirmed_row())
-            with _group():
-                controls.update(_condition_rows(controls['format']))
-                controls.update(_options_row(controls['format']))
+                _section('1  Which report')
+                controls['format'] = _FormatChoice(FORMATS)
 
-    controls['status'] = ui.element('div').classes('status status-neutral')
-    controls['generate'] = ui.button('Generate report', icon='play_arrow') \
-        .props('unelevated no-caps').classes('w-full') \
-        .style(f'background: {ACCENT}; height: 38px;')
+            with _group():
+                with ui.element('div').classes('setup-columns'):
+                    with ui.column().classes('gap-0 min-w-0 w-full'):
+                        _section('2  Which inspections')
+                        controls.update(_sites_row())
+                        controls.update(_period_row())
+                        controls.update(_types_row())
+                    with ui.column().classes('gap-0 min-w-0 w-full'):
+                        _section('3  How much detail')
+                        controls.update(_detail_rows(controls['format']))
+
+            with _group():
+                with ui.row().classes('w-full items-center justify-between '
+                                      'gap-4 no-wrap'):
+                    controls['status'] = ui.element('div') \
+                        .classes('status status-neutral')
+                    controls['generate'] = ui.button('Generate report',
+                                                     icon='play_arrow') \
+                        .props('unelevated no-caps') \
+                        .style(f'background: {ACCENT}; height: 38px;'
+                               'padding: 0 20px; flex-shrink: 0;')
     return controls
+
+
+def _section(label: str):
+    ui.label(label).classes('section-label')
 
 
 @contextmanager
@@ -144,21 +165,49 @@ def _hint(text: str = ''):
     return ui.label(text).classes('form-hint')
 
 
-def _format_row() -> dict:
-    with _row('Format'):
-        fmt = ui.toggle([HMH, TRANSOCEAN], value=HMH) \
-            .props('no-caps dense unelevated').style('align-self: flex-start;')
-        note = _hint()
+class _FormatChoice:
+    """
+    The report formats as cards, behaving as one radio group.
 
-        def describe():
-            note.text = (
-                'Every riser listed; condition decides which notes appear.'
-                if fmt.value == HMH else
-                'Filtered by joint condition. Photographs can be embedded.'
-            )
-        describe()
-        fmt.on('update:model-value', lambda: describe())
-    return {'format': fmt}
+    A two button toggle with a sentence underneath made you choose first and
+    find out second. Both sentences are on screen before anything is picked.
+
+    Presents the same `.value` a NiceGUI toggle would, so the rest of the form
+    reads it the same way; `on_change` replaces the Quasar event the toggle
+    used to raise.
+    """
+
+    def __init__(self, options: dict):
+        self.value = next(iter(options))
+        self._cards = {}
+        self._listeners = []
+
+        with ui.element('div').classes('choice-row'):
+            for name, description in options.items():
+                card = ui.element('div').classes('choice')
+                with card:
+                    ui.label(name).classes('choice-name')
+                    ui.label(description).classes('choice-note')
+                card.on('click', lambda n=name: self.select(n))
+                self._cards[name] = card
+        self._paint()
+
+    def select(self, name: str):
+        if name == self.value or name not in self._cards:
+            return
+        self.value = name
+        self._paint()
+        for listener in self._listeners:
+            listener()
+
+    def on_change(self, listener):
+        self._listeners.append(listener)
+
+    def _paint(self):
+        for name, card in self._cards.items():
+            card.classes(remove='selected')
+            if name == self.value:
+                card.classes(add='selected')
 
 
 def _sites_row() -> dict:
@@ -180,7 +229,7 @@ def _period_row() -> dict:
 
     Typing two dates to mean "this year" is work the page can do.
     """
-    with _row('Period'):
+    with _row('Inspected'):
         with ui.row().classes('w-full items-center gap-2 no-wrap'):
             start = _date_input()
             ui.label('to').classes('form-hint')
@@ -221,7 +270,7 @@ def _date_input():
 
 def _types_row() -> dict:
     """
-    Inspection types as chips rather than checkboxes.
+    Inspection types as chips, and the one thing that qualifies them.
 
     Three checkboxes in a row read as three unrelated questions. A chip is
     either lit or it is not, and the set of lit ones is the answer.
@@ -233,85 +282,76 @@ def _types_row() -> dict:
                         .props('outline dense square')
                 for name in TYPES
             }
-    return {'types': chips}
+        confirmed = ui.checkbox('Only inspections Merit has confirmed',
+                                value=True).props('dense') \
+            .style('font-size: 0.82rem; margin-left: -6px;')
+    return {'types': chips, 'confirmed': confirmed}
 
 
-def _confirmed_row() -> dict:
-    with _row('Status'):
-        confirmed = ui.switch('Confirmed only', value=True).props('dense') \
-            .style('font-size: 0.82rem;')
-        _hint('Drafts, pending and rejected inspections are left out.')
-    return {'confirmed': confirmed}
-
-
-def _condition_rows(fmt) -> dict:
+def _detail_rows(fmt: "_FormatChoice") -> dict:
     """
-    The two condition thresholds, as grades rather than sentences.
+    How much of each inspection reaches the document.
 
-    A dropdown of six long sentences hid the only thing being chosen, which is a
-    number from one to five. The grade is now picked directly and Merit's own
-    wording for it is shown underneath, so the control stays compact without the
-    page inventing vocabulary: it once offered "2 - Good+" for a grade Merit
-    defines as slight damage, on a tool that decides whether a riser may run.
+    Each threshold is a sentence with its picker inside it, and Merit's own
+    wording for the chosen grade underneath. The page once offered "2 - Good+"
+    for a grade Merit defines as slight damage, on a tool that decides whether a
+    riser may keep running, so the vocabulary here is Merit's and never this
+    app's. Higher grades are worse, hence "and worse" rather than "and above".
     """
-    grades = {grade: str(grade) for grade in range(1, 6)}
+    _, notes, notes_meaning = _threshold_row('Show notes for damage graded')
+    joints_row, joint, joint_meaning = _threshold_row('Include joints graded')
 
-    with _row('Joints') as joint_row:
-        joint = ui.toggle(grades, value=1).props('no-caps dense unelevated') \
-            .style('align-self: flex-start;')
-        joint_note = _hint()
-
-    with _row('Notes'):
-        notes = ui.toggle(grades, value=1).props('no-caps dense unelevated') \
-            .style('align-self: flex-start;')
-        notes_note = _hint()
+    # Only HMH keeps the latest inspection per riser; only Transocean embeds
+    # images. Both used to be offered for either format and silently ignored by
+    # one of them.
+    with ui.column().classes('gap-0 w-full').style('padding-top: 4px;'):
+        latest = ui.checkbox('Only the latest inspection of each riser',
+                             value=False).props('dense') \
+            .style('font-size: 0.82rem; margin-left: -6px;')
+        images = ui.checkbox('Include inspection photographs', value=False) \
+            .props('dense').style('font-size: 0.82rem; margin-left: -6px;')
 
     def describe():
-        joint_note.text = _grade_wording('Joints graded', joint.value)
-        notes_note.text = _grade_wording('Notes from grade', notes.value)
+        notes_meaning.text = catalog.condition_summary(notes.value)
+        joint_meaning.text = catalog.condition_summary(joint.value)
     describe()
-    joint.on('update:model-value', lambda: describe())
     notes.on('update:model-value', lambda: describe())
-
-    def apply_format():
-        # HMH lists every riser, so a joint threshold would be ignored.
-        joint_row.visible = fmt.value != HMH
-    apply_format()
-    fmt.on('update:model-value', lambda: apply_format())
-
-    return {'joint': joint, 'notes': notes}
-
-
-def _grade_wording(prefix: str, grade) -> str:
-    meaning = catalog.condition_summary(grade)
-    return (f'{prefix} {grade} and above. {meaning}.' if meaning
-            else f'{prefix} {grade} and above.')
-
-
-def _options_row(fmt) -> dict:
-    with _row('Options'):
-        # Only HMH keeps the latest inspection per riser; only Transocean
-        # embeds images. Both used to be offered for either format and silently
-        # ignored by one.
-        latest = ui.checkbox('Latest inspection per riser only', value=False) \
-            .props('dense').style('font-size: 0.82rem;')
-        images = ui.checkbox('Include inspection photographs', value=False) \
-            .props('dense').style('font-size: 0.82rem;')
+    joint.on('update:model-value', lambda: describe())
 
     def apply_format():
         is_hmh = fmt.value == HMH
+        # HMH lists every riser, so a joint threshold would be ignored.
+        joints_row.visible = not is_hmh
         latest.visible = is_hmh
         images.visible = not is_hmh
     apply_format()
-    fmt.on('update:model-value', lambda: apply_format())
-    return {'latest': latest, 'images': images}
+    fmt.on_change(apply_format)
+
+    return {'notes': notes, 'joint': joint, 'latest': latest, 'images': images}
+
+
+def _threshold_row(sentence: str):
+    """
+    A grade picker written into a sentence.
+
+    Returns the row as well as the picker, so a format that ignores a threshold
+    can hide the whole sentence rather than leave it dangling.
+    """
+    grades = {grade: str(grade) for grade in range(1, 6)}
+    with ui.column().classes('gap-1 w-full').style('padding: 4px 0 10px;') as row:
+        with ui.row().classes('items-center gap-2 flex-wrap'):
+            ui.label(sentence).classes('form-sentence')
+            picker = ui.toggle(grades, value=1).props('no-caps dense unelevated')
+            ui.label('and worse').classes('form-sentence')
+        meaning = _hint()
+    return row, picker, meaning
 
 
 # ------------------------------------------------------------- the results
 
 def _results_panel(owner: str) -> dict:
     """
-    The reports column.
+    The reports list.
 
     Holds the owning session id rather than resolving it per redraw: the redraw
     runs on a timer, and a background redraw should not depend on request state.
@@ -365,6 +405,8 @@ def _render_results(results: dict):
                     .style('font-size: 0.82rem; color: var(--text-muted);')
         return
 
+    # Only the newest finished report opens out. Four distributions are the
+    # right amount to read once and the wrong amount to read three times.
     opened = next((job.id for job in jobs
                    if job.status == JobStatus.COMPLETED), None)
     with body:
@@ -431,7 +473,7 @@ def _job_figures(job):
     """The headline numbers, on one line."""
     if not job.summary:
         return
-    with ui.row().classes('items-baseline gap-x-6 gap-y-1 flex-wrap') \
+    with ui.row().classes('items-baseline gap-x-7 gap-y-1 flex-wrap') \
             .style('padding: 13px 0 0 31px;'):
         for label, value in job.summary.items():
             with ui.row().classes('items-baseline gap-1.5 no-wrap'):
@@ -450,38 +492,45 @@ def _job_breakdowns(job):
     "how bad is this batch" before any of the numbers are read, which is the
     question a disposition report exists to answer.
     """
-    for name, bands in (job.breakdowns or {}).items():
-        bands = [band for band in bands if getattr(band, 'count', 0) > 0]
-        if not bands:
-            continue
-        total = sum(band.count for band in bands)
+    ready = [(name, [band for band in bands if getattr(band, 'count', 0) > 0])
+             for name, bands in (job.breakdowns or {}).items()]
+    ready = [(name, bands) for name, bands in ready if bands]
+    if not ready:
+        return
 
-        with ui.column().classes('w-full gap-1.5').style('padding: 15px 0 0 31px;'):
-            with ui.row().classes('w-full items-baseline justify-between no-wrap'):
-                ui.label(name).style(
-                    'font-size: 0.71rem; font-weight: 600; letter-spacing: 0.04em;'
-                    'text-transform: uppercase; color: var(--text-faint);')
-                ui.label(str(total)).style(
-                    'font-size: 0.72rem; color: var(--text-faint);'
-                    'font-variant-numeric: tabular-nums;')
+    with ui.element('div').classes('stat-grid').style('padding: 18px 0 2px 31px;'):
+        for name, bands in ready:
+            _breakdown(name, bands)
 
-            with ui.element('div').classes('stat-bar'):
-                for band in bands:
-                    ui.element('div').style(
-                        f'width: {band.count / total * 100:.4f}%;'
-                        f'background: {band.colour};'
-                    ).tooltip(f'{band.label}: {band.count}')
 
-            with ui.element('div').classes('stat-legend'):
-                for band in bands:
-                    with ui.row().classes('items-center gap-1.5 no-wrap'):
-                        ui.element('div').classes('stat-dot') \
-                            .style(f'background: {band.colour};')
-                        ui.label(band.label).style(
-                            'font-size: 0.74rem; color: var(--text-muted);')
-                        ui.label(str(band.count)).style(
-                            'font-size: 0.74rem; font-weight: 620; color: var(--text);'
-                            'font-variant-numeric: tabular-nums;')
+def _breakdown(name: str, bands):
+    total = sum(band.count for band in bands)
+    with ui.column().classes('w-full gap-1.5'):
+        with ui.row().classes('w-full items-baseline justify-between no-wrap'):
+            ui.label(name).style(
+                'font-size: 0.71rem; font-weight: 600; letter-spacing: 0.04em;'
+                'text-transform: uppercase; color: var(--text-faint);')
+            ui.label(str(total)).style(
+                'font-size: 0.72rem; color: var(--text-faint);'
+                'font-variant-numeric: tabular-nums;')
+
+        with ui.element('div').classes('stat-bar'):
+            for band in bands:
+                ui.element('div').style(
+                    f'width: {band.count / total * 100:.4f}%;'
+                    f'background: {band.colour};'
+                ).tooltip(f'{band.label}: {band.count}')
+
+        with ui.element('div').classes('stat-legend'):
+            for band in bands:
+                with ui.row().classes('items-center gap-1.5 no-wrap'):
+                    ui.element('div').classes('stat-dot') \
+                        .style(f'background: {band.colour};')
+                    ui.label(band.label).style(
+                        'font-size: 0.74rem; color: var(--text-muted);')
+                    ui.label(str(band.count)).style(
+                        'font-size: 0.74rem; font-weight: 620; color: var(--text);'
+                        'font-variant-numeric: tabular-nums;')
 
 
 def _file_size(path) -> str:
