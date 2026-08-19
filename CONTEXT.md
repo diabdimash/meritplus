@@ -1,0 +1,101 @@
+# Merit Plus
+
+Tools built around merit.mertonriser.com: producing inspection reports and
+service certificates, and filing documents back to Merit. Merit is the system
+of record; this app reads from it, generates documents, and uploads them back.
+
+## Language
+
+### The equipment
+
+**Riser**:
+One section of drilling riser — the physical thing that gets inspected and
+certified. Identified by a joint number and a serial number.
+_Avoid_: Joint, riser joint (accepted synonyms in speech and on documents, but
+`Riser` is the type name; Merit uses the same word)
+
+**Joint Number**:
+The riser's position identifier within a string, e.g. `AMS-106`. Merit's
+`jointNumber`.
+_Avoid_: joint no, joint id
+
+**Serial Number**:
+The riser's permanent manufacturer identifier, e.g. `20091485-10632`. Unique to
+one physical riser for its whole life, unlike a joint number.
+_Avoid_: serialnumber, serialNum, serial no
+
+**Component**:
+A named part of a riser that is inspected, e.g. the main tube or a flange.
+Contains sub-components.
+
+**Sub-Component**:
+A named part of a component, and the level at which conditions are actually
+recorded.
+_Avoid_: subcomponent, subcomp, sub component
+
+**Buoyancy Rating**:
+The depth rating carried by a riser's buoyancy modules, e.g. `8000`.
+
+### Assessment
+
+**Condition**:
+A 0–5 grade recorded against a sub-component, where higher is worse. Merit
+records it as `generalCondition` or `condition` depending on the inspection.
+
+**Joint Condition**:
+The overall grade for a riser, as distinct from the grades of its individual
+sub-components. Filtering by it selects which risers appear in a report.
+_Avoid_: min_condition, riser_condition, min_riser_condition, condition_filter
+
+**Sub-Component Condition**:
+The grade threshold applied to sub-components. On a CVD report it selects which
+sub-components appear; on an HMH report every riser is listed regardless, and it
+only controls which notes are shown.
+_Avoid_: sub_component_condition, min_notes_condition, subcomp_condition,
+notes filter
+
+**Inspection**:
+One recorded examination of a riser on a date, of a type (ad hoc, annual or
+major), with a status. Carries the component and sub-component conditions and
+any photographs.
+
+**Attachment**:
+A file recorded against a sub-component during an inspection, most often a
+photograph.
+
+### Where work happens
+
+**Site**:
+A rig, as Merit knows it. Sometimes split into onshore and offshore entries for
+the same rig, e.g. `Deepwater Luanda (DSL) - Onshore`.
+_Avoid_: Rig (the same thing; `Site` matches Merit and the UI)
+
+**Account**:
+The customer that owns a site, e.g. Transocean or Shell Oil.
+_Avoid_: Client, customer, company
+
+### What gets produced
+
+**Disposition Report**:
+A workbook listing risers with their inspection findings and conditions, used to
+decide which risers are fit to run. Produced in two formats.
+
+**CVD Format**:
+A disposition format that filters risers by joint condition and embeds
+inspection photographs. Named for the format, not for any customer.
+_Avoid_: Transocean report, Transocean format
+
+**HMH Format**:
+A disposition format that lists every riser regardless of condition, where the
+sub-component condition controls only which notes are shown.
+
+**COS**:
+Certificate of Service. A one-page letter certifying that a riser has been
+inspected and is fit for service, issued per riser and filed back to Merit.
+
+**Databook**:
+A compiled document pack for a riser, uploaded to that riser's library in Merit.
+
+**Library Document**:
+Any file filed against a riser in Merit — what a COS or databook becomes once
+uploaded.

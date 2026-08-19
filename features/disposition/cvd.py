@@ -17,9 +17,9 @@ from config.settings import settings
 from datetime import datetime
 
 class DispositionModule:
-    """The CVD/Transocean disposition report."""
+    """The CVD disposition report."""
 
-    name = 'Transocean'
+    name = 'CVD'
     label = 'Disposition'
 
     def run(self, job, request, output_stem: str) -> str:

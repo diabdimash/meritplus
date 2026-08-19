@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 from config.settings import settings
 from core import session
 from core.logger import logger
+from domain import Site
 
 
 def roster() -> List[Dict]:
@@ -39,12 +40,14 @@ def roster() -> List[Dict]:
     return _read_cache()
 
 
+def sites() -> List[Site]:
+    """The roster as Site values rather than response dictionaries."""
+    return [Site.from_merit(s) for s in roster()]
+
+
 def options() -> Dict[str, str]:
-    """Roster as select options: site id -> "Name (Account)"."""
-    return {
-        site['id']: f"{site['name']} ({site.get('account', '')})".replace(' ()', '')
-        for site in roster()
-    }
+    """Roster as select options: site id -> label."""
+    return {site.id: site.label for site in sites()}
 
 
 def refresh(auth) -> List[Dict]:
@@ -78,15 +81,12 @@ def refresh(auth) -> List[Dict]:
 
 def refresh_into(select, auth) -> List[Dict]:
     """Refresh from Merit and repopulate a select element in place."""
-    sites = refresh(auth)
-    if sites and select is not None:
-        select.options = {
-            site['id']: f"{site['name']} ({site.get('account', '')})".replace(' ()', '')
-            for site in sites
-        }
+    found = refresh(auth)
+    if found and select is not None:
+        select.options = {s.id: s.label for s in (Site.from_merit(x) for x in found)}
         select.update()
-        logger.info(f"Updated site dropdown with {len(sites)} sites")
-    return sites
+        logger.info(f"Updated site dropdown with {len(found)} sites")
+    return found
 
 
 def _read_cache() -> List[Dict]:

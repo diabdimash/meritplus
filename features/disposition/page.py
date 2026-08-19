@@ -135,7 +135,7 @@ def create_disposition_page():
                         ui.label('Report Type').classes('text-subtitle1 text-weight-medium')
                     
                     report_type = ui.toggle(
-                        ['HMH', 'Transocean'],
+                        ['HMH', 'CVD'],
                         value='HMH'
                     ).props('spread').classes('w-full')
                 
@@ -202,7 +202,7 @@ def create_disposition_page():
                         ui.icon('tune').classes('text-primary')
                         ui.label('Condition Filters').classes('text-subtitle1 text-weight-medium')
                     
-                    ui.label('Transocean reports can filter which joints to include AND which notes to show.').classes('text-caption text-grey-7 bg-orange-50 p-2 rounded')
+                    ui.label('CVD reports can filter which joints to include AND which notes to show.').classes('text-caption text-grey-7 bg-orange-50 p-2 rounded')
                     
                     with ui.row().classes('w-full gap-4'):
                         min_riser_condition = ui.select(
