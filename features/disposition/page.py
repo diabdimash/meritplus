@@ -59,8 +59,9 @@ FORMATS = {
 #: and ADHOC, and the report modules match on the same three words.
 TYPES = ('Ad hoc', 'Annual', 'Major')
 
-#: Widest the page goes. Beyond this a form stops reading as a form.
-MAX_WIDTH = 1360
+#: Widest the page goes. Beyond this the controls stay their own size and the
+#: card grows around them, which reads as stretched rather than roomy.
+MAX_WIDTH = 1080
 
 
 def _build_modules():
@@ -165,6 +166,65 @@ def _hint(text: str = ''):
     return ui.label(text).classes('form-hint')
 
 
+class _Segmented:
+    """
+    A band of options, one or several of which are on.
+
+    Both pickers in this form used a different Quasar widget and both looked
+    wrong for it. The grade toggle rendered as bare digits with no group border,
+    so "1 2 3 4 5" read as loose text rather than a control, and the type chips
+    came out cramped around a check mark. Neither could be fixed without
+    fighting Quasar's own stylesheet, so this owns its markup, and two pickers
+    that do the same kind of job now look the same.
+
+    Single choice exposes `.value` the way a NiceGUI toggle does; multiple
+    choice exposes `is_on`.
+    """
+
+    def __init__(self, options: dict, multiple: bool = False):
+        self.multiple = multiple
+        self._on = set(options) if multiple else {next(iter(options))}
+        self._cells = {}
+        self._listeners = []
+
+        with ui.element('div').classes('pick-group'):
+            for key, text in options.items():
+                cell = ui.element('div').classes('pick')
+                with cell:
+                    ui.label(text)
+                cell.on('click', lambda k=key: self._clicked(k))
+                self._cells[key] = cell
+        self._paint()
+
+    @property
+    def value(self):
+        """The chosen key. Single choice only; ask `is_on` when multiple."""
+        return next(iter(self._on))
+
+    def is_on(self, key) -> bool:
+        return key in self._on
+
+    def on_change(self, listener):
+        self._listeners.append(listener)
+
+    def _clicked(self, key):
+        if self.multiple:
+            self._on.symmetric_difference_update({key})
+        elif key in self._on:
+            return
+        else:
+            self._on = {key}
+        self._paint()
+        for listener in self._listeners:
+            listener()
+
+    def _paint(self):
+        for key, cell in self._cells.items():
+            cell.classes(remove='on')
+            if key in self._on:
+                cell.classes(add='on')
+
+
 class _FormatChoice:
     """
     The report formats as cards, behaving as one radio group.
@@ -240,7 +300,7 @@ def _period_row() -> dict:
                 ui.button(label,
                           on_click=lambda y=years: _set_period(start, end, y)) \
                     .props('flat dense no-caps size=sm') \
-                    .style('color: var(--text-faint); padding: 0 6px;')
+                    .style(f'color: {ACCENT}; padding: 0 6px;')
 
     _set_period(start, end, 0)
     return {'start': start, 'end': end}
@@ -276,16 +336,11 @@ def _types_row() -> dict:
     either lit or it is not, and the set of lit ones is the answer.
     """
     with _row('Types'):
-        with ui.row().classes('items-center gap-2 no-wrap'):
-            chips = {
-                name: ui.chip(name, selectable=True, selected=True)
-                        .props('outline dense square')
-                for name in TYPES
-            }
+        types = _Segmented({name: name for name in TYPES}, multiple=True)
         confirmed = ui.checkbox('Only inspections Merit has confirmed',
                                 value=True).props('dense') \
             .style('font-size: 0.82rem; margin-left: -6px;')
-    return {'types': chips, 'confirmed': confirmed}
+    return {'types': types, 'confirmed': confirmed}
 
 
 def _detail_rows(fmt: "_FormatChoice") -> dict:
@@ -315,8 +370,8 @@ def _detail_rows(fmt: "_FormatChoice") -> dict:
         notes_meaning.text = catalog.condition_summary(notes.value)
         joint_meaning.text = catalog.condition_summary(joint.value)
     describe()
-    notes.on('update:model-value', lambda: describe())
-    joint.on('update:model-value', lambda: describe())
+    notes.on_change(describe)
+    joint.on_change(describe)
 
     def apply_format():
         is_hmh = fmt.value == HMH
@@ -341,7 +396,7 @@ def _threshold_row(sentence: str):
     with ui.column().classes('gap-1 w-full').style('padding: 4px 0 10px;') as row:
         with ui.row().classes('items-center gap-2 flex-wrap'):
             ui.label(sentence).classes('form-sentence')
-            picker = ui.toggle(grades, value=1).props('no-caps dense unelevated')
+            picker = _Segmented(grades)
             ui.label('and worse').classes('form-sentence')
         meaning = _hint()
     return row, picker, meaning
@@ -576,7 +631,7 @@ def _generate(form: dict, results: dict):
         status(form['status'], 'Select at least one site', 'caution')
         return
 
-    chosen = {name: bool(chip.selected) for name, chip in form['types'].items()}
+    types = form['types']
     is_hmh = form['format'].value == HMH
     try:
         request = ReportRequest(
@@ -586,9 +641,9 @@ def _generate(form: dict, results: dict):
             min_notes_condition=form['notes'].value,
             # HMH lists every riser, so it applies no joint threshold.
             min_joint_condition=None if is_hmh else form['joint'].value,
-            include_adhoc=chosen['Ad hoc'],
-            include_annual=chosen['Annual'],
-            include_major=chosen['Major'],
+            include_adhoc=types.is_on('Ad hoc'),
+            include_annual=types.is_on('Annual'),
+            include_major=types.is_on('Major'),
             confirmed_only=form['confirmed'].value,
             latest_only=form['latest'].value if is_hmh else False,
             include_images=False if is_hmh else form['images'].value,

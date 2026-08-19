@@ -224,8 +224,36 @@ body, .q-page, .nicegui-content {
 .form-row .q-field--dense .q-field__marginal { height: 32px; min-height: 32px; }
 .form-row .q-field--dense .q-field__native,
 .form-row .q-field--dense .q-field__input { font-size: 0.84rem; }
-.form-row .q-btn-group .q-btn { padding: 0 12px; min-height: 28px; }
 .form-row .q-chip { margin: 0; font-size: 0.76rem; }
+
+/* Checkboxes are sized by the font on their inner box, and Quasar's default
+   left one standing a head taller than every other control in the form. */
+.q-checkbox--dense .q-checkbox__inner { font-size: 28px; }
+
+/* A band of options, one or several of which are on. Both the grades and the
+   inspection types use it, so a picker looks like a picker wherever it appears
+   rather than like whatever Quasar renders for that particular widget. */
+.pick-group {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+}
+.pick {
+    padding: 4px 12px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+}
+.pick + .pick        { border-left: 1px solid var(--border); }
+.pick:hover          { background: var(--surface-sunken); color: var(--text); }
+.pick.on             { background: var(--accent); color: #ffffff; }
+.pick.on:hover       { background: var(--accent); color: #ffffff; }
 
 /* Choice cards: what each option does, before you pick it ---------------- */
 
@@ -268,9 +296,13 @@ body, .q-page, .nicegui-content {
 .setup-columns {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
-    gap: 8px 40px;
+    gap: 8px 36px;
     width: 100%;
 }
+/* A control does not get better by being wider. Without this the site picker
+   and the date fields stretched to fill a half of the card, which is what made
+   a large screen look empty rather than roomy. */
+.form-row > :last-child { max-width: 400px; }
 
 /* Distributions ---------------------------------------------------------- */
 
