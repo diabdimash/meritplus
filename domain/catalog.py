@@ -1,0 +1,146 @@
+"""
+Merit's catalogues: what its numeric codes mean.
+
+Merit sends codes rather than names in most places -- a riser's `status` is `4`,
+its `riserMaterial` is `{"id": 1}`, an assessment's `riserState` is `3`. The
+names live in a separate catalogue endpoint, so nothing in a riser or inspection
+response says what any of it means.
+
+`catalogs.json` holds that reference data. It is checked in because it is stable
+and because a report should not need a second network call to print "Active"
+instead of "3"; refresh it from Merit when the vocabulary changes.
+
+Three severity scales exist and they are not the same:
+
+- **Condition** (0-5) on a sub-component, where 0 means "Access Not Permitted"
+  rather than "no damage" -- it is the absence of an inspection, not a good
+  result, and must not sort as the mildest value.
+- **Riser Status** (0-5), UNKNOWN then NONE..SEVERE.
+- **Anomaly** (1-4), None / Slight / Moderate / Fail, used by assessments.
+"""
+
+import json
+import pathlib
+from typing import Dict, Optional
+
+_DATA = pathlib.Path(__file__).parent / 'catalogs.json'
+
+#: Condition id meaning the sub-component could not be reached, not that it was
+#: found undamaged.
+ACCESS_NOT_PERMITTED = 0
+
+
+def _load() -> Dict[str, Dict[int, str]]:
+    raw = json.loads(_DATA.read_text())
+    catalogs = raw.get('Catalogs', raw)
+    return {
+        name: {int(entry['ID']): entry['Name'] for entry in entries}
+        for name, entries in catalogs.items()
+    }
+
+
+_CATALOGS: Optional[Dict[str, Dict[int, str]]] = None
+
+
+def catalogs() -> Dict[str, Dict[int, str]]:
+    global _CATALOGS
+    if _CATALOGS is None:
+        _CATALOGS = _load()
+    return _CATALOGS
+
+
+def name_of(catalog: str, code) -> str:
+    """
+    The name for a code, or '' when it is absent or unknown.
+
+    Returns '' rather than guessing: an unrecognised code means Merit's
+    vocabulary has moved on and catalogs.json needs refreshing, which is better
+    surfaced as a blank than as a wrong label.
+    """
+    if code in (None, ''):
+        return ''
+    if isinstance(code, dict):
+        code = code.get('id')
+        if code in (None, ''):
+            return ''
+    try:
+        return catalogs().get(catalog, {}).get(int(code), '')
+    except (TypeError, ValueError):
+        return ''
+
+
+def condition_name(code) -> str:
+    """Full condition text, e.g. '3- Moderate damage or deterioration...'."""
+    return name_of('Conditions', code)
+
+
+def condition_summary(code) -> str:
+    """
+    The short form of a condition, without the leading number and detail.
+
+    "3- Moderate damage or deterioration, within acceptable limits, fit for
+    use." becomes "Moderate damage or deterioration".
+    """
+    text = condition_name(code)
+    if not text:
+        return ''
+    _, _, rest = text.partition('- ')
+    return (rest or text).split(',')[0].strip().rstrip('.')
+
+
+def is_access_not_permitted(code) -> bool:
+    """
+    Whether a condition code means the sub-component could not be reached.
+
+    Worth asking explicitly, because 0 sorts below 1 numerically while meaning
+    something worse than a clean result: nobody looked.
+    """
+    try:
+        return int(code) == ACCESS_NOT_PERMITTED
+    except (TypeError, ValueError):
+        return False
+
+
+def anomaly_name(code) -> str:
+    """None / Slight / Moderate / Fail."""
+    return name_of('Anomalies', code)
+
+
+def riser_status_name(code) -> str:
+    """UNKNOWN / NONE / SLIGHT / MODERATE / SIGNIFICANT / SEVERE."""
+    return name_of('RiserStatuses', code)
+
+
+def riser_state_name(code) -> str:
+    """Unknown / Preserved / In Repair / Active / Scrapped / Not in Program."""
+    return name_of('RiserStates', code)
+
+
+def assessment_status_name(code) -> str:
+    return name_of('AssessmentStatuses', code)
+
+
+def inspection_status_name(code) -> str:
+    return name_of('InspectionStatuses', code)
+
+
+def inspection_type_name(code) -> str:
+    return name_of('InspectionTypes', code)
+
+
+def zone_name(code) -> str:
+    return name_of('Zones', code)
+
+
+def document_type_name(code) -> str:
+    """e.g. 1 -> 'Merton Riser Certificate' (what a COS letter is filed as)."""
+    return name_of('DocumentTypes', code)
+
+
+def rejection_reason_name(code, assessment: bool = True) -> str:
+    """
+    NOTREJECTED is code 0 -- an assessment carrying it was not rejected at all.
+    """
+    catalog = ('AssessmentRejectionReasons' if assessment
+               else 'InspectionRejectionReasons')
+    return name_of(catalog, code)

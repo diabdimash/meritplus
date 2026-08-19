@@ -1,0 +1,138 @@
+"""
+Merit's catalogues: what its numeric codes mean.
+
+Before these arrived, six codes on an assessment and eleven on a riser were
+carried as bare integers because guessing at meanings is what put defects in
+the model twice. The catalogue endpoint names all of them.
+"""
+
+import json
+import pathlib
+
+from domain import Assessment, Inspection, Riser, catalog
+
+FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+# --- lookup ---------------------------------------------------------------
+
+def test_codes_resolve_to_names():
+    assert catalog.riser_status_name(4) == 'SIGNIFICANT'
+    assert catalog.riser_state_name(3) == 'Active'
+    assert catalog.assessment_status_name(3) == 'CONFIRMED'
+    assert catalog.inspection_type_name(1) == 'MAJOR'
+    assert catalog.anomaly_name(4) == 'Fail'
+    assert catalog.zone_name(1) == 'A'
+
+
+def test_reference_objects_resolve_too():
+    """Merit wraps some codes as {"id": N}."""
+    assert catalog.name_of('RiserMaterial', {'id': 1}) == 'Carbon Steel X80'
+    assert catalog.name_of('Manufacturers', {'id': 7}) == 'NOV/Shaffer'
+
+
+def test_unknown_codes_return_blank_rather_than_guessing():
+    """
+    A blank surfaces that catalogs.json needs refreshing. A wrong label would
+    not, and would end up printed on a certificate.
+    """
+    assert catalog.name_of('RiserStatuses', 99) == ''
+    assert catalog.name_of('NoSuchCatalog', 1) == ''
+    assert catalog.riser_status_name(None) == ''
+    assert catalog.name_of('RiserMaterial', {'id': None}) == ''
+
+
+# --- condition 0 is not a mild condition ----------------------------------
+
+def test_condition_zero_means_unreachable_not_undamaged():
+    """
+    Merit's wording for 0 is "Access Not Permitted". It is the lowest number and
+    the absence of a result -- not the mildest grade -- so nothing may rank it
+    as better than a 1.
+    """
+    assert catalog.condition_name(0).endswith('Access Not Permitted')
+    assert catalog.is_access_not_permitted(0) is True
+    assert catalog.is_access_not_permitted(1) is False
+
+
+def test_condition_summary_strips_the_number_and_detail():
+    assert catalog.condition_summary(3) == 'Moderate damage or deterioration'
+    assert catalog.condition_summary(1) == 'No Damage or deterioration'
+
+
+def test_ungraded_and_unreachable_are_distinguishable():
+    """Both read grade 0; only one of them was actually assessed."""
+    from domain import SubComponent
+    ungraded = SubComponent.from_merit('c', 'k', {})
+    unreachable = SubComponent.from_merit('c', 'k', {'condition': {'id': '0'}})
+
+    assert ungraded.grade == unreachable.grade == 0
+    assert ungraded.was_graded is False
+    assert unreachable.was_graded is True
+    assert ungraded.access_not_permitted is False
+    assert unreachable.access_not_permitted is True
+
+
+# --- wired into the model -------------------------------------------------
+
+def test_riser_codes_become_names():
+    riser = Riser.from_merit(load('get_riser.json')['riser'])
+    assert riser.status == 'SIGNIFICANT'
+    assert riser.material == 'Carbon Steel X80'
+    assert riser.manufacturer == 'NOV/Shaffer'
+    assert riser.model == 'FT-H'
+    assert riser.exterior_coating == 'Paint'
+    assert riser.interior_coating == 'Base Metal'
+
+
+def test_a_riser_status_is_severity_not_lifecycle():
+    """
+    `status` on a riser is NONE..SEVERE; `riserState` on an assessment is
+    Preserved/Active/Scrapped. Two different questions, easily conflated.
+    """
+    assert catalog.riser_status_name(4) == 'SIGNIFICANT'
+    assert catalog.riser_state_name(4) == 'Scrapped'
+
+
+def test_assessment_codes_become_names():
+    a = Assessment.from_merit(load('get_assessment.json'))
+    assert a.status_name == 'CONFIRMED'
+    assert a.riser_state_name == 'Active'
+    assert a.present_riser_status_name == 'SIGNIFICANT'
+    assert a.aux_lines_status_name == 'SIGNIFICANT'
+    assert a.next_inspection_type_name == 'MAJOR'
+    assert a.zone_assessed_against_name == 'A'
+
+
+def test_anomalies_use_their_own_scale():
+    """Anomalies run 1-4 (None..Fail), not the condition scale 0-5."""
+    a = Assessment.from_merit(load('get_assessment.json'))
+    assert a.worst_anomaly.part == 'Mud Boost'
+    assert a.worst_anomaly.severity == 'Fail'
+    assert a.worst_anomaly.has_failed is True
+
+
+def test_a_reviewed_assessment_is_not_a_rejected_one():
+    """
+    Rejection reason 0 is literally named NOTREJECTED, and this assessment's
+    status is CONFIRMED -- so a rejectedBy id means somebody reviewed it.
+    """
+    a = Assessment.from_merit(load('get_assessment.json'))
+    assert a.rejected_by != ''
+    assert a.is_rejected is False
+    assert catalog.rejection_reason_name(0) == 'NOTREJECTED'
+
+
+def test_a_genuinely_rejected_assessment():
+    a = Assessment.from_merit({'id': 'x', 'status': 4})
+    assert a.status_name == 'REJECTED'
+    assert a.is_rejected is True
+
+
+def test_a_cos_letter_is_filed_as_a_merton_riser_certificate():
+    """getRiser's attachment carries documentType 1."""
+    assert catalog.document_type_name(1) == 'Merton Riser Certificate'

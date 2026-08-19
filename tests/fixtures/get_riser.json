@@ -47,6 +47,35 @@
     "status": 4,
     "wallThickness": 0.9375,
     "waterDepth": null,
-    "wetDaysTotal": 97
+    "wetDaysTotal": 97,
+    "buoyancyManufacturer": {
+      "id": null
+    },
+    "exteriorCoating": {
+      "id": 1
+    },
+    "interiorCoating": {
+      "id": 2
+    },
+    "monitoringSystem": {
+      "id": null
+    },
+    "riserManufacturer": {
+      "id": 7
+    },
+    "riserMaterial": {
+      "id": 1
+    },
+    "riserModel": {
+      "id": 31
+    },
+    "riserdatecreated": 1699637671,
+    "dateAssigned": null,
+    "preservationDaysTotal": 0,
+    "rfid1": null,
+    "rfid2": null,
+    "tagDescription1": "9",
+    "tagDescription2": null,
+    "flangeId": null
   }
 }

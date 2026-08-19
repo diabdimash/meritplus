@@ -120,18 +120,31 @@ inspected and is fit for service, issued per riser and filed back to Merit.
 **Databook**:
 A compiled document pack for a riser, uploaded to that riser's library in Merit.
 
-### Not yet pinned down
+### Severity, and its three scales
 
-Merit sends several values as bare integers with no accompanying name, and the
-meanings are not recorded anywhere we can read. They are carried through the
-model as integers rather than guessed at:
+Three scales run in parallel and mean different things. Confusing them is easy
+because they are all small integers.
 
-- an assessment's `status`, `riserState`, `presentRiserStatus`, `auxLinesStatus`
-- `nextInspectionType` and `zoneAssessedAgainst`
-- a riser's `status` and `riserType`
+**Condition** (0–5), recorded against a sub-component during an inspection.
+1–5 run from no damage to severe. **0 means "Access Not Permitted"** — nobody
+could reach it. It is the absence of a result rather than a good one, so it must
+never be ranked as milder than 1.
 
-What distinguishes a rejected assessment from a reviewed one is also open: both
-samples carry a `rejectedBy` id with no rejection reason.
+**Riser Status** (0–5), the severity of a riser's condition overall: UNKNOWN,
+then NONE, SLIGHT, MODERATE, SIGNIFICANT, SEVERE.
+
+**Anomaly** (1–4), recorded by an assessment against one part at one end:
+None, Slight, Moderate, Fail.
+
+**Riser State** is not a severity at all — Preserved, In Repair, Active,
+Scrapped, Not in Program. A riser's *status* says how damaged it is; its *state*
+says where it is in its life.
+
+### Still open
+
+`riserType` is `2` on real risers, but Merit's RiserTypes catalogue lists only
+`0` (Flange) and `1` (MR6H-SE). Either the catalogue is incomplete or the field
+refers to something else, so it is not modelled.
 
 **Library Document**:
 Any file filed against a riser in Merit — what a COS or databook becomes once

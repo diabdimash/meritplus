@@ -1,0 +1,507 @@
+{
+  "Catalogs": {
+    "Anomalies": [
+      {
+        "ID": 1,
+        "Name": "None"
+      },
+      {
+        "ID": 2,
+        "Name": "Slight"
+      },
+      {
+        "ID": 3,
+        "Name": "Moderate"
+      },
+      {
+        "ID": 4,
+        "Name": "Fail"
+      }
+    ],
+    "Conditions": [
+      {
+        "ID": 0,
+        "Name": "0- Access Not Permitted"
+      },
+      {
+        "ID": 1,
+        "Name": "1- No Damage or deterioration, fit for continued use."
+      },
+      {
+        "ID": 2,
+        "Name": "2- Slight damage or deterioration, does not require repair, fit for use."
+      },
+      {
+        "ID": 3,
+        "Name": "3- Moderate damage or deterioration, within acceptable limits, fit for use."
+      },
+      {
+        "ID": 4,
+        "Name": "4- Significant damage or deterioration, requires onboard repairs, fitness to be reviewed after repair."
+      },
+      {
+        "ID": 5,
+        "Name": "5- Severe damage or deterioration.  Failed, components need repairing or replacement onshore."
+      }
+    ],
+    "RiserStatuses": [
+      {
+        "ID": 0,
+        "Name": "UNKNOWN"
+      },
+      {
+        "ID": 1,
+        "Name": "NONE"
+      },
+      {
+        "ID": 2,
+        "Name": "SLIGHT"
+      },
+      {
+        "ID": 3,
+        "Name": "MODERATE"
+      },
+      {
+        "ID": 4,
+        "Name": "SIGNIFICANT"
+      },
+      {
+        "ID": 5,
+        "Name": "SEVERE"
+      }
+    ],
+    "RiserStates": [
+      {
+        "ID": 0,
+        "Name": "Unknown"
+      },
+      {
+        "ID": 1,
+        "Name": "Preserved"
+      },
+      {
+        "ID": 2,
+        "Name": "In Repair"
+      },
+      {
+        "ID": 3,
+        "Name": "Active"
+      },
+      {
+        "ID": 4,
+        "Name": "Scrapped"
+      },
+      {
+        "ID": 5,
+        "Name": "Not in Program"
+      }
+    ],
+    "AssessmentStatuses": [
+      {
+        "ID": 1,
+        "Name": "DRAFT"
+      },
+      {
+        "ID": 2,
+        "Name": "PENDING"
+      },
+      {
+        "ID": 3,
+        "Name": "CONFIRMED"
+      },
+      {
+        "ID": 4,
+        "Name": "REJECTED"
+      }
+    ],
+    "InspectionStatuses": [
+      {
+        "ID": 1,
+        "Name": "DRAFT"
+      },
+      {
+        "ID": 2,
+        "Name": "PENDING"
+      },
+      {
+        "ID": 3,
+        "Name": "CONFIRMED"
+      },
+      {
+        "ID": 4,
+        "Name": "REJECTED"
+      }
+    ],
+    "InspectionTypes": [
+      {
+        "ID": 1,
+        "Name": "MAJOR"
+      },
+      {
+        "ID": 2,
+        "Name": "ANNUAL"
+      },
+      {
+        "ID": 3,
+        "Name": "ADHOC"
+      }
+    ],
+    "AssessmentRejectionReasons": [
+      {
+        "ID": 0,
+        "Name": "NOTREJECTED"
+      },
+      {
+        "ID": 1,
+        "Name": "INSUFFICIENTMEASUREMENT"
+      },
+      {
+        "ID": 2,
+        "Name": "INSUFFICIENTNOTES"
+      },
+      {
+        "ID": 3,
+        "Name": "INSUFFICIENTPHOTOS"
+      },
+      {
+        "ID": 4,
+        "Name": "INCORRECTINFORMATION"
+      },
+      {
+        "ID": 5,
+        "Name": "OTHER"
+      }
+    ],
+    "InspectionRejectionReasons": [
+      {
+        "ID": 0,
+        "Name": "NOTREJECTED"
+      },
+      {
+        "ID": 1,
+        "Name": "INSUFFICIENTMEASUREMENT"
+      },
+      {
+        "ID": 2,
+        "Name": "INSUFFICIENTNOTES"
+      },
+      {
+        "ID": 3,
+        "Name": "INSUFFICIENTPHOTOS"
+      },
+      {
+        "ID": 4,
+        "Name": "INCORRECTINFORMATION"
+      },
+      {
+        "ID": 5,
+        "Name": "OTHER"
+      }
+    ],
+    "Zones": [
+      {
+        "ID": 1,
+        "Name": "A"
+      },
+      {
+        "ID": 2,
+        "Name": "B"
+      },
+      {
+        "ID": 3,
+        "Name": "C"
+      },
+      {
+        "ID": 4,
+        "Name": "D"
+      },
+      {
+        "ID": 5,
+        "Name": "E"
+      }
+    ],
+    "RiserMaterial": [
+      {
+        "ID": 1,
+        "Name": "Carbon Steel X80"
+      },
+      {
+        "ID": 2,
+        "Name": "Aluminum"
+      },
+      {
+        "ID": 3,
+        "Name": "Carbon Fiber"
+      },
+      {
+        "ID": 4,
+        "Name": "Stainless Steel"
+      },
+      {
+        "ID": 5,
+        "Name": "Carbon Steel X65"
+      }
+    ],
+    "RiserTypes": [
+      {
+        "ID": 0,
+        "Name": "Flange"
+      },
+      {
+        "ID": 1,
+        "Name": "MR6H-SE"
+      }
+    ],
+    "ExteriorCoating": [
+      {
+        "ID": 1,
+        "Name": "Paint"
+      },
+      {
+        "ID": 2,
+        "Name": "No Paint"
+      }
+    ],
+    "InteriorCoating": [
+      {
+        "ID": 1,
+        "Name": "TSA"
+      },
+      {
+        "ID": 2,
+        "Name": "Base Metal"
+      }
+    ],
+    "MonitoringSystems": [
+      {
+        "ID": 1,
+        "Name": "Yes"
+      },
+      {
+        "ID": 2,
+        "Name": "No"
+      }
+    ],
+    "AuxLineInlay": [
+      {
+        "ID": 1,
+        "Name": "Inlay"
+      },
+      {
+        "ID": 2,
+        "Name": "Not Inlay"
+      }
+    ],
+    "AuxLineMaterial": [
+      {
+        "ID": 1,
+        "Name": "Stainless Steel"
+      },
+      {
+        "ID": 2,
+        "Name": "Carbon"
+      }
+    ],
+    "BuoyancyManufacturer": [
+      {
+        "ID": 1,
+        "Name": "Cummings"
+      },
+      {
+        "ID": 2,
+        "Name": "Matrix"
+      },
+      {
+        "ID": 3,
+        "Name": "Balmoral"
+      },
+      {
+        "ID": 4,
+        "Name": "BMIT"
+      },
+      {
+        "ID": 5,
+        "Name": "Subsalve USA Corp"
+      },
+      {
+        "ID": 6,
+        "Name": "Trelleborg"
+      }
+    ],
+    "Manufacturers": [
+      {
+        "ID": 1,
+        "Name": "Aker"
+      },
+      {
+        "ID": 2,
+        "Name": "Cameron"
+      },
+      {
+        "ID": 3,
+        "Name": "China National Petroleum Corp"
+      },
+      {
+        "ID": 4,
+        "Name": "Drill-Quip"
+      },
+      {
+        "ID": 5,
+        "Name": "GE-Vetco Gray"
+      },
+      {
+        "ID": 6,
+        "Name": "Hughes"
+      },
+      {
+        "ID": 7,
+        "Name": "NOV/Shaffer"
+      },
+      {
+        "ID": 8,
+        "Name": "Regan"
+      },
+      {
+        "ID": 9,
+        "Name": "Stewart & Stevenson"
+      },
+      {
+        "ID": 10,
+        "Name": "Unknown"
+      }
+    ],
+    "ManufacturerModels": [
+      {
+        "ID": 27,
+        "Name": "FT",
+        "ParentID": 7
+      },
+      {
+        "ID": 28,
+        "Name": "FT-E",
+        "ParentID": 7
+      },
+      {
+        "ID": 29,
+        "Name": "FT-G",
+        "ParentID": 7
+      },
+      {
+        "ID": 30,
+        "Name": "FT-GB",
+        "ParentID": 7
+      },
+      {
+        "ID": 31,
+        "Name": "FT-H",
+        "ParentID": 7
+      },
+      {
+        "ID": 12,
+        "Name": "H-4",
+        "ParentID": 5
+      },
+      {
+        "ID": 22,
+        "Name": "MR6H-SE",
+        "ParentID": 5
+      }
+    ],
+    "RigTypes": [
+      {
+        "ID": 1,
+        "Name": "Drill Barge"
+      },
+      {
+        "ID": 2,
+        "Name": "Drillship"
+      },
+      {
+        "ID": 3,
+        "Name": "Inland Barge"
+      },
+      {
+        "ID": 4,
+        "Name": "Jackup"
+      },
+      {
+        "ID": 5,
+        "Name": "Platform Rig"
+      },
+      {
+        "ID": 6,
+        "Name": "Semisub"
+      },
+      {
+        "ID": 7,
+        "Name": "Submersible"
+      },
+      {
+        "ID": 8,
+        "Name": "Out of System"
+      }
+    ],
+    "DocumentTypes": [
+      {
+        "ID": 0,
+        "Name": "Unknown"
+      },
+      {
+        "ID": 1,
+        "Name": "Merton Riser Certificate"
+      },
+      {
+        "ID": 2,
+        "Name": "Riser Data Book"
+      },
+      {
+        "ID": 3,
+        "Name": "Riser OEM Certificate"
+      },
+      {
+        "ID": 4,
+        "Name": "Re-Manufacture Data Book"
+      },
+      {
+        "ID": 5,
+        "Name": "Re-Manufacture Class Certificate"
+      },
+      {
+        "ID": 6,
+        "Name": "Riser Disposition Report"
+      },
+      {
+        "ID": 7,
+        "Name": "Reports, Data, and Records"
+      },
+      {
+        "ID": 8,
+        "Name": "Original Class Certificate"
+      },
+      {
+        "ID": 9,
+        "Name": "Other"
+      },
+      {
+        "ID": 10,
+        "Name": "Merton CMS Document"
+      },
+      {
+        "ID": 11,
+        "Name": "Merton Bolt / Insert Certificate"
+      },
+      {
+        "ID": 12,
+        "Name": "Bolt / Insert Data Book"
+      },
+      {
+        "ID": 13,
+        "Name": "Bolt / Insert OEM Certificate"
+      },
+      {
+        "ID": 14,
+        "Name": "Bolt / Insert Disposition Report"
+      }
+    ]
+  }
+}

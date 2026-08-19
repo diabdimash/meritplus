@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from domain import catalog
 from domain.model import Inspection, Riser, _named
 
 #: The parts Merit records a box/pin anomaly against, keyed as they appear.
@@ -79,6 +80,15 @@ class Anomaly:
         """The worse of the two ends, which is what drives a decision."""
         grades = [g for g in (self.box, self.pin) if g is not None]
         return max(grades) if grades else None
+
+    @property
+    def severity(self) -> str:
+        """None / Slight / Moderate / Fail. A 1-4 scale, not the condition 0-5."""
+        return catalog.anomaly_name(self.worst)
+
+    @property
+    def has_failed(self) -> bool:
+        return catalog.anomaly_name(self.worst) == 'Fail'
 
     @property
     def is_recorded(self) -> bool:
@@ -247,6 +257,34 @@ class Assessment:
         ]
 
     @property
+    def status_name(self) -> str:
+        """DRAFT / PENDING / CONFIRMED / REJECTED."""
+        return catalog.assessment_status_name(self.status)
+
+    @property
+    def riser_state_name(self) -> str:
+        """Preserved / In Repair / Active / Scrapped / Not in Program."""
+        return catalog.riser_state_name(self.riser_state)
+
+    @property
+    def present_riser_status_name(self) -> str:
+        """NONE..SEVERE -- the riser's condition as this assessment judged it."""
+        return catalog.riser_status_name(self.present_riser_status)
+
+    @property
+    def aux_lines_status_name(self) -> str:
+        return catalog.riser_status_name(self.aux_lines_status)
+
+    @property
+    def next_inspection_type_name(self) -> str:
+        """MAJOR / ANNUAL / ADHOC."""
+        return catalog.inspection_type_name(self.next_inspection_type)
+
+    @property
+    def zone_assessed_against_name(self) -> str:
+        return catalog.zone_name(self.zone_assessed_against)
+
+    @property
     def recorded_anomalies(self) -> List[Anomaly]:
         """Only the parts an anomaly was actually recorded against."""
         return [a for a in self.anomalies if a.is_recorded]
@@ -262,9 +300,8 @@ class Assessment:
         """
         Whether this assessment was rejected.
 
-        Merit records the rejector's id rather than a flag; both fixtures carry
-        a `rejectedBy` with `rejectionReason` empty, so what distinguishes a
-        rejected assessment from a reviewed one is not yet established. Treated
-        as rejected only when a reason is actually given.
+        Settled by the catalogues: status 4 is REJECTED, and rejection reason 0
+        is the literal name NOTREJECTED -- so a `rejectedBy` id on its own means
+        somebody reviewed it, not that they refused it.
         """
-        return bool(self.rejection_reason)
+        return self.status_name == 'REJECTED'

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from domain import catalog
+
 
 def _first(source: Dict, *names: str, default=None):
     """First present, non-empty value among `names`. Merit's spelling varies."""
@@ -63,15 +65,35 @@ class Condition:
         if raw in (None, '') or isinstance(raw, dict):
             return None
         try:
-            return cls(grade=int(raw), name=str(source.get('name', '')).strip())
+            grade = int(raw)
         except (TypeError, ValueError):
             return None
+        return cls(
+            grade=grade,
+            # Merit sends the code only; the wording lives in its catalogues.
+            name=str(source.get('name') or catalog.condition_name(grade)).strip(),
+        )
 
     def __int__(self) -> int:
         return self.grade
 
     def at_least(self, threshold: int) -> bool:
         return self.grade >= threshold
+
+    @property
+    def summary(self) -> str:
+        """Short wording, e.g. "Moderate damage or deterioration"."""
+        return catalog.condition_summary(self.grade)
+
+    @property
+    def access_not_permitted(self) -> bool:
+        """
+        Grade 0 means nobody could reach the sub-component.
+
+        It is not the mildest grade despite being the lowest number, so a
+        caller ranking by severity has to ask rather than assume.
+        """
+        return catalog.is_access_not_permitted(self.grade)
 
 
 @dataclass(frozen=True)
@@ -102,7 +124,24 @@ class SubComponent:
 
     @property
     def grade(self) -> int:
+        """
+        The recorded grade, or 0 when none was recorded.
+
+        Beware that 0 is also a real grade meaning "Access Not Permitted", so
+        this alone cannot distinguish "not inspected" from "not reachable" --
+        ask `was_graded` or `access_not_permitted`.
+        """
         return self.condition.grade if self.condition else 0
+
+    @property
+    def was_graded(self) -> bool:
+        """Whether Merit recorded any condition at all."""
+        return self.condition is not None
+
+    @property
+    def access_not_permitted(self) -> bool:
+        """Graded, but graded as unreachable."""
+        return self.condition is not None and self.condition.access_not_permitted
 
     @property
     def photographs(self) -> List[Dict]:
@@ -143,9 +182,15 @@ class Riser:
     #: it `rig`; the glossary calls both a Site.
     site_name: str = ''
     account: str = ''
+    #: Severity of the riser's condition -- NONE..SEVERE, not a lifecycle state.
     status: str = ''
     #: Present on getRiser, null in every sample seen so far.
     water_depth: str = ''
+    material: str = ''
+    manufacturer: str = ''
+    model: str = ''
+    exterior_coating: str = ''
+    interior_coating: str = ''
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
@@ -161,8 +206,17 @@ class Riser:
             has_buoyancy=source.get('buoyancy') == 1,
             site_name=_named(_first(source, 'site', 'rig')),
             account=_named(source.get('account')),
-            status=_named(source.get('status')),
+            # A riser's status is a severity code, not an object with a name.
+            status=(_named(source.get('status'))
+                    if isinstance(source.get('status'), dict)
+                    else catalog.riser_status_name(source.get('status'))),
             water_depth=str(source.get('waterDepth') or '').strip(),
+            material=catalog.name_of('RiserMaterial', source.get('riserMaterial')),
+            manufacturer=catalog.name_of(
+                'Manufacturers', _first(source, 'riserManufacturer', 'manufacturer')),
+            model=catalog.name_of('ManufacturerModels', source.get('riserModel')),
+            exterior_coating=catalog.name_of('ExteriorCoating', source.get('exteriorCoating')),
+            interior_coating=catalog.name_of('InteriorCoating', source.get('interiorCoating')),
         )
 
 

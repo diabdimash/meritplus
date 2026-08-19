@@ -62,23 +62,27 @@ decision and is not modelled.
 already holds a thumbnail for each photograph, which bears on reports reaching
 gigabytes.
 
-## Unnamed codes
+## Unnamed codes — resolved
 
-Merit sends these as bare integers, or as `{"id": N}` with no name. Their
-meanings are not derivable from any response, so they are not modelled rather
-than guessed at.
+Merit publishes a catalogue endpoint naming its codes; `domain/catalogs.json`
+holds it and `domain/catalog.py` does the lookup. A riser's status, material,
+manufacturer, model and coatings now read as names, as do an assessment's
+status, riser state, riser status, aux-lines status, next inspection type and
+zone. Anomalies read None / Slight / Moderate / Fail.
 
-On a riser: `status`, `riserType`, `scrapState`, `exteriorCoating`,
-`interiorCoating`, `riserManufacturer`, `riserMaterial`, `riserModel`,
-`monitoringSystem`, `buoyancyManufacturer`, `manufacturer`.
+Rejection is settled too: reason `0` is literally named NOTREJECTED, and status
+`4` is REJECTED — so a `rejectedBy` id alone means somebody reviewed it.
 
-On an assessment: `status`, `riserState`, `presentRiserStatus`,
-`auxLinesStatus`, `nextInspectionType`, `zoneAssessedAgainst`.
+Two codes remain unresolved:
 
-On a sub-component: `lP`.
+- **`riserType`** is `2` on real risers, but the RiserTypes catalogue lists only
+  `0` and `1`. Not modelled until that is explained.
+- **`lP`** on a sub-component (a boolean) has no catalogue and no obvious
+  meaning.
 
-Also open: what distinguishes a rejected assessment from a reviewed one. Both
-samples carry a `rejectedBy` id with an empty `rejectionReason`.
+Refresh `catalogs.json` from Merit when the vocabulary changes; an unrecognised
+code resolves to a blank rather than a wrong label, so drift shows up as a
+missing name rather than a false one.
 
 ## The rule this came from
 

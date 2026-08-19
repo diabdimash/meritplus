@@ -116,10 +116,16 @@ def test_absent_condition_grades_zero_but_is_distinguishable():
 
 
 def test_a_zero_grade_is_a_real_condition():
-    """0 must not be confused with 'not recorded'."""
+    """
+    0 must not be confused with 'not recorded'. Merit's catalogues name it
+    "Access Not Permitted" -- a recorded fact that nobody could reach the
+    sub-component, not the mildest grade.
+    """
     sub = SubComponent.from_merit('c', 's', {'condition': {'id': 0}})
-    assert sub.condition == Condition(grade=0)
     assert sub.grade == 0
+    assert sub.was_graded is True
+    assert sub.access_not_permitted is True
+    assert 'Access Not Permitted' in sub.condition.name
 
 
 def test_unparsable_grade_is_treated_as_absent():
@@ -286,9 +292,12 @@ def test_integer_status_does_not_crash():
     getRiser sends `status: 4`, an integer, where an inspection sends
     `{"id": 2, "name": "PENDING"}`. Reaching for .name on the integer raised
     AttributeError -- the model could not read a real riser at all.
+
+    The integer is now resolved through Merit's catalogues rather than
+    carried as a digit.
     """
     riser = Riser.from_merit(load('get_riser.json')['riser'])
-    assert riser.status == '4'
+    assert riser.status == 'SIGNIFICANT'
 
 
 def test_component_and_sub_component_names_are_the_readable_ones():
