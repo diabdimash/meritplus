@@ -136,3 +136,34 @@ def test_a_genuinely_rejected_assessment():
 def test_a_cos_letter_is_filed_as_a_merton_riser_certificate():
     """getRiser's attachment carries documentType 1."""
     assert catalog.document_type_name(1) == 'Merton Riser Certificate'
+
+
+def test_model_and_manufacturer_agree_across_both_risers():
+    """
+    ManufacturerModels carries a ParentID pointing at Manufacturers, and the two
+    real risers are consistent with it: FT-H under NOV/Shaffer, MR6H-SE under
+    GE-Vetco Gray.
+    """
+    ft_h = Riser.from_merit(load('get_riser.json')['riser'])
+    assert (ft_h.model, ft_h.manufacturer) == ('FT-H', 'NOV/Shaffer')
+
+    mr6h = Riser.from_merit(load('get_riser_mr6h.json')['riser'])
+    assert (mr6h.model, mr6h.manufacturer) == ('MR6H-SE', 'GE-Vetco Gray')
+
+
+def test_not_every_certificate_is_a_merton_one():
+    """
+    One riser carries documentType 1 (Merton Riser Certificate) with a Merton
+    certificate number; the other carries documentType 3 (Riser OEM
+    Certificate), issued by HMH, with no certificate number at all. Anything
+    reasoning about certificates has to tell them apart.
+    """
+    merton = load('get_riser.json')['riser']['attachment']
+    oem = load('get_riser_mr6h.json')['riser']['attachment']
+
+    assert catalog.document_type_name(merton['documentType']) == 'Merton Riser Certificate'
+    assert merton['certificateNumber'].startswith('1001-CVD-')
+
+    assert catalog.document_type_name(oem['documentType']) == 'Riser OEM Certificate'
+    assert oem['certificateIssuedBy'] == 'HMH'
+    assert oem['certificateNumber'] is None

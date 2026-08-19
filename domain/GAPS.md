@@ -28,13 +28,22 @@ these.** The tests would pass and the workbooks would quietly lose columns.
 
 **The certificate on a riser.** getRiser returns an `attachment` holding
 `certificateNumber`, `certificateIssueDate`, `certificateExpirationDate`,
-`certificateIssuedBy` and the COS letter's filename. This is what the COS
-feature produces, and `searchRisers` filters on `certBefore`, `valid` and
-`expired` — so certificate validity is a first-class idea in Merit and is
+`certificateIssuedBy`, a `documentType` and the letter's filename. This is what
+the COS feature produces, and `searchRisers` filters on `certBefore`, `valid`
+and `expired` — so certificate validity is a first-class idea in Merit and is
 missing here entirely.
 
-**RFID.** `rfid1` and `rfid2` on the riser. COS letters print an RFID number and
-inspection notes record "RFID present" / "RFID not present".
+Not every certificate is Merton's. One sampled riser carries documentType 1
+("Merton Riser Certificate") with a `1001-CVD-…` number; the other carries
+documentType 3 ("Riser OEM Certificate"), issued by HMH, with no certificate
+number at all. Anything that reasons about coverage or expiry has to tell them
+apart, and a COS generator must not overwrite an OEM certificate believing it to
+be one of ours.
+
+**RFID.** `rfid1` and `rfid2` on the riser, populated on the HMH sample as
+`…A2305` and `…B2305` — the A/B suffixes line up with inspection notes recording
+"RFID present" on one end and "RFID not present" on the other, so the two fields
+are probably box and pin. COS letters print an RFID number.
 
 **Auxiliary lines.** getRiser returns `auxiliaryLines` — choke, kill, hydraulic
 1 and 2, mud boost — each with pressure, size, wall thickness, material and
@@ -75,8 +84,12 @@ Rejection is settled too: reason `0` is literally named NOTREJECTED, and status
 
 Two codes remain unresolved:
 
-- **`riserType`** is `2` on real risers, but the RiserTypes catalogue lists only
-  `0` and `1`. Not modelled until that is explained.
+- **`riserType`** is `2` on the riser embedded in an inspection or assessment,
+  and getRiser never sends it at all — confirmed against two risers of different
+  connector families, which return the same 33 fields. Merit's RiserTypes
+  catalogue lists only `0` (Flange) and `1` (MR6H-SE), so `2` is undescribed.
+  Note that the "Riser Type" printed on a COS letter is the *model* (FT-H,
+  MR6H-SE) and not this field.
 - **`lP`** on a sub-component (a boolean) has no catalogue and no obvious
   meaning.
 

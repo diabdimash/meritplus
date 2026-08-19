@@ -1,0 +1,123 @@
+{
+  "riser": {
+    "account": {
+      "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62",
+      "name": "HMH"
+    },
+    "attachment": {
+      "certificateExpirationDate": 1751605200,
+      "certificateIssueDate": 1720069200,
+      "certificateIssuedBy": "HMH",
+      "certificateNumber": null,
+      "documentType": 3,
+      "generatedFilename": "fcf31560-ee0f-11ef-93b8-0242ac130003.pdf",
+      "id": "f84b1102-ee0f-11ef-87cf-0242ac130003",
+      "originalFilename": "COS_M4-100.pdf",
+      "sizeInBytes": 64973
+    },
+    "auxiliaryLines": {
+      "chokeLine": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 2
+        },
+        "pressure": 15000,
+        "size": 6.5,
+        "wallThickness": 1
+      },
+      "hydraulicLine1": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 1
+        },
+        "pressure": 5000,
+        "size": 3.5,
+        "wallThickness": 0.437
+      },
+      "hydraulicLine2": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 1
+        },
+        "pressure": 5000,
+        "size": 3.5,
+        "wallThickness": 0.437
+      },
+      "killLine": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 2
+        },
+        "pressure": 15000,
+        "size": 6.5,
+        "wallThickness": 1
+      },
+      "mudboost": {
+        "inlay": {
+          "id": 1
+        },
+        "material": {
+          "id": 2
+        },
+        "pressure": 7500,
+        "size": 5,
+        "wallThickness": 0.5
+      }
+    },
+    "buoyancy": 0,
+    "buoyancyManufacturer": {
+      "id": null
+    },
+    "dateAssigned": null,
+    "dryWeight": 54000,
+    "exteriorCoating": {
+      "id": 1
+    },
+    "flangeId": 19.5,
+    "flangeOd": null,
+    "id": "fc0f5545-5918-11ec-9163-0e6ba5b74c62",
+    "inTransit": false,
+    "interiorCoating": {
+      "id": 2
+    },
+    "jointNumber": "DDS4-002",
+    "length": 90,
+    "monitoringSystem": {
+      "id": null
+    },
+    "nominalDiameter": 21.5,
+    "numberOfBuoyancyModules": null,
+    "preservationDaysTotal": 0,
+    "rfid1": "1001000000000000000A2305",
+    "rfid2": "1001000000000000000B2305",
+    "rig": {
+      "id": "16d3e7b4-54e2-11eb-b830-0e6ba5b74c62",
+      "name": "Noble Valiant Offshore"
+    },
+    "riserManufacturer": {
+      "id": 5
+    },
+    "riserMaterial": {
+      "id": 1
+    },
+    "riserModel": {
+      "id": 22
+    },
+    "scrapState": 0,
+    "serialNumber": "M4-100",
+    "status": 3,
+    "tagDescription1": null,
+    "tagDescription2": null,
+    "wallThickness": 1,
+    "waterDepth": null,
+    "wetDaysTotal": 0
+  }
+}

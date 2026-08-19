@@ -38,10 +38,23 @@ def load(name):
     return json.loads((FIXTURES / name).read_text())
 
 
-def test_get_riser_fixture_invents_nothing():
-    fields = set(load('get_riser.json')['riser'])
+@pytest.mark.parametrize('name', ['get_riser.json', 'get_riser_mr6h.json'])
+def test_get_riser_fixtures_invent_nothing(name):
+    fields = set(load(name)['riser'])
     invented = fields - GET_RISER_FIELDS
     assert not invented, f"getRiser does not send {sorted(invented)}"
+
+
+def test_two_getriser_samples_agree_on_the_shape():
+    """
+    Two risers of different connector families -- an FT-H and an MR6H-SE, from
+    different accounts -- return the same 33 fields. That is what makes the
+    absence of riserType a property of the endpoint rather than of one riser.
+    """
+    a = set(load('get_riser.json')['riser'])
+    b = set(load('get_riser_mr6h.json')['riser'])
+    assert a == b
+    assert 'riserType' not in a
 
 
 def test_the_two_riser_shapes_really_do_differ():
@@ -65,6 +78,7 @@ def test_riser_type_is_only_on_the_embedded_riser():
     assert 'riserType' not in GET_RISER_FIELDS
 
     assert 'riserType' not in load('get_riser.json')['riser']
+    assert 'riserType' not in load('get_riser_mr6h.json')['riser']
     assert load('get_inspection.json')['inspection']['riser']['riserType'] == 2
 
 
