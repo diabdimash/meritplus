@@ -10,16 +10,16 @@ import sys
 from pathlib import Path
 from nicegui import ui, app
 from datetime import datetime, timedelta
-from ui.components.forms import create_checkbox, create_button
+from ui.forms import create_checkbox, create_button
 from core import session, sites
 from ui.auth_panel import AuthPanel
 from core.session import auth_manager  # resolves to the calling browser's session
 from core.job_manager import job_manager, JobStatus
-from modules.disposition.module import DispositionModule
+from features.disposition.cvd import DispositionModule
 from config.settings import settings
 from core.logger import logger
-from modules.disposition.hmh_module import HMHDispositionModule
-from modules.disposition.request import ReportRequest
+from features.disposition.hmh import HMHDispositionModule
+from features.disposition.request import ReportRequest
 
 
 def _build_modules():

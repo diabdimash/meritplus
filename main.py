@@ -4,14 +4,14 @@ Enterprise-grade modular application for riser inspection management
 """
 
 from nicegui import ui, app
-from ui.pages.home import create_home_page
-from ui.pages.disposition import create_disposition_page
+from features.home.page import create_home_page
+from features.disposition.page import create_disposition_page
 from core.logger import setup_logger
 from config.settings import settings
 from core.job_manager import job_manager
 import asyncio
-from ui.pages.cos_generator import create_cos_page
-from ui.pages.databook_page import create_databook_page
+from features.cos.page import create_cos_page
+from features.databook.page import create_databook_page
 
 # Setup logging
 logger = setup_logger()

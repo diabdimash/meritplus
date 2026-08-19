@@ -14,7 +14,7 @@ from PIL import Image as PILImage
 from core.logger import logger
 from config.settings import settings
 from core.files import reserve_unique_path
-from modules.disposition.data_processor import DataProcessor
+from features.disposition.processing import DataProcessor
 from datetime import datetime
 
 class ExcelGenerator:

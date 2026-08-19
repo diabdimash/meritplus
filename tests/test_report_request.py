@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pytest
 
-from modules.disposition.request import ReportRequest
+from features.disposition.request import ReportRequest
 
 
 def make(**overrides) -> ReportRequest:
@@ -122,8 +122,8 @@ def test_both_report_types_satisfy_the_same_interface():
     Two implementations is what makes this a real seam rather than a
     speculative one. The page picks one and calls run() on it.
     """
-    from modules.disposition.module import DispositionModule
-    from modules.disposition.hmh_module import HMHDispositionModule
+    from features.disposition.cvd import DispositionModule
+    from features.disposition.hmh import HMHDispositionModule
 
     for cls in (DispositionModule, HMHDispositionModule):
         assert isinstance(cls.name, str) and cls.name
@@ -135,16 +135,16 @@ def test_both_report_types_satisfy_the_same_interface():
 
 
 def test_report_labels_are_distinct():
-    from modules.disposition.module import DispositionModule
-    from modules.disposition.hmh_module import HMHDispositionModule
+    from features.disposition.cvd import DispositionModule
+    from features.disposition.hmh import HMHDispositionModule
     assert DispositionModule.label != HMHDispositionModule.label
     assert DispositionModule.name != HMHDispositionModule.name
 
 
 def test_output_stems_differ_between_report_types():
     """Two report types over the same sites must not collide on a name."""
-    from modules.disposition.module import DispositionModule
-    from modules.disposition.hmh_module import HMHDispositionModule
+    from features.disposition.cvd import DispositionModule
+    from features.disposition.hmh import HMHDispositionModule
     r = make(site_ids=['site-a'])
     assert r.output_stem(ROSTER, DispositionModule.label) != \
            r.output_stem(ROSTER, HMHDispositionModule.label)

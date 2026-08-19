@@ -9,10 +9,10 @@ from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.auth import AuthManager
 from core.job_manager import Job, JobProgress
-from modules.disposition.filters import apply_filters
-from modules.disposition.data_processor import DataProcessor
-from modules.disposition.excel_generator import ExcelGenerator
-from modules.disposition.image_handler import ImageHandler
+from features.disposition.filters import apply_filters
+from features.disposition.processing import DataProcessor
+from features.disposition.excel import ExcelGenerator
+from features.disposition.images import ImageHandler
 from config.settings import settings
 from datetime import datetime
 

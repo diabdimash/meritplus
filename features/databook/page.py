@@ -14,7 +14,7 @@ from config.settings import settings
 from core import session, sites
 from ui.auth_panel import AuthPanel
 from core.session import auth_manager  # resolves to the calling browser's session
-from modules.databook.databook_uploader import DataBookUploader
+from features.databook.uploader import DataBookUploader
 
 
 def create_databook_page():

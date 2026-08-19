@@ -54,7 +54,7 @@ def test_owner_survives_status_changes(manager):
 # --------------------------------------------------------------------------
 
 def _handler(tmp_path, name):
-    from modules.disposition.image_handler import ImageHandler
+    from features.disposition.images import ImageHandler
     return ImageHandler(mock.Mock(), tmp_path / name)
 
 
@@ -83,7 +83,7 @@ def test_cleanup_does_not_touch_another_jobs_photos(tmp_path):
 
 
 def test_disposition_module_scopes_images_by_job_id():
-    from modules.disposition.module import DispositionModule
+    from features.disposition.cvd import DispositionModule
 
     module = DispositionModule(mock.Mock())
     assert not hasattr(module, 'image_handler'), "a shared handler is the bug"

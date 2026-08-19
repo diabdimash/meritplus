@@ -76,7 +76,7 @@ def test_site_roster_visible_after_login(roster):
 def test_no_page_module_defines_its_own_roster_loader():
     """Guards against the duplication coming back."""
     import importlib
-    for name in ('ui.pages.disposition', 'ui.pages.cos_generator', 'ui.pages.databook_page'):
+    for name in ('features.disposition.page', 'features.cos.page', 'features.databook.page'):
         page = importlib.import_module(name)
         for gone in ('load_sites', 'fetch_and_save_sites', 'refresh_sites'):
             assert not hasattr(page, gone), f"{name} still defines {gone}"

@@ -169,7 +169,7 @@ def test_no_page_defines_its_own_sign_in_flow():
     handlers of which two were unreachable. One module owns this now.
     """
     import importlib
-    for name in ('ui.pages.disposition', 'ui.pages.cos_generator', 'ui.pages.databook_page'):
+    for name in ('features.disposition.page', 'features.cos.page', 'features.databook.page'):
         page = importlib.import_module(name)
         for gone in ('show_login_dialog', 'do_login', 'async_do_login',
                      'async_login', 'async_login_and_refresh_sites', 'handle_logout'):

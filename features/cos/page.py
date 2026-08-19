@@ -15,8 +15,8 @@ from config.settings import settings
 from core import session, sites
 from ui.auth_panel import AuthPanel
 from core.session import auth_manager  # resolves to the calling browser's session
-from modules.cos.cos_generator import COSGenerator
-from modules.cos.cos_uploader import COSUploader
+from features.cos.generator import COSGenerator
+from features.cos.uploader import COSUploader
 
 # Stateless with respect to authentication (paths and templating only), so a
 # single shared instance is fine; the Merit session is per browser.

@@ -18,7 +18,7 @@ no report logic; it only gives both paths the same front door.
 from typing import Protocol, runtime_checkable
 
 from core.job_manager import Job
-from modules.disposition.request import ReportRequest
+from features.disposition.request import ReportRequest
 
 
 @runtime_checkable
