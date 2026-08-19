@@ -202,20 +202,6 @@ class DispositionModule:
                             'joint_number': riser_info.get('jointNumber')
                         }
             
-            # Step 5: Download images FIRST
-            # job.progress.update(75, 100, "Downloading images...")
-            # logger.info("Downloading images for all inspections")
-
-            # for idx, detail_data in enumerate(inspection_details):
-            #     components = detail_data['data']['inspection'].get('components', {})
-            #     qualifying_subs = self.processor.get_qualifying_subcomponents(
-            #         components, sub_component_condition
-            #     )
-                
-            #     for comp_key, sub_key, sub_val, detailed_conditions in qualifying_subs:
-            #         attachments = sub_val.get('attachments', [])
-            #         downloaded = self.image_handler.download_attachments(attachments, sub_key)
-            #         logger.info(f"Downloaded {len(downloaded)} images for {sub_key}")
 
             if include_images:
                 job.progress.update(75, 100, "Downloading images...")

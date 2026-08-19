@@ -217,78 +217,6 @@ class COSGenerator:
                 for para in section.footer.paragraphs:
                     self._replace_in_paragraph(para, replacements)
     
-    # def generate_document(
-    #     self,
-    #     template_path: str,
-    #     data: Dict[str, Any],
-    #     output_name: str,
-    #     output_pdf: bool = True,
-    #     output_word: bool = False    ) -> Dict[str, str]:
-    #     """Generate a single document from template and data"""
-    #     results = {'pdf': None, 'word': None, 'error': None}
-        
-    #     try:
-    #         # Load template
-    #         doc = Document(template_path)
-            
-    #         # Replace placeholders
-    #         self._replace_in_document(doc, data)
-            
-    #         # Ensure output directory exists
-    #         self.output_dir.mkdir(parents=True, exist_ok=True)
-            
-    #         # Clean output name
-    #         clean_name = re.sub(r'[<>:"/\\|?*]', '_', str(output_name))
-    #         if not clean_name:
-    #             clean_name = f"document_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-            
-    #         # Save Word document  
-    #         word_path = self.output_dir / f"{clean_name}.docx"
-            
-    #         # Handle duplicate filenames
-    #         counter = 1
-    #         base_name = clean_name
-    #         while word_path.exists():
-    #             clean_name = f"{base_name}_{counter}"
-    #             word_path = self.output_dir / f"{clean_name}.docx"
-    #             counter += 1
-            
-    #         doc.save(str(word_path))
-    #         results['word'] = str(word_path)
-            
-    #         # Generate PDF if requested
-    #         if output_pdf and os.name == 'nt':output_name
-    #             pdf_path = self.output_dir / f"{clean_name}.pdf"
-                
-    #             # Convert using simple COM approach
-    #             pdf_success = self._convert_to_pdf(
-    #                 str(word_path.resolve()),
-    #                 str(pdf_path.resolve())
-    #             )
-                
-    #             if pdf_success:
-    #                 results['pdf'] = str(pdf_path)
-                    
-    #                 # Remove Word file if not needed
-    #                 if not output_word:
-    #                     try:
-    #                         word_path.unlink()
-    #                         results['word'] = None
-    #                     except:
-    #                         pass
-    #             else:
-    #                 results['error'] = "PDF conversion failed. Word file saved."
-            
-    #         elif output_pdf and os.name != 'nt':
-    #             results['error'] = "PDF conversion only available on Windows"
-            
-    #         logger.info(f"Generated document: {clean_name}")
-            
-    #     except Exception as e:
-    #         logger.error(f"Error generating document: {e}")
-    #         results['error'] = str(e)
-        
-    #     return results
 
 
     def _convert_to_pdf(self, word_path: str, pdf_path: str) -> bool:
@@ -335,58 +263,6 @@ class COSGenerator:
             except:
                 pass
 
-    # def generate_bulk(
-    #     self,
-    #     template_path: str,
-    #     data_rows: List[Dict[str, Any]],
-    #     name_field: str = 'certNum',
-    #     output_pdf: bool = True,
-    #     output_word: bool = False,
-    #     progress_callback=None
-    # ) -> List[Dict]:
-    #     """
-    #     Generate multiple documents from template
-        
-    #     Args:
-    #         template_path: Path to Word template
-    #         data_rows: List of data dictionaries
-    #         name_field: Field to use for output filename
-    #         output_pdf: Generate PDF output
-    #         output_word: Generate Word output
-    #         progress_callback: Optional callback for progress updates
-            
-    #     Returns:
-    #         List of result dictionaries
-    #     """
-    #     results = []
-    #     total = len(data_rows)
-        
-    #     for idx, data in enumerate(data_rows):
-    #         # Get output name from data
-    #         output_name = str(data.get(name_field, f'document_{idx+1}'))
-            
-    #         # Generate document
-    #         result = self.generate_document(
-    #             template_path=template_path,
-    #             data=data,
-    #             output_name=output_name,
-    #             output_pdf=output_pdf,
-    #             output_word=output_word
-    #         )
-            
-    #         result['row'] = idx + 1
-    #         result['name'] = output_name
-    #         result['success'] = result['error'] is None
-    #         results.append(result)
-            
-    #         # Progress callback
-    #         if progress_callback:
-    #             progress_callback(idx + 1, total, output_name)
-        
-    #     success_count = sum(1 for r in results if r['success'])
-    #     logger.info(f"Bulk generation complete: {success_count}/{total} successful")
-        
-    #     return results
 
     
 

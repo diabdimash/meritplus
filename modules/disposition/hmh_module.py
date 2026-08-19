@@ -74,12 +74,6 @@ class HMHDispositionModule:
             if not inspections:
                 raise Exception("No inspections found for selected sites")
             
-            # Filter by date range if provided
-            # if start_date and end_date:
-            #     inspections = self._filter_by_date_range(inspections, start_date, end_date)
-            #     logger.info(f"After date filter: {len(inspections)} inspections")
-            
-            # Filter inspections (date, type, status)
             inspections = self._filter_inspections(
                 inspections,
                 start_date=start_date,
