@@ -8,6 +8,7 @@ import uuid
 import time
 from datetime import datetime
 from core.logger import logger
+from features.cos import naming
 
 
 class COSUploader:
@@ -106,8 +107,15 @@ class COSUploader:
                     
                     for riser in risers:
                         riser_serial = str(riser.get('serialNumber', '')).strip()
-                        
-                        if riser_serial.lower() == serial_number.lower():
+
+                        # Compared with the punctuation stripped from both. A
+                        # serial taken from a filename has already lost its
+                        # dashes -- the certificate number carries
+                        # 1105360700176192 where Merit carries
+                        # 11053607-001-76192 -- so a literal match finds
+                        # nothing and the certificate is reported as having no
+                        # riser.
+                        if naming.same_serial(riser_serial, serial_number):
                             return {
                                 'id': riser['id'],
                                 'serialNumber': riser_serial,

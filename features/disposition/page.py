@@ -26,7 +26,6 @@ competes: you read down, you press the button, the answer appears below it.
 
 import asyncio
 import calendar
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +38,8 @@ from domain import catalog
 from features.disposition.cvd import DispositionModule
 from features.disposition.hmh import HMHDispositionModule
 from features.disposition.request import ReportRequest
+from ui.controls import (ChoiceCards, Segmented, group as _group,
+                         hint as _hint, row as _row, section as _section)
 from ui.layout import app_shell, panel, require_sign_in, status
 
 #: This tool's accent, matching its card and sidebar entry.
@@ -117,7 +118,7 @@ def _report_form() -> dict:
         with ui.column().classes('w-full gap-0'):
             with _group():
                 _section('1  Which report')
-                controls['format'] = _FormatChoice(FORMATS)
+                controls['format'] = ChoiceCards(FORMATS)
 
             with _group():
                 with ui.element('div').classes('setup-columns'):
@@ -141,134 +142,6 @@ def _report_form() -> dict:
                         .style(f'background: {ACCENT}; height: 38px;'
                                'padding: 0 20px; flex-shrink: 0;')
     return controls
-
-
-def _section(label: str):
-    ui.label(label).classes('section-label')
-
-
-@contextmanager
-def _group():
-    """A band of related rows, ruled off from the band before it."""
-    with ui.element('div').classes('form-group w-full'):
-        yield
-
-
-@contextmanager
-def _row(label: str):
-    """One setting: its name on the left, its control and any hint on the right."""
-    with ui.element('div').classes('form-row w-full') as row:
-        ui.label(label).classes('form-label')
-        with ui.column().classes('gap-1 w-full min-w-0'):
-            yield row
-
-
-def _hint(text: str = ''):
-    return ui.label(text).classes('form-hint')
-
-
-class _Segmented:
-    """
-    A band of options, one or several of which are on.
-
-    Both pickers in this form used a different Quasar widget and both looked
-    wrong for it. The grade toggle rendered as bare digits with no group border,
-    so "1 2 3 4 5" read as loose text rather than a control, and the type chips
-    came out cramped around a check mark. Neither could be fixed without
-    fighting Quasar's own stylesheet, so this owns its markup, and two pickers
-    that do the same kind of job now look the same.
-
-    Single choice exposes `.value` the way a NiceGUI toggle does; multiple
-    choice exposes `is_on`.
-    """
-
-    def __init__(self, options: dict, multiple: bool = False):
-        self.multiple = multiple
-        self._on = set(options) if multiple else {next(iter(options))}
-        self._cells = {}
-        self._listeners = []
-
-        with ui.element('div').classes('pick-group'):
-            for key, text in options.items():
-                cell = ui.element('div').classes('pick')
-                with cell:
-                    ui.label(text)
-                cell.on('click', lambda k=key: self._clicked(k))
-                self._cells[key] = cell
-        self._paint()
-
-    @property
-    def value(self):
-        """The chosen key. Single choice only; ask `is_on` when multiple."""
-        return next(iter(self._on))
-
-    def is_on(self, key) -> bool:
-        return key in self._on
-
-    def on_change(self, listener):
-        self._listeners.append(listener)
-
-    def _clicked(self, key):
-        if self.multiple:
-            self._on.symmetric_difference_update({key})
-        elif key in self._on:
-            return
-        else:
-            self._on = {key}
-        self._paint()
-        for listener in self._listeners:
-            listener()
-
-    def _paint(self):
-        for key, cell in self._cells.items():
-            cell.classes(remove='on')
-            if key in self._on:
-                cell.classes(add='on')
-
-
-class _FormatChoice:
-    """
-    The report formats as cards, behaving as one radio group.
-
-    A two button toggle with a sentence underneath made you choose first and
-    find out second. Both sentences are on screen before anything is picked.
-
-    Presents the same `.value` a NiceGUI toggle would, so the rest of the form
-    reads it the same way; `on_change` replaces the Quasar event the toggle
-    used to raise.
-    """
-
-    def __init__(self, options: dict):
-        self.value = next(iter(options))
-        self._cards = {}
-        self._listeners = []
-
-        with ui.element('div').classes('choice-row'):
-            for name, description in options.items():
-                card = ui.element('div').classes('choice')
-                with card:
-                    ui.label(name).classes('choice-name')
-                    ui.label(description).classes('choice-note')
-                card.on('click', lambda n=name: self.select(n))
-                self._cards[name] = card
-        self._paint()
-
-    def select(self, name: str):
-        if name == self.value or name not in self._cards:
-            return
-        self.value = name
-        self._paint()
-        for listener in self._listeners:
-            listener()
-
-    def on_change(self, listener):
-        self._listeners.append(listener)
-
-    def _paint(self):
-        for name, card in self._cards.items():
-            card.classes(remove='selected')
-            if name == self.value:
-                card.classes(add='selected')
 
 
 def _sites_row() -> dict:
@@ -351,11 +224,11 @@ def _types_row() -> dict:
     either lit or it is not, and the set of lit ones is the answer.
     """
     with _row('Types'):
-        types = _Segmented({name: name for name in TYPES}, multiple=True)
+        types = Segmented({name: name for name in TYPES}, multiple=True)
     return {'types': types}
 
 
-def _detail_rows(fmt: "_FormatChoice") -> dict:
+def _detail_rows(fmt: ChoiceCards) -> dict:
     """
     How much of each inspection reaches the document.
 
@@ -415,7 +288,7 @@ def _threshold_row(sentence: str):
     with ui.column().classes('gap-1 w-full').style('padding: 4px 0 10px;') as row:
         with ui.row().classes('items-center gap-2 flex-wrap'):
             ui.label(sentence).classes('form-sentence')
-            picker = _Segmented(grades)
+            picker = Segmented(grades)
             ui.label('and worse').classes('form-sentence')
         meaning = _hint()
     return row, picker, meaning
