@@ -29,6 +29,7 @@ than any of this and should be readable without a browser.
 """
 
 import asyncio
+import re
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -201,14 +202,20 @@ def _common_fields(state: dict) -> dict:
 
     with row('Customer'):
         with ui.row().classes('w-full items-center gap-1 no-wrap'):
-            controls['customer'] = ui.select(options=sorted(codes.customers())) \
-                .props('outlined dense hide-bottom-space').classes('flex-1 min-w-0')
+            controls['customer'] = ui.select(
+                options=_known_and_merit(codes.customers(),
+                                         _customer_names_in_merit()),
+                with_input=True) \
+                .props('outlined dense hide-bottom-space use-input') \
+                .classes('flex-1 min-w-0')
             ui.button(icon='tune', on_click=lambda: _edit_codes(state)) \
                 .props('flat dense size=sm').tooltip('Edit the customer and rig codes')
         controls['customer_note'] = hint()
 
     with row('Rig'):
-        controls['rig'] = ui.select(options=sorted(codes.rigs()), with_input=True) \
+        controls['rig'] = ui.select(
+            options=_known_and_merit(codes.rigs(), _rig_names_in_merit()),
+            with_input=True) \
             .props('outlined dense hide-bottom-space use-input').classes('w-full')
         controls['rig_note'] = hint()
 
@@ -626,12 +633,25 @@ def _site_for(rig: str) -> str:
     first whose name begins with the rig is taken, which is right for filling a
     joint list and is why the rig picker offers Merit's own names.
     """
-    wanted = rig.strip().casefold()
+    wanted = _squashed(rig)
+    if not wanted:
+        return ''
     for site in sites.sites():
-        name = site.label.strip().casefold()
+        name = _squashed(site.label)
         if name == wanted or name.startswith(wanted):
             return site.id
     return ''
+
+
+def _squashed(text: str) -> str:
+    """
+    A name with its spacing and case taken out of the comparison.
+
+    Merit spells one rig two ways, with one space and with two, so a rig name
+    matched literally against a site name finds nothing for whichever spelling
+    was not the one picked.
+    """
+    return ' '.join(str(text or '').split()).casefold()
 
 
 async def _run_fill(state, panels, overwrite, site_id, customer, rig,
@@ -1445,17 +1465,17 @@ def _edit_codes(state: dict):
         with ui.column().classes('w-full gap-0'):
             with ui.column().classes('w-full gap-0')                     .style('padding: 16px 20px 12px;'
                            'border-bottom: 1px solid var(--border);'):
-                ui.label('Certificate number codes')                     .style('font-size: 0.95rem; font-weight: 620;')
-                ui.label('A certificate number opens with the customer code and '
-                         'the rig abbreviation. Neither is in Merit, so neither '
-                         'is ever guessed.').classes('form-hint')                     .style('margin-top: 4px;')
+                ui.label('Certificate number codes') \
+                    .style('font-size: 0.95rem; font-weight: 620;')
 
             with ui.column().classes('w-full gap-0')                     .style('padding: 18px 20px 4px;'):
-                _code_table(tables, 'customers', 'Customers', 'Name',
-                            'Code', '1001', redraw)
+                _code_table(tables, 'customers', 'Customers',
+                            'Customer in Merit', 'Code', '1001', redraw,
+                            choices=_customer_names_in_merit())
                 ui.element('div').style('height: 22px;')
-                _code_table(tables, 'rigs', 'Rigs', 'Name as Merit spells it',
-                            'Code', 'DAQ', redraw)
+                _code_table(tables, 'rigs', 'Rigs', 'Rig in Merit',
+                            'Code', 'DAQ', redraw,
+                            choices=_rig_names_in_merit())
 
                 found = _rigs_in_merit()
                 suggestions = ui.element('div').classes('w-full')
@@ -1489,9 +1509,11 @@ def _edit_codes(state: dict):
 
                 def keep():
                     codes.save(tables['customers'], tables['rigs'])
-                    state['customer'].options = sorted(tables['customers'])
+                    state['customer'].options = _known_and_merit(
+                        tables['customers'], _customer_names_in_merit())
                     state['customer'].update()
-                    state['rig'].options = sorted(tables['rigs'])
+                    state['rig'].options = _known_and_merit(
+                        tables['rigs'], _rig_names_in_merit())
                     state['rig'].update()
                     dialog.close()
                     ui.notify('Codes saved', type='positive')
@@ -1501,14 +1523,30 @@ def _edit_codes(state: dict):
 
 
 def _code_table(tables: dict, kind: str, title: str, name_hint: str,
-                code_hint: str, code_example: str, redraw: dict):
-    """One dictionary: what is in it, and a row to add to it."""
+                code_hint: str, code_example: str, redraw: dict,
+                choices: Optional[List[str]] = None):
+    """
+    One dictionary: what is in it, and a row to add to it.
+
+    The name is chosen from what Merit holds rather than typed from memory. A
+    code has to be attached to the name Merit uses, because that name is what
+    the fill searches sites by, and a rig entered as "Deepwater Aquila Rig"
+    would take its code and then match nothing.
+
+    Free text is still allowed, for a rig Merit has not been told about yet.
+    """
     section(title)
     listing = ui.column().classes('w-full gap-0 code-list')
 
-    with ui.row().classes('w-full items-center gap-2 no-wrap')             .style('margin-top: 10px;'):
-        name_input = ui.input(placeholder=name_hint)             .props('outlined dense hide-bottom-space').classes('flex-1 min-w-0')
-        code_input = ui.input(placeholder=code_example)             .props('outlined dense hide-bottom-space').style('width: 92px;')
+    with ui.row().classes('w-full items-center gap-2 no-wrap') \
+            .style('margin-top: 10px;'):
+        name_input = ui.select(options=sorted(choices or []), with_input=True,
+                               new_value_mode='add-unique',
+                               label=name_hint) \
+            .props('outlined dense hide-bottom-space use-input options-dense') \
+            .classes('flex-1 min-w-0')
+        code_input = ui.input(placeholder=code_example) \
+            .props('outlined dense hide-bottom-space').style('width: 92px;')
 
         def add():
             name = (name_input.value or '').strip()
@@ -1517,7 +1555,7 @@ def _code_table(tables: dict, kind: str, title: str, name_hint: str,
                 ui.notify('A name and a code are both needed', type='warning')
                 return
             tables[kind][name] = code
-            name_input.value = ''
+            name_input.value = None
             code_input.value = ''
             draw()
             if 'suggest' in redraw:
@@ -1541,6 +1579,46 @@ def _code_table(tables: dict, kind: str, title: str, name_hint: str,
                                                        redraw.get('suggest', lambda: None)()))                         .props('flat dense size=xs')                         .style('color: var(--text-faint);')
     redraw[kind] = draw
     draw()
+
+
+def _rig_names_in_merit() -> List[str]:
+    """
+    Every rig Merit knows, once, by the name a certificate calls it.
+
+    A rig has several sites -- offshore, onshore, onshore somewhere else -- and
+    Merit spells them "Deepwater Corcovado - Offshore" and "Deepwater Luanda
+    (DSL) - Onshore". A certificate is for the rig and not for where the rig's
+    paperwork is filed, so the location and the bracketed code both come off and
+    what is left is the rig.
+    """
+    found = set()
+    for site in sites.sites():
+        name = re.split(r'\s*-\s+', site.name.strip(), maxsplit=1)[0]
+        name = re.sub(r'\s*\([^)]*\)\s*$', '', name)
+        # Merit holds both "Transocean Enabler" and "Transocean  Enabler". They
+        # are one rig, and offering both invites a code being attached to the
+        # spelling that happens not to be searched for.
+        name = ' '.join(name.split())
+        if name:
+            found.add(name)
+    return sorted(found)
+
+
+def _customer_names_in_merit() -> List[str]:
+    """Every account Merit holds. A customer on a certificate is one of these."""
+    return sorted({site.account.strip() for site in sites.sites()
+                   if site.account and site.account.strip()})
+
+
+def _known_and_merit(table: Dict[str, str], from_merit: List[str]) -> List[str]:
+    """
+    Everything with a code, and everything Merit knows, in one list.
+
+    Offering only the names that already have a code hides the gap: a rig that
+    is in Merit and not in the dictionary is simply not there to pick, and
+    nothing on screen says why. Picking one without a code says so instead.
+    """
+    return sorted(set(table) | set(from_merit))
 
 
 def _rigs_in_merit() -> Dict[str, str]:
