@@ -389,15 +389,26 @@ def _render_certificates(state: dict):
         for certificate in state['files']:
             with ui.row().classes('w-full items-start gap-2 no-wrap') \
                     .style('padding: 4px 0;'):
-                ui.icon('check_circle' if certificate.ok else 'error_outline') \
-                    .classes('text-sm').style(
-                        f'color: {"var(--positive)" if certificate.ok else "var(--caution)"};'
-                        'margin-top: 2px;')
+                if certificate.outcome:
+                    mark = 'cloud_done' if certificate.filed else 'cancel'
+                    tint = ('var(--positive)' if certificate.filed
+                            else 'var(--critical)')
+                else:
+                    mark = 'check_circle' if certificate.ok else 'error_outline'
+                    tint = ('var(--positive)' if certificate.ok
+                            else 'var(--caution)')
+                ui.icon(mark).classes('text-sm') \
+                    .style(f'color: {tint}; margin-top: 2px;')
                 with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
                     ui.label(certificate.name).style(
                         'font-size: 0.76rem; overflow: hidden;'
                         'text-overflow: ellipsis; white-space: nowrap;')
-                    if certificate.ok:
+                    if certificate.outcome:
+                        ui.label(certificate.outcome).style(
+                            'font-size: 0.72rem; white-space: normal; color: '
+                            + ('var(--positive);' if certificate.filed
+                               else 'var(--critical);'))
+                    elif certificate.ok:
                         ui.label(
                             f'{certificate.serial}   '
                             f'{fill.format_date(certificate.issue_date)} to '
@@ -432,7 +443,7 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
     except Exception as exc:
         logger.error(f"Could not read {event.name}: {exc}")
 
-    ready = sum(1 for item in state['files'] if item.ok)
+    ready = sum(1 for item in state['files'] if item.ready)
     state['files_note'].text = (
         f'{ready} of {len(state["files"])} ready to file')
     _render_certificates(state)
@@ -492,7 +503,7 @@ def _render_actions(state: dict, panels: dict):
             _primary('Generate certificates', 'play_arrow',
                      lambda: _generate(state, panels), has_rows)
         else:
-            ready = [item for item in state['files'] if item.ok]
+            ready = [item for item in state['files'] if item.ready]
             _primary('File in Merit', 'cloud_upload',
                      lambda: _upload(state, panels), bool(ready))
 
@@ -688,13 +699,16 @@ def _generate(state: dict, panels: dict):
         state=state, panels=panels, generator=generator,
         template=str(generator.template_dir / template), rows=rows,
         output_pdf=state['pdf'].value, output_word=state['word'].value,
-        owner=state['owner'],
+        owner=state['owner'], site_id=_site_for(state['rig'].value or ''),
     ))
 
 
 async def _run_generate(state, panels, generator, template, rows,
-                        output_pdf, output_word, owner):
+                        output_pdf, output_word, owner, site_id):
     job = job_manager.create_job(f'{len(rows)} certificates', owner=owner)
+    # Everything filing needs, kept from before the documents were written.
+    job.payload['rows'] = [dict(entry) for entry in rows]
+    job.payload['site_id'] = site_id
 
     def work(current_job, *_):
         return generator.generate_bulk(
@@ -721,7 +735,18 @@ def _upload(state: dict, panels: dict):
         _say(state, 'Choose the site to file them against', 'caution')
         return
 
-    ready = [item for item in state['files'] if item.ok]
+    ready = [item for item in state['files'] if item.ready]
+    if not ready:
+        _say(state, 'Everything readable here has already been filed',
+             'caution')
+        return
+
+    # Marked before the run, not after. Merit takes a second per
+    # certificate and the button is live for all of it; pressing it again
+    # files a second copy of the same document against the same riser, and
+    # nothing here can take that back.
+    for certificate in ready:
+        certificate.filed = True
     _busy(state, f'Filing {len(ready)} certificates in Merit')
     asyncio.create_task(_run_upload(
         state=state, panels=panels, ready=ready, site_id=site_id,
@@ -739,12 +764,16 @@ async def _run_upload(state, panels, ready, site_id, issued_by, auth, owner):
         uploader = COSUploader()
         uploader.session = auth.session
         uploader.cookies = dict(auth.session.cookies)
-        done = []
+        filed, refused = 0, 0
         for index, certificate in enumerate(ready, start=1):
             current_job.progress.update(index, len(ready), certificate.name)
             riser = uploader.find_riser_by_serial(site_id, certificate.serial)
             if not riser:
-                done.append((certificate, False, 'No riser with that serial'))
+                certificate.filed = False
+                certificate.outcome = (
+                    f'No riser {certificate.serial} on that site. Check the '
+                    f'site is the one this joint belongs to.')
+                refused += 1
                 continue
             sent = uploader.create_certificate(
                 riser_id=riser['id'], site_id=site_id,
@@ -753,10 +782,15 @@ async def _run_upload(state, panels, ready, site_id, issued_by, auth, owner):
                 issue_date=certificate.issue_date,
                 expiry_date=certificate.expiry_date,
                 issued_by=issued_by)
-            done.append((certificate, sent, '' if sent else 'Merit refused it'))
-        current_job.record('Filed', sum(1 for _, ok, _ in done if ok))
-        current_job.record('Refused', sum(1 for _, ok, _ in done if not ok))
-        return done
+            certificate.filed = bool(sent)
+            certificate.outcome = 'Filed in Merit' if sent else 'Merit refused it'
+            filed += 1 if sent else 0
+            refused += 0 if sent else 1
+
+        current_job.record('Filed', filed)
+        if refused:
+            current_job.record('Refused', refused)
+        return [(c.name, c.filed, c.outcome) for c in ready]
 
     try:
         await job_manager.submit_job(job, work)
@@ -792,6 +826,7 @@ def _tick(state: dict, panels: dict):
 
     if state['busy'] and not state.get('_fill_running'):
         state['busy'] = None
+        _render_certificates(state)
         _render_actions(state, panels)
         latest = jobs[0] if jobs else None
         if latest and latest.status == JobStatus.FAILED:
@@ -947,10 +982,10 @@ def _render_results(state: dict):
             return
 
         for index, job in enumerate(jobs[:6]):
-            _result_row(job, first=index == 0)
+            _result_row(state, job, first=index == 0)
 
 
-def _result_row(job, first: bool):
+def _result_row(state: dict, job, first: bool):
     if not first:
         ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
     with ui.column().classes('w-full gap-0').style('padding: 12px 18px 14px;'):
@@ -961,6 +996,14 @@ def _result_row(job, first: bool):
                 JobStatus.COMPLETED: ('check_circle', 'var(--positive)'),
                 JobStatus.FAILED: ('cancel', 'var(--critical)'),
             }.get(job.status, ('help_outline', 'var(--text-faint)'))
+            # A job that ran to the end is not a job that worked. Merit refusing
+            # every certificate finishes cleanly, and a green tick over "1
+            # Refused" says the opposite of what happened.
+            if job.status == JobStatus.COMPLETED and job.summary.get('Refused'):
+                icon = ('error_outline' if job.summary.get('Filed')
+                        else 'cancel')
+                colour = ('var(--caution)' if job.summary.get('Filed')
+                          else 'var(--critical)')
             ui.icon(icon).classes('text-lg').style(f'color: {colour};')
 
             with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
@@ -971,6 +1014,11 @@ def _result_row(job, first: bool):
 
             documents = _generated_files(job)
             if job.status == JobStatus.COMPLETED and documents:
+                if not job.payload.get('filed') and job.payload.get('rows'):
+                    ui.button('File in Merit', icon='cloud_upload',
+                              on_click=lambda j=job: _file_generated(state, j)) \
+                        .props('outline no-caps dense') \
+                        .style(f'color: {ACCENT}; height: 30px; padding: 0 12px;')
                 ui.button(f'Download all ({len(documents)})', icon='download',
                           on_click=lambda d=documents, j=job: _download_all(d, j)) \
                     .props('unelevated no-caps dense') \
@@ -993,6 +1041,106 @@ def _result_row(job, first: bool):
                             f'font-size: 0.95rem; font-weight: 620; color: {ACCENT};')
                         ui.label(label).style(
                             'font-size: 0.74rem; color: var(--text-muted);')
+
+
+def _generated_pairs(job) -> List[tuple]:
+    """
+    Each certificate a run produced, paired with the row it came from.
+
+    generate_bulk preserves the order it was given and numbers each result, so
+    the rows kept on the job line up with the documents written from them. That
+    pairing is what lets a run be filed in Merit without opening a single one
+    of them: the number, the serial and both dates were known before the
+    document existed, and reading them back out of a PDF to learn what we
+    already knew is work for no reason.
+    """
+    rows = job.payload.get('rows') or []
+    pairs = []
+    for index, entry in enumerate(job.result or []):
+        if not isinstance(entry, dict) or index >= len(rows):
+            continue
+        document = entry.get('pdf') or entry.get('word')
+        if document and Path(document).exists():
+            pairs.append((rows[index], Path(document)))
+    return pairs
+
+
+def _file_generated(state: dict, job):
+    """File a run's certificates in Merit, from what generated them."""
+    site_id = job.payload.get('site_id') or _site_for(state['rig'].value or '')
+    if not site_id:
+        _say(state, 'No Merit site matches that rig, so there is nowhere to '
+                    'file these', 'caution')
+        return
+
+    pairs = _generated_pairs(job)
+    if not pairs:
+        _say(state, 'Those certificates are no longer on disk', 'caution')
+        return
+
+    job.payload['filed'] = True
+    _busy(state, f'Filing {len(pairs)} certificates in Merit')
+    asyncio.create_task(_run_file_rows(
+        state=state, panels=state['_panels'], pairs=pairs, site_id=site_id,
+        issued_by=state.get('issued_by').value if state.get('issued_by') else '',
+        auth=session.get_auth(), owner=state['owner'], source_job=job,
+    ))
+
+
+async def _run_file_rows(state, panels, pairs, site_id, issued_by, auth,
+                         owner, source_job):
+    from features.cos.uploader import COSUploader
+
+    job = job_manager.create_job(f'{len(pairs)} certificates to Merit',
+                                 owner=owner)
+
+    def work(current_job, *_):
+        uploader = COSUploader()
+        uploader.session = auth.session
+        uploader.cookies = dict(auth.session.cookies)
+        filed, refused, reasons = 0, 0, []
+
+        for index, (entry, document) in enumerate(pairs, start=1):
+            current_job.progress.update(index, len(pairs), document.name)
+            serial = str(entry.get('SerialNum') or '')
+            riser = uploader.find_riser_by_serial(site_id, serial)
+            if not riser:
+                refused += 1
+                reasons.append(f'{document.name}: no riser {serial} on that site')
+                continue
+            sent = uploader.create_certificate(
+                riser_id=riser['id'], site_id=site_id,
+                file_path=str(document),
+                certificate_number=str(entry.get('certNum') or ''),
+                issue_date=_as_date(entry.get('IssueDate')),
+                expiry_date=_as_date(entry.get('NextInspectDate')),
+                issued_by=issued_by)
+            if sent:
+                filed += 1
+            else:
+                refused += 1
+                reasons.append(f'{document.name}: Merit refused it')
+
+        current_job.record('Filed', filed)
+        if refused:
+            current_job.record('Refused', refused)
+        current_job.payload['reasons'] = reasons
+        return reasons
+
+    try:
+        await job_manager.submit_job(job, work)
+    except Exception as exc:
+        logger.error(f"Filing failed: {exc}")
+        source_job.payload['filed'] = False
+        state['busy'] = None
+        _say(state, f'Filing failed: {exc}', 'critical')
+
+
+def _as_date(value):
+    """A row's date, whether it is already one or was typed as text."""
+    if isinstance(value, datetime):
+        return value
+    return reader.parse_date(value) or datetime.now()
 
 
 def _generated_files(job) -> List[Path]:

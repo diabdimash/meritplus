@@ -65,10 +65,19 @@ class Certificate:
     expiry_date: Optional[datetime] = None
     joint_number: str = ''
     problems: List[str] = field(default_factory=list)
+    #: Set once Merit has accepted it. Filing the same document twice makes a
+    #: second certificate against the same riser, which nothing here can undo.
+    filed: bool = False
+    outcome: str = ''
 
     @property
     def ok(self) -> bool:
         return not self.problems
+
+    @property
+    def ready(self) -> bool:
+        """Readable, and not already filed."""
+        return self.ok and not self.filed
 
     @property
     def name(self) -> str:

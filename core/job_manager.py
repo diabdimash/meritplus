@@ -55,6 +55,11 @@ class Job:
     #: computes and used to only write to the log, so finishing a report told
     #: you a file exists but nothing about what went into it.
     summary: Dict[str, Any] = field(default_factory=dict)
+    #: Whatever the feature that started this job needs to offer a follow up
+    #: action on it. A run of certificates keeps the rows it generated from
+    #: here, so filing them in Merit afterwards does not mean reading back out
+    #: of the documents what was known before they were written.
+    payload: Dict[str, Any] = field(default_factory=dict)
     #: Named distributions, e.g. how many joints came back at each condition
     #: grade. Ordered: the page draws them in the order they were added.
     breakdowns: Dict[str, Any] = field(default_factory=dict)
