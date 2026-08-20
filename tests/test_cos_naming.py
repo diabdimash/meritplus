@@ -110,3 +110,78 @@ def test_a_reissue_carries_the_next_revision():
 
 def test_a_two_digit_year_is_always_two_digits():
     assert naming.build('1001', 'DAQ', '1', '2', year=2005).endswith('-05-1')
+
+
+# -- a rig with two names --------------------------------------------------
+
+def test_a_rig_prints_the_name_the_customer_uses_not_merits(tmp_path, monkeypatch):
+    """
+    Merit files the site as "Noble Venturer Offshore"; the certificate says
+    "Venturer". The first is what joints are searched by, the second is what is
+    printed, and neither can stand in for the other.
+    """
+    from features.cos import codes
+    monkeypatch.setattr(codes, 'CODES_FILE', tmp_path / 'codes.json')
+    codes.use({'Transocean': '1001'},
+              {'Noble Venturer Offshore': {'code': 'NVO', 'name': 'Venturer'}})
+
+    assert codes.rig_code('Noble Venturer Offshore') == 'NVO'
+    assert codes.rig_label('Noble Venturer Offshore') == 'Venturer'
+    codes.reload()
+
+
+def test_a_rig_with_no_second_name_prints_as_it_is_known(tmp_path, monkeypatch):
+    from features.cos import codes
+    monkeypatch.setattr(codes, 'CODES_FILE', tmp_path / 'codes.json')
+    codes.use({}, {'Deepwater Aquila': 'DAQ'})
+
+    assert codes.rig_label('Deepwater Aquila') == 'Deepwater Aquila'
+    codes.reload()
+
+
+def test_an_entry_that_needs_no_second_name_is_still_stored_as_a_plain_code(
+        tmp_path, monkeypatch):
+    """A file written before any of this has to read back unchanged."""
+    import json
+    from features.cos import codes
+    target = tmp_path / 'codes.json'
+    monkeypatch.setattr(codes, 'CODES_FILE', target)
+
+    codes.save({'Transocean': '1001'},
+               {'Deepwater Aquila': 'DAQ',
+                'Noble Venturer Offshore': codes.Code('NVO', 'Venturer')})
+    stored = json.loads(target.read_text())
+
+    assert stored['rigs']['Deepwater Aquila'] == 'DAQ'
+    assert stored['rigs']['Noble Venturer Offshore'] == {'code': 'NVO',
+                                                        'name': 'Venturer'}
+    codes.reload()
+
+
+def test_a_dictionary_written_the_old_way_still_reads(tmp_path, monkeypatch):
+    import json
+    from features.cos import codes
+    target = tmp_path / 'codes.json'
+    target.write_text(json.dumps({'customers': {'Transocean': '1001'},
+                                  'rigs': {'Deepwater Aquila': 'DAQ'}}))
+    monkeypatch.setattr(codes, 'CODES_FILE', target)
+    codes.reload()
+
+    assert codes.rig_code('Deepwater Aquila') == 'DAQ'
+    assert codes.rig_label('Deepwater Aquila') == 'Deepwater Aquila'
+    codes.reload()
+
+
+def test_the_certificate_number_uses_the_code_whichever_name_is_printed(
+        tmp_path, monkeypatch):
+    """The number is built from the code, so a second name cannot change it."""
+    from features.cos import codes
+    monkeypatch.setattr(codes, 'CODES_FILE', tmp_path / 'codes.json')
+    codes.use({'Transocean': '1001'},
+              {'Noble Venturer Offshore': {'code': 'NVO', 'name': 'Venturer'}})
+
+    assert naming.build(codes.customer_code('Transocean'),
+                        codes.rig_code('Noble Venturer Offshore'),
+                        'V-012', '11053607-001', year=2026) == \
+        '1001-NVO-V012-11053607001-26-1'
+    codes.reload()

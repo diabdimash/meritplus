@@ -760,9 +760,12 @@ def _generate(state: dict, panels: dict):
         _render_table(state)
         return
 
+    # Printed on the document: what the customer calls the rig, not how Merit
+    # files the site. Merit has "Noble Venturer Offshore"; the certificate says
+    # "Venturer".
     common = {
-        'Customer': state['customer'].value or '',
-        'Rig': state['rig'].value or '',
+        'Customer': codes.customer_label(state['customer'].value or ''),
+        'Rig': codes.rig_label(state['rig'].value or ''),
         'RiserType': state['riser_type'].value or '',
         'ProjectNo': state['project'].value or '',
     }
@@ -1496,10 +1499,14 @@ def _edit_codes(state: dict):
                                  f'Merit’s own site names')
 
                             def adopt():
-                                tables['rigs'].update(missing)
+                                tables['rigs'].update(
+                                    {name: codes.Code(code=code, label=name)
+                                     for name, code in missing.items()})
                                 redraw['rigs']()
                                 offer()
-                            ui.button('Add them', on_click=adopt)                                 .props('flat dense no-caps size=sm')                                 .style(f'color: {ACCENT};')
+                            ui.button('Add them', on_click=adopt) \
+                                .props('flat dense no-caps size=sm') \
+                                .style(f'color: {ACCENT};')
                 redraw['suggest'] = offer
                 offer()
 
@@ -1545,8 +1552,11 @@ def _code_table(tables: dict, kind: str, title: str, name_hint: str,
                                label=name_hint) \
             .props('outlined dense hide-bottom-space use-input options-dense') \
             .classes('flex-1 min-w-0')
-        code_input = ui.input(placeholder=code_example) \
-            .props('outlined dense hide-bottom-space').style('width: 92px;')
+        label_input = ui.input(label='Prints as') \
+            .props('outlined dense hide-bottom-space').style('width: 150px;') \
+            .tooltip('Leave blank to print the name on the left')
+        code_input = ui.input(label='Code', placeholder=code_example) \
+            .props('outlined dense hide-bottom-space').style('width: 88px;')
 
         def add():
             name = (name_input.value or '').strip()
@@ -1554,13 +1564,16 @@ def _code_table(tables: dict, kind: str, title: str, name_hint: str,
             if not name or not code:
                 ui.notify('A name and a code are both needed', type='warning')
                 return
-            tables[kind][name] = code
+            tables[kind][name] = codes.Code(
+                code=code, label=(label_input.value or '').strip() or name)
             name_input.value = None
+            label_input.value = ''
             code_input.value = ''
             draw()
             if 'suggest' in redraw:
                 redraw['suggest']()
-        ui.button(icon='add', on_click=add).props('flat dense')             .style(f'color: {ACCENT};')
+        ui.button(icon='add', on_click=add).props('flat dense') \
+            .style(f'color: {ACCENT};')
 
     def draw():
         listing.clear()
@@ -1569,14 +1582,22 @@ def _code_table(tables: dict, kind: str, title: str, name_hint: str,
                 ui.label(f'No {title.lower()} yet. A certificate number cannot '
                          f'be built without one.').classes('code-empty')
                 return
-            for name, code in sorted(tables[kind].items()):
+            for name, entry in sorted(tables[kind].items()):
                 with ui.element('div').classes('code-row'):
-                    ui.label(name).classes('code-name')
-                    ui.label(code).classes('code-value')
+                    with ui.column().classes('gap-0 min-w-0'):
+                        ui.label(name).classes('code-name')
+                        # Only where it differs. A rig that prints as Merit
+                        # spells it does not need telling twice.
+                        if entry.label and entry.label != name:
+                            ui.label(f'prints as {entry.label}') \
+                                .classes('code-alias')
+                    ui.label(entry.code).classes('code-value')
                     ui.button(icon='close',
                               on_click=lambda n=name: (tables[kind].pop(n, None),
                                                        draw(),
-                                                       redraw.get('suggest', lambda: None)()))                         .props('flat dense size=xs')                         .style('color: var(--text-faint);')
+                                                       redraw.get('suggest', lambda: None)())) \
+                        .props('flat dense size=xs') \
+                        .style('color: var(--text-faint);')
     redraw[kind] = draw
     draw()
 

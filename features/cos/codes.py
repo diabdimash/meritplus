@@ -1,13 +1,21 @@
 """
-The two dictionaries a certificate number is built from.
+The two dictionaries a certificate is named from.
 
 A certificate number opens with a customer code and a rig abbreviation:
 ``1003-AMS-...`` is Constellation on the Amaralina Star. Neither code appears
 anywhere in Merit, so they cannot be derived; they are agreed with the customer
 and they change when a rig moves or a new customer is signed.
 
-That is why they live in a file that the page can edit rather than in this
-source. Adding a rig should not need a deployment.
+Each entry holds two things, because a rig has two names. Merit calls one rig
+"Noble Venturer Offshore", and that is the name the site search has to use,
+but the certificate says "Venturer" and nothing about how Merit files its sites
+belongs on a document sent to a customer. The key is Merit's name; the label is
+what gets printed. Where they are the same the label is left out, so an entry
+stays a plain code until somebody needs it not to be, and a file written before
+any of this reads back unchanged.
+
+That is why they live in a file the page can edit rather than in this source.
+Adding a rig should not need a deployment.
 
 Nothing is ever guessed. An unknown customer or rig stops the fill and says so,
 because a certificate carrying a code invented by this app is worse than no
@@ -17,7 +25,8 @@ reads as wrong until someone tries to find it by number.
 
 import json
 import threading
-from typing import Dict, Optional
+from dataclasses import dataclass
+from typing import Dict, Mapping, Optional
 
 from config.settings import settings
 from core.logger import logger
@@ -43,28 +52,55 @@ DEFAULTS: Dict[str, Dict[str, str]] = {
     },
 }
 
+
+@dataclass(frozen=True)
+class Code:
+    """What a name is worth on a certificate: its code, and how it is printed."""
+    code: str
+    label: str
+
+    def as_stored(self, name: str):
+        """A plain code where the label adds nothing, otherwise both."""
+        return (self.code if self.label == name
+                else {'code': self.code, 'name': self.label})
+
+
 _lock = threading.RLock()
-_cache: Optional[Dict[str, Dict[str, str]]] = None
+_cache: Optional[Dict[str, Dict[str, Code]]] = None
 
 
 class UnknownCode(LookupError):
     """A customer or rig with no agreed code. Never substituted for a guess."""
 
 
-def _read() -> Dict[str, Dict[str, str]]:
+def _entry(name: str, value) -> Code:
+    """
+    One entry, however the file spells it.
+
+    A bare string is a code with no separate label, which is what every entry
+    was before a rig needed one. A mapping carries both.
+    """
+    name = str(name).strip()
+    if isinstance(value, Mapping):
+        return Code(code=str(value.get('code', '')).strip(),
+                    label=str(value.get('name') or '').strip() or name)
+    return Code(code=str(value).strip(), label=name)
+
+
+def _read() -> Dict[str, Dict[str, Code]]:
     try:
         if CODES_FILE.exists():
             raw = json.loads(CODES_FILE.read_text(encoding='utf-8'))
-            return {
-                'customers': dict(raw.get('customers') or {}),
-                'rigs': dict(raw.get('rigs') or {}),
-            }
+            return {kind: {str(name).strip(): _entry(name, value)
+                           for name, value in (raw.get(kind) or {}).items()}
+                    for kind in ('customers', 'rigs')}
     except Exception as exc:
         logger.error(f"Could not read {CODES_FILE.name}, using defaults: {exc}")
-    return {kind: dict(entries) for kind, entries in DEFAULTS.items()}
+    return {kind: {name: _entry(name, value) for name, value in entries.items()}
+            for kind, entries in DEFAULTS.items()}
 
 
-def all_codes() -> Dict[str, Dict[str, str]]:
+def all_codes() -> Dict[str, Dict[str, Code]]:
     """Both dictionaries, read from disk once and then held."""
     global _cache
     with _lock:
@@ -75,12 +111,12 @@ def all_codes() -> Dict[str, Dict[str, str]]:
 
 def customers() -> Dict[str, str]:
     """Customer name to the four digits a certificate number opens with."""
-    return all_codes()['customers']
+    return {name: entry.code for name, entry in all_codes()['customers'].items()}
 
 
 def rigs() -> Dict[str, str]:
     """Rig name, as Merit spells it, to its abbreviation."""
-    return all_codes()['rigs']
+    return {name: entry.code for name, entry in all_codes()['rigs'].items()}
 
 
 def customer_code(name: str) -> str:
@@ -99,6 +135,24 @@ def rig_code(name: str) -> str:
     return _lookup(rigs(), name, 'rig')
 
 
+def customer_label(name: str) -> str:
+    """What a certificate prints for this customer."""
+    return _label(all_codes()['customers'], name)
+
+
+def rig_label(name: str) -> str:
+    """
+    What a certificate prints for this rig.
+
+    Merit's name for a rig is not always the customer's. "Noble Venturer
+    Offshore" is how Merit files the site and "Venturer" is what belongs on the
+    certificate: the first is what joints are searched by, the second is what is
+    printed. Falls back to the name given, so a rig with no separate label
+    prints as it is known.
+    """
+    return _label(all_codes()['rigs'], name)
+
+
 def _lookup(table: Dict[str, str], name: str, kind: str) -> str:
     wanted = str(name or '').strip().casefold()
     if not wanted:
@@ -110,6 +164,14 @@ def _lookup(table: Dict[str, str], name: str, kind: str) -> str:
         f"No code for {kind} {name!r}. Add it to the codes dictionary; "
         f"a certificate number is never guessed."
     )
+
+
+def _label(table: Dict[str, Code], name: str) -> str:
+    wanted = str(name or '').strip().casefold()
+    for known, entry in table.items():
+        if known.strip().casefold() == wanted:
+            return entry.label or known
+    return str(name or '').strip()
 
 
 def known_customer(name: str) -> bool:
@@ -128,32 +190,52 @@ def known_rig(name: str) -> bool:
         return False
 
 
-def save(customers_table: Dict[str, str], rigs_table: Dict[str, str]):
+def save(customers_table: Dict, rigs_table: Dict):
     """
     Replace both dictionaries.
 
     Written whole rather than merged: the page edits a complete table, and a
     merge would make deleting an entry impossible.
     """
-    cleaned = {
-        'customers': _clean(customers_table),
-        'rigs': _clean(rigs_table),
-    }
+    cleaned = {'customers': _clean(customers_table),
+               'rigs': _clean(rigs_table)}
+
     global _cache
     with _lock:
         CODES_FILE.parent.mkdir(parents=True, exist_ok=True)
-        CODES_FILE.write_text(json.dumps(cleaned, indent=2), encoding='utf-8')
+        CODES_FILE.write_text(
+            json.dumps({kind: {name: entry.as_stored(name)
+                               for name, entry in entries.items()}
+                        for kind, entries in cleaned.items()}, indent=2),
+            encoding='utf-8')
         _cache = cleaned
     logger.info(f"Saved {len(cleaned['customers'])} customer and "
                 f"{len(cleaned['rigs'])} rig codes")
 
 
-def _clean(table: Dict[str, str]) -> Dict[str, str]:
-    return {
-        str(name).strip(): str(code).strip()
-        for name, code in (table or {}).items()
-        if str(name).strip() and str(code).strip()
-    }
+def _clean(table: Dict) -> Dict[str, Code]:
+    """Whatever the caller passed, as entries, without the empty ones."""
+    cleaned = {}
+    for name, value in (table or {}).items():
+        name = str(name).strip()
+        entry = value if isinstance(value, Code) else _entry(name, value)
+        if name and entry.code:
+            cleaned[name] = Code(code=entry.code, label=entry.label or name)
+    return cleaned
+
+
+def use(customers_table: Dict, rigs_table: Dict):
+    """
+    Hold these dictionaries without writing them to disk.
+
+    For tests and for the probe harness, which need a known set of codes and
+    must not touch the file the running app reads. Takes the same shapes `save`
+    does, so a test cannot hold a dictionary in a form the app would reject.
+    """
+    global _cache
+    with _lock:
+        _cache = {'customers': _clean(customers_table),
+                  'rigs': _clean(rigs_table)}
 
 
 def reload():

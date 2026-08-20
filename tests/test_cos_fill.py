@@ -17,12 +17,12 @@ from features.cos.fill import JointFacts
 
 
 @pytest.fixture(autouse=True)
-def known_codes(monkeypatch):
+def known_codes():
     """The dictionaries as shipped, without touching whatever is on disk."""
-    monkeypatch.setattr(codes, '_cache', {
-        'customers': {'Transocean': '1001', 'Constellation': '1003'},
-        'rigs': {'Deepwater Aquila': 'DAQ'},
-    })
+    codes.use({'Transocean': '1001', 'Constellation': '1003'},
+              {'Deepwater Aquila': 'DAQ'})
+    yield
+    codes.reload()
 
 
 def facts(**overrides) -> JointFacts:

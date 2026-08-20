@@ -415,7 +415,7 @@ body, .q-page, .nicegui-content {
 
 .code-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 78px 28px;
+    grid-template-columns: minmax(0, 1fr) 72px 28px;
     align-items: center;
     gap: 10px;
     padding: 5px 0;
@@ -424,6 +424,7 @@ body, .q-page, .nicegui-content {
 .code-row:last-of-type { border-bottom: none; }
 .code-name  { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis;
               white-space: nowrap; }
+.code-alias { font-size: 0.7rem; color: var(--text-faint); }
 .code-value { font-size: 0.82rem; font-weight: 650; color: var(--accent);
               font-family: ui-monospace, Consolas, monospace; }
 .code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 10px 0; }
