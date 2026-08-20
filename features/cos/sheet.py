@@ -131,12 +131,6 @@ def write(sheet: Sheet, rows: List[Dict], destination) -> Path:
     return destination
 
 
-def missing_columns(row: Dict) -> List[str]:
-    """Which of the fields this fills are still empty, in sheet order."""
-    return [name for letter, name in COLUMNS.items()
-            if letter != 'D' and not _present(row.get(name))]
-
-
 def _present(value) -> bool:
     return value not in (None, '') and str(value).strip().lower() not in ('', 'nan')
 

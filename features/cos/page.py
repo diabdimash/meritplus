@@ -74,13 +74,22 @@ SHOWN = [('certNum', 'Certificate number', 'minmax(250px, 2.5fr)'),
          ('IssueDate', 'Inspected', 'minmax(84px, 1fr)'),
          ('NextInspectDate', 'Next by', 'minmax(84px, 1fr)')]
 
-#: Track list for the table, with a last narrow column for the flag. The flag
-#: is at the end: a column of ticks down the left says nothing except that most
-#: rows are fine, which is the default and does not need saying.
-SHEET_COLS = ' '.join(width for _, _, width in SHOWN) + ' 24px'
+#: A checkbox at the front and a flag at the end. The flag is at the end
+#: because a column of ticks down the left says only that most rows are fine,
+#: which is the default; the checkbox is at the front because it is the one
+#: thing in the row that is pressed rather than read.
+SHEET_COLS = ('26px ' + ' '.join(width for _, _, width in SHOWN) + ' 24px')
 
 #: Columns holding a date, which is edited as text and stored as a date.
 DATE_COLUMNS = ('IssueDate', 'NextInspectDate')
+
+#: What a certificate cannot be written without. A joint with no number and no
+#: dates produces a document with blanks where the three things that identify
+#: it and date it should be, and that document goes to a customer.
+REQUIRED = (('certNum', 'certificate number'),
+            ('SerialNum', 'serial number'),
+            ('IssueDate', 'last inspection date'),
+            ('NextInspectDate', 'next inspection date'))
 
 MAX_WIDTH = 1360
 
@@ -99,6 +108,7 @@ def create_cos_page():
         'rows': [],             # the working copy, which the table edits
         'problems': {},         # row index -> what could not be filled
         'files': [],            # upload mode: read certificates
+        'selected': set(),      # row indices the actions apply to
         'busy': None,           # what is running, or None
         'owner': session.current().id,
     }
@@ -329,6 +339,10 @@ async def _load_sheet(state: dict, event: events.UploadEventArguments):
         state['sheet'] = loaded
         state['rows'] = [dict(entry) for entry in loaded.rows]
         state['problems'] = {}
+        # Every joint, ticked. A sheet is uploaded to be worked on whole, and
+        # boxes that read as empty while the buttons act on everything anyway
+        # say two different things about the same state.
+        state['selected'] = set(range(len(state['rows'])))
 
         state['sheet_note'].text = (
             f'{len(loaded)} joints from {Path(event.name).name}')
@@ -491,6 +505,8 @@ def _render_actions(state: dict, panels: dict):
     with state['actions']:
         if state['mode'] == FROM_SHEET:
             has_rows = bool(state['rows'])
+            chosen = _chosen(state)
+            some = len(chosen) if has_rows else 0
             _action('Fill the gaps', 'auto_fix_normal',
                     lambda: _fill(state, panels, overwrite=False), has_rows,
                     'Leave every cell that has something in it')
@@ -499,9 +515,10 @@ def _render_actions(state: dict, panels: dict):
                     'Recompute every column except the one naming the joint')
             _action('Download sheet', 'download',
                     lambda: _download_sheet(state), has_rows,
-                    'The same workbook, with the gaps closed')
-            _primary('Generate certificates', 'play_arrow',
-                     lambda: _generate(state, panels), has_rows)
+                    'The whole workbook, with the gaps closed')
+            _primary(f'Generate {some} certificates' if some != 1
+                     else 'Generate 1 certificate',
+                     'play_arrow', lambda: _generate(state, panels), has_rows)
         else:
             ready = [item for item in state['files'] if item.ready]
             _primary('File in Merit', 'cloud_upload',
@@ -623,8 +640,12 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
             _say(state, 'Merit returned no joints for that site', 'caution')
             return
 
+        chosen = set(_chosen(state))
         filled, problems, touched, unmatched = [], {}, 0, 0
         for index, entry in enumerate(state['rows']):
+            if index not in chosen:
+                filled.append(entry)
+                continue
             facts = roster.find(serial=str(entry.get('SerialNum') or ''),
                                 joint=str(entry.get('CustomerRefNum') or ''))
             if facts is None:
@@ -643,7 +664,7 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
         state['rows'] = filled
         state['problems'] = problems
 
-        done = len(state['rows']) - len(problems)
+        done = len(chosen) - len(problems)
         message = (f'{touched} cells filled across {done} joints')
         if problems:
             message += f', {len(problems)} need a look'
@@ -686,13 +707,34 @@ def _generate(state: dict, panels: dict):
         _say(state, 'No Word template to generate from', 'caution')
         return
 
+    chosen = _chosen(state)
+    if not chosen:
+        _say(state, 'Nothing is selected', 'caution')
+        return
+
+    # Refused rather than skipped. Generating the readable ones and quietly
+    # dropping the rest hands over a batch that looks complete and is not, and
+    # the missing ones are exactly the certificates somebody will look for.
+    short = [(index, _missing_for(state['rows'][index])) for index in chosen]
+    short = [(index, missing) for index, missing in short if missing]
+    if short:
+        first = state['rows'][short[0][0]]
+        name = first.get('SerialNum') or first.get('CustomerRefNum') or 'a joint'
+        _say(state,
+             f'{len(short)} of {len(chosen)} selected joints cannot be '
+             f'certified yet. {name} has no {", no ".join(short[0][1])}. '
+             f'Fill them from Merit, type them in, or deselect them.',
+             'caution')
+        _render_table(state)
+        return
+
     common = {
         'Customer': state['customer'].value or '',
         'Rig': state['rig'].value or '',
         'RiserType': state['riser_type'].value or '',
         'ProjectNo': state['project'].value or '',
     }
-    rows = [{**common, **entry} for entry in state['rows']]
+    rows = [{**common, **state['rows'][index]} for index in chosen]
 
     _busy(state, f'Generating {len(rows)} certificates')
     asyncio.create_task(_run_generate(
@@ -851,12 +893,14 @@ def _table_panel(state: dict) -> dict:
 
 def _counts_text(state: dict) -> str:
     rows, problems = state['rows'], state['problems']
-    text = f'{len(rows)} joints'
-    empty = sum(1 for entry in rows if sheet.missing_columns(entry))
-    if problems:
+    chosen = _chosen(state)
+    text = (f'{len(rows)} joints' if len(chosen) == len(rows)
+            else f'{len(chosen)} of {len(rows)} selected')
+    short = sum(1 for entry in rows if _missing_for(entry))
+    if short:
+        text += f', {short} cannot be certified yet'
+    elif problems:
         text += f', {len(problems)} need a look'
-    elif empty:
-        text += f', {empty} still incomplete'
     return text
 
 
@@ -876,12 +920,60 @@ def _render_table(state: dict):
 
     with body:
         with ui.element('div').classes('sheet-head'):
+            everything = ui.checkbox(
+                value=len(state['selected']) == len(rows)).props('dense') \
+                .tooltip('Select every joint')
+            everything.on_value_change(
+                lambda event: _select_all(state, event.value))
             for _, title, _ in SHOWN:
                 ui.label(title)
             ui.label()
 
         for index, entry in enumerate(rows):
             _table_row(state, index, entry, problems.get(index))
+
+
+def _select_all(state: dict, wanted: bool):
+    state['selected'] = set(range(len(state['rows']))) if wanted else set()
+    _render_table(state)
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
+
+
+def _toggle_row(state: dict, index: int, wanted: bool):
+    if wanted:
+        state['selected'].add(index)
+    else:
+        state['selected'].discard(index)
+    counts = state.get('table', {}).get('counts')
+    if counts:
+        counts.text = _counts_text(state)
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
+
+
+def _chosen(state: dict) -> List[int]:
+    """
+    The rows the buttons act on, in sheet order.
+
+    Every joint is ticked when a sheet loads, so this is normally all of them.
+    Indices past the end are dropped rather than trusted: the selection is held
+    by position, and a shorter sheet loaded over a longer one would otherwise
+    carry selections for rows that no longer exist.
+    """
+    return sorted(index for index in state['selected']
+                  if index < len(state['rows']))
+
+
+def _missing_for(entry: Dict) -> List[str]:
+    """What this row still needs before a certificate can be written from it."""
+    return [what for name, what in REQUIRED if not _has(entry.get(name))]
+
+
+def _has(value) -> bool:
+    return value not in (None, '') and str(value).strip().lower() not in ('', 'nan')
 
 
 def _table_row(state: dict, index: int, entry: Dict,
@@ -896,9 +988,18 @@ def _table_row(state: dict, index: int, entry: Dict,
     Cells are borderless until pointed at, so a sheet that is usually read
     rather than typed into does not look like a wall of boxes.
     """
-    classes = 'sheet-row flagged' if problems else 'sheet-row'
+    missing = _missing_for(entry)
+    classes = 'sheet-row'
+    if problems:
+        classes += ' flagged'
+    elif missing:
+        classes += ' short'
     cells = {}
-    with ui.element('div').classes(classes):
+    with ui.element('div').classes(classes) as line:
+        ticked = ui.checkbox(value=index in state['selected']).props('dense')
+        ticked.on_value_change(
+            lambda event, i=index: _toggle_row(state, i, event.value))
+
         for name, _, _ in SHOWN:
             value = entry.get(name)
             if isinstance(value, datetime):
@@ -914,15 +1015,21 @@ def _table_row(state: dict, index: int, entry: Dict,
             cells[name] = cell
             cell.on_value_change(
                 lambda event, i=index, n=name, c=cell:
-                _write_cell(state, i, n, event.value, c, cells))
+                _write_cell(state, i, n, event.value, c, cells, line))
 
         with ui.element('div'):
             if problems:
                 ui.icon('error_outline').classes('text-sm') \
                     .style('color: var(--caution);').tooltip('\n'.join(problems))
+            elif missing:
+                ui.icon('block').classes('text-sm') \
+                    .style('color: var(--critical);') \
+                    .tooltip('No certificate can be written: this joint has no '
+                             + ', no '.join(missing))
 
 
-def _write_cell(state: dict, index: int, name: str, value, cell, cells=None):
+def _write_cell(state: dict, index: int, name: str, value, cell,
+                cells=None, line=None):
     """
     Put an edited cell back into the row it came from.
 
@@ -952,6 +1059,16 @@ def _write_cell(state: dict, index: int, name: str, value, cell, cells=None):
             cells['Zones'].classes(add='edited')
 
     cell.classes(add='edited')
+
+    # Whether the row can be certified changes as it is typed into, so the mark
+    # that says it cannot has to change with it. Only this row is redrawn: a
+    # full redraw on every keystroke would take the focus out of the cell being
+    # typed in.
+    if line is not None and index not in state['problems']:
+        line.classes(remove='short')
+        if _missing_for(state['rows'][index]):
+            line.classes(add='short')
+
     counts = state.get('table', {}).get('counts')
     if counts:
         counts.text = _counts_text(state)

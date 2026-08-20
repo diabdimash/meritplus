@@ -491,8 +491,13 @@ body, .q-page, .nicegui-content {
     top: 0;
     z-index: 2;
 }
+/* Both the heading and the value under it are centred in their column, so a
+   column reads as a column rather than as text that happens to start in the
+   same place. The heading carries the cell's own padding as well, or the two
+   would be centred over slightly different widths. */
 .sheet-head > * {
-    padding-left: 6px;
+    padding: 0 6px;
+    text-align: center;
     font-size: 0.66rem;
     font-weight: 650;
     letter-spacing: 0.05em;
@@ -507,6 +512,10 @@ body, .q-page, .nicegui-content {
 .sheet-row:hover           { background: var(--surface-sunken); }
 .sheet-row.flagged         { background: #fdf7ed; }
 .sheet-row.flagged:hover   { background: #fbf1de; }
+/* A joint with no number or no dates. No certificate can be written from it,
+   which is a harder state than "worth a look". */
+.sheet-row.short           { background: #fdefee; }
+.sheet-row.short:hover     { background: #fbe4e2; }
 .sheet-body                { max-height: 60vh; overflow: auto; width: 100%; }
 
 /* A cell reads as text until it is pointed at. The whole sheet is editable, so
@@ -529,6 +538,7 @@ body, .q-page, .nicegui-content {
     min-height: 26px;
     height: 26px;
     color: var(--text);
+    text-align: center;
 }
 .sheet-cell:hover .q-field__control {
     background: var(--surface);
