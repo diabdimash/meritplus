@@ -114,8 +114,14 @@ def _build(state: dict) -> dict:
                             section('2  Common to every certificate')
                             state.update(_common_fields(state))
                         with ui.column().classes('gap-0 min-w-0 w-full'):
-                            section('3  The joint list')
-                            state.update(_sheet_source(state))
+                            section('3  The document')
+                            state.update(_document_fields(state))
+                # The upload gets a band of its own. In a form column its file
+                # list had no height of its own and grew up over the control
+                # above it.
+                with group():
+                    section('4  The joint list')
+                    state.update(_sheet_source(state))
 
             panels['existing'] = ui.element('div').classes('w-full')
             with panels['existing']:
@@ -124,11 +130,16 @@ def _build(state: dict) -> dict:
                     state.update(_existing_source(state))
 
             with group():
+                # Wraps rather than staying on one line: four buttons and a
+                # sentence do not fit across a laptop, and a status message
+                # pushed off the end of the row is a status message nobody
+                # reads.
                 with ui.row().classes('w-full items-center justify-between '
-                                      'gap-4 no-wrap'):
-                    state['status'] = ui.element('div').classes('status status-neutral')
-                    with ui.row().classes('items-center gap-2 no-wrap'):
-                        state['actions'] = ui.row().classes('items-center gap-2 no-wrap')
+                                      'gap-x-4 gap-y-3 flex-wrap'):
+                    state['status'] = ui.element('div') \
+                        .classes('status status-neutral').style('flex: 1 1 260px;')
+                    state['actions'] = ui.row() \
+                        .classes('items-center gap-2 flex-wrap justify-end')
 
     panels['table'] = ui.element('div').classes('w-full')
     with panels['table']:
@@ -187,20 +198,53 @@ def _common_fields(state: dict) -> dict:
         controls['project'] = ui.input() \
             .props('outlined dense hide-bottom-space').classes('w-full')
 
+    state['common'] = controls
+    return controls
+
+
+def _document_fields(state: dict) -> dict:
+    """
+    The template, the numbering and what comes out.
+
+    Numbering sits here rather than with the customer because it is part of the
+    certificate's identity rather than part of the job: the year and revision on
+    a reissue change while the customer and the rig do not.
+    """
+    controls = {}
+
+    with row('Template'):
+        generator = COSGenerator()
+        templates = generator.get_available_templates()
+        controls['template'] = ui.select(
+            options=templates or ['No template found'],
+            value=templates[0] if templates else None) \
+            .props('outlined dense hide-bottom-space options-dense') \
+            .classes('w-full')
+
     with row('Numbering'):
         with ui.row().classes('items-center gap-2 no-wrap'):
             hint('Year')
             controls['year'] = ui.number(value=datetime.now().year, format='%d') \
-                .props('outlined dense hide-bottom-space').style('width: 82px;')
+                .props('outlined dense hide-bottom-space').style('width: 76px;')
             hint('Revision')
             controls['revision'] = ui.number(value=1, min=1, format='%d') \
-                .props('outlined dense hide-bottom-space').style('width: 68px;')
+                .props('outlined dense hide-bottom-space').style('width: 62px;')
         controls['number_note'] = hint()
 
+    with row('Output'):
+        with ui.row().classes('items-center gap-4 no-wrap'):
+            controls['pdf'] = ui.checkbox('PDF', value=True).props('dense') \
+                .style('font-size: 0.82rem; margin-left: -7px;')
+            controls['word'] = ui.checkbox('Word', value=False).props('dense') \
+                .style('font-size: 0.82rem;')
+
+    common = state['common']
+
     def describe():
-        controls['number_note'].text = _example_number(controls)
-    for control in ('customer', 'rig', 'year', 'revision'):
-        controls[control].on('update:model-value', lambda: describe())
+        controls['number_note'].text = _example_number({**common, **controls})
+    for source_control in (common['customer'], common['rig'],
+                           controls['year'], controls['revision']):
+        source_control.on('update:model-value', lambda: describe())
     describe()
 
     return controls
@@ -223,30 +267,20 @@ def _example_number(controls: dict) -> str:
 # ------------------------------------------------------- the joint list
 
 def _sheet_source(state: dict) -> dict:
+    """The spreadsheet, across the full width, where nothing sits above it."""
     controls = {}
 
-    with row('Template'):
-        generator = COSGenerator()
-        templates = generator.get_available_templates()
-        controls['template'] = ui.select(
-            options=templates or ['No template found'],
-            value=templates[0] if templates else None) \
-            .props('outlined dense hide-bottom-space').classes('w-full')
+    async def receive(event: events.UploadEventArguments):
+        await _load_sheet(state, event)
 
-    with row('Spreadsheet'):
-        async def receive(event: events.UploadEventArguments):
-            await _load_sheet(state, event)
-        ui.upload(on_upload=receive, auto_upload=True, max_files=1) \
-            .props('accept=".xlsx,.xlsm" flat bordered dense').classes('w-full')
-        controls['sheet_note'] = hint('Column C or column E has to name the joint')
-
-    with row('Output'):
-        with ui.row().classes('items-center gap-4 no-wrap'):
-            controls['pdf'] = ui.checkbox('PDF', value=True).props('dense') \
-                .style('font-size: 0.82rem; margin-left: -7px;')
-            controls['word'] = ui.checkbox('Word', value=False).props('dense') \
-                .style('font-size: 0.82rem;')
-
+    with ui.element('div').classes('drop-zone w-full'):
+        ui.upload(on_upload=receive, auto_upload=True, max_files=1,
+                  label='Drop the joint list here, or browse') \
+            .props('accept=".xlsx,.xlsm" flat bordered hide-upload-btn') \
+            .classes('w-full')
+    controls['sheet_note'] = hint(
+        'Column C or column E has to name the joint. Everything else can be '
+        'filled from Merit.')
     return controls
 
 
@@ -289,14 +323,17 @@ def _existing_source(state: dict) -> dict:
         controls['issued_by'] = ui.input(value='Drew Freeman') \
             .props('outlined dense hide-bottom-space').classes('w-full')
 
-    with row('Documents'):
-        async def receive(event: events.UploadEventArguments):
-            await _load_certificate(state, event)
-        ui.upload(on_upload=receive, auto_upload=True, multiple=True) \
-            .props('accept=".pdf,.docx" flat bordered dense').classes('w-full')
-        controls['files_note'] = hint(
-            'Named as this app names them, for example '
-            'COS Letter_1003-AMS-AMS087-2009148510613-26-2.pdf')
+    async def receive(event: events.UploadEventArguments):
+        await _load_certificate(state, event)
+
+    with ui.element('div').classes('drop-zone w-full').style('margin-top: 10px;'):
+        ui.upload(on_upload=receive, auto_upload=True, multiple=True,
+                  label='Drop the certificates here, or browse') \
+            .props('accept=".pdf,.docx" flat bordered hide-upload-btn') \
+            .classes('w-full')
+    controls['files_note'] = hint(
+        'Named as this app names them, for example '
+        'COS Letter_1003-AMS-AMS087-2009148510613-26-2.pdf')
 
     return controls
 
@@ -606,7 +643,7 @@ def _table_panel(state: dict) -> dict:
             heading = ui.label('Joints').classes('panel-header') \
                 .style('padding: 0; border: none;')
             counts = ui.label().style('font-size: 0.76rem; color: var(--text-muted);')
-        body = ui.column().classes('w-full gap-0').style('overflow-x: auto;')
+        body = ui.column().classes('w-full gap-0 sheet-body')
     return {'heading': heading, 'counts': counts, 'body': body}
 
 
@@ -626,24 +663,23 @@ def _render_table(state: dict):
         return
 
     with body:
-        with ui.row().classes('no-wrap items-center gap-0') \
-                .style('padding: 8px 18px; border-bottom: 1px solid var(--border);'):
-            ui.label().style('width: 26px; flex-shrink: 0;')
+        with ui.element('div').classes('sheet-head'):
+            ui.label().style('width: 28px;')
             for letter, _, title, width in SHOWN:
-                ui.label(f'{letter}  {title}').style(
-                    f'width: {width}px; flex-shrink: 0; font-size: 0.68rem;'
-                    'font-weight: 600; letter-spacing: 0.05em;'
-                    'text-transform: uppercase; color: var(--text-faint);')
+                with ui.row().classes('items-baseline gap-1.5 no-wrap') \
+                        .style(f'width: {width}px;'):
+                    ui.label(letter).style('color: var(--border-strong);'
+                                           'font-weight: 700;')
+                    ui.label(title)
 
         for index, entry in enumerate(rows):
             _table_row(index, entry, problems.get(index))
 
 
 def _table_row(index: int, entry: Dict, problems: Optional[List[str]]):
-    with ui.row().classes('no-wrap items-center gap-0') \
-            .style('padding: 6px 18px; border-bottom: 1px solid var(--border);'
-                   + (' background: #fdf6ec;' if problems else '')):
-        with ui.element('div').style('width: 26px; flex-shrink: 0;'):
+    classes = 'sheet-row flagged' if problems else 'sheet-row'
+    with ui.element('div').classes(classes):
+        with ui.element('div').style('width: 28px; flex-shrink: 0;'):
             if problems:
                 ui.icon('error_outline').classes('text-sm') \
                     .style('color: var(--caution);').tooltip('\n'.join(problems))
@@ -655,8 +691,7 @@ def _table_row(index: int, entry: Dict, problems: Optional[List[str]]):
             if isinstance(value, datetime):
                 value = fill.format_date(value)
             ui.label(str(value or '')).style(
-                f'width: {width}px; flex-shrink: 0; font-size: 0.78rem;'
-                'padding-right: 10px; overflow: hidden; text-overflow: ellipsis;'
+                f'width: {width}px; overflow: hidden; text-overflow: ellipsis;'
                 'white-space: nowrap;')
 
 

@@ -304,6 +304,81 @@ body, .q-page, .nicegui-content {
    a large screen look empty rather than roomy. */
 .form-row > :last-child { max-width: 400px; }
 
+/* Upload ----------------------------------------------------------------- */
+
+/* Quasar's uploader is a card with its own colours, its own shadow and no
+   height of its own, so dropping a file into one sitting in a form column made
+   its file list grow up over the control above it. Bounded, flattened, and
+   given the page's own palette. */
+.drop-zone .q-uploader {
+    width: 100%;
+    max-width: none;
+    max-height: 152px;
+    box-shadow: none;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-sunken);
+}
+.drop-zone .q-uploader__header {
+    background: transparent;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+}
+.drop-zone .q-uploader__header .q-btn { color: var(--text-muted); }
+.drop-zone .q-uploader__title { font-size: 0.8rem; font-weight: 500; }
+.drop-zone .q-uploader__subtitle { font-size: 0.72rem; }
+.drop-zone .q-uploader__list {
+    background: transparent;
+    padding: 8px;
+    min-height: 62px;
+}
+.drop-zone .q-uploader__file { border-radius: var(--radius); }
+
+/* Number fields carry spinners that add width and invite a click nobody wants
+   on a year or a revision. */
+.form-row input[type=number]::-webkit-outer-spin-button,
+.form-row input[type=number]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+.form-row input[type=number] { -moz-appearance: textfield; }
+
+/* Sheets ----------------------------------------------------------------- */
+
+.sheet-head {
+    display: flex;
+    align-items: center;
+    padding: 9px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-sunken);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+.sheet-head > * {
+    font-size: 0.66rem;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    flex-shrink: 0;
+}
+.sheet-row {
+    display: flex;
+    align-items: center;
+    padding: 7px 18px;
+    border-bottom: 1px solid var(--border);
+}
+/* Both run the full scrolled width rather than the visible one, so a row's
+   hover and its flag colour do not stop where the viewport happens to end. */
+.sheet-head, .sheet-row { width: max-content; min-width: 100%; }
+.sheet-row:last-child      { border-bottom: none; }
+.sheet-row:hover           { background: var(--surface-sunken); }
+.sheet-row.flagged         { background: #fdf7ed; }
+.sheet-row.flagged:hover   { background: #fbf1de; }
+.sheet-row > *             { flex-shrink: 0; font-size: 0.78rem; padding-right: 12px; }
+.sheet-body                { max-height: 62vh; overflow: auto; width: 100%; }
+
 /* Distributions ---------------------------------------------------------- */
 
 /* Two at a time. One column wastes a wide card; four makes a dashboard out of
