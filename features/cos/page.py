@@ -202,10 +202,15 @@ def _common_fields(state: dict) -> dict:
 
     with row('Customer'):
         with ui.row().classes('w-full items-center gap-1 no-wrap'):
+            # A customer need not be in Merit at all. Merit holds accounts,
+            # and an account is opened when somebody gets round to it; a
+            # certificate is written for whoever the work was done for. Any
+            # name can be typed, and what it needs is a code, which the
+            # preview underneath asks for by name when it has none.
             controls['customer'] = ui.select(
                 options=_known_and_merit(codes.customers(),
                                          _customer_names_in_merit()),
-                with_input=True) \
+                with_input=True, new_value_mode='add-unique') \
                 .props('outlined dense hide-bottom-space use-input') \
                 .classes('flex-1 min-w-0')
             ui.button(icon='tune', on_click=lambda: _edit_codes(state)) \
@@ -215,7 +220,7 @@ def _common_fields(state: dict) -> dict:
     with row('Rig'):
         controls['rig'] = ui.select(
             options=_known_and_merit(codes.rigs(), _rig_names_in_merit()),
-            with_input=True) \
+            with_input=True, new_value_mode='add-unique') \
             .props('outlined dense hide-bottom-space use-input').classes('w-full')
         controls['rig_note'] = hint()
 
@@ -275,6 +280,10 @@ def _document_fields(state: dict) -> dict:
                            controls['year'], controls['revision']):
         source_control.on('update:model-value', lambda: describe())
     describe()
+    # Held so saving a code can ask for the preview again. Adding the code a
+    # message asked for and then being shown the same message is the page
+    # telling you it has not noticed.
+    state['describe_number'] = describe
 
     return controls
 
@@ -1522,6 +1531,8 @@ def _edit_codes(state: dict):
                     state['rig'].options = _known_and_merit(
                         tables['rigs'], _rig_names_in_merit())
                     state['rig'].update()
+                    if state.get('describe_number'):
+                        state['describe_number']()
                     dialog.close()
                     ui.notify('Codes saved', type='positive')
                 ui.button('Save codes', on_click=keep)                     .props('unelevated no-caps dense')                     .style(f'background: {ACCENT}; padding: 0 16px; height: 32px;')
