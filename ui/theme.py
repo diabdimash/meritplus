@@ -413,61 +413,67 @@ body, .q-page, .nicegui-content {
 
 /* Codes ------------------------------------------------------------------ */
 
-.code-row {
+/* One track list for the heading, the entries and the row that adds to them,
+   so all three line up down the dialog. */
+.code-head, .code-row, .code-add {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 72px 28px;
+    grid-template-columns: minmax(0, 1fr) 150px 84px 30px;
     align-items: center;
     gap: 10px;
-    padding: 5px 0;
+    width: 100%;
+}
+.code-head {
+    padding: 0 0 5px;
     border-bottom: 1px solid var(--border);
 }
-.code-row:last-of-type { border-bottom: none; }
+.code-head > * {
+    font-size: 0.65rem;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.code-row {
+    min-height: 34px;
+    border-bottom: 1px solid var(--border);
+}
+.code-row:hover { background: var(--surface-sunken); }
+.code-add       { padding: 10px 0 2px; }
+
 .code-name  { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis;
               white-space: nowrap; }
-.code-alias { font-size: 0.7rem; color: var(--text-faint); }
-.code-value { font-size: 0.82rem; font-weight: 650; color: var(--accent);
-              font-family: ui-monospace, Consolas, monospace; }
-.code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 10px 0; }
-.code-list  { max-height: 230px; overflow-y: auto; }
+.code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 12px 0; }
 
-.busy {
-    display: flex;
-    align-items: center;
-    gap: 13px;
-    width: 100%;
-    padding: 13px 16px;
-    border-radius: var(--radius);
-    background: var(--accent-soft);
-    border: 1px solid #c7d5e5;
-    position: relative;
-    overflow: hidden;
+/* Editable where it sits, and quiet until pointed at, like a sheet cell. */
+.code-cell .q-field__control {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: transparent;
+    transition: background 0.1s, box-shadow 0.1s;
 }
-.busy-text  { font-size: 0.88rem; font-weight: 560; color: var(--accent); }
-.busy-since { font-size: 0.74rem; color: var(--text-muted); margin-left: auto; }
-.busy::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 3px;
-    width: 30%;
-    background: var(--accent);
-    border-radius: 2px;
-    animation: busy-sweep 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+.code-cell .q-field__control:before,
+.code-cell .q-field__control:after { display: none; }
+.code-cell .q-field__control-container { padding-top: 0; }
+.code-cell .q-field__native {
+    font-size: 0.8rem;
+    padding: 0;
+    height: 26px;
+    min-height: 26px;
 }
-@keyframes busy-sweep {
-    0%   { transform: translateX(-110%); }
-    100% { transform: translateX(440%); }
+.code-cell:hover .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
 }
-.busy-dot {
-    width: 9px; height: 9px; border-radius: 50%;
-    background: var(--accent);
-    animation: busy-pulse 1.1s ease-in-out infinite;
-    flex-shrink: 0;
+.code-cell.q-field--focused .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--accent);
 }
-@keyframes busy-pulse {
-    0%, 100% { opacity: 1;   transform: scale(1); }
-    50%      { opacity: 0.3; transform: scale(0.65); }
+.code-strong .q-field__native {
+    font-weight: 650;
+    color: var(--accent);
+    font-family: ui-monospace, Consolas, monospace;
 }
 
 /* Sheets ----------------------------------------------------------------- */
