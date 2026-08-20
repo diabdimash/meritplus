@@ -42,7 +42,7 @@ from core.logger import logger
 from features.cos import codes, fill, naming, reader, sheet, source
 from features.cos.generator import COSGenerator
 from ui.controls import ChoiceCards, group, hint, row, section
-from ui.layout import app_shell, panel, require_sign_in, status
+from ui.layout import app_shell, panel, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#3f7a5f'
@@ -149,12 +149,7 @@ def _build(state: dict) -> dict:
                 # sentence do not fit across a laptop, and a status message
                 # pushed off the end of the row is a status message nobody
                 # reads.
-                with ui.row().classes('w-full items-center justify-between '
-                                      'gap-x-4 gap-y-3 flex-wrap'):
-                    state['status'] = ui.element('div') \
-                        .classes('status status-neutral').style('flex: 1 1 260px;')
-                    state['actions'] = ui.row() \
-                        .classes('items-center gap-2 flex-wrap justify-end')
+                state['footer'] = ui.element('div').classes('w-full')
 
     panels['table'] = ui.element('div').classes('w-full')
     with panels['table']:
@@ -290,11 +285,11 @@ def _example_number(controls: dict, into):
             return
 
         with ui.element('div').classes('number-preview'):
-            ui.html(f'<span class="fixed">{customer}-{rig}-</span>'
-                    f'<span class="variable">joint</span>'
-                    f'<span class="fixed">-</span>'
-                    f'<span class="variable">serial</span>'
-                    f'<span class="fixed">-{year % 100:02d}-{revision}</span>')
+            ui.html(f'<span class="np-set">{customer}-{rig}-</span>'
+                    f'<span class="np-var">joint</span>'
+                    f'<span class="np-set">-</span>'
+                    f'<span class="np-var">serial</span>'
+                    f'<span class="np-set">-{year % 100:02d}-{revision}</span>')
 
 
 # ------------------------------------------------------- the joint list
@@ -336,14 +331,13 @@ async def _load_sheet(state: dict, event: events.UploadEventArguments):
 
         state['sheet_note'].text = (
             f'{len(loaded)} joints from {Path(event.name).name}')
-        status(state['status'],
-               f'{len(loaded)} joints read. Generate from the sheet as it is, '
+        _say(state, f'{len(loaded)} joints read. Generate from the sheet as it is, '
                f'or fill from Merit first.', 'positive')
     except Exception as exc:
         logger.error(f"Could not read the workbook: {exc}")
         state['rows'] = []
         state['sheet'] = None
-        status(state['status'], f'Could not read that workbook: {exc}', 'critical')
+        _say(state, f'Could not read that workbook: {exc}', 'critical')
     _after_change(state)
 
 
@@ -408,18 +402,35 @@ def _render_actions(state: dict, panels: dict):
     Merit for a rig takes a call per joint, which is long enough that a page
     that says nothing gets reloaded, and reloading it throws away the sheet.
     """
-    holder = state['actions']
-    holder.clear()
+    footer = state['footer']
+    footer.clear()
 
     if state['busy']:
-        with holder:
-            with ui.row().classes('items-center gap-2 no-wrap'):
-                ui.spinner(size='20px').style(f'color: {ACCENT};')
-                ui.label(state['busy']).style(
-                    f'font-size: 0.82rem; color: {ACCENT};')
+        with footer:
+            with ui.element('div').classes('busy'):
+                ui.element('div').classes('busy-dot')
+                ui.spinner(size='22px').style(f'color: {ACCENT};')
+                ui.label(state['busy']).classes('busy-text')
+                ui.label('Leave the page open').classes('busy-since')
         return
 
-    with holder:
+    with footer:
+        with ui.row().classes('w-full items-center justify-between '
+                              'gap-x-4 gap-y-3 flex-wrap'):
+            tone = state.get('tone', 'neutral')
+            holder = ui.element('div').classes(f'status status-{tone}') \
+                .style('flex: 1 1 260px;')
+            if state.get('message'):
+                icons = {'neutral': '', 'positive': 'check_circle',
+                         'caution': 'error_outline', 'critical': 'cancel'}
+                with holder:
+                    if icons.get(tone):
+                        ui.icon(icons[tone]).classes('text-base')
+                    ui.label(state['message'])
+            state['actions'] = ui.row() \
+                .classes('items-center gap-2 flex-wrap justify-end')
+
+    with state['actions']:
         if state['mode'] == FROM_SHEET:
             has_rows = bool(state['rows'])
             _action('Fill the gaps', 'auto_fix_normal',
@@ -464,10 +475,26 @@ def _primary(label, icon, on_click, enabled: bool):
     return button
 
 
+def _say(state: dict, message: str, tone: str = 'neutral'):
+    """
+    Say something in the footer.
+
+    Held as state rather than written into an element, because the footer is
+    rebuilt whenever what is running changes, and a reference to the element
+    that was there before the rebuild writes into a div nobody can see.
+    """
+    state['message'] = message
+    state['tone'] = tone
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
+
+
 def _busy(state: dict, what: str):
     """Say what is running, in place of the buttons that started it."""
     state['busy'] = what
-    status(state['status'], what, 'neutral')
+    state['message'] = what
+    state['tone'] = 'neutral'
     panels = state.get('_panels')
     if panels:
         _render_actions(state, panels)
@@ -487,19 +514,18 @@ def _fill(state: dict, panels: dict, overwrite: bool):
     customer = state['customer'].value or ''
     rig = state['rig'].value or ''
     if not customer or not rig:
-        status(state['status'], 'Choose the customer and the rig first', 'caution')
+        _say(state, 'Choose the customer and the rig first', 'caution')
         return
     try:
         codes.customer_code(customer)
         codes.rig_code(rig)
     except codes.UnknownCode as exc:
-        status(state['status'], str(exc), 'caution')
+        _say(state, str(exc), 'caution')
         return
 
     site_id = _site_for(rig)
     if not site_id:
-        status(state['status'],
-               f'No Merit site matches {rig}. Pick the rig by its Merit name.',
+        _say(state, f'No Merit site matches {rig}. Pick the rig by its Merit name.',
                'caution')
         return
 
@@ -536,8 +562,7 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
     try:
         roster = await asyncio.to_thread(source.gather, auth, site_id)
         if not len(roster):
-            status(state['status'],
-                   'Merit returned no joints for that site', 'caution')
+            _say(state, 'Merit returned no joints for that site', 'caution')
             return
 
         filled, problems, touched, unmatched = [], {}, 0, 0
@@ -566,11 +591,11 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
             message += f', {len(problems)} need a look'
         if unmatched:
             message += f' ({unmatched} not on that site)'
-        status(state['status'], message,
+        _say(state, message,
                'caution' if problems else 'positive')
     except Exception as exc:
         logger.error(f"Fill failed: {exc}")
-        status(state['status'], f'Could not fill from Merit: {exc}', 'critical')
+        _say(state, f'Could not fill from Merit: {exc}', 'critical')
     finally:
         state['busy'] = None
         state['_fill_running'] = False
@@ -590,7 +615,7 @@ def _download_sheet(state: dict):
         ui.download.file(out, out.name)
     except Exception as exc:
         logger.error(f"Could not write the workbook: {exc}")
-        status(state['status'], f'Could not write the workbook: {exc}', 'critical')
+        _say(state, f'Could not write the workbook: {exc}', 'critical')
 
 
 # ---------------------------------------------------------- generating
@@ -600,7 +625,7 @@ def _generate(state: dict, panels: dict):
     generator = COSGenerator()
     template = state['template'].value
     if not template or template.startswith('No template'):
-        status(state['status'], 'No Word template to generate from', 'caution')
+        _say(state, 'No Word template to generate from', 'caution')
         return
 
     common = {
@@ -637,7 +662,7 @@ async def _run_generate(state, panels, generator, template, rows,
     except Exception as exc:
         logger.error(f"Generation failed: {exc}")
         state['busy'] = None
-        status(state['status'], f'Generation failed: {exc}', 'critical')
+        _say(state, f'Generation failed: {exc}', 'critical')
         _render_actions(state, panels)
 
 
@@ -646,7 +671,7 @@ async def _run_generate(state, panels, generator, template, rows,
 def _upload(state: dict, panels: dict):
     site_id = state['site'].value
     if not site_id:
-        status(state['status'], 'Choose the site to file them against', 'caution')
+        _say(state, 'Choose the site to file them against', 'caution')
         return
 
     ready = [item for item in state['files'] if item.ok]
@@ -691,7 +716,7 @@ async def _run_upload(state, panels, ready, site_id, issued_by, auth, owner):
     except Exception as exc:
         logger.error(f"Upload failed: {exc}")
         state['busy'] = None
-        status(state['status'], f'Upload failed: {exc}', 'critical')
+        _say(state, f'Upload failed: {exc}', 'critical')
         _render_actions(state, panels)
 
 
@@ -723,9 +748,9 @@ def _tick(state: dict, panels: dict):
         _render_actions(state, panels)
         latest = jobs[0] if jobs else None
         if latest and latest.status == JobStatus.FAILED:
-            status(state['status'], latest.error or 'That run failed', 'critical')
+            _say(state, latest.error or 'That run failed', 'critical')
         elif latest:
-            status(state['status'], 'Done', 'positive')
+            _say(state, 'Done', 'positive')
 
 
 # --------------------------------------------------------------- tables

@@ -195,14 +195,21 @@ body, .q-page, .nicegui-content {
 .form-row {
     display: grid;
     grid-template-columns: 84px minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: 14px;
     padding: 9px 0;
 }
+/* A box the height of one control, with the text centred in it, so the label
+   sits on the control's midline rather than on the midline of the control plus
+   whatever hint is underneath it. Padding cannot do this: the padding counts
+   towards the label's own height and moves its centre with it. */
 .form-label {
     font-size: 0.78rem;
     color: var(--text-muted);
     line-height: 1.25;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
 }
 .form-hint {
     font-size: 0.72rem;
@@ -233,16 +240,27 @@ body, .q-page, .nicegui-content {
    down the page. Shortening the control is not enough on its own: the box
    holding the value keeps its own 40px and its own padding, so the selected
    text sat four pixels below the middle of every field on the page. */
-.form-row .q-field--dense .q-field__control,
-.form-row .q-field--dense .q-field__marginal { height: 32px; min-height: 32px; }
-.form-row .q-field--dense .q-field__control-container { padding-top: 0; }
-.form-row .q-field--dense .q-field__native,
-.form-row .q-field--dense .q-field__input {
+/* Everything except a field Quasar marks auto-height. That mark means the
+   field wraps its own contents onto as many lines as it needs -- a multi select
+   with chips puts the chips on one line and its type ahead box on the next --
+   and pinning a height either squashes both or forces the whole field taller.
+   Neither is worth having for a field that already looked right. */
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__control,
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__marginal {
+    height: 32px;
+    min-height: 32px;
+}
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__control-container {
+    padding-top: 0;
+}
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__native,
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__input {
     font-size: 0.84rem;
     min-height: 32px;
     height: 32px;
     padding: 0;
 }
+.form-row .q-field--dense.q-field--auto-height .q-field__native { font-size: 0.84rem; }
 .form-row .q-chip { margin: 0; font-size: 0.76rem; }
 
 /* Checkboxes are sized by the font on their inner box, and Quasar's default
@@ -254,13 +272,17 @@ body, .q-page, .nicegui-content {
    rather than like whatever Quasar renders for that particular widget. */
 .pick-group {
     display: inline-flex;
+    align-items: stretch;
+    min-height: 32px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     overflow: hidden;
     background: var(--surface);
 }
 .pick {
-    padding: 4px 12px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
     font-size: 0.78rem;
     line-height: 1.45;
     color: var(--text-muted);
@@ -332,12 +354,12 @@ body, .q-page, .nicegui-content {
 /* Sized like the fields around it. The height cap and the hidden overflow
    are the whole fix: without them the file list has no height of its own and
    grows up over the control above. */
-.drop-zone { padding: 2px 0; }
+.drop-zone { padding: 0; }
 .drop-zone .q-uploader {
     width: 100%;
     max-width: none;
-    height: 34px;
-    max-height: 34px;
+    height: 32px;
+    max-height: 32px;
     overflow: hidden;
     box-shadow: none;
     border: 1px dashed var(--border-strong);
@@ -347,8 +369,8 @@ body, .q-page, .nicegui-content {
 .drop-zone .q-uploader__header {
     background: transparent;
     color: var(--text-muted);
-    min-height: 34px;
-    height: 34px;
+    min-height: 32px;
+    height: 32px;
     padding: 0 4px 0 10px;
 }
 .drop-zone .q-uploader__header-content { padding: 0; min-height: 34px; }
@@ -386,8 +408,8 @@ body, .q-page, .nicegui-content {
     max-width: 100%;
     overflow: hidden;
 }
-.number-preview .fixed    { color: var(--accent); font-weight: 600; }
-.number-preview .variable { color: var(--text-faint); font-style: italic; }
+.number-preview .np-set { color: var(--accent); font-weight: 600; }
+.number-preview .np-var { color: var(--text-faint); font-style: italic; }
 
 /* Codes ------------------------------------------------------------------ */
 
@@ -406,6 +428,46 @@ body, .q-page, .nicegui-content {
               font-family: ui-monospace, Consolas, monospace; }
 .code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 10px 0; }
 .code-list  { max-height: 230px; overflow-y: auto; }
+
+.busy {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    width: 100%;
+    padding: 13px 16px;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    border: 1px solid #c7d5e5;
+    position: relative;
+    overflow: hidden;
+}
+.busy-text  { font-size: 0.88rem; font-weight: 560; color: var(--accent); }
+.busy-since { font-size: 0.74rem; color: var(--text-muted); margin-left: auto; }
+.busy::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 30%;
+    background: var(--accent);
+    border-radius: 2px;
+    animation: busy-sweep 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes busy-sweep {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(440%); }
+}
+.busy-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    animation: busy-pulse 1.1s ease-in-out infinite;
+    flex-shrink: 0;
+}
+@keyframes busy-pulse {
+    0%, 100% { opacity: 1;   transform: scale(1); }
+    50%      { opacity: 0.3; transform: scale(0.65); }
+}
 
 /* Sheets ----------------------------------------------------------------- */
 
@@ -430,6 +492,7 @@ body, .q-page, .nicegui-content {
     z-index: 2;
 }
 .sheet-head > * {
+    padding-left: 6px;
     font-size: 0.66rem;
     font-weight: 650;
     letter-spacing: 0.05em;
@@ -457,11 +520,14 @@ body, .q-page, .nicegui-content {
     background: transparent;
     transition: background 0.1s, box-shadow 0.1s;
 }
+.sheet-cell .q-field__control-container { padding-top: 0; }
 .sheet-cell .q-field__control:before,
 .sheet-cell .q-field__control:after { display: none; }
 .sheet-cell .q-field__native {
     font-size: 0.78rem;
     padding: 0;
+    min-height: 26px;
+    height: 26px;
     color: var(--text);
 }
 .sheet-cell:hover .q-field__control {
