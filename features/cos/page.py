@@ -207,23 +207,18 @@ def _common_fields(state: dict) -> dict:
             # certificate is written for whoever the work was done for. Any
             # name can be typed, and what it needs is a code, which the
             # preview underneath asks for by name when it has none.
-            # A field that suggests, not a list that restricts. A dropdown with
-            # new values enabled takes one only if it is typed and then Enter
-            # is pressed, with nothing on screen saying so, which amounts to
-            # not being able to add one at all.
-            controls['customer'] = ui.input(
-                autocomplete=_known_and_merit(codes.customers(),
-                                              _customer_names_in_merit())) \
-                .props('outlined dense hide-bottom-space') \
+            controls['customer'] = _name_field(
+                _known_and_merit(codes.customers(),
+                                 _customer_names_in_merit())) \
                 .classes('flex-1 min-w-0')
             ui.button(icon='tune', on_click=lambda: _edit_codes(state)) \
                 .props('flat dense size=sm').tooltip('Edit the customer and rig codes')
         controls['customer_note'] = hint()
 
     with row('Rig'):
-        controls['rig'] = ui.input(
-            autocomplete=_known_and_merit(codes.rigs(), _rig_names_in_merit())) \
-            .props('outlined dense hide-bottom-space').classes('w-full')
+        controls['rig'] = _name_field(
+            _known_and_merit(codes.rigs(), _rig_names_in_merit())) \
+            .classes('w-full')
         controls['rig_note'] = hint()
 
     with row('Riser type'):
@@ -1515,10 +1510,10 @@ def _edit_codes(state: dict):
 
                 def keep():
                     codes.save(tables['customers'], tables['rigs'])
-                    state['customer'].autocomplete = _known_and_merit(
+                    state['customer'].options = _known_and_merit(
                         tables['customers'], _customer_names_in_merit())
                     state['customer'].update()
-                    state['rig'].autocomplete = _known_and_merit(
+                    state['rig'].options = _known_and_merit(
                         tables['rigs'], _rig_names_in_merit())
                     state['rig'].update()
                     if state.get('describe_number'):
@@ -1559,8 +1554,7 @@ def _code_section(tables: dict, kind: str, title: str, name_hint: str,
     listing = ui.column().classes('w-full gap-0')
 
     with ui.element('div').classes('code-add'):
-        name_input = ui.input(placeholder=name_hint, autocomplete=sorted(choices)) \
-            .props('outlined dense hide-bottom-space').classes('w-full')
+        name_input = _name_field(choices, name_hint).classes('w-full')
         label_input = ui.input(placeholder='same') \
             .props('outlined dense hide-bottom-space').classes('w-full') \
             .tooltip('What the certificate prints, if not the name on the left')
@@ -1578,7 +1572,7 @@ def _code_section(tables: dict, kind: str, title: str, name_hint: str,
                 return
             tables[kind][name] = codes.Code(
                 code=code, label=(label_input.value or '').strip() or name)
-            name_input.value = ''
+            name_input.value = None
             label_input.value = ''
             code_input.value = ''
             draw()
@@ -1710,6 +1704,33 @@ def _customer_names_in_merit() -> List[str]:
     """Every account Merit holds. A customer on a certificate is one of these."""
     return sorted({site.account.strip() for site in sites.sites()
                    if site.account and site.account.strip()})
+
+
+def _name_field(choices: List[str], placeholder: str = ''):
+    """
+    A list to browse and a box to type in.
+
+    Both halves are needed and each alone was wrong. A dropdown over what Merit
+    holds cannot name a customer Merit has never heard of; a plain field that
+    completes as you type shows no list at all, so there is nothing to pick from
+    and no way to see what is already there.
+
+    Quasar takes a name that is not on the list when Enter is pressed, and says
+    so nowhere, which comes to the same thing as not taking one. The empty
+    result is where a person finds out, so that is where it is said.
+    """
+    field = ui.select(options=sorted(choices), with_input=True,
+                      new_value_mode='add-unique', label=placeholder or None) \
+        .props('outlined dense hide-bottom-space use-input options-dense '
+               'input-debounce=0')
+    with field.add_slot('no-option'):
+        with ui.row().classes('items-center gap-2 no-wrap') \
+                .style('padding: 8px 14px;'):
+            ui.icon('keyboard_return').classes('text-sm') \
+                .style('color: var(--text-faint);')
+            ui.label('Press Enter to use the name you typed') \
+                .style('font-size: 0.76rem; color: var(--text-muted);')
+    return field
 
 
 def _known_and_merit(table: Dict[str, str], from_merit: List[str]) -> List[str]:

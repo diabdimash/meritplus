@@ -44,11 +44,16 @@ DEFAULTS: Dict[str, Dict[str, str]] = {
         'Transocean': '1001',
         'Constellation': '1003',
     },
+    # Keyed on Merit's own name for the rig, because that is what the site
+    # search runs on. Two of these are filed under the customer as well as the
+    # rig, and were keyed on the short name until the roster showed that no
+    # site matched it: a fill for Amaralina Star reported every joint missing
+    # from a rig it was on.
     'rigs': {
         'Deepwater Aquila': 'DAQ',
         'Deepwater Corcovado': 'CVD',
-        'Amaralina Star': 'AMS',
-        'Brava Star': 'BVS',
+        'Constellation Amaralina Star': {'code': 'AMS', 'name': 'Amaralina Star'},
+        'Constellation Brava Star': {'code': 'BVS', 'name': 'Brava Star'},
     },
 }
 

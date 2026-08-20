@@ -100,3 +100,48 @@ def test_a_picker_offers_what_has_a_code_and_what_merit_knows():
     offered = page._known_and_merit({'Rig With A Code': 'RWC'},
                                     ['Deepwater Aquila'])
     assert offered == ['Deepwater Aquila', 'Rig With A Code']
+
+
+# -- the shipped defaults --------------------------------------------------
+
+def test_every_shipped_rig_prints_the_short_name():
+    """
+    Two of them are filed under the customer in Merit and named plainly on a
+    certificate: the site is "Constellation Amaralina Star", the certificate
+    says "Amaralina Star".
+    """
+    from features.cos import codes
+    codes.reload()
+    printed = {name: codes.rig_label(name) for name in codes.rigs()}
+    codes.reload()
+
+    assert printed['Constellation Amaralina Star'] == 'Amaralina Star'
+    assert printed['Constellation Brava Star'] == 'Brava Star'
+    assert printed['Deepwater Aquila'] == 'Deepwater Aquila'
+
+
+@pytest.mark.skipif(
+    not (__import__('config.settings', fromlist=['settings']).settings.BASE_DIR
+         / 'config' / 'sites.json').exists(),
+    reason='no cached Merit roster to check the defaults against')
+def test_every_shipped_rig_matches_a_site_in_the_cached_roster():
+    """
+    The property that makes a default useful. Keyed on the short name, two of
+    these matched nothing, so a fill reported every joint missing from a rig it
+    was on.
+    """
+    import json
+    from config.settings import settings
+    from core import sites
+    from features.cos import codes
+
+    roster = json.loads((settings.BASE_DIR / 'config' / 'sites.json').read_text())
+    original = sites.roster
+    sites.roster = lambda: roster
+    try:
+        codes.reload()
+        for name in codes.rigs():
+            assert page._site_for(name), name
+    finally:
+        sites.roster = original
+        codes.reload()
