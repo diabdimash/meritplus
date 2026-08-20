@@ -30,9 +30,14 @@ class Settings:
 
     # Application
     APP_TITLE = "Merit +"
+    #: Where a riser lives in Merit's own interface, for linking a joint in a
+    #: table straight to its record. The API paths are known from the calls this
+    #: app already makes; this one is the page a person opens, and it is a guess
+    #: until somebody checks it against a real riser. Correct it here.
+    MERIT_RISER_URL = "https://merit.mertonriser.com/riser.html?id={id}"
     VERSION = "1.0.0"
     # Hosts (Railway among them) inject PORT and expect the app to bind to it.
-    PORT = int(os.environ.get('PORT', 8080))
+    PORT = int(os.environ.get('PORT', 8091))
     # Default off: reload must never be on in a deployed container. Local
     # development opts in via DEBUG=true in .env.
     DEBUG = _env_bool('DEBUG', False)

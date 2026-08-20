@@ -24,6 +24,11 @@ from openpyxl import load_workbook
 
 from core.logger import logger
 
+#: Anything a row carries that is not a column of the sheet. The page hangs a
+#: riser id on a row once Merit has found the joint, and only these nine names
+#: are ever written to a workbook, so it stays out of the file by construction.
+INTERNAL_PREFIX = '_'
+
 #: Column letter to the field name the Word template and the page already use.
 COLUMNS: Dict[str, str] = {
     'B': 'certNum',
@@ -128,6 +133,42 @@ def write(sheet: Sheet, rows: List[Dict], destination) -> Path:
     workbook.save(destination)
     workbook.close()
     logger.info(f"Wrote {written} cells into {destination.name}")
+    return destination
+
+
+def blank_row() -> Dict[str, object]:
+    """An empty joint, with every column this sheet knows about."""
+    return {name: '' for name in COLUMNS.values()}
+
+
+def write_new(rows: List[Dict], destination) -> Path:
+    """
+    A fresh workbook, for joints typed in rather than uploaded.
+
+    Laid out exactly as the sheets that arrive here are: the placeholder
+    headers on row five and the data from row six, so what comes out of this
+    can be fed back into it.
+    """
+    from openpyxl import Workbook
+
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = 'Sheet1'
+
+    for letter, name in COLUMNS.items():
+        worksheet[f'{letter}{HEADER_ROW}'] = f'#{name}#'
+    for offset, row in enumerate(rows):
+        for letter, name in COLUMNS.items():
+            value = row.get(name)
+            if value not in (None, ''):
+                worksheet[f'{letter}{HEADER_ROW + 1 + offset}'] = value
+
+    workbook.save(destination)
+    workbook.close()
+    logger.info(f"Wrote a new workbook of {len(rows)} joints: {destination.name}")
     return destination
 
 

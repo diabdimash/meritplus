@@ -219,6 +219,50 @@ class COSGenerator:
     
 
 
+    #: The signature line at the foot of the template, and the date on it.
+    #: The date is not a placeholder, it is typed into the template, so every
+    #: certificate generated from it carried whatever day the template was last
+    #: edited: a certificate issued in August went out signed 10-Oct-2025.
+    SIGNATURE = re.compile(
+        r'(Merton Riser\s*\S{0,2}\s*)(\d{1,2}-[A-Za-z]{3}-\d{2,4})')
+
+    def _stamp_signature_date(self, doc: Document, when: datetime = None):
+        """
+        Date the signature line with the day the certificate is generated.
+
+        Only a paragraph that already reads "Merton Riser <date>" is touched.
+        Every other date on the certificate is one of the inspection dates and
+        belongs to the joint, not to the signing.
+        """
+        when = when or datetime.now()
+        stamped = when.strftime('%d-%b-%Y')
+
+        def visit(paragraph):
+            if not paragraph.runs:
+                return
+            # The date is split across six runs in the template, so it only
+            # matches once the runs are put back together.
+            text = ''.join(run.text for run in paragraph.runs)
+            replaced = self.SIGNATURE.sub(
+                lambda match: match.group(1) + stamped, text)
+            if replaced != text:
+                paragraph.runs[0].text = replaced
+                for run in paragraph.runs[1:]:
+                    run.text = ''
+
+        for paragraph in doc.paragraphs:
+            visit(paragraph)
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        visit(paragraph)
+        for section in doc.sections:
+            for part in (section.header, section.footer):
+                if part:
+                    for paragraph in part.paragraphs:
+                        visit(paragraph)
+
     def _convert_to_pdf(self, word_path: str, pdf_path: str) -> bool:
         """Convert Word document to PDF"""
         word_app = None
@@ -375,6 +419,7 @@ class COSGenerator:
             
             # Replace placeholders
             self._replace_in_document(doc, data)
+            self._stamp_signature_date(doc)
             
             # Ensure output directory exists
             self.output_dir.mkdir(parents=True, exist_ok=True)

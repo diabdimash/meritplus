@@ -495,7 +495,15 @@ body, .q-page, .nicegui-content {
    column reads as a column rather than as text that happens to start in the
    same place. The heading carries the cell's own padding as well, or the two
    would be centred over slightly different widths. */
-.sheet-head > * {
+/* The checkbox column is not text and takes none of the text treatment. The
+   heading row centred and padded every cell alike, which left the select all
+   box sitting six pixels right of the boxes it selects. */
+.sheet-head > .q-checkbox,
+.sheet-row > .q-checkbox {
+    padding: 0;
+    justify-self: center;
+}
+.sheet-head > *:not(.q-checkbox) {
     padding: 0 6px;
     text-align: center;
     font-size: 0.66rem;

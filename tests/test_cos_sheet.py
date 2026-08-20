@@ -106,3 +106,43 @@ def test_the_uploaded_workbook_is_never_the_one_written_to(filled, tmp_path):
     before = WORKBOOK.read_bytes()
     sheet.write(filled, [dict(r) for r in filled.rows], tmp_path / 'copy.xlsx')
     assert WORKBOOK.read_bytes() == before
+
+
+# -- a sheet typed in rather than uploaded ---------------------------------
+
+def test_a_blank_joint_has_every_column_and_no_values():
+    blank = sheet.blank_row()
+    assert set(blank) == set(sheet.COLUMNS.values())
+    assert not any(blank.values())
+
+
+def test_a_new_workbook_reads_back_through_the_same_reader(tmp_path):
+    """What this writes has to be something it can be handed again."""
+    typed = [
+        {**sheet.blank_row(), 'SerialNum': '20092487-10543',
+         'CustomerRefNum': 'LGS-017', 'certNum': '1003-LGS-LGS017-2009248710543-26-1',
+         'BuoyRating': 'Slick', 'Zones': 'A, B, C, D, E',
+         'IssueDate': datetime(2026, 8, 10),
+         'NextInspectDate': datetime(2027, 8, 10)},
+        {**sheet.blank_row(), 'SerialNum': '20091483-10450',
+         'CustomerRefNum': 'LGS-045', 'BuoyRating': "4000'"},
+    ]
+    written = sheet.write_new(typed, tmp_path / 'typed.xlsx')
+    reread = sheet.read(written)
+
+    assert len(reread) == 2
+    assert reread.headers['C'] == '#SerialNum#'
+    assert reread.rows[0]['certNum'] == '1003-LGS-LGS017-2009248710543-26-1'
+    assert reread.rows[0]['IssueDate'] == datetime(2026, 8, 10)
+    assert reread.rows[1]['BuoyRating'] == "4000'"
+
+
+def test_internal_keys_on_a_row_never_reach_the_workbook(tmp_path):
+    """The page hangs a riser id on a row; a workbook has no column for it."""
+    typed = [{**sheet.blank_row(), 'SerialNum': '1', '_riser_id': 'abc-123'}]
+    written = sheet.write_new(typed, tmp_path / 'typed.xlsx')
+
+    from openpyxl import load_workbook
+    text = str([cell.value for row in load_workbook(written).active.iter_rows()
+                for cell in row])
+    assert 'abc-123' not in text

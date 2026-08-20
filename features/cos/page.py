@@ -78,7 +78,8 @@ SHOWN = [('certNum', 'Certificate number', 'minmax(250px, 2.5fr)'),
 #: because a column of ticks down the left says only that most rows are fine,
 #: which is the default; the checkbox is at the front because it is the one
 #: thing in the row that is pressed rather than read.
-SHEET_COLS = ('26px ' + ' '.join(width for _, _, width in SHOWN) + ' 24px')
+SHEET_COLS = ('26px ' + ' '.join(width for _, _, width in SHOWN)
+              + ' 22px 24px 26px')
 
 #: Columns holding a date, which is edited as text and stored as a date.
 DATE_COLUMNS = ('IssueDate', 'NextInspectDate')
@@ -180,7 +181,7 @@ def _show_mode(state: dict, panels: dict):
     from_sheet = state['mode'] == FROM_SHEET
     panels['setup'].visible = from_sheet
     panels['existing'].visible = not from_sheet
-    panels['table'].visible = from_sheet and bool(state['rows'])
+    panels['table'].visible = from_sheet
     _render_actions(state, panels)
     _render_table(state)
 
@@ -513,6 +514,8 @@ def _render_actions(state: dict, panels: dict):
             _action('Fill everything', 'auto_fix_high',
                     lambda: _fill(state, panels, overwrite=True), has_rows,
                     'Recompute every column except the one naming the joint')
+            _action('Add joint', 'add', lambda: _add_row(state), True,
+                    'A row to type into, with no spreadsheet')
             _action('Download sheet', 'download',
                     lambda: _download_sheet(state), has_rows,
                     'The whole workbook, with the gaps closed')
@@ -656,6 +659,8 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
             result = fill.fill_row(entry, facts, customer, rig,
                                    year=year, revision=revision,
                                    overwrite=overwrite)
+            if facts.riser_id:
+                result.row['_riser_id'] = facts.riser_id
             filled.append(result.row)
             if result.problems:
                 problems[index] = result.problems
@@ -683,14 +688,21 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
 
 def _download_sheet(state: dict):
     """Hand back the same workbook with the gaps closed."""
-    loaded = state.get('sheet')
-    if not loaded:
+    if not state['rows']:
         return
     try:
         folder = settings.OUTPUTS_DIR / 'cos_exports'
         folder.mkdir(parents=True, exist_ok=True)
-        out = files.reserve_unique_path(folder, f'{loaded.path.stem}_filled.xlsx')
-        sheet.write(loaded, state['rows'], out)
+        loaded = state.get('sheet')
+        if loaded:
+            out = files.reserve_unique_path(
+                folder, f'{loaded.path.stem}_filled.xlsx')
+            sheet.write(loaded, state['rows'], out)
+        else:
+            # Typed in rather than uploaded, so there is no workbook to write
+            # back into and a new one is laid out the way this reads them.
+            out = files.reserve_unique_path(folder, 'Joint_list.xlsx')
+            sheet.write_new(state['rows'], out)
         ui.download.file(out, out.name)
     except Exception as exc:
         logger.error(f"Could not write the workbook: {exc}")
@@ -894,7 +906,8 @@ def _table_panel(state: dict) -> dict:
 def _counts_text(state: dict) -> str:
     rows, problems = state['rows'], state['problems']
     chosen = _chosen(state)
-    text = (f'{len(rows)} joints' if len(chosen) == len(rows)
+    joints = 'joint' if len(rows) == 1 else 'joints'
+    text = (f'{len(rows)} {joints}' if len(chosen) == len(rows)
             else f'{len(chosen)} of {len(rows)} selected')
     short = sum(1 for entry in rows if _missing_for(entry))
     if short:
@@ -916,6 +929,10 @@ def _render_table(state: dict):
     table['counts'].text = _counts_text(state)
 
     if not rows:
+        with body:
+            with ui.row().classes('w-full items-center gap-2 no-wrap')                     .style('padding: 15px 18px;'):
+                ui.icon('table_rows').classes('text-base')                     .style('color: var(--text-faint);')
+                ui.label('No joints yet. Add one, or upload a spreadsheet.')                     .style('font-size: 0.82rem; color: var(--text-muted);')
         return
 
     with body:
@@ -928,9 +945,49 @@ def _render_table(state: dict):
             for _, title, _ in SHOWN:
                 ui.label(title)
             ui.label()
+            ui.label()
+            ui.label()
 
         for index, entry in enumerate(rows):
             _table_row(state, index, entry, problems.get(index))
+
+
+def _add_row(state: dict):
+    """
+    One more joint, typed rather than uploaded.
+
+    Selected as it is added: a row added by hand is a row somebody is about to
+    work on, and leaving it unticked would leave it out of the very next thing
+    they press.
+    """
+    state['rows'].append(sheet.blank_row())
+    state['selected'].add(len(state['rows']) - 1)
+    _render_table(state)
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
+
+
+def _remove_row(state: dict, index: int):
+    """
+    Drop a joint.
+
+    The selection and the notes about what could not be filled are both held by
+    position, so both are rebuilt around the gap rather than left pointing at
+    whatever moved up into it.
+    """
+    if not 0 <= index < len(state['rows']):
+        return
+    state['rows'].pop(index)
+    state['selected'] = {position - (1 if position > index else 0)
+                         for position in state['selected'] if position != index}
+    state['problems'] = {position - (1 if position > index else 0): value
+                         for position, value in state['problems'].items()
+                         if position != index}
+    _render_table(state)
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
 
 
 def _select_all(state: dict, wanted: bool):
@@ -1017,6 +1074,17 @@ def _table_row(state: dict, index: int, entry: Dict,
                 lambda event, i=index, n=name, c=cell:
                 _write_cell(state, i, n, event.value, c, cells, line))
 
+        # Straight to the joint in Merit, once a fill has found which one it is.
+        with ui.element('div'):
+            riser_id = entry.get('_riser_id')
+            if riser_id:
+                with ui.link(target=settings.MERIT_RISER_URL.format(id=riser_id),
+                             new_tab=True).classes('no-underline') \
+                        .style('line-height: 0;') \
+                        .tooltip('Open this joint in Merit'):
+                    ui.icon('open_in_new').classes('text-sm') \
+                        .style(f'color: {ACCENT};')
+
         with ui.element('div'):
             if problems:
                 ui.icon('error_outline').classes('text-sm') \
@@ -1026,6 +1094,13 @@ def _table_row(state: dict, index: int, entry: Dict,
                     .style('color: var(--critical);') \
                     .tooltip('No certificate can be written: this joint has no '
                              + ', no '.join(missing))
+
+        with ui.element('div'):
+            ui.button(icon='close',
+                      on_click=lambda i=index: _remove_row(state, i)) \
+                .props('flat dense size=xs') \
+                .style('color: var(--text-faint);') \
+                .tooltip('Remove this joint')
 
 
 def _write_cell(state: dict, index: int, name: str, value, cell,

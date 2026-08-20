@@ -183,3 +183,46 @@ def test_a_pdf_shaped_certificate_is_ready_to_file(tmp_path, monkeypatch):
     assert found.serial == '10629927-001-76217'
     assert found.issue_date == datetime(2026, 8, 9)
     assert found.expiry_date == datetime(2027, 8, 9)
+
+
+# -- the date on the signature line ----------------------------------------
+
+def test_the_signature_line_is_dated_the_day_it_is_generated():
+    """
+    The template's own date is typed in, not a placeholder.
+
+    Every certificate generated from it carried whatever day the template was
+    last edited, so a certificate issued in August went out signed 10-Oct-2025.
+    """
+    from docx import Document as _Document
+    from features.cos.generator import COSGenerator
+
+    generator = COSGenerator()
+    if not TEMPLATE.exists():
+        pytest.skip('the COS template is not present')
+
+    document = _Document(str(TEMPLATE))
+    generator._stamp_signature_date(document, datetime(2026, 8, 20))
+
+    signature = [cell.text for table in document.tables for row in table.rows
+                 for cell in row.cells if 'Merton Riser' in cell.text
+                 and 'PE#' in cell.text]
+    assert signature, 'the signature line was not found'
+    assert '20-Aug-2026' in signature[0]
+    assert '10-Oct-2025' not in signature[0]
+
+
+def test_stamping_leaves_every_other_mention_of_merton_riser_alone():
+    """The body names "Merton Riser Document OPS-570-PQ-1001-12"."""
+    from docx import Document as _Document
+    from features.cos.generator import COSGenerator
+
+    if not TEMPLATE.exists():
+        pytest.skip('the COS template is not present')
+
+    document = _Document(str(TEMPLATE))
+    COSGenerator()._stamp_signature_date(document, datetime(2026, 8, 20))
+
+    body = ' '.join(cell.text for table in document.tables for row in table.rows
+                    for cell in row.cells)
+    assert 'OPS-570-PQ-1001-12' in body
