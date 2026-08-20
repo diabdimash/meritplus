@@ -188,6 +188,56 @@ class MeritAPIClient:
         logger.error(f"Failed after {settings.MAX_RETRIES} attempts")
         return None
     
+    def search_risers(self, site_ids: List[str], count: int = 500) -> List[Dict]:
+        """
+        Every riser on the given sites.
+
+        The COS sheet is keyed by serial number or by joint number and Merit is
+        the only place that pairs the two, so the whole roster is fetched once
+        and matched locally rather than searched once per row.
+
+        `state` asks for every lifecycle state bar scrapped, because a joint can
+        hold a valid certificate while preserved or in repair.
+        """
+        try:
+            payload = {
+                "data": {
+                    "term": "",
+                    "count": count,
+                    "page": 1,
+                    "sortDir": "asc",
+                    "sortCol": "jointnumber",
+                    "filters": {
+                        "status": [],
+                        "state": ["3", "1", "2", "0"],
+                        "certBefore": None,
+                        "inspectionBefore": None,
+                        "siteids": list(site_ids),
+                        "assessmentDue": False,
+                        "overdue": False,
+                        "valid": False,
+                        "expired": False,
+                        "now": int(time.time()),
+                    }
+                }
+            }
+            response = self._make_request(
+                'POST', f"{self.base_url}/searchRisers", json=payload)
+
+            if not response or response.status_code != 200:
+                logger.error("Failed to search risers: "
+                             f"{response.status_code if response else 'no response'}")
+                return []
+
+            data = response.json()
+            risers = data.get('data', {}).get('risers', []) if data.get('success') else []
+            logger.info(f"Found {len(risers)} risers on {len(site_ids)} site(s)")
+            return risers
+
+        except Exception as e:
+            logger.error(f"Error searching risers: {e}")
+            return []
+
     def get_sites(self) -> List[Dict]:
         """
         Fetch all accounts and sites from the API

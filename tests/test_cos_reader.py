@@ -1,0 +1,115 @@
+"""
+Reading a finished certificate back out of its own file.
+
+The round trip is the real test: take a row from the completed Laguna Star
+workbook, put it through the Word template the generator uses, then read the
+result back and check every field returns unchanged. That exercises the
+template's labels, the generator's placeholder replacement and this reader
+against each other, which is the only way to know they still agree.
+"""
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from config.settings import settings
+from features.cos import reader, sheet
+from features.cos.generator import COSGenerator
+
+WORKBOOK = settings.BASE_DIR / 'cos_templates' / 'Test1.xlsx'
+TEMPLATE = settings.BASE_DIR / 'cos_templates' / 'COS.docx'
+
+needs_files = pytest.mark.skipif(
+    not (WORKBOOK.exists() and TEMPLATE.exists()),
+    reason='the sample COS workbook and template are not present')
+
+
+@pytest.fixture(scope='module')
+def certificate(tmp_path_factory):
+    """A real row, run through the real template, saved under its real name."""
+    row = sheet.read(WORKBOOK).rows[0]
+    document = __import__('docx').Document(str(TEMPLATE))
+
+    generator = COSGenerator()
+    generator._replace_in_document(document, {
+        **row,
+        'Customer': 'Constellation',
+        'Rig': 'Laguna Star',
+        'RiserType': 'MR6H',
+        'ProjectNo': '1234',
+    })
+
+    out = tmp_path_factory.mktemp('cos') / f"COS Letter_{row['certNum']}.docx"
+    document.save(str(out))
+    return out, row
+
+
+# -- the round trip --------------------------------------------------------
+
+@needs_files
+def test_a_generated_certificate_reads_back_completely(certificate):
+    path, row = certificate
+    found = reader.read(path)
+
+    assert found.ok, found.problems
+    assert found.certificate_number == row['certNum']
+    assert found.issue_date == row['IssueDate']
+    assert found.expiry_date == row['NextInspectDate']
+
+
+@needs_files
+def test_the_serial_from_inside_keeps_merits_punctuation(certificate):
+    """The filename has 20092487105 43 stripped; Merit is searched by the real one."""
+    path, row = certificate
+    assert reader.read(path).serial == row['SerialNum']
+
+
+@needs_files
+def test_the_labelled_fields_come_back_as_written(certificate):
+    path, row = certificate
+    fields = reader.read_fields(reader.extract_text(path))
+
+    assert fields['BuoyRating'] == row['BuoyRating']
+    assert fields['Zones'] == row['Zones']
+    assert fields['CustomerRefNum'] == row['CustomerRefNum']
+    assert fields['Customer'] == 'Constellation'
+    assert fields['Rig'] == 'Laguna Star'
+
+
+# -- files that must be refused -------------------------------------------
+
+def test_a_file_whose_name_is_not_a_certificate_number_is_refused(tmp_path):
+    """There is no way to tell which joint it belongs to, so it is not guessed."""
+    stray = tmp_path / 'scan_0001.pdf'
+    stray.write_bytes(b'%PDF-1.4\n')
+    found = reader.read(stray)
+    assert not found.ok
+    assert 'not a certificate number' in found.problems[0]
+
+
+def test_a_file_that_yields_no_text_is_refused(tmp_path):
+    empty = tmp_path / 'COS Letter_1003-LGS-LGS017-2009248710543-25-1.pdf'
+    empty.write_bytes(b'not really a pdf')
+    found = reader.read(empty)
+    assert not found.ok
+    assert any('text' in problem for problem in found.problems)
+
+
+# -- dates -----------------------------------------------------------------
+
+@pytest.mark.parametrize('text, expected', [
+    ('27-Aug-25', datetime(2025, 8, 27)),
+    ('10-Aug-26', datetime(2026, 8, 10)),
+    ('1-Jan-26', datetime(2026, 1, 1)),
+    ('12-Feb-2026', datetime(2026, 2, 12)),
+])
+def test_the_templates_own_date_format_is_read(text, expected):
+    assert reader.parse_date(text) == expected
+
+
+@pytest.mark.parametrize('text', ['', None, 'N/A', '2026-08-10', '08/10/2026'])
+def test_a_date_in_any_other_format_is_left_alone(text):
+    """Guessing between day first and month first puts a wrong expiry on a
+    live certificate, so an unrecognised date is a file to look at."""
+    assert reader.parse_date(text) is None
