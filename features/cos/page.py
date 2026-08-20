@@ -98,6 +98,7 @@ def create_cos_page():
         'rows': [],             # the working copy, which the table edits
         'problems': {},         # row index -> what could not be filled
         'files': [],            # upload mode: read certificates
+        'busy': None,           # what is running, or None
         'owner': session.current().id,
     }
 
@@ -109,6 +110,11 @@ def create_cos_page():
     # redraw once it has changed what there is to draw.
     state['_panels'] = panels
     _show_mode(state, panels)
+
+    # Owned by the page. An earlier version made a timer per run from inside
+    # the task doing the run, and a detached task has no slot to create UI in,
+    # so every generate ended in "the slot stack for this task is empty".
+    ui.timer(1.0, lambda: _tick(state, panels))
 
 
 def _build(state: dict) -> dict:
@@ -238,7 +244,7 @@ def _document_fields(state: dict) -> dict:
             hint('Revision')
             controls['revision'] = ui.number(value=1, min=1, format='%d') \
                 .props('outlined dense hide-bottom-space').style('width: 62px;')
-        controls['number_note'] = hint()
+        controls['number_note'] = ui.element('div').style('margin-top: 6px;')
 
     with row('Output'):
         with ui.row().classes('items-center gap-4 no-wrap'):
@@ -250,7 +256,7 @@ def _document_fields(state: dict) -> dict:
     common = state['common']
 
     def describe():
-        controls['number_note'].text = _example_number({**common, **controls})
+        _example_number({**common, **controls}, controls['number_note'])
     for source_control in (common['customer'], common['rig'],
                            controls['year'], controls['revision']):
         source_control.on('update:model-value', lambda: describe())
@@ -259,18 +265,36 @@ def _document_fields(state: dict) -> dict:
     return controls
 
 
-def _example_number(controls: dict) -> str:
-    """The certificate number this run will produce, shown before it is used."""
-    try:
-        built = naming.build(
-            codes.customer_code(controls['customer'].value or ''),
-            codes.rig_code(controls['rig'].value or ''),
-            'JNT001', '12345678-001',
-            year=int(controls['year'].value or datetime.now().year),
-            revision=int(controls['revision'].value or 1))
-        return f'Numbers will look like {built}'
-    except (codes.UnknownCode, TypeError, ValueError) as exc:
-        return str(exc) if isinstance(exc, codes.UnknownCode) else ''
+def _example_number(controls: dict, into):
+    """
+    The shape of the number this run will produce, drawn rather than described.
+
+    Written as the number itself, with the parts that are fixed for the whole
+    run in the accent and the two that come from each joint left as their own
+    names. Read that way it is checkable at a glance: the customer code, the
+    rig, and the year and revision at the end are exactly the four things that
+    are wrong when a batch of certificates is wrong.
+    """
+    into.clear()
+    with into:
+        try:
+            customer = codes.customer_code(controls['customer'].value or '')
+            rig = codes.rig_code(controls['rig'].value or '')
+            year = int(controls['year'].value or datetime.now().year)
+            revision = int(controls['revision'].value or 1)
+        except codes.UnknownCode as exc:
+            ui.label(str(exc)).classes('form-hint') \
+                .style('margin-top: 0; color: var(--caution);')
+            return
+        except (TypeError, ValueError):
+            return
+
+        with ui.element('div').classes('number-preview'):
+            ui.html(f'<span class="fixed">{customer}-{rig}-</span>'
+                    f'<span class="variable">joint</span>'
+                    f'<span class="fixed">-</span>'
+                    f'<span class="variable">serial</span>'
+                    f'<span class="fixed">-{year % 100:02d}-{revision}</span>')
 
 
 # ------------------------------------------------------- the joint list
@@ -377,9 +401,23 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
 # --------------------------------------------------------------- actions
 
 def _render_actions(state: dict, panels: dict):
-    """The buttons that apply to the mode in hand, and only those."""
+    """
+    The buttons that apply to the mode in hand, and only those.
+
+    While something is running they are replaced by what is running. Reading
+    Merit for a rig takes a call per joint, which is long enough that a page
+    that says nothing gets reloaded, and reloading it throws away the sheet.
+    """
     holder = state['actions']
     holder.clear()
+
+    if state['busy']:
+        with holder:
+            with ui.row().classes('items-center gap-2 no-wrap'):
+                ui.spinner(size='20px').style(f'color: {ACCENT};')
+                ui.label(state['busy']).style(
+                    f'font-size: 0.82rem; color: {ACCENT};')
+        return
 
     with holder:
         if state['mode'] == FROM_SHEET:
@@ -426,6 +464,15 @@ def _primary(label, icon, on_click, enabled: bool):
     return button
 
 
+def _busy(state: dict, what: str):
+    """Say what is running, in place of the buttons that started it."""
+    state['busy'] = what
+    status(state['status'], what, 'neutral')
+    panels = state.get('_panels')
+    if panels:
+        _render_actions(state, panels)
+
+
 def _after_change(state: dict):
     """Redraw whatever the last action could have changed."""
     panels = state.get('_panels')
@@ -456,7 +503,8 @@ def _fill(state: dict, panels: dict, overwrite: bool):
                'caution')
         return
 
-    status(state['status'], 'Reading the joints from Merit', 'neutral')
+    state['_fill_running'] = True
+    _busy(state, 'Reading the joints from Merit')
     asyncio.create_task(_run_fill(
         state=state, panels=panels, overwrite=overwrite, site_id=site_id,
         customer=customer, rig=rig, auth=session.get_auth(),
@@ -523,6 +571,9 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
     except Exception as exc:
         logger.error(f"Fill failed: {exc}")
         status(state['status'], f'Could not fill from Merit: {exc}', 'critical')
+    finally:
+        state['busy'] = None
+        state['_fill_running'] = False
     _show_mode(state, panels)
 
 
@@ -560,7 +611,7 @@ def _generate(state: dict, panels: dict):
     }
     rows = [{**common, **entry} for entry in state['rows']]
 
-    status(state['status'], f'Generating {len(rows)} certificates', 'neutral')
+    _busy(state, f'Generating {len(rows)} certificates')
     asyncio.create_task(_run_generate(
         state=state, panels=panels, generator=generator,
         template=str(generator.template_dir / template), rows=rows,
@@ -583,10 +634,11 @@ async def _run_generate(state, panels, generator, template, rows,
 
     try:
         await job_manager.submit_job(job, work)
-        _watch(state, panels, job)
     except Exception as exc:
         logger.error(f"Generation failed: {exc}")
+        state['busy'] = None
         status(state['status'], f'Generation failed: {exc}', 'critical')
+        _render_actions(state, panels)
 
 
 # ------------------------------------------------------------ uploading
@@ -598,7 +650,7 @@ def _upload(state: dict, panels: dict):
         return
 
     ready = [item for item in state['files'] if item.ok]
-    status(state['status'], f'Filing {len(ready)} certificates', 'neutral')
+    _busy(state, f'Filing {len(ready)} certificates in Merit')
     asyncio.create_task(_run_upload(
         state=state, panels=panels, ready=ready, site_id=site_id,
         issued_by=state['issued_by'].value or '', auth=session.get_auth(),
@@ -636,24 +688,44 @@ async def _run_upload(state, panels, ready, site_id, issued_by, auth, owner):
 
     try:
         await job_manager.submit_job(job, work)
-        _watch(state, panels, job)
     except Exception as exc:
         logger.error(f"Upload failed: {exc}")
+        state['busy'] = None
         status(state['status'], f'Upload failed: {exc}', 'critical')
+        _render_actions(state, panels)
 
 
-def _watch(state: dict, panels: dict, job):
-    """Redraw the results while a job runs, and once more when it stops."""
-    def tick():
-        _render_results(state)
-        if job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
-            timer.deactivate()
-            _render_results(state)
-            if job.status == JobStatus.FAILED:
-                status(state['status'], job.error or 'That run failed', 'critical')
-            else:
-                status(state['status'], 'Done', 'positive')
-    timer = ui.timer(1.0, tick)
+def _tick(state: dict, panels: dict):
+    """
+    Follow whatever this session has running.
+
+    Redraws only when something has changed, and reports a job that has just
+    stopped once. A run is followed by asking the job manager rather than by
+    holding a reference to the job, so a reload picks up a run already going.
+    """
+    jobs = job_manager.get_jobs_for(state['owner'])
+    signature = tuple((job.id, job.status, job.progress.current,
+                       job.progress.message) for job in jobs)
+    if signature == state.get('_seen'):
+        return
+    state['_seen'] = signature
+    _render_results(state)
+
+    running = [job for job in jobs
+               if job.status in (JobStatus.QUEUED, JobStatus.RUNNING)]
+    if running:
+        state['busy'] = running[0].progress.message or running[0].name
+        _render_actions(state, panels)
+        return
+
+    if state['busy'] and not state.get('_fill_running'):
+        state['busy'] = None
+        _render_actions(state, panels)
+        latest = jobs[0] if jobs else None
+        if latest and latest.status == JobStatus.FAILED:
+            status(state['status'], latest.error or 'That run failed', 'critical')
+        elif latest:
+            status(state['status'], 'Done', 'positive')
 
 
 # --------------------------------------------------------------- tables
@@ -718,6 +790,7 @@ def _table_row(state: dict, index: int, entry: Dict,
     rather than typed into does not look like a wall of boxes.
     """
     classes = 'sheet-row flagged' if problems else 'sheet-row'
+    cells = {}
     with ui.element('div').classes(classes):
         for name, _, _ in SHOWN:
             value = entry.get(name)
@@ -731,9 +804,10 @@ def _table_row(state: dict, index: int, entry: Dict,
             cell = ui.input(value=str(value or '')) \
                 .props('dense borderless hide-bottom-space debounce=400') \
                 .classes('sheet-cell w-full')
+            cells[name] = cell
             cell.on_value_change(
                 lambda event, i=index, n=name, c=cell:
-                _write_cell(state, i, n, event.value, c))
+                _write_cell(state, i, n, event.value, c, cells))
 
         with ui.element('div'):
             if problems:
@@ -741,7 +815,7 @@ def _table_row(state: dict, index: int, entry: Dict,
                     .style('color: var(--caution);').tooltip('\n'.join(problems))
 
 
-def _write_cell(state: dict, index: int, name: str, value, cell):
+def _write_cell(state: dict, index: int, name: str, value, cell, cells=None):
     """
     Put an edited cell back into the row it came from.
 
@@ -759,6 +833,16 @@ def _write_cell(state: dict, index: int, name: str, value, cell):
         state['rows'][index][name] = parsed if parsed else raw
     else:
         state['rows'][index][name] = raw
+
+    # Zones follow the buoyancy rating, in the table as much as in a fill.
+    # Editing a joint from slick to ten thousand feet and leaving it certified
+    # for every zone would licence exactly what the rule exists to prevent.
+    if name == 'BuoyRating':
+        zones = fill.zones_for(raw)
+        state['rows'][index]['Zones'] = zones
+        if cells and 'Zones' in cells:
+            cells['Zones'].value = zones
+            cells['Zones'].classes(add='edited')
 
     cell.classes(add='edited')
     counts = state.get('table', {}).get('counts')
@@ -856,84 +940,112 @@ def _edit_codes(state: dict):
     applied, because the certificate number is the thing being decided.
     """
     current = codes.all_codes()
+    tables = {
+        'customers': dict(current['customers']),
+        'rigs': dict(current['rigs']),
+    }
+    redraw = {}
 
-    with ui.dialog() as dialog, ui.card().style('width: 640px; max-width: 92vw;'):
-        ui.label('Certificate number codes').classes('panel-header') \
-            .style('padding: 0 0 12px; border: none;')
+    with ui.dialog() as dialog, ui.card().classes('p-0')             .style('width: 620px; max-width: 94vw;'):
+        with ui.column().classes('w-full gap-0'):
+            with ui.column().classes('w-full gap-0')                     .style('padding: 16px 20px 12px;'
+                           'border-bottom: 1px solid var(--border);'):
+                ui.label('Certificate number codes')                     .style('font-size: 0.95rem; font-weight: 620;')
+                ui.label('A certificate number opens with the customer code and '
+                         'the rig abbreviation. Neither is in Merit, so neither '
+                         'is ever guessed.').classes('form-hint')                     .style('margin-top: 4px;')
 
-        rows: Dict[str, List] = {'customers': [], 'rigs': []}
+            with ui.column().classes('w-full gap-0')                     .style('padding: 18px 20px 4px;'):
+                _code_table(tables, 'customers', 'Customers', 'Name',
+                            'Code', '1001', redraw)
+                ui.element('div').style('height: 22px;')
+                _code_table(tables, 'rigs', 'Rigs', 'Name as Merit spells it',
+                            'Code', 'DAQ', redraw)
 
-        def table(kind: str, title: str, holder):
-            ui.label(title).classes('section-label')
-            listing = ui.column().classes('w-full gap-1')
+                found = _rigs_in_merit()
+                suggestions = ui.element('div').classes('w-full')
 
-            def draw():
-                listing.clear()
-                with listing:
-                    for name, code in sorted(holder['table'].items()):
-                        with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                            ui.label(name).style(
-                                'flex: 1; font-size: 0.82rem;')
-                            ui.label(code).style(
-                                'width: 70px; font-size: 0.82rem; font-weight: 600;'
-                                f'color: {ACCENT};')
-                            ui.button(icon='close',
-                                      on_click=lambda n=name: (
-                                          holder['table'].pop(n, None), draw())) \
-                                .props('flat dense size=xs')
-                    with ui.row().classes('w-full items-center gap-2 no-wrap mt-1'):
-                        name_input = ui.input(placeholder='Name') \
-                            .props('outlined dense hide-bottom-space').classes('flex-1')
-                        code_input = ui.input(placeholder='Code') \
-                            .props('outlined dense hide-bottom-space') \
-                            .style('width: 90px;')
+                def offer():
+                    missing = {name: code for name, code in found.items()
+                               if name not in tables['rigs']}
+                    suggestions.clear()
+                    if not missing:
+                        return
+                    with suggestions:
+                        with ui.row().classes('w-full items-center gap-2 no-wrap')                                 .style('margin-top: 10px;'):
+                            count = len(missing)
+                            hint('One more rig carries a code in Merit’s '
+                                 'own site names'
+                                 if count == 1 else
+                                 f'{count} more rigs carry a code in '
+                                 f'Merit’s own site names')
 
-                        def add():
-                            if name_input.value and code_input.value:
-                                holder['table'][name_input.value.strip()] = \
-                                    code_input.value.strip()
-                                draw()
-                        ui.button(icon='add', on_click=add).props('flat dense size=sm')
-            holder['draw'] = draw
-            draw()
+                            def adopt():
+                                tables['rigs'].update(missing)
+                                redraw['rigs']()
+                                offer()
+                            ui.button('Add them', on_click=adopt)                                 .props('flat dense no-caps size=sm')                                 .style(f'color: {ACCENT};')
+                redraw['suggest'] = offer
+                offer()
 
-        customers = {'table': dict(current['customers'])}
-        rigs = {'table': dict(current['rigs'])}
-
-        with ui.column().classes('w-full gap-4'):
-            table('customers', 'Customers', customers)
-            ui.element('div').style('border-top: 1px solid var(--border);')
-            table('rigs', 'Rigs', rigs)
-
-            found = _rigs_in_merit()
-            missing = {name: code for name, code in found.items()
-                       if name not in rigs['table']}
-            if missing:
-                with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                    hint(f'{len(missing)} rigs in Merit carry a code in brackets')
-
-                    def adopt():
-                        rigs['table'].update(missing)
-                        rigs['draw']()
-                    ui.button('Add them', on_click=adopt) \
-                        .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
-
-            with ui.row().classes('w-full items-center justify-end gap-2 mt-2'):
-                ui.button('Cancel', on_click=dialog.close) \
-                    .props('flat no-caps dense')
+            with ui.row().classes('w-full items-center justify-end gap-2')                     .style('padding: 14px 20px 16px;'
+                           'border-top: 1px solid var(--border);'):
+                ui.button('Cancel', on_click=dialog.close)                     .props('flat no-caps dense').style('color: var(--text-muted);')
 
                 def keep():
-                    codes.save(customers['table'], rigs['table'])
-                    state['customer'].options = sorted(customers['table'])
+                    codes.save(tables['customers'], tables['rigs'])
+                    state['customer'].options = sorted(tables['customers'])
                     state['customer'].update()
-                    state['rig'].options = sorted(rigs['table'])
+                    state['rig'].options = sorted(tables['rigs'])
                     state['rig'].update()
                     dialog.close()
                     ui.notify('Codes saved', type='positive')
-                ui.button('Save', on_click=keep).props('unelevated no-caps dense') \
-                    .style(f'background: {ACCENT};')
+                ui.button('Save codes', on_click=keep)                     .props('unelevated no-caps dense')                     .style(f'background: {ACCENT}; padding: 0 16px; height: 32px;')
 
     dialog.open()
+
+
+def _code_table(tables: dict, kind: str, title: str, name_hint: str,
+                code_hint: str, code_example: str, redraw: dict):
+    """One dictionary: what is in it, and a row to add to it."""
+    section(title)
+    listing = ui.column().classes('w-full gap-0 code-list')
+
+    with ui.row().classes('w-full items-center gap-2 no-wrap')             .style('margin-top: 10px;'):
+        name_input = ui.input(placeholder=name_hint)             .props('outlined dense hide-bottom-space').classes('flex-1 min-w-0')
+        code_input = ui.input(placeholder=code_example)             .props('outlined dense hide-bottom-space').style('width: 92px;')
+
+        def add():
+            name = (name_input.value or '').strip()
+            code = (code_input.value or '').strip()
+            if not name or not code:
+                ui.notify('A name and a code are both needed', type='warning')
+                return
+            tables[kind][name] = code
+            name_input.value = ''
+            code_input.value = ''
+            draw()
+            if 'suggest' in redraw:
+                redraw['suggest']()
+        ui.button(icon='add', on_click=add).props('flat dense')             .style(f'color: {ACCENT};')
+
+    def draw():
+        listing.clear()
+        with listing:
+            if not tables[kind]:
+                ui.label(f'No {title.lower()} yet. A certificate number cannot '
+                         f'be built without one.').classes('code-empty')
+                return
+            for name, code in sorted(tables[kind].items()):
+                with ui.element('div').classes('code-row'):
+                    ui.label(name).classes('code-name')
+                    ui.label(code).classes('code-value')
+                    ui.button(icon='close',
+                              on_click=lambda n=name: (tables[kind].pop(n, None),
+                                                       draw(),
+                                                       redraw.get('suggest', lambda: None)()))                         .props('flat dense size=xs')                         .style('color: var(--text-faint);')
+    redraw[kind] = draw
+    draw()
 
 
 def _rigs_in_merit() -> Dict[str, str]:

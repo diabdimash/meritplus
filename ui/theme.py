@@ -230,11 +230,19 @@ body, .q-page, .nicegui-content {
 }
 
 /* Quasar's "dense" field is still 40px tall, which only spread these forms
-   down the page. */
+   down the page. Shortening the control is not enough on its own: the box
+   holding the value keeps its own 40px and its own padding, so the selected
+   text sat four pixels below the middle of every field on the page. */
 .form-row .q-field--dense .q-field__control,
 .form-row .q-field--dense .q-field__marginal { height: 32px; min-height: 32px; }
+.form-row .q-field--dense .q-field__control-container { padding-top: 0; }
 .form-row .q-field--dense .q-field__native,
-.form-row .q-field--dense .q-field__input { font-size: 0.84rem; }
+.form-row .q-field--dense .q-field__input {
+    font-size: 0.84rem;
+    min-height: 32px;
+    height: 32px;
+    padding: 0;
+}
 .form-row .q-chip { margin: 0; font-size: 0.76rem; }
 
 /* Checkboxes are sized by the font on their inner box, and Quasar's default
@@ -324,10 +332,12 @@ body, .q-page, .nicegui-content {
 /* Sized like the fields around it. The height cap and the hidden overflow
    are the whole fix: without them the file list has no height of its own and
    grows up over the control above. */
+.drop-zone { padding: 2px 0; }
 .drop-zone .q-uploader {
     width: 100%;
     max-width: none;
-    max-height: 76px;
+    height: 34px;
+    max-height: 34px;
     overflow: hidden;
     box-shadow: none;
     border: 1px dashed var(--border-strong);
@@ -338,6 +348,7 @@ body, .q-page, .nicegui-content {
     background: transparent;
     color: var(--text-muted);
     min-height: 34px;
+    height: 34px;
     padding: 0 4px 0 10px;
 }
 .drop-zone .q-uploader__header-content { padding: 0; min-height: 34px; }
@@ -346,17 +357,10 @@ body, .q-page, .nicegui-content {
     font-size: 0.78rem; font-weight: 400; line-height: 1.2;
 }
 .drop-zone .q-uploader__subtitle { display: none; }
-.drop-zone .q-uploader__list {
-    background: transparent;
-    padding: 0 6px 4px;
-    min-height: 0;
-    max-height: 38px;
-    overflow: auto;
-}
-.drop-zone .q-uploader__file {
-    border-radius: 4px; min-height: 26px; padding: 2px 6px;
-}
-.drop-zone .q-uploader__file-header { padding: 0; }
+/* The file list is what had no height of its own. There is nothing in it the
+   hint underneath does not already say, and better: it says how many joints
+   were read, not how many bytes arrived. */
+.drop-zone .q-uploader__list { display: none; }
 .drop-zone .q-uploader__title + div { display: none; }
 
 /* Number fields carry spinners that add width and invite a click nobody wants
@@ -367,6 +371,41 @@ body, .q-page, .nicegui-content {
     margin: 0;
 }
 .form-row input[type=number] { -moz-appearance: textfield; }
+
+.number-preview {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 1px;
+    padding: 3px 9px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface-sunken);
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 0.74rem;
+    letter-spacing: 0.01em;
+    max-width: 100%;
+    overflow: hidden;
+}
+.number-preview .fixed    { color: var(--accent); font-weight: 600; }
+.number-preview .variable { color: var(--text-faint); font-style: italic; }
+
+/* Codes ------------------------------------------------------------------ */
+
+.code-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 78px 28px;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+}
+.code-row:last-of-type { border-bottom: none; }
+.code-name  { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis;
+              white-space: nowrap; }
+.code-value { font-size: 0.82rem; font-weight: 650; color: var(--accent);
+              font-family: ui-monospace, Consolas, monospace; }
+.code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 10px 0; }
+.code-list  { max-height: 230px; overflow-y: auto; }
 
 /* Sheets ----------------------------------------------------------------- */
 
