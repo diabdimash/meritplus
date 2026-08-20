@@ -115,7 +115,7 @@ def _report_form() -> dict:
     controls = {}
 
     with panel('New report'):
-        with ui.column().classes('w-full gap-0'):
+        with ui.column().classes('w-full gap-0 form-card'):
             with _group():
                 _section('1  Which report')
                 controls['format'] = ChoiceCards(FORMATS)

@@ -197,7 +197,7 @@ body, .q-page, .nicegui-content {
     grid-template-columns: 84px minmax(0, 1fr);
     align-items: center;
     gap: 14px;
-    padding: 7px 0;
+    padding: 9px 0;
 }
 .form-label {
     font-size: 0.78rem;
@@ -208,14 +208,25 @@ body, .q-page, .nicegui-content {
     font-size: 0.72rem;
     color: var(--text-faint);
     line-height: 1.4;
+    margin-top: 5px;
 }
 /* A setting written as a sentence, with its control inline: "show notes for
    damage graded [3] and worse" needs no separate label to explain it. */
 .form-sentence { font-size: 0.84rem; color: var(--text); }
-.form-group + .form-group {
-    margin-top: 14px;
-    padding-top: 12px;
+/* Every band is ruled off from what precedes it, and the first one in a card
+   is not. Written this way round rather than as `.form-group + .form-group`
+   because that needs the bands to be adjacent siblings, and a band wrapped in
+   a div that shows or hides it is not one: the rule silently stopped applying
+   and the sections ran into each other. */
+.form-group {
+    margin-top: 22px;
+    padding-top: 18px;
     border-top: 1px solid var(--border);
+}
+.form-card > .form-group:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
 }
 
 /* Quasar's "dense" field is still 40px tall, which only spread these forms
@@ -288,7 +299,7 @@ body, .q-page, .nicegui-content {
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--text-faint);
-    margin-bottom: 10px;
+    margin-bottom: 14px;
 }
 
 /* The two short halves of the form sit side by side on a wide screen, so the
@@ -310,10 +321,14 @@ body, .q-page, .nicegui-content {
    height of its own, so dropping a file into one sitting in a form column made
    its file list grow up over the control above it. Bounded, flattened, and
    given the page's own palette. */
+/* Sized like the fields around it. The height cap and the hidden overflow
+   are the whole fix: without them the file list has no height of its own and
+   grows up over the control above. */
 .drop-zone .q-uploader {
     width: 100%;
     max-width: none;
-    max-height: 152px;
+    max-height: 76px;
+    overflow: hidden;
     box-shadow: none;
     border: 1px dashed var(--border-strong);
     border-radius: var(--radius);
@@ -322,17 +337,27 @@ body, .q-page, .nicegui-content {
 .drop-zone .q-uploader__header {
     background: transparent;
     color: var(--text-muted);
-    border-bottom: 1px solid var(--border);
+    min-height: 34px;
+    padding: 0 4px 0 10px;
 }
-.drop-zone .q-uploader__header .q-btn { color: var(--text-muted); }
-.drop-zone .q-uploader__title { font-size: 0.8rem; font-weight: 500; }
-.drop-zone .q-uploader__subtitle { font-size: 0.72rem; }
+.drop-zone .q-uploader__header-content { padding: 0; min-height: 34px; }
+.drop-zone .q-uploader__header .q-btn { color: var(--text-faint); }
+.drop-zone .q-uploader__title {
+    font-size: 0.78rem; font-weight: 400; line-height: 1.2;
+}
+.drop-zone .q-uploader__subtitle { display: none; }
 .drop-zone .q-uploader__list {
     background: transparent;
-    padding: 8px;
-    min-height: 62px;
+    padding: 0 6px 4px;
+    min-height: 0;
+    max-height: 38px;
+    overflow: auto;
 }
-.drop-zone .q-uploader__file { border-radius: var(--radius); }
+.drop-zone .q-uploader__file {
+    border-radius: 4px; min-height: 26px; padding: 2px 6px;
+}
+.drop-zone .q-uploader__file-header { padding: 0; }
+.drop-zone .q-uploader__title + div { display: none; }
 
 /* Number fields carry spinners that add width and invite a click nobody wants
    on a year or a revision. */
@@ -345,15 +370,25 @@ body, .q-page, .nicegui-content {
 
 /* Sheets ----------------------------------------------------------------- */
 
-.sheet-head {
-    display: flex;
+/* Every row is its own grid over the same track list, so the columns line up
+   across rows while each row keeps a box of its own to tint and to hover. The
+   track list is proportional, so the table fills the panel at any width instead
+   of ending in a band of nothing. */
+.sheet-head, .sheet-row {
+    display: grid;
+    grid-template-columns: var(--sheet-cols);
     align-items: center;
-    padding: 9px 18px;
+    gap: 0 12px;
+    width: 100%;
+    padding: 0 18px;
+}
+.sheet-head {
+    min-height: 34px;
     border-bottom: 1px solid var(--border);
     background: var(--surface-sunken);
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: 2;
 }
 .sheet-head > * {
     font-size: 0.66rem;
@@ -361,23 +396,44 @@ body, .q-page, .nicegui-content {
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-faint);
-    flex-shrink: 0;
 }
 .sheet-row {
-    display: flex;
-    align-items: center;
-    padding: 7px 18px;
+    min-height: 34px;
     border-bottom: 1px solid var(--border);
 }
-/* Both run the full scrolled width rather than the visible one, so a row's
-   hover and its flag colour do not stop where the viewport happens to end. */
-.sheet-head, .sheet-row { width: max-content; min-width: 100%; }
 .sheet-row:last-child      { border-bottom: none; }
 .sheet-row:hover           { background: var(--surface-sunken); }
 .sheet-row.flagged         { background: #fdf7ed; }
 .sheet-row.flagged:hover   { background: #fbf1de; }
-.sheet-row > *             { flex-shrink: 0; font-size: 0.78rem; padding-right: 12px; }
-.sheet-body                { max-height: 62vh; overflow: auto; width: 100%; }
+.sheet-body                { max-height: 60vh; overflow: auto; width: 100%; }
+
+/* A cell reads as text until it is pointed at. The whole sheet is editable, so
+   every cell being a visible input would make a wall of boxes out of a table
+   that is usually read rather than typed into. */
+.sheet-cell .q-field__control {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: transparent;
+    transition: background 0.1s, box-shadow 0.1s;
+}
+.sheet-cell .q-field__control:before,
+.sheet-cell .q-field__control:after { display: none; }
+.sheet-cell .q-field__native {
+    font-size: 0.78rem;
+    padding: 0;
+    color: var(--text);
+}
+.sheet-cell:hover .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.sheet-cell.q-field--focused .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+.sheet-cell.edited .q-field__native { font-weight: 600; }
 
 /* Distributions ---------------------------------------------------------- */
 

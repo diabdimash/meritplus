@@ -57,15 +57,29 @@ MODES = {
               'The serial comes from the filename.',
 }
 
-#: The sheet columns shown in the table, in sheet order, with their letter.
-SHOWN = [('B', 'certNum', 'Certificate number', 260),
-         ('C', 'SerialNum', 'Serial', 130),
-         ('D', 'RFID', 'RFID', 90),
-         ('E', 'CustomerRefNum', 'Reference', 110),
-         ('F', 'BuoyRating', 'Buoyancy', 90),
-         ('G', 'Zones', 'Zones', 110),
-         ('H', 'IssueDate', 'Inspected', 100),
-         ('I', 'NextInspectDate', 'Next by', 100)]
+#: The sheet columns, in sheet order, with the share of the width each takes.
+#: Proportional rather than fixed, so the table fills the panel instead of
+#: ending in a band of nothing, and widened by how much each actually holds: a
+#: certificate number is thirty characters and a buoyancy rating is five.
+#: Each carries a floor as well as a share. Without one, a narrow window
+#: squeezed the certificate number to 200px and cut it off, which is the one
+#: column nobody can afford to read half of; with one the table scrolls instead.
+SHOWN = [('certNum', 'Certificate number', 'minmax(250px, 2.5fr)'),
+         ('SerialNum', 'Serial', 'minmax(120px, 1.5fr)'),
+         ('RFID', 'RFID', 'minmax(56px, 0.7fr)'),
+         ('CustomerRefNum', 'Reference', 'minmax(84px, 1fr)'),
+         ('BuoyRating', 'Buoyancy', 'minmax(70px, 0.85fr)'),
+         ('Zones', 'Zones', 'minmax(104px, 1.2fr)'),
+         ('IssueDate', 'Inspected', 'minmax(84px, 1fr)'),
+         ('NextInspectDate', 'Next by', 'minmax(84px, 1fr)')]
+
+#: Track list for the table, with a last narrow column for the flag. The flag
+#: is at the end: a column of ticks down the left says nothing except that most
+#: rows are fine, which is the default and does not need saying.
+SHEET_COLS = ' '.join(width for _, _, width in SHOWN) + ' 24px'
+
+#: Columns holding a date, which is edited as text and stored as a date.
+DATE_COLUMNS = ('IssueDate', 'NextInspectDate')
 
 MAX_WIDTH = 1360
 
@@ -101,7 +115,7 @@ def _build(state: dict) -> dict:
     panels = {}
 
     with panel('New certificates'):
-        with ui.column().classes('w-full gap-0'):
+        with ui.column().classes('w-full gap-0 form-card'):
             with group():
                 section('1  What are you doing')
                 state['mode_cards'] = ChoiceCards(MODES)
@@ -116,12 +130,7 @@ def _build(state: dict) -> dict:
                         with ui.column().classes('gap-0 min-w-0 w-full'):
                             section('3  The document')
                             state.update(_document_fields(state))
-                # The upload gets a band of its own. In a form column its file
-                # list had no height of its own and grew up over the control
-                # above it.
-                with group():
-                    section('4  The joint list')
-                    state.update(_sheet_source(state))
+                            state.update(_sheet_source(state))
 
             panels['existing'] = ui.element('div').classes('w-full')
             with panels['existing']:
@@ -267,20 +276,25 @@ def _example_number(controls: dict) -> str:
 # ------------------------------------------------------- the joint list
 
 def _sheet_source(state: dict) -> dict:
-    """The spreadsheet, across the full width, where nothing sits above it."""
+    """
+    The spreadsheet, in a row like every other field.
+
+    It was briefly given a band of its own to stop its file list growing over
+    the control above it. Capping the height and hiding the overflow is the
+    actual fix, and it costs no room.
+    """
     controls = {}
 
     async def receive(event: events.UploadEventArguments):
         await _load_sheet(state, event)
 
-    with ui.element('div').classes('drop-zone w-full'):
-        ui.upload(on_upload=receive, auto_upload=True, max_files=1,
-                  label='Drop the joint list here, or browse') \
-            .props('accept=".xlsx,.xlsm" flat bordered hide-upload-btn') \
-            .classes('w-full')
-    controls['sheet_note'] = hint(
-        'Column C or column E has to name the joint. Everything else can be '
-        'filled from Merit.')
+    with row('Joint list'):
+        with ui.element('div').classes('drop-zone w-full'):
+            ui.upload(on_upload=receive, auto_upload=True, max_files=1,
+                      label='Drop a spreadsheet, or browse') \
+                .props('accept=".xlsx,.xlsm" flat bordered hide-upload-btn') \
+                .classes('w-full')
+        controls['sheet_note'] = hint('Column C or column E has to name the joint')
     return controls
 
 
@@ -388,8 +402,15 @@ def _render_actions(state: dict, panels: dict):
 
 
 def _action(label, icon, on_click, enabled: bool, tip: str = ''):
-    button = ui.button(label, icon=icon, on_click=on_click) \
-        .props('outline no-caps dense').style('height: 34px;')
+    """
+    A secondary action: quiet text, no outline, no icon.
+
+    Four outlined buttons with icons beside a fifth solid one read as five
+    equally important things to do. Only one of them is what the page is for.
+    """
+    button = ui.button(label, on_click=on_click) \
+        .props('flat no-caps dense') \
+        .style(f'color: {ACCENT}; height: 34px; padding: 0 10px;')
     button.set_enabled(enabled)
     if tip:
         button.tooltip(tip)
@@ -399,7 +420,8 @@ def _action(label, icon, on_click, enabled: bool, tip: str = ''):
 def _primary(label, icon, on_click, enabled: bool):
     button = ui.button(label, icon=icon, on_click=on_click) \
         .props('unelevated no-caps') \
-        .style(f'background: {ACCENT}; height: 34px; padding: 0 16px;')
+        .style(f'background: {ACCENT}; height: 34px; padding: 0 18px;'
+               'margin-left: 6px;')
     button.set_enabled(enabled)
     return button
 
@@ -643,8 +665,20 @@ def _table_panel(state: dict) -> dict:
             heading = ui.label('Joints').classes('panel-header') \
                 .style('padding: 0; border: none;')
             counts = ui.label().style('font-size: 0.76rem; color: var(--text-muted);')
-        body = ui.column().classes('w-full gap-0 sheet-body')
+        body = ui.column().classes('w-full gap-0 sheet-body') \
+            .style(f'--sheet-cols: {SHEET_COLS};')
     return {'heading': heading, 'counts': counts, 'body': body}
+
+
+def _counts_text(state: dict) -> str:
+    rows, problems = state['rows'], state['problems']
+    text = f'{len(rows)} joints'
+    empty = sum(1 for entry in rows if sheet.missing_columns(entry))
+    if problems:
+        text += f', {len(problems)} need a look'
+    elif empty:
+        text += f', {empty} still incomplete'
+    return text
 
 
 def _render_table(state: dict):
@@ -656,43 +690,80 @@ def _render_table(state: dict):
 
     rows = state['rows']
     problems = state['problems']
-    table['counts'].text = (
-        f'{len(rows)} joints' + (f', {len(problems)} need a look' if problems else ''))
+    table['counts'].text = _counts_text(state)
 
     if not rows:
         return
 
     with body:
         with ui.element('div').classes('sheet-head'):
-            ui.label().style('width: 28px;')
-            for letter, _, title, width in SHOWN:
-                with ui.row().classes('items-baseline gap-1.5 no-wrap') \
-                        .style(f'width: {width}px;'):
-                    ui.label(letter).style('color: var(--border-strong);'
-                                           'font-weight: 700;')
-                    ui.label(title)
+            for _, title, _ in SHOWN:
+                ui.label(title)
+            ui.label()
 
         for index, entry in enumerate(rows):
-            _table_row(index, entry, problems.get(index))
+            _table_row(state, index, entry, problems.get(index))
 
 
-def _table_row(index: int, entry: Dict, problems: Optional[List[str]]):
+def _table_row(state: dict, index: int, entry: Dict,
+               problems: Optional[List[str]]):
+    """
+    One joint, every cell editable.
+
+    Merit is right about most joints and wrong about some, and the person
+    generating the certificates knows which. Editing a cell here is the only
+    alternative to going back to Excel, fixing it, and uploading again.
+
+    Cells are borderless until pointed at, so a sheet that is usually read
+    rather than typed into does not look like a wall of boxes.
+    """
     classes = 'sheet-row flagged' if problems else 'sheet-row'
     with ui.element('div').classes(classes):
-        with ui.element('div').style('width: 28px; flex-shrink: 0;'):
-            if problems:
-                ui.icon('error_outline').classes('text-sm') \
-                    .style('color: var(--caution);').tooltip('\n'.join(problems))
-            else:
-                ui.icon('check').classes('text-sm').style('color: var(--positive);')
-
-        for _, name, _, width in SHOWN:
+        for name, _, _ in SHOWN:
             value = entry.get(name)
             if isinstance(value, datetime):
                 value = fill.format_date(value)
-            ui.label(str(value or '')).style(
-                f'width: {width}px; overflow: hidden; text-overflow: ellipsis;'
-                'white-space: nowrap;')
+            # on_change rather than a blur handler. A blur handler reads the
+            # Python side value, which only holds what was typed once the
+            # client has sent the model update, so an edit followed quickly by
+            # a button press could be written back stale. The debounce keeps
+            # this from being one round trip per keystroke across 350 cells.
+            cell = ui.input(value=str(value or '')) \
+                .props('dense borderless hide-bottom-space debounce=400') \
+                .classes('sheet-cell w-full')
+            cell.on_value_change(
+                lambda event, i=index, n=name, c=cell:
+                _write_cell(state, i, n, event.value, c))
+
+        with ui.element('div'):
+            if problems:
+                ui.icon('error_outline').classes('text-sm') \
+                    .style('color: var(--caution);').tooltip('\n'.join(problems))
+
+
+def _write_cell(state: dict, index: int, name: str, value, cell):
+    """
+    Put an edited cell back into the row it came from.
+
+    A date goes back as a date, so it reaches the workbook as one and the Word
+    template formats it the same way it formats every other date. Text that is
+    not a date the template recognises is left as typed rather than guessed at,
+    and shows as typed, which is the signal that it will not be read as a date.
+    """
+    raw = str(value or '').strip()
+    if index >= len(state['rows']):
+        return
+
+    if name in DATE_COLUMNS and raw:
+        parsed = reader.parse_date(raw)
+        state['rows'][index][name] = parsed if parsed else raw
+    else:
+        state['rows'][index][name] = raw
+
+    cell.classes(add='edited')
+    counts = state.get('table', {}).get('counts')
+    if counts:
+        counts.text = _counts_text(state)
 
 
 def _results_panel(state: dict) -> dict:
