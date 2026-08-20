@@ -6,6 +6,11 @@ requests>=2.31.0
 
 # Excel Processing
 openpyxl>=3.1.0
+pandas>=2.0.0
+
+# Word and PDF: the COS generator writes documents and reads them back
+python-docx>=1.1.0
+pypdf>=4.0.0
 
 # Image Processing
 Pillow>=10.0.0
