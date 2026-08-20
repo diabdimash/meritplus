@@ -29,6 +29,7 @@ than any of this and should be readable without a browser.
 """
 
 import asyncio
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -366,8 +367,47 @@ def _existing_source(state: dict) -> dict:
     controls['files_note'] = hint(
         'Named as this app names them, for example '
         'COS Letter_1003-AMS-AMS087-2009148510613-26-2.pdf')
+    controls['files_list'] = ui.column().classes('w-full gap-0') \
+        .style('margin-top: 8px; max-height: 220px; overflow-y: auto;')
 
     return controls
+
+
+def _render_certificates(state: dict):
+    """
+    Every dropped certificate, and why any of them cannot be filed.
+
+    A count of how many are ready says nothing about the ones that are not, and
+    a file skipped without a reason is a file nobody can fix.
+    """
+    listing = state.get('files_list')
+    if listing is None:
+        return
+    listing.clear()
+
+    with listing:
+        for certificate in state['files']:
+            with ui.row().classes('w-full items-start gap-2 no-wrap') \
+                    .style('padding: 4px 0;'):
+                ui.icon('check_circle' if certificate.ok else 'error_outline') \
+                    .classes('text-sm').style(
+                        f'color: {"var(--positive)" if certificate.ok else "var(--caution)"};'
+                        'margin-top: 2px;')
+                with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
+                    ui.label(certificate.name).style(
+                        'font-size: 0.76rem; overflow: hidden;'
+                        'text-overflow: ellipsis; white-space: nowrap;')
+                    if certificate.ok:
+                        ui.label(
+                            f'{certificate.serial}   '
+                            f'{fill.format_date(certificate.issue_date)} to '
+                            f'{fill.format_date(certificate.expiry_date)}'
+                        ).style('font-size: 0.72rem; color: var(--text-faint);')
+                    else:
+                        for problem in certificate.problems:
+                            ui.label(problem).style(
+                                'font-size: 0.72rem; color: var(--caution);'
+                                'white-space: normal;')
 
 
 async def _load_certificate(state: dict, event: events.UploadEventArguments):
@@ -378,10 +418,16 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
         held = files.reserve_unique_path(folder, Path(event.name).name)
         held.write_bytes(event.content.read())
 
-        # Read under the name the user gave it: the serial is in that name, and
-        # the held copy has a uniqueness suffix that would break parsing.
-        certificate = reader.read(held.with_name(event.name))
+        # Read from the held copy, but under the name the user gave it: the
+        # serial and the number are in that name, and the held copy can carry a
+        # uniqueness suffix that would stop it parsing.
+        certificate = reader.read(held)
+        if not certificate.ok and held.name != event.name:
+            certificate = reader.read(held.with_name(event.name))
         certificate.path = held
+        if not certificate.ok:
+            logger.warning(f"{event.name} cannot be filed: "
+                           f"{'; '.join(certificate.problems)}")
         state['files'].append(certificate)
     except Exception as exc:
         logger.error(f"Could not read {event.name}: {exc}")
@@ -389,6 +435,7 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
     ready = sum(1 for item in state['files'] if item.ok)
     state['files_note'].text = (
         f'{ready} of {len(state["files"])} ready to file')
+    _render_certificates(state)
     _after_change(state)
 
 
@@ -922,15 +969,20 @@ def _result_row(job, first: bool):
                          job.created_at.strftime('%d %b %Y at %H:%M')) \
                     .style('font-size: 0.76rem; color: var(--text-muted);')
 
-            if job.status == JobStatus.COMPLETED:
-                ui.button('Open folder', icon='folder_open',
-                          on_click=_open_outputs) \
-                    .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
+            documents = _generated_files(job)
+            if job.status == JobStatus.COMPLETED and documents:
+                ui.button(f'Download all ({len(documents)})', icon='download',
+                          on_click=lambda d=documents, j=job: _download_all(d, j)) \
+                    .props('unelevated no-caps dense') \
+                    .style(f'background: {ACCENT}; height: 30px; padding: 0 12px;')
 
         if job.status == JobStatus.RUNNING:
             ui.linear_progress(value=job.progress.percentage / 100,
                                show_value=False, size='4px') \
                 .props('rounded color=primary').classes('mt-3')
+
+        if job.status == JobStatus.COMPLETED and documents:
+            _document_list(documents)
 
         if job.summary:
             with ui.row().classes('items-baseline gap-x-6 flex-wrap') \
@@ -943,14 +995,92 @@ def _result_row(job, first: bool):
                             'font-size: 0.74rem; color: var(--text-muted);')
 
 
-def _open_outputs():
-    import os
+def _generated_files(job) -> List[Path]:
+    """
+    The documents a generate job produced, as paths that still exist.
+
+    generate_bulk returns a row per certificate carrying whichever of the PDF
+    and the Word file was asked for. The upload job returns something else
+    entirely, so anything that is not that shape yields nothing rather than
+    raising.
+    """
+    found = []
+    for entry in (job.result or []):
+        if not isinstance(entry, dict):
+            continue
+        for key in ('pdf', 'word'):
+            path = entry.get(key)
+            if path and Path(path).exists():
+                found.append(Path(path))
+    return found
+
+
+def _document_list(documents: List[Path]):
+    """Every certificate in the run, each downloadable on its own."""
+    with ui.column().classes('w-full gap-0') \
+            .style('padding: 10px 0 0 31px; max-height: 210px; overflow-y: auto;'):
+        for document in documents:
+            with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                    .style('padding: 3px 0;'):
+                ui.icon('description').classes('text-sm') \
+                    .style('color: var(--text-faint);')
+                ui.label(document.name).style(
+                    'font-size: 0.76rem; flex: 1; min-width: 0; overflow: hidden;'
+                    'text-overflow: ellipsis; white-space: nowrap;')
+                ui.label(_size_of(document)).style(
+                    'font-size: 0.72rem; color: var(--text-faint);')
+                ui.button(icon='download',
+                          on_click=lambda d=document: _download_one(d)) \
+                    .props('flat dense size=xs').style(f'color: {ACCENT};')
+
+
+def _download_one(document: Path):
+    if not document.exists():
+        ui.notify('That certificate is no longer on disk', type='negative')
+        return
+    ui.download.file(document, document.name)
+
+
+def _download_all(documents: List[Path], job):
+    """
+    Every certificate in the run, as one zip.
+
+    This replaces a button that opened the output folder. Opening a folder
+    works only while the server and the browser are the same machine, which
+    stops being true the moment this is deployed, and downloading forty four
+    certificates one at a time is not a workflow either.
+    """
+    live = [document for document in documents if document.exists()]
+    if not live:
+        ui.notify('Those certificates are no longer on disk', type='negative')
+        return
+    if len(live) == 1:
+        _download_one(live[0])
+        return
+
     folder = settings.OUTPUTS_DIR / 'cos_exports'
     folder.mkdir(parents=True, exist_ok=True)
+    archive = files.reserve_unique_path(
+        folder, f'Certificates_{job.created_at:%Y%m%d_%H%M}.zip')
+
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+        for document in live:
+            bundle.write(document, document.name)
+    ui.download.file(archive, archive.name)
+
+
+def _size_of(path: Path) -> str:
     try:
-        os.startfile(str(folder))
-    except Exception:
-        ui.notify(f'Certificates are in {folder}', type='info')
+        size = float(path.stat().st_size)
+    except OSError:
+        return ''
+    if size < 1024:
+        return f'{size:.0f} B'
+    for unit in ('KB', 'MB', 'GB'):
+        size /= 1024
+        if size < 1024 or unit == 'GB':
+            return f'{size:.1f} {unit}'
+    return ''
 
 
 # ------------------------------------------------------ the dictionaries

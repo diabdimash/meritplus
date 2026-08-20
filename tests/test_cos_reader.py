@@ -113,3 +113,73 @@ def test_a_date_in_any_other_format_is_left_alone(text):
     """Guessing between day first and month first puts a wrong expiry on a
     live certificate, so an unrecognised date is a file to look at."""
     assert reader.parse_date(text) is None
+
+
+# -- what a PDF actually looks like ----------------------------------------
+
+#: Extracted from a real Deepwater Aquila certificate. Nothing here is tidied:
+#: the certificate number is broken across three lines after its hyphens, the
+#: label "Next Recommended Inspection By" is broken after "Recommended", two
+#: fields share a line, and every line carries trailing spaces.
+PDF_TEXT = """ 
+ 
+MERTON RISER 
+CERTIFICATE of SERVICE 
+Certificate Number: 
+1001-DAQ-10-
+1062992700176217-
+26-1 
+Serial Number: 10629927-001-76217 
+Riser Type: 2025-11-01 RFID Number: N/A 
+ Last Inspection Date: 09-Aug-26 Customer Reference: 10 
+Next Recommended 
+Inspection By:  09-Aug-27 Buoyancy rating: Slick 
+Customer: Transocean Assigned Rig: Deepwater Aquila 
+Merton Riser Project No.: 013-LAG Zones of use: A, B, C, D, E 
+This certificate confirms that the above Drilling Riser Joint has been inspected 
+and found to be fit for service per API-RP-16Q and between Merton Riser and Customer. 
+"""
+
+
+def test_a_certificate_number_broken_across_lines_is_rejoined():
+    """A PDF breaks a long number after its hyphens; it is still one number."""
+    assert reader.read_fields(PDF_TEXT)['certNum'] == \
+        '1001-DAQ-10-1062992700176217-26-1'
+
+
+def test_a_label_broken_across_lines_still_matches():
+    """"Next Recommended Inspection By" does not fit its cell."""
+    assert reader.read_fields(PDF_TEXT)['NextInspectDate'] == '09-Aug-27'
+
+
+def test_two_fields_sharing_a_line_are_read_separately():
+    fields = reader.read_fields(PDF_TEXT)
+    assert fields['IssueDate'] == '09-Aug-26'
+    assert fields['CustomerRefNum'] == '10'
+
+
+def test_a_value_does_not_swallow_the_body_of_the_certificate():
+    """Zones is the last labelled field; prose follows it."""
+    assert reader.read_fields(PDF_TEXT)['Zones'] == 'A, B, C, D, E'
+
+
+def test_every_field_of_a_real_certificate_is_found():
+    fields = reader.read_fields(PDF_TEXT)
+    assert fields['SerialNum'] == '10629927-001-76217'
+    assert fields['Customer'] == 'Transocean'
+    assert fields['Rig'] == 'Deepwater Aquila'
+    assert fields['ProjectNo'] == '013-LAG'
+    assert 'RFID' not in fields          # N/A is not a value
+
+
+def test_a_pdf_shaped_certificate_is_ready_to_file(tmp_path, monkeypatch):
+    """The whole point: this is what decides whether Merit can be told."""
+    monkeypatch.setattr(reader, 'extract_text', lambda _path: PDF_TEXT)
+    stray = tmp_path / 'COS Letter_1001-DAQ-10-1062992700176217-26-1.pdf'
+    stray.write_bytes(b'%PDF-1.4\n')
+
+    found = reader.read(stray)
+    assert found.ok, found.problems
+    assert found.serial == '10629927-001-76217'
+    assert found.issue_date == datetime(2026, 8, 9)
+    assert found.expiry_date == datetime(2027, 8, 9)

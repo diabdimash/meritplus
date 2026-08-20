@@ -152,27 +152,63 @@ def extract_text(path) -> str:
     return ''
 
 
+def _label_pattern(label: str) -> str:
+    """
+    A label that may itself have wrapped.
+
+    "Next Recommended Inspection By" is too long for its cell, so a PDF breaks
+    it after "Recommended" and a pattern expecting a single space never matches
+    it. Any whitespace between the words, newlines included.
+    """
+    return r'\s+'.join(re.escape(word) for word in label.split())
+
+
+def _first_value(segment: str) -> str:
+    """
+    The value at the head of a segment, rejoined if it wrapped.
+
+    A long certificate number does not fit its cell either, and a PDF breaks it
+    after a hyphen: 1001-DAQ-10- / 1062992700176217- / 26-1. A line ending in a
+    hyphen is a line that continued, so it is joined to the next with nothing
+    between; anything else ends the value. That bound matters, because without
+    one a field with nothing after it swallows the whole body of the
+    certificate.
+    """
+    lines = [line.strip() for line in segment.splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ''
+
+    value, index = lines[0], 1
+    while value.endswith('-') and index < len(lines):
+        value += lines[index]
+        index += 1
+    return ' '.join(value.split())
+
+
 def read_fields(text: str) -> dict:
     """
     The labelled values in a certificate's text.
 
-    A value runs from its label to the next label or the end of the line,
-    whichever comes first. PDF extraction puts the table cells in an order
-    nobody chose, so position is not relied on, only the labels.
+    A value runs from its label to the next label. Position is not relied on at
+    all: PDF extraction puts the table cells in an order nobody chose, wraps
+    both the labels and the values, and leaves trailing spaces on every line.
     """
     found = {}
-    flattened = re.sub(r'[ \t]+', ' ', text)
+    flattened = re.sub(r'[ 	]+', ' ', text)
+    any_label = '|'.join(_label_pattern(label) for label, _ in LABELS)
 
     for label, name in LABELS:
         pattern = re.compile(
-            re.escape(label) + r'\s*:\s*(.*?)(?=\s*(?:' +
-            '|'.join(re.escape(other) for other, _ in LABELS) + r')\s*:|\n|$)',
+            _label_pattern(label) + r'\s*:\s*(.*?)'
+            r'(?=\s*(?:' + any_label + r')\s*:|$)',
             re.IGNORECASE | re.DOTALL)
         match = pattern.search(flattened)
-        if match:
-            value = ' '.join(match.group(1).split()).strip()
-            if value and value not in ('N/A', '-'):
-                found[name] = value
+        if not match:
+            continue
+        value = _first_value(match.group(1))
+        if value and value not in ('N/A', '-'):
+            found[name] = value
     return found
 
 
