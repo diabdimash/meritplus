@@ -146,3 +146,19 @@ def test_internal_keys_on_a_row_never_reach_the_workbook(tmp_path):
     text = str([cell.value for row in load_workbook(written).active.iter_rows()
                 for cell in row])
     assert 'abc-123' not in text
+
+
+# -- linking a joint back to Merit -----------------------------------------
+
+def test_the_merit_link_is_the_address_merit_actually_uses():
+    """
+    Confirmed against a real riser, not inferred.
+
+    Every other Merit path in this app is an API endpoint, and the page a
+    person opens does not follow the same shape, so this is pinned rather than
+    left to be re-derived.
+    """
+    from config.settings import settings
+    assert settings.MERIT_RISER_URL.format(id='85ecf6b7-7f46-11ee-9814-0e6ba5b74c62') == \
+        ('https://merit.mertonriser.com/riser-details.html'
+         '?riserid=85ecf6b7-7f46-11ee-9814-0e6ba5b74c62')
