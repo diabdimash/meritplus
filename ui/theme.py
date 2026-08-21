@@ -501,11 +501,15 @@ body, .q-page, .nicegui-content {
 .code-cell .q-field__control:before,
 .code-cell .q-field__control:after { display: none; }
 .code-cell .q-field__control-container { padding-top: 0; }
+/* The line height as well as the height. Quasar lays the text out on a 28px
+   line, and shrinking the box to 26 without shrinking the line leaves the
+   glyphs sitting below the middle of a field that measures as centred. */
 .code-cell .q-field__native {
     font-size: 0.8rem;
     padding: 0;
     height: 26px;
     min-height: 26px;
+    line-height: 26px;
 }
 .code-cell:hover .q-field__control {
     background: var(--surface);
@@ -592,11 +596,13 @@ body, .q-page, .nicegui-content {
 .sheet-cell .q-field__control-container { padding-top: 0; }
 .sheet-cell .q-field__control:before,
 .sheet-cell .q-field__control:after { display: none; }
+/* Same line height as the box, for the same reason as .code-cell. */
 .sheet-cell .q-field__native {
     font-size: 0.78rem;
     padding: 0;
     min-height: 26px;
     height: 26px;
+    line-height: 26px;
     color: var(--text);
     text-align: center;
 }
