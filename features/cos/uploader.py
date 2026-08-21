@@ -8,6 +8,8 @@ import uuid
 import time
 from datetime import datetime
 from core.logger import logger
+from typing import Optional
+
 from features.cos import naming
 
 
@@ -161,10 +163,20 @@ class COSUploader:
         certificate_number: str,
         issue_date: datetime,
         expiry_date: datetime,
-        issued_by: str = ""
+        issued_by: str = "",
+        is_current: bool = True,
+        revision: Optional[int] = None,
     ) -> bool:
         """
         File one certificate against a riser in Merit.
+
+        `certificate_number` is what Merit records as the document number,
+        which is not always the certificate's own number: a joint filed by its
+        serial is found by the serial, and the caller decides which to write.
+
+        `revision` is given rather than read back out of that number, because
+        the number may no longer be one this can parse. `is_current` marks this
+        as the certificate in force, which is what supersedes the last one.
 
         `issued_by` defaults to nobody rather than to a name. It defaulted to a
         colleague's, which meant a run made by anyone who left the field blank
@@ -182,11 +194,13 @@ class COSUploader:
             original_filename = os.path.basename(file_path)
             document_id = str(uuid.uuid4())
 
-            # The revision the number itself carries. Pinned at 1, a certificate
-            # numbered ...-26-2 was filed as revision 1, so Merit disagreed with
-            # the document about which issue it was.
-            parsed = naming.parse(certificate_number)
-            revision = int(parsed.revision) if parsed else 1
+            # Pinned at 1, a certificate numbered ...-26-2 was filed as
+            # revision 1 and Merit disagreed with the document about which
+            # issue it was. Read from the number only when the caller has not
+            # said, since the number written may not be the certificate's own.
+            if revision is None:
+                parsed = naming.parse(certificate_number)
+                revision = int(parsed.revision) if parsed else 1
             
             issue_timestamp = int(issue_date.timestamp())
             expiry_timestamp = int(expiry_date.timestamp())
@@ -204,13 +218,13 @@ class COSUploader:
                         "attachmentType": "1",
                         "generatedFilename": generated_filename,
                         "originalFilename": original_filename,
-                        "isCurrentCertificate": True,
-                        "revision": revision,
+                        "isCurrentCertificate": bool(is_current),
+                        "revision": int(revision),
                         "sizeInBytes": file_size,
                         "riserLibraryDocuments": [{
                             "riserid": riser_id,
                             "librarydocumentid": document_id,
-                            "iscurrentcertificate": True
+                            "iscurrentcertificate": bool(is_current)
                         }],
                         "siteLibraryDocuments": [{
                             "siteid": site_id,
