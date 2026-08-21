@@ -53,6 +53,10 @@ DEFAULTS: Dict[str, Dict[str, str]] = {
     'customers': {
         'Transocean': '1001',
         'Constellation': '1003',
+        # Added from the codes actually in use, so a container without a
+        # volume still starts with the customers this is used for rather than
+        # a subset of them.
+        'Noble': '1009',
     },
     # Keyed on a Merit site, exactly as Merit names it. A rig is a site: the
     # site is what holds the joints and what a certificate is filed against, so
