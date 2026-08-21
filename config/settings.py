@@ -68,6 +68,18 @@ class Settings:
     # Paths
     BASE_DIR = Path(__file__).resolve().parent.parent
     CONFIG_DIR = BASE_DIR / "config"
+
+    # Where the app writes state it has to keep: the certificate number codes
+    # somebody edits in the app, and the cached site roster.
+    #
+    # Defaults to config/, which is where it has always been and is right for a
+    # checkout. It is wrong for a deployment: a container's filesystem does not
+    # survive a redeploy, so codes entered through the app would silently go
+    # back to the built-in defaults the next time the app was deployed.
+    #
+    # A deployment mounts a volume and points DATA_DIR at it. Templates do not
+    # need this -- they are committed, so they ship inside the image.
+    DATA_DIR = Path(os.environ.get('DATA_DIR') or (BASE_DIR / "config"))
     OUTPUTS_DIR = BASE_DIR / "outputs"
     TEMP_DIR = OUTPUTS_DIR / "temp"
     IMAGES_DIR = TEMP_DIR / "downloaded_images"
@@ -78,7 +90,7 @@ class Settings:
     MAX_RETRIES = 3
     
     # File paths
-    SITES_FILE = CONFIG_DIR / "sites.json"
+    SITES_FILE = DATA_DIR / "sites.json"
     TEMPLATE_FILE = BASE_DIR /"templates/CVD Riser Joint Disposition Auto Version DA.xlsx"
     HMH_TEMPLATE_FILE = BASE_DIR / 'templates' / 'HMHtemplate.xlsx'
 
@@ -119,6 +131,7 @@ class Settings:
         """Initialize settings and create directories"""
         self._create_directories()
         self._warn_on_generated_secret()
+        self._warn_on_state_in_the_image()
 
     def _warn_on_generated_secret(self):
         """A generated secret is fine locally but wrong for a deployment."""
@@ -135,8 +148,30 @@ class Settings:
 
     def _create_directories(self):
         """Create necessary directories if they don't exist"""
-        for directory in [self.OUTPUTS_DIR, self.TEMP_DIR, self.IMAGES_DIR]:
+        for directory in [self.OUTPUTS_DIR, self.TEMP_DIR, self.IMAGES_DIR,
+                          self.DATA_DIR]:
             directory.mkdir(parents=True, exist_ok=True)
+
+    def _warn_on_state_in_the_image(self):
+        """
+        State written inside the source tree does not survive a redeploy.
+
+        Only worth saying when this is not a checkout: locally, config/ is
+        exactly where it belongs.
+        """
+        if self.DEBUG or os.environ.get('DATA_DIR'):
+            return
+        if self.BASE_DIR not in self.DATA_DIR.resolve().parents and                 self.DATA_DIR.resolve() != (self.BASE_DIR / 'config').resolve():
+            return
+        import warnings
+        warnings.warn(
+            f"DATA_DIR is {self.DATA_DIR}, inside the application itself. On a "
+            f"host whose filesystem is rebuilt on deploy, certificate number "
+            f"codes edited in the app are lost on the next redeploy. Mount a "
+            f"volume and set DATA_DIR to it.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
 
 # Global settings instance

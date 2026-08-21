@@ -25,6 +25,7 @@ reads as wrong until someone tries to find it by number.
 
 import json
 import threading
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Dict, Mapping, Optional
 
@@ -33,7 +34,16 @@ from core.logger import logger
 
 #: Where the dictionaries live. Beside the site cache rather than in the source
 #: tree, so editing them is data and not a code change.
-CODES_FILE = settings.BASE_DIR / 'config' / 'cos_codes.json'
+#:
+#: Under DATA_DIR, which a deployment points at a mounted volume. Left inside
+#: the application, a dictionary somebody edited in the app would go back to
+#: the built-in defaults on the next redeploy, and nothing would say so.
+CODES_FILE = settings.DATA_DIR / 'cos_codes.json'
+
+#: Where it used to live. Read once if DATA_DIR has none yet, so pointing
+#: DATA_DIR somewhere new carries the existing dictionary across instead of
+#: starting again from the defaults.
+LEGACY_CODES_FILE = settings.BASE_DIR / 'config' / 'cos_codes.json'
 
 #: What the file starts as. Seeded only with pairings this repository can
 #: evidence: the two customer codes were given directly, and each rig code
@@ -102,10 +112,22 @@ def _entry(name: str, value) -> Code:
     return Code(code=str(value).strip(), label=name)
 
 
+def _source() -> Optional[Path]:
+    """The file to read: the current one, or the one it moved from."""
+    if CODES_FILE.exists():
+        return CODES_FILE
+    if LEGACY_CODES_FILE != CODES_FILE and LEGACY_CODES_FILE.exists():
+        logger.info(f"Reading codes from {LEGACY_CODES_FILE}; they will be "
+                    f"written to {CODES_FILE} when next saved")
+        return LEGACY_CODES_FILE
+    return None
+
+
 def _read() -> Dict[str, Dict[str, Code]]:
     try:
-        if CODES_FILE.exists():
-            raw = json.loads(CODES_FILE.read_text(encoding='utf-8'))
+        source = _source()
+        if source:
+            raw = json.loads(source.read_text(encoding='utf-8'))
             return {kind: {str(name).strip(): _entry(name, value)
                            for name, value in (raw.get(kind) or {}).items()}
                     for kind in ('customers', 'rigs')}
