@@ -141,34 +141,129 @@ def blank_row() -> Dict[str, object]:
     return {name: '' for name in COLUMNS.values()}
 
 
+#: What each column is called on a sheet a person fills in. The reader finds
+#: columns by letter, so this text is for whoever is typing rather than for the
+#: code; it is the certificate's own wording, so a column means the same thing
+#: in the spreadsheet as it does on the document.
+HEADINGS: Dict[str, str] = {
+    'B': 'Certificate number',
+    'C': 'Serial number',
+    'D': 'RFID',
+    'E': 'Customer reference',
+    'F': 'Buoyancy rating',
+    'G': 'Zones of use',
+    'H': 'Last inspection',
+    'I': 'Next inspection by',
+}
+
+#: How wide each column has to be for what goes in it.
+WIDTHS: Dict[str, int] = {'B': 34, 'C': 20, 'D': 16, 'E': 20,
+                          'F': 15, 'G': 18, 'H': 16, 'I': 18}
+
+#: Offered as a dropdown, so a rating is chosen rather than typed. These are
+#: the same values fill.py recognises.
+RATINGS = ['Slick', "2000'", "4000'", "6000'", "8000'", "10000'"]
+ZONE_SETS = ['A, B, C, D, E', 'B, C, D']
+
+#: Either of these names the joint, so both are marked on the sheet.
+_KEYED = ('C', 'E')
+
+
 def write_new(rows: List[Dict], destination) -> Path:
     """
-    A fresh workbook, for joints typed in rather than uploaded.
+    A workbook laid out for a person to fill in.
 
-    Laid out exactly as the sheets that arrive here are: the placeholder
-    headers on row five and the data from row six, so what comes out of this
-    can be fed back into it.
+    Same shape the reader expects -- headings on row five, joints from row six,
+    columns by letter -- with the parts that make it usable by hand: the two
+    columns that can name a joint marked, ratings and zones as dropdowns rather
+    than free text, dates formatted the way a certificate writes them, and the
+    serial column set to text so Excel does not turn a long number into
+    scientific notation and lose the joint.
     """
     from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.worksheet.datavalidation import DataValidation
 
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     workbook = Workbook()
     worksheet = workbook.active
-    worksheet.title = 'Sheet1'
+    worksheet.title = 'Joints'
 
-    for letter, name in COLUMNS.items():
-        worksheet[f'{letter}{HEADER_ROW}'] = f'#{name}#'
+    worksheet['B1'] = 'Joint list'
+    worksheet['B1'].font = Font(size=14, bold=True, color='1F3A5F')
+    worksheet['B2'] = ('One row per riser joint. The serial number or the '
+                       'customer reference has to be filled in; everything '
+                       'else can be filled from Merit.')
+    worksheet['B2'].font = Font(size=9, italic=True, color='5F6B7A')
+
+    rule = Side(style='thin', color='D9DDE2')
+    heading_fill = PatternFill('solid', fgColor='EEF2F7')
+    keyed_fill = PatternFill('solid', fgColor='DCE6F1')
+
+    for letter, heading in HEADINGS.items():
+        cell = worksheet[f'{letter}{HEADER_ROW}']
+        cell.value = heading
+        cell.font = Font(bold=True, size=10, color='1F3A5F')
+        cell.fill = keyed_fill if letter in _KEYED else heading_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center',
+                                   wrap_text=True)
+        cell.border = Border(top=rule, bottom=rule, left=rule, right=rule)
+        worksheet.column_dimensions[letter].width = WIDTHS[letter]
+    worksheet.row_dimensions[HEADER_ROW].height = 26
+
+    last = HEADER_ROW + max(len(rows), 1)
     for offset, row in enumerate(rows):
+        number = HEADER_ROW + 1 + offset
         for letter, name in COLUMNS.items():
+            cell = worksheet[f'{letter}{number}']
             value = row.get(name)
             if value not in (None, ''):
-                worksheet[f'{letter}{HEADER_ROW + 1 + offset}'] = value
+                cell.value = value
+
+    # Every row that could be typed into, empty or not, gets the treatment.
+    for number in range(HEADER_ROW + 1, last + 1):
+        for letter in COLUMNS:
+            cell = worksheet[f'{letter}{number}']
+            cell.border = Border(top=rule, bottom=rule, left=rule, right=rule)
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            if letter in ('H', 'I'):
+                cell.number_format = 'dd-mmm-yy'
+            elif letter in ('C', 'E'):
+                # Text, or Excel reads 20092487105 as a number and hands back
+                # 2.00925E+10, which is not a serial any more.
+                cell.number_format = '@'
+
+    # The choices live on a hidden sheet rather than inline in the rule.
+    # Excel splits an inline list on commas, and "A, B, C, D, E" is one choice
+    # with commas in it, so inline it became five choices and a nonsense.
+    choices = workbook.create_sheet('Choices')
+    for index, rating in enumerate(RATINGS, start=1):
+        choices[f'A{index}'] = rating
+    for index, zone_set in enumerate(ZONE_SETS, start=1):
+        choices[f'B{index}'] = zone_set
+    choices.sheet_state = 'hidden'
+
+    ratings = DataValidation(
+        type='list', allow_blank=True,
+        formula1=f'Choices!$A$1:$A${len(RATINGS)}')
+    zones = DataValidation(
+        type='list', allow_blank=True,
+        formula1=f'Choices!$B$1:$B${len(ZONE_SETS)}')
+    worksheet.add_data_validation(ratings)
+    worksheet.add_data_validation(zones)
+    ratings.add(f'F{HEADER_ROW + 1}:F{last}')
+    zones.add(f'G{HEADER_ROW + 1}:G{last}')
+
+    worksheet.freeze_panes = f'A{HEADER_ROW + 1}'
+    worksheet.sheet_view.showGridLines = False
 
     workbook.save(destination)
     workbook.close()
-    logger.info(f"Wrote a new workbook of {len(rows)} joints: {destination.name}")
+    named = sum(1 for row in rows
+                if any(_present(row.get(COLUMNS[letter])) for letter in _KEYED))
+    logger.info(f"Wrote a workbook of {named} joints: {destination.name}")
     return destination
 
 

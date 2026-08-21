@@ -131,7 +131,10 @@ def test_a_new_workbook_reads_back_through_the_same_reader(tmp_path):
     reread = sheet.read(written)
 
     assert len(reread) == 2
-    assert reread.headers['C'] == '#SerialNum#'
+    # Readable headings, because nothing finds a column by them: the reader
+    # goes by letter, and whoever is typing goes by what the certificate calls
+    # the field.
+    assert reread.headers['C'] == 'Serial number'
     assert reread.rows[0]['certNum'] == '1003-LGS-LGS017-2009248710543-26-1'
     assert reread.rows[0]['IssueDate'] == datetime(2026, 8, 10)
     assert reread.rows[1]['BuoyRating'] == "4000'"
@@ -162,3 +165,65 @@ def test_the_merit_link_is_the_address_merit_actually_uses():
     assert settings.MERIT_RISER_URL.format(id='85ecf6b7-7f46-11ee-9814-0e6ba5b74c62') == \
         ('https://merit.mertonriser.com/riser-details.html'
          '?riserid=85ecf6b7-7f46-11ee-9814-0e6ba5b74c62')
+
+
+# -- the sheet a person fills in by hand -----------------------------------
+
+def test_a_written_sheet_is_laid_out_for_typing_into(tmp_path):
+    """
+    Not decoration. A serial read as a number comes back as 2.00925E+10, a
+    rating typed by hand is a rating spelt eight ways, and a date entered as
+    text is a date the template cannot format.
+    """
+    from openpyxl import load_workbook
+
+    written = sheet.write_new([sheet.blank_row() for _ in range(5)],
+                              tmp_path / 'template.xlsx')
+    workbook = load_workbook(written)
+    joints = workbook['Joints']
+
+    assert joints['C6'].number_format == '@'          # serial stays text
+    assert joints['H6'].number_format == 'dd-mmm-yy'  # and a date is a date
+    assert joints.freeze_panes == 'A6'
+    assert joints[f'C{sheet.HEADER_ROW}'].value == 'Serial number'
+
+
+def test_the_choices_are_a_list_a_person_picks_from(tmp_path):
+    from openpyxl import load_workbook
+
+    written = sheet.write_new([sheet.blank_row()], tmp_path / 'template.xlsx')
+    workbook = load_workbook(written)
+
+    assert workbook['Choices'].sheet_state == 'hidden'
+    rules = {str(dv.sqref)[0]: dv.formula1
+             for dv in workbook['Joints'].data_validations.dataValidation}
+    assert rules['F'].startswith('Choices!')
+    assert rules['G'].startswith('Choices!')
+
+
+def test_a_zone_set_is_one_choice_and_not_five(tmp_path):
+    """
+    Excel splits an inline list on commas, and "A, B, C, D, E" has four of
+    them, so inline it offered A, B, C, D and E as separate answers.
+    """
+    from openpyxl import load_workbook
+
+    written = sheet.write_new([sheet.blank_row()], tmp_path / 'template.xlsx')
+    choices = load_workbook(written)['Choices']
+
+    assert choices['B1'].value == 'A, B, C, D, E'
+    assert choices['B2'].value == 'B, C, D'
+    assert choices['B3'].value is None
+
+
+def test_a_filled_sheet_still_reads_back_out_of_the_pretty_one(tmp_path):
+    """Formatting is for the person; the reader must not notice it."""
+    typed = [{**sheet.blank_row(), 'SerialNum': '20092487-10543',
+              'CustomerRefNum': 'LGS-017', 'BuoyRating': 'Slick',
+              'IssueDate': datetime(2026, 8, 10)}]
+    written = sheet.write_new(typed, tmp_path / 'filled.xlsx')
+    reread = sheet.read(written)
+
+    assert len(reread) == 1
+    assert reread.rows[0]['SerialNum'] == '20092487-10543'
+    assert reread.rows[0]['IssueDate'] == datetime(2026, 8, 10)
