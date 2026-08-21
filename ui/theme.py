@@ -479,7 +479,7 @@ body, .q-page, .nicegui-content {
     color: var(--text-faint);
 }
 .code-row {
-    min-height: 34px;
+    min-height: 38px;
     border-bottom: 1px solid var(--border);
 }
 .code-row:hover { background: var(--surface-sunken); }
@@ -489,11 +489,14 @@ body, .q-page, .nicegui-content {
               white-space: nowrap; }
 .code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 12px 0; }
 
-/* Editable where it sits, and quiet until pointed at, like a sheet cell. */
+/* Editable where it sits, and quiet until pointed at, like a sheet cell.
+
+   Thirty pixels with ten either side, not twenty six with six. The text was
+   landing against the left edge of the box the moment the box appeared, which
+   is what an ordinary field spends twelve pixels of padding avoiding. */
 .code-cell .q-field__control {
-    height: 26px;
-    min-height: 26px;
-    padding: 0 6px;
+    height: 30px;
+    min-height: 30px;
     border-radius: 4px;
     background: transparent;
     transition: background 0.1s, box-shadow 0.1s;
@@ -502,14 +505,18 @@ body, .q-page, .nicegui-content {
 .code-cell .q-field__control:after { display: none; }
 .code-cell .q-field__control-container { padding-top: 0; }
 /* The line height as well as the height. Quasar lays the text out on a 28px
-   line, and shrinking the box to 26 without shrinking the line leaves the
-   glyphs sitting below the middle of a field that measures as centred. */
+   line, and shrinking the box without shrinking the line leaves the glyphs
+   sitting below the middle of a field that measures as centred. */
+/* The inset goes on the input, not on the control around it. Quasar's own
+   borderless rule sets the control's padding and beats this one on that
+   property alone, so the text landed against the left edge of the box while
+   every height set here applied. */
 .code-cell .q-field__native {
     font-size: 0.8rem;
-    padding: 0;
-    height: 26px;
-    min-height: 26px;
-    line-height: 26px;
+    padding: 0 10px;
+    height: 30px;
+    min-height: 30px;
+    line-height: 30px;
 }
 .code-cell:hover .q-field__control {
     background: var(--surface);
