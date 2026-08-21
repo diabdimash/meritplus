@@ -184,7 +184,6 @@ def test_a_written_sheet_is_laid_out_for_typing_into(tmp_path):
 
     assert joints['C6'].number_format == '@'          # serial stays text
     assert joints['H6'].number_format == 'dd-mmm-yy'  # and a date is a date
-    assert joints.freeze_panes == 'A6'
     assert joints[f'C{sheet.HEADER_ROW}'].value == 'Serial number'
 
 

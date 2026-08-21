@@ -180,6 +180,8 @@ def write_new(rows: List[Dict], destination) -> Path:
     serial column set to text so Excel does not turn a long number into
     scientific notation and lose the joint.
     """
+    # No frozen panes. The heading row is four rows down, so freezing it pins
+    # the title block to the top of every scroll as well.
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.worksheet.datavalidation import DataValidation
@@ -193,9 +195,8 @@ def write_new(rows: List[Dict], destination) -> Path:
 
     worksheet['B1'] = 'Joint list'
     worksheet['B1'].font = Font(size=14, bold=True, color='1F3A5F')
-    worksheet['B2'] = ('One row per riser joint. The serial number or the '
-                       'customer reference has to be filled in; everything '
-                       'else can be filled from Merit.')
+    worksheet['B2'] = ('One row per joint. You need the serial number or the '
+                       'customer reference. Merit can fill in the rest.')
     worksheet['B2'].font = Font(size=9, italic=True, color='5F6B7A')
 
     rule = Side(style='thin', color='D9DDE2')
@@ -256,7 +257,6 @@ def write_new(rows: List[Dict], destination) -> Path:
     ratings.add(f'F{HEADER_ROW + 1}:F{last}')
     zones.add(f'G{HEADER_ROW + 1}:G{last}')
 
-    worksheet.freeze_panes = f'A{HEADER_ROW + 1}'
     worksheet.sheet_view.showGridLines = False
 
     workbook.save(destination)

@@ -411,6 +411,51 @@ body, .q-page, .nicegui-content {
 .number-preview .np-set { color: var(--accent); font-weight: 600; }
 .number-preview .np-var { color: var(--text-faint); font-style: italic; }
 
+/* Running ---------------------------------------------------------------- */
+
+/* The whole footer while something runs. A twenty pixel spinner beside a
+   sentence is missable, and a missed one gets the page reloaded, which throws
+   the sheet away. */
+.busy {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    width: 100%;
+    padding: 13px 16px;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    border: 1px solid #c7d5e5;
+    position: relative;
+    overflow: hidden;
+}
+.busy-text  { font-size: 0.88rem; font-weight: 560; color: var(--accent); }
+.busy-since { font-size: 0.74rem; color: var(--text-muted); margin-left: auto; }
+.busy::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 30%;
+    background: var(--accent);
+    border-radius: 2px;
+    animation: busy-sweep 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes busy-sweep {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(440%); }
+}
+.busy-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    animation: busy-pulse 1.1s ease-in-out infinite;
+    flex-shrink: 0;
+}
+@keyframes busy-pulse {
+    0%, 100% { opacity: 1;   transform: scale(1); }
+    50%      { opacity: 0.3; transform: scale(0.65); }
+}
+
 /* Codes ------------------------------------------------------------------ */
 
 /* One track list for the heading, the entries and the row that adds to them,
