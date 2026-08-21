@@ -216,10 +216,30 @@ def _common_fields(state: dict) -> dict:
         controls['customer_note'] = hint()
 
     with row('Rig'):
-        controls['rig'] = _name_field(
-            _known_and_merit(codes.rigs(), _rig_names_in_merit())) \
+        # No free text. A rig that is not a Merit site has no joints to fill
+        # from and nothing to file a certificate against, so a name typed here
+        # could only fail later and less clearly.
+        controls['rig'] = ui.select(
+            options=_known_and_merit(codes.rigs(), _merit_sites()),
+            with_input=True) \
+            .props('outlined dense hide-bottom-space use-input options-dense') \
             .classes('w-full')
         controls['rig_note'] = hint()
+
+        def describe_rig():
+            chosen = controls['rig'].value or ''
+            if chosen and not _site_for(chosen):
+                # An entry left from when a code was keyed on a rig rather than
+                # on one of its sites. It builds a certificate number and then
+                # finds no joints, which is the worst of both.
+                controls['rig_note'].text = (
+                    f'No Merit site is named {chosen}. Point this code at one '
+                    f'of Merit’s own sites, or joints cannot be filled or '
+                    f'filed against it.')
+            else:
+                controls['rig_note'].text = ''
+        controls['rig'].on_value_change(lambda _event: describe_rig())
+        describe_rig()
 
     with row('Riser type'):
         controls['riser_type'] = ui.input() \
@@ -529,6 +549,9 @@ def _render_actions(state: dict, panels: dict):
                     'Recompute every column except the one naming the joint')
             _action('Add joint', 'add', lambda: _add_row(state), True,
                     'A row to type into, with no spreadsheet')
+            _action('Blank sheet', 'file_download',
+                    lambda: _download_template(state), True,
+                    'An empty workbook laid out the way this one reads them')
             _action('Download sheet', 'download',
                     lambda: _download_sheet(state), has_rows,
                     'The whole workbook, with the gaps closed')
@@ -632,19 +655,17 @@ def _fill(state: dict, panels: dict, overwrite: bool):
 
 def _site_for(rig: str) -> str:
     """
-    The Merit site for a rig name.
+    The Merit site a rig name stands for.
 
-    Site names carry more than the rig: "Deepwater Corcovado - Offshore" and
-    "Deepwater Corcovado - Onshore Brazil" are the same rig in two places. The
-    first whose name begins with the rig is taken, which is right for filling a
-    joint list and is why the rig picker offers Merit's own names.
+    Matched exactly, because the name is a site name. It matched on a prefix
+    once, which is how "Deepwater Corcovado" found one of three Corcovado sites
+    and never said which of them the joints had been looked for on.
     """
     wanted = _squashed(rig)
     if not wanted:
         return ''
     for site in sites.sites():
-        name = _squashed(site.label)
-        if name == wanted or name.startswith(wanted):
+        if _squashed(site.name) == wanted:
             return site.id
     return ''
 
@@ -710,6 +731,25 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
         state['busy'] = None
         state['_fill_running'] = False
     _show_mode(state, panels)
+
+
+def _download_template(state: dict):
+    """
+    An empty workbook to fill in elsewhere and bring back.
+
+    Laid out exactly as this reads them, which is the point: a sheet somebody
+    builds in Excel from a blank page has the columns in whatever order seemed
+    sensible that day, and this reads by letter.
+    """
+    try:
+        folder = settings.OUTPUTS_DIR / 'cos_exports'
+        folder.mkdir(parents=True, exist_ok=True)
+        out = files.reserve_unique_path(folder, 'Joint_list_template.xlsx')
+        sheet.write_new([sheet.blank_row() for _ in range(20)], out)
+        ui.download.file(out, 'Joint list template.xlsx')
+    except Exception as exc:
+        logger.error(f"Could not write the template: {exc}")
+        _say(state, f'Could not write the template: {exc}', 'critical')
 
 
 def _download_sheet(state: dict):
@@ -1499,8 +1539,8 @@ def _edit_codes(state: dict):
 
                 suggestions = ui.element('div').classes('w-full')
                 _code_section(tables, 'rigs', 'Rigs',
-                              'Rig, as Merit names it', 'DAQ', redraw,
-                              _rig_names_in_merit(), extra=suggestions)
+                              'Site in Merit', 'DAQ', redraw,
+                              _merit_sites(), extra=suggestions, fixed=True)
 
             with ui.row().classes('w-full items-center justify-end gap-2') \
                     .style('padding: 14px 22px 16px;'
@@ -1514,7 +1554,7 @@ def _edit_codes(state: dict):
                         tables['customers'], _customer_names_in_merit())
                     state['customer'].update()
                     state['rig'].options = _known_and_merit(
-                        tables['rigs'], _rig_names_in_merit())
+                        tables['rigs'], _merit_sites())
                     state['rig'].update()
                     if state.get('describe_number'):
                         state['describe_number']()
@@ -1530,7 +1570,7 @@ def _edit_codes(state: dict):
 
 def _code_section(tables: dict, kind: str, title: str, name_hint: str,
                   code_example: str, redraw: dict, choices: List[str],
-                  extra=None):
+                  extra=None, fixed: bool = False):
     """
     One dictionary: a heading that counts it, its entries, and a row to add to.
 
@@ -1554,7 +1594,14 @@ def _code_section(tables: dict, kind: str, title: str, name_hint: str,
     listing = ui.column().classes('w-full gap-0')
 
     with ui.element('div').classes('code-add'):
-        name_input = _name_field(choices, name_hint).classes('w-full')
+        if fixed:
+            # A rig has to be a site Merit holds, so this list is the whole of
+            # what a code can be attached to.
+            name_input = ui.select(options=sorted(choices), with_input=True,
+                                   label=name_hint)                 .props('outlined dense hide-bottom-space use-input '
+                       'options-dense').classes('w-full')
+        else:
+            name_input = _name_field(choices, name_hint).classes('w-full')
         label_input = ui.input(placeholder='same') \
             .props('outlined dense hide-bottom-space').classes('w-full') \
             .tooltip('What the certificate prints, if not the name on the left')
@@ -1647,7 +1694,7 @@ def _merit_suggestions(tables: dict, redraw: dict, holder):
     found = _rigs_in_merit()
 
     def offer():
-        missing = {name: code for name, code in found.items()
+        missing = {name: entry for name, entry in found.items()
                    if name not in tables['rigs']}
         holder.clear()
         if not missing:
@@ -1664,9 +1711,7 @@ def _merit_suggestions(tables: dict, redraw: dict, holder):
                     .style('font-size: 0.74rem; color: var(--text-muted);')
 
                 def adopt():
-                    tables['rigs'].update(
-                        {name: codes.Code(code=code, label=name)
-                         for name, code in missing.items()})
+                    tables['rigs'].update(missing)
                     redraw['rigs']()
                     offer()
                 ui.button('Add them', on_click=adopt) \
@@ -1677,27 +1722,17 @@ def _merit_suggestions(tables: dict, redraw: dict, holder):
     offer()
 
 
-def _rig_names_in_merit() -> List[str]:
+def _merit_sites() -> List[str]:
     """
-    Every rig Merit knows, once, by the name a certificate calls it.
+    Every site Merit holds, named exactly as Merit names it.
 
-    A rig has several sites -- offshore, onshore, onshore somewhere else -- and
-    Merit spells them "Deepwater Corcovado - Offshore" and "Deepwater Luanda
-    (DSL) - Onshore". A certificate is for the rig and not for where the rig's
-    paperwork is filed, so the location and the bracketed code both come off and
-    what is left is the rig.
+    Not a rig name derived by cutting the location off. A rig can be several
+    sites and they hold different joints: this roster has Corcovado offshore and
+    twice onshore, and fourteen rigs in all whose derived names collide. Deriving
+    one name for them meant the fill searched whichever site came first, which
+    is a wrong answer that looks like a right one.
     """
-    found = set()
-    for site in sites.sites():
-        name = re.split(r'\s*-\s+', site.name.strip(), maxsplit=1)[0]
-        name = re.sub(r'\s*\([^)]*\)\s*$', '', name)
-        # Merit holds both "Transocean Enabler" and "Transocean  Enabler". They
-        # are one rig, and offering both invites a code being attached to the
-        # spelling that happens not to be searched for.
-        name = ' '.join(name.split())
-        if name:
-            found.add(name)
-    return sorted(found)
+    return sorted({site.name.strip() for site in sites.sites() if site.name.strip()})
 
 
 def _customer_names_in_merit() -> List[str]:
@@ -1744,18 +1779,22 @@ def _known_and_merit(table: Dict[str, str], from_merit: List[str]) -> List[str]:
     return sorted(set(table) | set(from_merit))
 
 
-def _rigs_in_merit() -> Dict[str, str]:
+def _rigs_in_merit() -> Dict[str, codes.Code]:
     """
-    Rig codes Merit already publishes in its own site names.
+    Sites whose code Merit already publishes in its own name.
 
-    "Deepwater Luanda (DSL) - Onshore" says the code is DSL. Reading it is not
-    a guess; offering it rather than applying it is because the certificate
-    number is what depends on it.
+    "Deepwater Luanda (DSL) - Onshore" says the code is DSL and the rig is
+    Deepwater Luanda. Both come out of it: the entry keeps the site's whole
+    name, because that is what holds the joints, and the rig name without the
+    code or the location is what the certificate prints. Reading it is not a
+    guess; offering it rather than applying it is, because a certificate number
+    depends on it.
     """
-    import re
     found = {}
     for site in sites.sites():
-        match = re.match(r'^(.*?)\s*\(([A-Z]{2,5})\)', site.label.strip())
-        if match:
-            found[match.group(1).strip()] = match.group(2)
+        match = re.match(r'^(.*?)\s*\(([A-Z]{2,5})\)', site.name.strip())
+        if not match:
+            continue
+        printed = ' '.join(match.group(1).split())
+        found[site.name.strip()] = codes.Code(code=match.group(2), label=printed)
     return found

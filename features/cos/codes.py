@@ -44,14 +44,24 @@ DEFAULTS: Dict[str, Dict[str, str]] = {
         'Transocean': '1001',
         'Constellation': '1003',
     },
-    # Keyed on Merit's own name for the rig, because that is what the site
-    # search runs on. Two of these are filed under the customer as well as the
-    # rig, and were keyed on the short name until the roster showed that no
-    # site matched it: a fill for Amaralina Star reported every joint missing
-    # from a rig it was on.
+    # Keyed on a Merit site, exactly as Merit names it. A rig is a site: the
+    # site is what holds the joints and what a certificate is filed against, so
+    # a code that is not attached to one cannot be used for either.
+    #
+    # One rig can be several sites -- Corcovado is three, offshore and two
+    # onshore -- and they share a code and a printed name while holding
+    # different joints. That is why each is its own entry rather than one entry
+    # for a name derived by cutting the location off: derived that way,
+    # fourteen of this roster's rigs collapsed into seven, and the fill silently
+    # searched whichever of them came first.
     'rigs': {
         'Deepwater Aquila': 'DAQ',
-        'Deepwater Corcovado': 'CVD',
+        'Deepwater Corcovado - Offshore':
+            {'code': 'CVD', 'name': 'Deepwater Corcovado'},
+        'Deepwater Corcovado - Onshore Ex Paros':
+            {'code': 'CVD', 'name': 'Deepwater Corcovado'},
+        'Deepwater Corcovado - Onshore Brazil (Uninspected)':
+            {'code': 'CVD', 'name': 'Deepwater Corcovado'},
         'Constellation Amaralina Star': {'code': 'AMS', 'name': 'Amaralina Star'},
         'Constellation Brava Star': {'code': 'BVS', 'name': 'Brava Star'},
     },

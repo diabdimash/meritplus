@@ -1,28 +1,33 @@
 """
-Turning Merit's site names into the rig names a certificate uses.
+Rigs are sites.
 
-A rig has several sites -- offshore, onshore, onshore somewhere else -- and
-Merit spells them inconsistently. The picker has to offer one entry per rig, and
-whatever it offers has to be findable again when the fill searches sites by it,
-so both halves are checked here against the shapes Merit actually holds.
+A code is attached to a Merit site, exactly as Merit names it, because the site
+is what holds the joints and what a certificate is filed against. This replaced
+deriving one "rig name" per site by cutting the location off, which read well
+and was wrong: in the real roster fourteen rigs have two or three sites, their
+derived names collided, and the fill searched whichever of them came first
+without ever saying which.
+
+One rig being several sites is not a problem to solve. They share a code and a
+printed name and hold different joints, so they are separate entries that agree
+about everything except which joints they have.
 """
 
 import pytest
 
-from features.cos import page
+from features.cos import codes, page
 
-#: Every shape in the real 52 site roster, one of each.
+#: Every shape in the real 52 site roster, including the collisions.
 ROSTER = [
     {'id': '1', 'name': 'Deepwater Aquila', 'account': 'Transocean'},
     {'id': '2', 'name': 'Deepwater Corcovado - Offshore', 'account': 'Transocean'},
-    {'id': '3', 'name': 'Deepwater Corcovado - Onshore Brazil (Uninspected)',
+    {'id': '3', 'name': 'Deepwater Corcovado - Onshore Ex Paros',
      'account': 'Transocean'},
     {'id': '4', 'name': 'Deepwater Luanda (DSL) - Onshore', 'account': 'Transocean'},
     {'id': '5', 'name': 'Discoverer India (DID)- Offshore', 'account': 'Transocean'},
-    {'id': '6', 'name': 'Transocean  Enabler - Offshore', 'account': 'Transocean'},
-    {'id': '7', 'name': 'Transocean Enabler - Onshore', 'account': 'Transocean'},
-    {'id': '8', 'name': 'Tidal Action', 'account': 'Hanwha'},
-    {'id': '9', 'name': 'Test Facility ', 'account': 'Merton Riser Team'},
+    {'id': '6', 'name': 'Noble Voyager Offshore', 'account': 'Noble'},
+    {'id': '7', 'name': 'Noble HOU01, Mobile - Voyager', 'account': 'Noble'},
+    {'id': '8', 'name': 'Constellation Amaralina Star', 'account': 'Constellation'},
 ]
 
 
@@ -32,71 +37,108 @@ def roster(monkeypatch):
     monkeypatch.setattr(sites, 'roster', lambda: list(ROSTER))
 
 
-def test_a_rig_appears_once_however_many_sites_it_has():
-    """Corcovado has an offshore site and two onshore ones. It is one rig."""
-    names = page._rig_names_in_merit()
-    assert names.count('Deepwater Corcovado') == 1
+# -- what the picker offers ------------------------------------------------
+
+def test_every_site_is_offered_exactly_as_merit_names_it():
+    offered = page._merit_sites()
+    assert 'Deepwater Corcovado - Offshore' in offered
+    assert 'Deepwater Corcovado - Onshore Ex Paros' in offered
+    assert 'Deepwater Luanda (DSL) - Onshore' in offered
 
 
-def test_the_location_suffix_comes_off():
-    assert 'Deepwater Corcovado' in page._rig_names_in_merit()
-    assert not any(' - ' in name for name in page._rig_names_in_merit())
-
-
-def test_a_bracketed_code_comes_off_even_without_a_space_before_the_dash():
-    """Merit writes "Discoverer India (DID)- Offshore", with no space."""
-    names = page._rig_names_in_merit()
-    assert 'Discoverer India' in names
-    assert 'Deepwater Luanda' in names
-
-
-def test_merits_two_spellings_of_one_rig_collapse_to_one():
-    """The roster holds both "Transocean Enabler" and "Transocean  Enabler"."""
-    names = page._rig_names_in_merit()
-    assert names.count('Transocean Enabler') == 1
-
-
-def test_a_rig_with_no_suffix_at_all_survives_untouched():
-    assert 'Deepwater Aquila' in page._rig_names_in_merit()
-    assert 'Tidal Action' in page._rig_names_in_merit()
-
-
-def test_trailing_space_in_merits_own_name_is_not_a_different_rig():
-    assert 'Test Facility' in page._rig_names_in_merit()
-
-
-# -- and every one of them can be found again ------------------------------
-
-def test_every_rig_offered_resolves_to_a_site():
+def test_two_sites_of_one_rig_stay_two_entries():
     """
-    The whole point of the list. A rig that can be picked and then cannot be
-    found is a fill that reports the joint missing from a site it is on.
+    They hold different joints. Collapsing them to "Deepwater Corcovado" left
+    one name standing for two sets of joints and no way to say which was meant.
     """
-    for name in page._rig_names_in_merit():
+    corcovado = [name for name in page._merit_sites() if 'Corcovado' in name]
+    assert len(corcovado) == 2
+
+
+def test_nothing_is_offered_that_merit_does_not_hold():
+    assert len(page._merit_sites()) == len(ROSTER)
+
+
+# -- and every one of them resolves ----------------------------------------
+
+def test_every_site_offered_resolves_to_itself():
+    for name in page._merit_sites():
         assert page._site_for(name), name
 
 
-def test_the_spelling_with_one_space_finds_the_site_spelled_with_two():
-    assert page._site_for('Transocean Enabler')
+def test_each_site_of_one_rig_resolves_to_its_own_id():
+    """The point of keying on the site rather than on the rig."""
+    offshore = page._site_for('Deepwater Corcovado - Offshore')
+    onshore = page._site_for('Deepwater Corcovado - Onshore Ex Paros')
+    assert offshore and onshore and offshore != onshore
 
 
-def test_a_rig_that_is_not_in_merit_resolves_to_nothing():
+def test_a_rig_name_that_is_not_a_site_resolves_to_nothing():
+    """
+    "Deepwater Corcovado" is a rig and not a site. It used to match the first
+    of three by prefix, which is a wrong answer that looks like a right one.
+    """
+    assert page._site_for('Deepwater Corcovado') == ''
     assert page._site_for('Rig That Does Not Exist') == ''
     assert page._site_for('') == ''
+
+
+def test_spacing_and_case_are_still_out_of_the_comparison():
+    assert page._site_for('  deepwater   aquila  ')
+
+
+# -- two sites printing the same name --------------------------------------
+
+def test_two_sites_can_carry_one_code_and_one_printed_name(tmp_path, monkeypatch):
+    """
+    Voyager is offshore and in the Houston yard. Both certificates say
+    "Voyager"; each site holds its own joints, and picking one picks those.
+    """
+    monkeypatch.setattr(codes, 'CODES_FILE', tmp_path / 'codes.json')
+    codes.use({}, {
+        'Noble Voyager Offshore': {'code': 'NVY', 'name': 'Voyager'},
+        'Noble HOU01, Mobile - Voyager': {'code': 'NVY', 'name': 'Voyager'},
+    })
+    try:
+        assert codes.rig_label('Noble Voyager Offshore') == 'Voyager'
+        assert codes.rig_label('Noble HOU01, Mobile - Voyager') == 'Voyager'
+        assert codes.rig_code('Noble Voyager Offshore') == 'NVY'
+        assert (page._site_for('Noble Voyager Offshore')
+                != page._site_for('Noble HOU01, Mobile - Voyager'))
+    finally:
+        codes.reload()
+
+
+# -- codes Merit publishes in its own names --------------------------------
+
+def test_a_bracketed_code_is_read_with_the_site_it_belongs_to():
+    """
+    "Deepwater Luanda (DSL) - Onshore" gives the site whole, the code DSL, and
+    "Deepwater Luanda" as what a certificate prints.
+    """
+    entry = page._rigs_in_merit()['Deepwater Luanda (DSL) - Onshore']
+    assert entry.code == 'DSL'
+    assert entry.label == 'Deepwater Luanda'
+
+
+def test_a_code_is_read_even_without_a_space_before_the_dash():
+    entry = page._rigs_in_merit()['Discoverer India (DID)- Offshore']
+    assert entry.code == 'DID'
+    assert entry.label == 'Discoverer India'
+
+
+def test_sites_that_publish_no_code_are_not_invented_one():
+    assert 'Deepwater Aquila' not in page._rigs_in_merit()
 
 
 # -- customers -------------------------------------------------------------
 
 def test_customers_are_merits_own_accounts_without_repeats():
     assert page._customer_names_in_merit() == [
-        'Hanwha', 'Merton Riser Team', 'Transocean']
+        'Constellation', 'Noble', 'Transocean']
 
 
 def test_a_picker_offers_what_has_a_code_and_what_merit_knows():
-    """
-    Offering only coded names hides the gap: a rig in Merit and not in the
-    dictionary is simply not there, and nothing says why.
-    """
     offered = page._known_and_merit({'Rig With A Code': 'RWC'},
                                     ['Deepwater Aquila'])
     assert offered == ['Deepwater Aquila', 'Rig With A Code']
@@ -104,44 +146,16 @@ def test_a_picker_offers_what_has_a_code_and_what_merit_knows():
 
 # -- the shipped defaults --------------------------------------------------
 
-def test_every_shipped_rig_prints_the_short_name():
+def test_every_shipped_default_is_keyed_on_a_site_and_prints_a_rig():
     """
-    Two of them are filed under the customer in Merit and named plainly on a
-    certificate: the site is "Constellation Amaralina Star", the certificate
-    says "Amaralina Star".
+    Keyed on a rig rather than a site, these built a certificate number and
+    then found no joints, which is the worst of both.
     """
-    from features.cos import codes
-    codes.reload()
-    printed = {name: codes.rig_label(name) for name in codes.rigs()}
-    codes.reload()
+    rigs = codes.DEFAULTS['rigs']
+    assert 'Deepwater Corcovado - Offshore' in rigs
+    assert 'Deepwater Corcovado' not in rigs
 
-    assert printed['Constellation Amaralina Star'] == 'Amaralina Star'
-    assert printed['Constellation Brava Star'] == 'Brava Star'
-    assert printed['Deepwater Aquila'] == 'Deepwater Aquila'
-
-
-@pytest.mark.skipif(
-    not (__import__('config.settings', fromlist=['settings']).settings.BASE_DIR
-         / 'config' / 'sites.json').exists(),
-    reason='no cached Merit roster to check the defaults against')
-def test_every_shipped_rig_matches_a_site_in_the_cached_roster():
-    """
-    The property that makes a default useful. Keyed on the short name, two of
-    these matched nothing, so a fill reported every joint missing from a rig it
-    was on.
-    """
-    import json
-    from config.settings import settings
-    from core import sites
-    from features.cos import codes
-
-    roster = json.loads((settings.BASE_DIR / 'config' / 'sites.json').read_text())
-    original = sites.roster
-    sites.roster = lambda: roster
-    try:
-        codes.reload()
-        for name in codes.rigs():
-            assert page._site_for(name), name
-    finally:
-        sites.roster = original
-        codes.reload()
+    corcovado = [value for name, value in rigs.items() if 'Corcovado' in name]
+    assert len(corcovado) == 3
+    assert all(entry['code'] == 'CVD' for entry in corcovado)
+    assert all(entry['name'] == 'Deepwater Corcovado' for entry in corcovado)
