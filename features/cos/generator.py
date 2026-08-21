@@ -27,11 +27,15 @@ class COSGenerator:
         self.output_dir.mkdir(parents=True, exist_ok=True)
     
     def get_available_templates(self) -> List[str]:
-        """Get list of available Word templates"""
-        templates = []
-        if self.template_dir.exists():
-            templates = [f.name for f in self.template_dir.glob('*.docx') if not f.name.startswith('~')]
-        return templates
+        """
+        Every template that can be generated from.
+
+        Asked of features.cos.templates rather than globbed here, because a
+        template added through the app is written to the data directory and
+        this directory only holds the ones that ship with the application.
+        """
+        from features.cos import templates
+        return templates.names()
     
     def extract_placeholders(self, template_path: str) -> List[str]:
         """

@@ -68,3 +68,7 @@ config/cos_codes.json
 # coverage runs
 .coverage
 htmlcov/
+
+# written at runtime, under DATA_DIR
+config/hidden_templates.json
+config/cos_templates/
