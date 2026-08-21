@@ -9,13 +9,12 @@ in the customer's system as issued by them.
 """
 
 import datetime
-import os
 from unittest import mock
 
 import pytest
 from nicegui import app
 
-from features.cos import page, uploader
+from features.cos import page
 
 D = datetime.datetime
 
@@ -59,71 +58,8 @@ def test_every_offered_source_is_one_this_can_resolve():
         assert number(name, **VALUES), name
 
 
-# -- what reaches Merit ----------------------------------------------------
-
-def send(**kw):
-    """Call create_certificate and give back the payload it posted."""
-    up = uploader.COSUploader()
-    up.upload_file = lambda path: 'generated.pdf'
-    up.session = mock.Mock()
-    up.session.post.return_value = mock.Mock(status_code=200,
-                                             json=lambda: {'success': True})
-    os.makedirs('outputs/temp', exist_ok=True)
-    probe = 'outputs/temp/_filing_probe.pdf'
-    with open(probe, 'wb') as handle:
-        handle.write(b'x')
-    try:
-        fields = dict(riser_id='r', site_id='s', file_path=probe,
-                      certificate_number='1001-DAQ-LGS045-2009148310450-26-2',
-                      issue_date=D(2026, 8, 10), expiry_date=D(2027, 8, 10))
-        fields.update(kw)
-        up.create_certificate(**fields)
-    finally:
-        os.remove(probe)
-    return up.session.post.call_args.kwargs['json']['data']['librarydocument']
-
-
-def test_the_name_given_is_the_name_recorded():
-    assert send(issued_by='A Tester')['certificateIssuedBy'] == 'A Tester'
-
-
-def test_nobody_is_recorded_when_nobody_is_given():
-    """Rather than a colleague, which is what it used to be."""
-    assert send()['certificateIssuedBy'] == ''
-
-
-def test_a_certificate_is_current_by_default():
-    assert send()['isCurrentCertificate'] is True
-
-
-def test_it_can_be_filed_without_standing_the_last_one_down():
-    document = send(is_current=False)
-    assert document['isCurrentCertificate'] is False
-    # the same answer on the joint's own link to it, or Merit shows the
-    # document as superseded while the joint still points at it as current
-    assert document['riserLibraryDocuments'][0]['iscurrentcertificate'] is False
-
-
-def test_the_number_filed_is_the_one_the_caller_chose():
-    assert send(certificate_number='20091483-10450')['certificateNumber'] \
-        == '20091483-10450'
-
-
-def test_the_revision_is_read_from_the_number_when_none_is_given():
-    assert send()['revision'] == 2
-
-
-def test_an_explicit_revision_wins_over_the_number():
-    """
-    Filed under a serial, the number carries no revision to read. The caller
-    knows it from the certificate and says so.
-    """
-    assert send(certificate_number='20091483-10450', revision=2)['revision'] == 2
-
-
-def test_a_number_with_no_revision_in_it_falls_back_to_one():
-    assert send(certificate_number='20091483-10450')['revision'] == 1
-
+# What reaches Merit from these choices is covered in test_merit_client.py,
+# which owns the payload now that both features build it the one way.
 
 # -- remembering it --------------------------------------------------------
 

@@ -5,10 +5,25 @@ Handles all API interactions with proper error handling and retries
 
 import requests
 import time
-from typing import Dict, List, Optional, Any
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Any, Tuple
 from core.logger import logger
 from core.auth import AuthManager
 from config.settings import settings
+from domain.serials import same_serial
+
+
+#: Merit's document types. The record is the same either way; the type is what
+#: tells a certificate from a data book in its own screens.
+ATTACHMENT_CERTIFICATE = '1'
+ATTACHMENT_DATA_BOOK = '4'
+
+
+def _stamp(moment: Optional[datetime]) -> Optional[int]:
+    """A date as Merit takes it, or nothing. Merit accepts null for no expiry."""
+    return int(moment.timestamp()) if moment else None
 
 
 class MeritAPIClient:
@@ -17,6 +32,8 @@ class MeritAPIClient:
     def __init__(self, auth_manager: AuthManager):
         self.auth = auth_manager
         self.base_url = settings.BASE_URL
+        #: One site's risers, read once per client. See `risers_on_site`.
+        self._rosters: Dict[str, List[Dict]] = {}
     
     def search_inspections(self, site_ids: List[str], count: int = 300) -> Optional[Dict]:
         """
@@ -237,6 +254,181 @@ class MeritAPIClient:
         except Exception as e:
             logger.error(f"Error searching risers: {e}")
             return []
+
+
+    # ------------------------------------------------- library documents
+    #
+    # A certificate and a data book are the same record to Merit, told apart by
+    # their attachment type. Both were built and posted separately, in features
+    # that each had their own copy of the endpoint, the envelope and the
+    # headers -- so a fix to one was a fix to one.
+
+    def upload_library_file(self, file_path) -> Optional[str]:
+        """
+        Put the file itself on Merit, and give back the name it stored it under.
+
+        That name is what the document record then points at, so a document
+        saved without one points at nothing.
+        """
+        path = Path(file_path)
+        if not path.exists():
+            logger.error(f"File not found: {path}")
+            return None
+
+        # Content-Type is left off deliberately. The session headers set
+        # application/json, and requests has to set multipart itself so that it
+        # carries the boundary; sending both uploads a file Merit cannot read.
+        headers = {
+            'Accept': '*/*',
+            'User-Agent': self.auth.get_session_headers().get('User-Agent', ''),
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+        try:
+            with open(path, 'rb') as handle:
+                response = self._make_request(
+                    'POST', f"{self.base_url}/libraryFiles",
+                    headers=headers,
+                    files={'file': (path.name, handle, 'application/pdf')})
+        except OSError as exc:
+            logger.error(f"Could not read {path.name}: {exc}")
+            return None
+
+        if not response or response.status_code != 201:
+            logger.error("File upload failed: "
+                         f"{response.status_code if response else 'no response'}")
+            return None
+        try:
+            data = (response.json() or {}).get('data') or {}
+        except ValueError:
+            logger.error("Upload response is not JSON")
+            return None
+        name = data.get('GeneratedFilename') if isinstance(data, dict) else None
+        if not name:
+            logger.error("Merit accepted the file but named no stored copy")
+            return None
+        logger.info(f"File uploaded: {name}")
+        return name
+
+    def save_library_document(self, riser_id: str, site_id: str,
+                              generated_filename: str, original_filename: str,
+                              size_in_bytes: int, number: str,
+                              attachment_type: str,
+                              issued_by: str = '',
+                              issue_date: Optional[datetime] = None,
+                              expiry_date: Optional[datetime] = None,
+                              is_current: bool = False,
+                              revision: int = 1,
+                              title: str = '') -> Tuple[bool, str]:
+        """
+        Record an already uploaded file against a riser and a site.
+
+        Returns whether it went and, if it did not, what Merit said. The two
+        callers reported failure differently -- one a bool, one a reason -- so
+        both are given here and each keeps the half it uses.
+        """
+        document_id = str(uuid.uuid4())
+        document = {
+            "action": "create",
+            "id": document_id,
+            "certificateIssueDate": _stamp(issue_date or datetime.now()),
+            "certificateExpirationDate": _stamp(expiry_date),
+            "certificateIssuedBy": issued_by,
+            "certificateNumber": number,
+            "certificateTitle": title,
+            "attachmentType": str(attachment_type),
+            "generatedFilename": generated_filename,
+            "originalFilename": original_filename,
+            "isCurrentCertificate": bool(is_current),
+            "revision": int(revision),
+            "sizeInBytes": int(size_in_bytes),
+            "riserLibraryDocuments": [{
+                "riserid": riser_id,
+                "librarydocumentid": document_id,
+                # The same answer as the document's own. Set apart, Merit shows
+                # the document as superseded while the joint still points at it
+                # as the one in force.
+                "iscurrentcertificate": bool(is_current),
+            }],
+            "siteLibraryDocuments": [{
+                "siteid": site_id,
+                "librarydocumentid": document_id,
+            }],
+            "accountLibraryDocuments": [],
+            "boltsAndInsertsLibraryDocuments": [],
+        }
+
+        headers = dict(self.auth.get_session_headers())
+        headers['Referer'] = f"{self.base_url}/riser-details.html?riserid={riser_id}"
+
+        response = self._make_request(
+            'POST', f"{self.base_url}/saveLibraryDocument", headers=headers,
+            json={"data": {"librarydocument": document, "newLibraryDocument": {}}})
+
+        if not response:
+            return False, 'Merit did not answer'
+        if response.status_code != 200:
+            return False, f'Merit answered {response.status_code}'
+        try:
+            result = response.json() or {}
+        except ValueError:
+            return False, 'Merit answered with something that is not JSON'
+        if result.get('success'):
+            logger.info(f"Filed {number} against riser {riser_id}")
+            return True, ''
+        return False, str(result.get('message') or 'Merit refused it')
+
+    def file_library_document(self, file_path, **fields) -> Tuple[bool, str]:
+        """
+        Upload a file and record it, which is the only order that works.
+
+        Every caller did these two together and none of them wanted one
+        without the other.
+        """
+        path = Path(file_path)
+        generated = self.upload_library_file(path)
+        if not generated:
+            return False, 'The file would not upload'
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            return False, f'Could not size {path.name}: {exc}'
+        return self.save_library_document(
+            generated_filename=generated, original_filename=path.name,
+            size_in_bytes=size, **fields)
+
+    def risers_on_site(self, site_id: str) -> List[Dict]:
+        """
+        Every riser on one site, read once and kept.
+
+        Looking each serial up with its own search meant filing a run of fifty
+        documents fetched the same roster fifty times, and the run took as long
+        as the fetching rather than as long as the uploading.
+        """
+        if site_id not in self._rosters:
+            self._rosters[site_id] = self.search_risers([site_id])
+        return self._rosters[site_id]
+
+    def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Dict]:
+        """
+        The riser on this site carrying this serial, or None.
+
+        Serials are compared with their punctuation taken out of both. Merit
+        holds 11053607-001-76192 and a certificate number carries
+        1105360700176192, so a literal comparison finds nothing and the
+        document is reported as having no joint to go against.
+        """
+        for riser in self.risers_on_site(site_id):
+            if same_serial(str(riser.get('serialNumber') or '').strip(),
+                                  serial_number):
+                return {
+                    'id': riser['id'],
+                    'serialNumber': str(riser.get('serialNumber') or '').strip(),
+                    'jointNumber': str(riser.get('jointNumber') or '').strip(),
+                    'status': (riser.get('status') or {}).get('id', 'N/A'),
+                    'rig_name': (riser.get('rig') or {}).get('name', 'N/A'),
+                }
+        logger.warning(f"No riser with serial {serial_number} on site {site_id}")
+        return None
 
     def get_sites(self) -> List[Dict]:
         """

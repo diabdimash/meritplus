@@ -31,6 +31,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
+# Both live in domain now: core matches serials when it files a document and
+# must not import a feature to do it. Re-exported here because the stripping
+# comes from how a certificate number is built, and this is where callers look.
+from domain.serials import same_serial, strip_dashes
+
 #: What generate_bulk puts in front of the certificate number when naming a file.
 FILE_PREFIX = 'COS Letter_'
 
@@ -39,28 +44,6 @@ _PATTERN = re.compile(
     r'^(?P<customer>[A-Za-z0-9]+)-(?P<rig>[A-Za-z0-9]+)-(?P<joint>[A-Za-z0-9]+)'
     r'-(?P<serial>[A-Za-z0-9]+)-(?P<year>\d{2})-(?P<revision>\d+)$'
 )
-
-
-def strip_dashes(value) -> str:
-    """
-    A joint number or serial as it appears inside a certificate number.
-
-    The spreadsheet did this with SUBSTITUTE(x,"-",""). Any whitespace goes too,
-    because a serial pasted out of Merit sometimes carries a trailing space and
-    that would otherwise produce a different number for the same joint.
-    """
-    return re.sub(r'[\s-]+', '', str(value or ''))
-
-
-def same_serial(one, other) -> bool:
-    """
-    Whether two serials are the same joint, ignoring how they are punctuated.
-
-    Merit holds ``11053607-001-76192``; a certificate number and therefore a
-    filename holds ``1105360700176192``. Comparing them literally finds nothing.
-    """
-    return (strip_dashes(one).casefold() == strip_dashes(other).casefold()
-            and strip_dashes(one) != '')
 
 
 @dataclass(frozen=True)

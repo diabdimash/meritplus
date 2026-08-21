@@ -39,6 +39,7 @@ from nicegui import app, events, ui
 
 from config.settings import settings
 from core import files, session, sites
+from core.api_client import ATTACHMENT_CERTIFICATE, MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
 from features.cos import codes, fill, naming, reader, sheet, source
@@ -917,18 +918,16 @@ def _upload(state: dict, panels: dict):
 
 
 async def _run_upload(state, panels, ready, site_id, choices, auth, owner):
-    from features.cos.uploader import COSUploader
 
     job = job_manager.create_job(f'{len(ready)} certificates to Merit',
                                  owner=owner, kind=KIND)
 
     def work(current_job, *_):
-        uploader = COSUploader()
-        uploader.session = auth.session
+        merit = MeritAPIClient(auth)
         filed, refused = 0, 0
         for index, certificate in enumerate(ready, start=1):
             current_job.progress.update(index, len(ready), certificate.name)
-            riser = uploader.find_riser_by_serial(site_id, certificate.serial)
+            riser = merit.find_riser_by_serial(site_id, certificate.serial)
             if not riser:
                 certificate.filed = False
                 certificate.outcome = (
@@ -948,17 +947,19 @@ async def _run_upload(state, panels, ready, site_id, choices, auth, owner):
                 refused += 1
                 continue
             parsed = naming.parse(certificate.certificate_number)
-            sent = uploader.create_certificate(
+            sent, why = merit.file_library_document(
+                certificate.path,
                 riser_id=riser['id'], site_id=site_id,
-                file_path=str(certificate.path),
-                certificate_number=number,
+                number=number, attachment_type=ATTACHMENT_CERTIFICATE,
                 issue_date=certificate.issue_date,
                 expiry_date=certificate.expiry_date,
                 issued_by=choices['issued_by'],
                 is_current=choices['is_current'],
                 revision=int(parsed.revision) if parsed else 1)
             certificate.filed = bool(sent)
-            certificate.outcome = 'Filed in Merit' if sent else 'Merit refused it'
+            # What Merit said, rather than that it said no. A run that refuses
+            # everything for one reason read as a run that refused everything.
+            certificate.outcome = 'Filed in Merit' if sent else why
             filed += 1 if sent else 0
             refused += 0 if sent else 1
 
@@ -1427,20 +1428,18 @@ def _file_generated(state: dict, job):
 
 async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
                          owner, source_job):
-    from features.cos.uploader import COSUploader
 
     job = job_manager.create_job(f'{len(pairs)} certificates to Merit',
                                  owner=owner, kind=KIND)
 
     def work(current_job, *_):
-        uploader = COSUploader()
-        uploader.session = auth.session
+        merit = MeritAPIClient(auth)
         filed, refused, reasons = 0, 0, []
 
         for index, (entry, document) in enumerate(pairs, start=1):
             current_job.progress.update(index, len(pairs), document.name)
             serial = str(entry.get('SerialNum') or '')
-            riser = uploader.find_riser_by_serial(site_id, serial)
+            riser = merit.find_riser_by_serial(site_id, serial)
             if not riser:
                 refused += 1
                 reasons.append(f'{document.name}: no riser {serial} on that site')
@@ -1465,10 +1464,10 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
                     f'number is empty for this joint')
                 continue
             parsed = naming.parse(str(entry.get('certNum') or ''))
-            sent = uploader.create_certificate(
+            sent, why = merit.file_library_document(
+                document,
                 riser_id=riser['id'], site_id=site_id,
-                file_path=str(document),
-                certificate_number=number,
+                number=number, attachment_type=ATTACHMENT_CERTIFICATE,
                 issue_date=issued, expiry_date=expires,
                 issued_by=choices['issued_by'],
                 is_current=choices['is_current'],
@@ -1477,7 +1476,7 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
                 filed += 1
             else:
                 refused += 1
-                reasons.append(f'{document.name}: Merit refused it')
+                reasons.append(f'{document.name}: {why}')
 
         current_job.record('Filed', filed)
         if refused:

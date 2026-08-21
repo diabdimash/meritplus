@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from features.cos import naming, sheet, uploader
+from features.cos import sheet
 from features.cos import page
 
 D = datetime.datetime
@@ -101,71 +101,6 @@ def test_a_failed_upload_clears_the_selection_and_the_notes():
 
 
 # -- filing ----------------------------------------------------------------
-
-def test_the_revision_filed_is_the_one_the_number_carries():
-    """Pinned at 1, a certificate numbered ...-26-2 was filed as revision 1."""
-    sent = {}
-    up = uploader.COSUploader()
-    up.upload_file = lambda path: 'generated.pdf'
-    up.session = Mock()
-    up.session.post.return_value = Mock(status_code=200,
-                                        json=lambda: {'success': True})
-
-    import os
-    os.makedirs('outputs/temp', exist_ok=True)
-    probe = 'outputs/temp/_gate_probe.pdf'
-    with open(probe, 'wb') as handle:
-        handle.write(b'x')
-    try:
-        up.create_certificate(
-            riser_id='r', site_id='s', file_path=probe,
-            certificate_number='1001-DAQ-LGS045-2009148310450-26-3',
-            issue_date=D(2026, 8, 10), expiry_date=D(2027, 8, 10))
-        payload = up.session.post.call_args.kwargs['json']
-        sent = payload['data']['librarydocument']
-    finally:
-        os.remove(probe)
-
-    assert sent['revision'] == 3
-    assert sent['certificateNumber'].endswith('-26-3')
-
-
-def test_nobody_is_the_default_signatory():
-    """It defaulted to a colleague's name, on runs made by anyone."""
-    import inspect
-    signature = inspect.signature(uploader.COSUploader.create_certificate)
-    assert signature.parameters['issued_by'].default == ''
-
-
-def test_a_site_roster_is_read_once_however_many_serials_are_looked_up():
-    """Fifty certificates fetched the same roster fifty times."""
-    up = uploader.COSUploader()
-    calls = []
-
-    def fetch(site_id):
-        calls.append(site_id)
-        return [{'id': 'r1', 'serialNumber': '11053607-001-76192',
-                 'jointNumber': 'LGS-045'}]
-
-    up._fetch_site_risers = fetch
-    for _ in range(50):
-        up.find_riser_by_serial('site-1', '1105360700176192')
-    assert len(calls) == 1
-
-
-def test_a_serial_is_matched_with_its_punctuation_stripped():
-    """Merit holds 11053607-001-76192; a filename holds 1105360700176192."""
-    up = uploader.COSUploader()
-    up._fetch_site_risers = lambda site_id: [
-        {'id': 'r1', 'serialNumber': '11053607-001-76192', 'jointNumber': 'LGS-045'}]
-    assert up.find_riser_by_serial('s', '1105360700176192')['id'] == 'r1'
-    assert up.find_riser_by_serial('s', 'not-this-one') is None
-
-
-def test_the_dead_login_is_gone():
-    """It posted credentials and nothing ever called it."""
-    assert not hasattr(uploader.COSUploader, 'login')
-
 
 def test_gather_no_longer_takes_a_parameter_it_ignores():
     import inspect

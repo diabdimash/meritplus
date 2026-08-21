@@ -253,9 +253,13 @@ def create_databook_page():
                         
                         # Issued By
                         ui.label('Document Settings').classes('text-caption text-grey-7')
+                        # Asked for rather than defaulted. A colleague's name
+                        # was filled in, so a run by anyone who never looked at
+                        # this field was recorded in the customer's system as
+                        # issued by them.
                         issued_by_input = ui.input(
                             label='Issued By',
-                            value='Drew Freeman'
+                            placeholder='The name Merit records against these'
                         ).props('outlined dense').classes('w-full')
                         ui_state['issued_by'] = issued_by_input
                         
