@@ -461,10 +461,6 @@ class COSGenerator:
                 made = convert.to_pdf(word_path, self.output_dir)
                 if made:
                     results['pdf'] = str(made)
-                else:
-                    results['error'] = (
-                        'No PDF could be made: this machine has neither '
-                        'Microsoft Word nor LibreOffice.')
 
             if output_pdf and word_app:
                 pdf_path = self.output_dir / f"{clean_name}.pdf"
@@ -527,8 +523,13 @@ class COSGenerator:
                             if output_word:
                                 results['word'] = str(word_path)
             
-            elif output_pdf and not word_app:
-                results['error'] = "Word not available for PDF conversion"
+            elif output_pdf and not results['pdf']:
+                # Only when nothing made one. LibreOffice runs just above, and
+                # this branch used to overwrite a PDF it had just written with
+                # "Word not available", so a converted run reported as failed.
+                results['error'] = (
+                    'No PDF could be made: this machine has neither Microsoft '
+                    'Word nor LibreOffice.')
                 if output_word:
                     results['word'] = str(word_path)
             

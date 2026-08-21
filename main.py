@@ -18,40 +18,14 @@ logger = setup_logger()
 
 def init_app():
     """Initialize the NiceGUI application"""
-    # Add custom CSS for better UI
-    ui.add_head_html('''
-        <style>
-            .q-card {
-                transition: transform 0.2s, box-shadow 0.2s;
-            }
-            .q-card:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 8px 16px rgba(0,0,0,0.1);
-            }
-            .status-badge {
-                padding: 4px 12px;
-                border-radius: 12px;
-                font-size: 0.85rem;
-                font-weight: 500;
-            }
-            .status-running {
-                background: #e3f2fd;
-                color: #1976d2;
-            }
-            .status-success {
-                background: #e8f5e9;
-                color: #388e3c;
-            }
-            .status-error {
-                background: #ffebee;
-                color: #d32f2f;
-            }
-            .module-card {
-                border-left: 4px solid #1976d2;
-            }
-        </style>
-    ''')
-    
+    # Styling belongs to ui/theme.py, which every page applies through
+    # app_shell. What used to be here was a block of CSS for classes nothing
+    # has used since that existed -- and, added at global scope, it stopped
+    # NiceGUI 3 starting at all:
+    #
+    #   RuntimeError: ui.add_head_html ... has been called inside the global
+    #   scope while using ui.page
+    #
     # Sweeping jobs, sessions and old files is registered here and started on
     # the event loop. It cannot start here: init_app runs before ui.run, so
     # there is no loop yet, which is why the previous attempt at this sat
