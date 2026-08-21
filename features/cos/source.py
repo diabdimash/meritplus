@@ -18,7 +18,7 @@ for a session or a page.
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Optional
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
@@ -50,7 +50,7 @@ class Roster:
         return len(self.by_serial)
 
 
-def gather(auth, site_id: str, wanted: Optional[List[JointFacts]] = None,
+def gather(auth, site_id: str,
            progress: Optional[Callable[[int, int, str], None]] = None) -> Roster:
     """
     Build the roster for one site.

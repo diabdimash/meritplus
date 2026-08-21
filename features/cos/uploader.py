@@ -11,62 +11,57 @@ from core.logger import logger
 from features.cos import naming
 
 
+#: How many risers a site search asks for. A site with more than this needs
+#: paging rather than a bigger number, so it is named and warned about.
+ROSTER_LIMIT = 500
+
+
 class COSUploader:
     """Upload certificates to Merit system"""
     
     def __init__(self):
         self.session = requests.Session()
         self.base_url = "https://merit.mertonriser.com"
-        self.cookies = {}
-    
-    def login(self, username: str, password: str) -> bool:
-        """Login to Merit system"""
-        try:
-            logger.info("Logging into Merit system...")
-            
-            # Get login page first
-            self.session.get(f"{self.base_url}/login.html")
-            
-            login_data = {
-                'email': username,
-                'latestTermsAndConditionVersion': 1,
-                'password': password
-            }
-            
-            headers = {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json, text/plain, */*',
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                'X-Requested-With': 'XMLHttpRequest'
-            }
-            
-            response = self.session.post(
-                f"{self.base_url}/login",
-                json=login_data,
-                headers=headers
-            )
-            
-            if response.status_code == 200:
-                self.cookies = dict(self.session.cookies)
-                logger.info("Login successful")
-                return True
-            
-            logger.error(f"Login failed: {response.status_code}")
-            return False
-            
-        except Exception as e:
-            logger.error(f"Login error: {e}")
-            return False
+        #: One site's risers, fetched once. Filing fifty certificates used to
+        #: fetch the whole roster fifty times, once per serial looked up.
+        self._roster = {}
     
     def find_riser_by_serial(self, site_id: str, serial_number: str) -> dict:
-        """Find riser by serial number"""
+        """
+        The riser on this site carrying this serial, or None.
+
+        The site's roster is fetched once and kept. Looking each serial up with
+        its own search meant filing a run of fifty certificates fetched the same
+        three hundred risers fifty times, and the run took as long as the
+        fetching rather than as long as the uploading.
+        """
+        risers = self._site_risers(site_id)
+        for riser in risers:
+            if naming.same_serial(str(riser.get('serialNumber') or '').strip(),
+                                  serial_number):
+                return {
+                    'id': riser['id'],
+                    'serialNumber': str(riser.get('serialNumber') or '').strip(),
+                    'jointNumber': str(riser.get('jointNumber') or '').strip(),
+                }
+        logger.warning(f"Riser not found for serial: {serial_number}")
+        return None
+
+    def _site_risers(self, site_id: str) -> list:
+        """Every riser on a site, fetched once per uploader."""
+        if site_id in self._roster:
+            return self._roster[site_id]
+        self._roster[site_id] = self._fetch_site_risers(site_id)
+        return self._roster[site_id]
+
+    def _fetch_site_risers(self, site_id: str) -> list:
         try:
-            logger.info(f"Searching for riser with serial: {serial_number}")
+            logger.info(f"Reading the risers on site {site_id}")
             
             payload = {
                 "data": {
                     "term": "",
-                    "count": 300,
+                    "count": ROSTER_LIMIT,
                     "page": 1,
                     "sortDir": "desc",
                     "sortCol": "jointnumber",
@@ -92,42 +87,34 @@ class COSUploader:
                 "X-Requested-With": "XMLHttpRequest",
             }
             
-            response = requests.post(
+            response = self.session.post(
                 f"{self.base_url}/searchRisers",
                 json=payload,
-                headers=headers,
-                cookies=self.cookies
+                headers=headers
             )
             
-            if response.status_code == 200:
-                data = response.json()
-                
-                if data.get('success') and 'data' in data:
-                    risers = data['data'].get('risers', [])
-                    
-                    for riser in risers:
-                        riser_serial = str(riser.get('serialNumber', '')).strip()
+            if response.status_code != 200:
+                logger.error(f"Could not read site {site_id}: {response.status_code}")
+                return []
 
-                        # Compared with the punctuation stripped from both. A
-                        # serial taken from a filename has already lost its
-                        # dashes -- the certificate number carries
-                        # 1105360700176192 where Merit carries
-                        # 11053607-001-76192 -- so a literal match finds
-                        # nothing and the certificate is reported as having no
-                        # riser.
-                        if naming.same_serial(riser_serial, serial_number):
-                            return {
-                                'id': riser['id'],
-                                'serialNumber': riser_serial,
-                                'jointNumber': str(riser.get('jointNumber', '')).strip()
-                            }
-            
-            logger.warning(f"Riser not found for serial: {serial_number}")
-            return None
-            
+            data = response.json()
+            if not (data.get('success') and 'data' in data):
+                return []
+            risers = data['data'].get('risers', [])
+
+            # Said out loud rather than truncated in silence. A site holding
+            # more joints than were asked for would otherwise report the ones
+            # past the limit as not being on it.
+            if len(risers) >= ROSTER_LIMIT:
+                logger.warning(
+                    f"Site {site_id} returned {len(risers)} risers, the most "
+                    f"that were asked for. A joint past that limit will be "
+                    f"reported as not on this site.")
+            return risers
+
         except Exception as e:
-            logger.error(f"Error finding riser: {e}")
-            return None
+            logger.error(f"Error reading site risers: {e}")
+            return []
     
     def upload_file(self, file_path: str) -> str:
         """Upload file to server"""
@@ -174,9 +161,15 @@ class COSUploader:
         certificate_number: str,
         issue_date: datetime,
         expiry_date: datetime,
-        issued_by: str = "Drew Freeman"
+        issued_by: str = ""
     ) -> bool:
-        """Create certificate in Merit system"""
+        """
+        File one certificate against a riser in Merit.
+
+        `issued_by` defaults to nobody rather than to a name. It defaulted to a
+        colleague's, which meant a run made by anyone who left the field blank
+        was recorded in the customer's system as issued by them.
+        """
         try:
             # Upload file first
             generated_filename = self.upload_file(file_path)
@@ -188,6 +181,12 @@ class COSUploader:
             file_size = os.path.getsize(file_path)
             original_filename = os.path.basename(file_path)
             document_id = str(uuid.uuid4())
+
+            # The revision the number itself carries. Pinned at 1, a certificate
+            # numbered ...-26-2 was filed as revision 1, so Merit disagreed with
+            # the document about which issue it was.
+            parsed = naming.parse(certificate_number)
+            revision = int(parsed.revision) if parsed else 1
             
             issue_timestamp = int(issue_date.timestamp())
             expiry_timestamp = int(expiry_date.timestamp())
@@ -206,7 +205,7 @@ class COSUploader:
                         "generatedFilename": generated_filename,
                         "originalFilename": original_filename,
                         "isCurrentCertificate": True,
-                        "revision": 1,
+                        "revision": revision,
                         "sizeInBytes": file_size,
                         "riserLibraryDocuments": [{
                             "riserid": riser_id,
@@ -231,11 +230,10 @@ class COSUploader:
                 "X-Requested-With": "XMLHttpRequest"
             }
             
-            response = requests.post(
+            response = self.session.post(
                 f"{self.base_url}/saveLibraryDocument",
                 json=payload,
-                headers=headers,
-                cookies=self.cookies
+                headers=headers
             )
             
             if response.status_code == 200:

@@ -93,6 +93,12 @@ REQUIRED = (('certNum', 'certificate number'),
             ('IssueDate', 'last inspection date'),
             ('NextInspectDate', 'next inspection date'))
 
+#: Of those, the two that have to read as a date and not merely be filled in.
+#: A cell holding "TBC" is filled in. It printed on the certificate as TBC and
+#: was filed in Merit as the day the button was pressed, because the only check
+#: was that the cell was not empty.
+DATE_COLUMNS = ('IssueDate', 'NextInspectDate')
+
 MAX_WIDTH = 1360
 
 
@@ -386,6 +392,11 @@ async def _load_sheet(state: dict, event: events.UploadEventArguments):
         logger.error(f"Could not read the workbook: {exc}")
         state['rows'] = []
         state['sheet'] = None
+        # Both are held by position against rows that have just gone. Left
+        # behind, the next row added by hand inherited a note about a joint
+        # from the sheet that failed to load.
+        state['selected'] = set()
+        state['problems'] = {}
         _say(state, f'Could not read that workbook: {exc}', 'critical')
     _after_change(state)
 
@@ -685,7 +696,13 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
                     auth, year, revision):
     """Gather from Merit, then apply the rules row by row."""
     try:
-        roster = await asyncio.to_thread(source.gather, auth, site_id)
+        # Written from the worker thread and drawn by the page's own timer.
+        # Reading a big rig is a minute of one unchanging message otherwise,
+        # which reads as a page that has stopped.
+        def note(done, total, message):
+            state['busy'] = f'{message} ({done} of {total})'
+
+        roster = await asyncio.to_thread(source.gather, auth, site_id, note)
         if not len(roster):
             _say(state, 'Merit returned no joints for that site', 'caution')
             return
@@ -886,7 +903,6 @@ async def _run_upload(state, panels, ready, site_id, issued_by, auth, owner):
     def work(current_job, *_):
         uploader = COSUploader()
         uploader.session = auth.session
-        uploader.cookies = dict(auth.session.cookies)
         filed, refused = 0, 0
         for index, certificate in enumerate(ready, start=1):
             current_job.progress.update(index, len(ready), certificate.name)
@@ -933,11 +949,19 @@ def _tick(state: dict, panels: dict):
     holding a reference to the job, so a reload picks up a run already going.
     """
     jobs = job_manager.get_jobs_for(state['owner'])
-    signature = tuple((job.id, job.status, job.progress.current,
-                       job.progress.message) for job in jobs)
+    signature = (state.get('busy'),
+                 tuple((job.id, job.status, job.progress.current,
+                        job.progress.message) for job in jobs))
     if signature == state.get('_seen'):
         return
     state['_seen'] = signature
+
+    # A fill is not a job, so it moves the busy message without moving any of
+    # the job state above. Draw it and stop; there are no results to redraw.
+    if state.get('_fill_running'):
+        _render_actions(state, panels)
+        return
+
     _render_results(state)
 
     running = [job for job in jobs
@@ -1094,8 +1118,22 @@ def _chosen(state: dict) -> List[int]:
 
 
 def _missing_for(entry: Dict) -> List[str]:
-    """What this row still needs before a certificate can be written from it."""
-    return [what for name, what in REQUIRED if not _has(entry.get(name))]
+    """
+    What this row still needs before a certificate can be written from it.
+
+    A date is checked for being a date, not for being typed in. Presence alone
+    let "TBC" through the gate, on to the document as the words TBC, and into
+    Merit as today: the document and the record then disagreed, and neither
+    said anything was wrong.
+    """
+    short = []
+    for name, what in REQUIRED:
+        value = entry.get(name)
+        if not _has(value):
+            short.append(what)
+        elif name in DATE_COLUMNS and _as_date(value) is None:
+            short.append(f'{what} that reads as a date (10-Aug-26)')
+    return short
 
 
 def _has(value) -> bool:
@@ -1358,7 +1396,6 @@ async def _run_file_rows(state, panels, pairs, site_id, issued_by, auth,
     def work(current_job, *_):
         uploader = COSUploader()
         uploader.session = auth.session
-        uploader.cookies = dict(auth.session.cookies)
         filed, refused, reasons = 0, 0, []
 
         for index, (entry, document) in enumerate(pairs, start=1):
@@ -1369,12 +1406,20 @@ async def _run_file_rows(state, panels, pairs, site_id, issued_by, auth,
                 refused += 1
                 reasons.append(f'{document.name}: no riser {serial} on that site')
                 continue
+            issued = _as_date(entry.get('IssueDate'))
+            expires = _as_date(entry.get('NextInspectDate'))
+            if not issued or not expires:
+                # The gate stops this upstream. Repeated here because the cost
+                # of being wrong is a certificate dated today on a customer's
+                # joint, which nothing downstream would query.
+                refused += 1
+                reasons.append(f'{document.name}: its dates do not read as dates')
+                continue
             sent = uploader.create_certificate(
                 riser_id=riser['id'], site_id=site_id,
                 file_path=str(document),
                 certificate_number=str(entry.get('certNum') or ''),
-                issue_date=_as_date(entry.get('IssueDate')),
-                expiry_date=_as_date(entry.get('NextInspectDate')),
+                issue_date=issued, expiry_date=expires,
                 issued_by=issued_by)
             if sent:
                 filed += 1
@@ -1398,10 +1443,16 @@ async def _run_file_rows(state, panels, pairs, site_id, issued_by, auth,
 
 
 def _as_date(value):
-    """A row's date, whether it is already one or was typed as text."""
+    """
+    A row's date, whether it is already one or was typed as text.
+
+    None when it is neither. This used to fall back to the current date, which
+    meant a cell nobody could read was filed against the customer's joint as
+    today rather than refused, and quietly.
+    """
     if isinstance(value, datetime):
         return value
-    return reader.parse_date(value) or datetime.now()
+    return reader.parse_date(value)
 
 
 def _generated_files(job) -> List[Path]:

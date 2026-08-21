@@ -64,3 +64,7 @@ config/sites.json
 # The customer and rig codes. Data, edited from the page, and specific to
 # whoever is running this; the shipped defaults live in features/cos/codes.py.
 config/cos_codes.json
+
+# coverage runs
+.coverage
+htmlcov/

@@ -304,7 +304,7 @@ class COSGenerator:
                     doc.Close(SaveChanges=False)
                 if word_app:
                     word_app.Quit()
-            except:
+            except Exception:
                 pass
 
 
@@ -371,7 +371,7 @@ class COSGenerator:
                     word_app.Quit()
                     word_app = None
                     logger.info("Word application closed")
-                except:
+                except Exception:
                     pass  #Force cleanup
                 import gc
                 gc.collect()
@@ -380,7 +380,7 @@ class COSGenerator:
                 try:
                     import pythoncom
                     pythoncom.CoUninitialize()
-                except:
+                except Exception:
                     pass  #Cleanup leftover Word files if only PDF was requested
             if output_pdf and not output_word:
                 time.sleep(0.5)  # Extra wait
@@ -484,7 +484,7 @@ class COSGenerator:
                                 time.sleep(0.5)
                                 try:
                                     word_path.unlink()
-                                except:
+                                except Exception:
                                     logger.warning(f"Could not delete temp file: {word_path}")
                                     results['word'] = str(word_path)  # Keep track of it
                             except Exception as e:
@@ -496,7 +496,7 @@ class COSGenerator:
                         if word_doc:
                             try:
                                 word_doc.Close(0)
-                            except:
+                            except Exception:
                                 pass
                             word_doc = None
                         
@@ -527,7 +527,7 @@ class COSGenerator:
             if word_doc:
                 try:
                     word_doc.Close(0)
-                except:
+                except Exception:
                     pass
         
         return results
@@ -552,7 +552,7 @@ class COSGenerator:
                     word_app = win32com.client.gencache.EnsureDispatch('Word.Application')
                     word_app.Visible = False
                     word_app.DisplayAlerts = 0
-                except:
+                except Exception:
                     word_app = None
             
             return self._generate_single(
@@ -568,5 +568,5 @@ class COSGenerator:
             if word_app:
                 try:
                     word_app.Quit()
-                except:
+                except Exception:
                     pass
