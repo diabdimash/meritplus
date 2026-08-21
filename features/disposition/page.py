@@ -42,6 +42,10 @@ from ui.controls import (ChoiceCards, Segmented, group as _group,
                          hint as _hint, row as _row, section as _section)
 from ui.layout import app_shell, panel, require_sign_in, status
 
+#: What this page's jobs are tagged with, so its list is its own work and not
+#: everything this person has run elsewhere in the app.
+KIND = 'disposition'
+
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#2c5f8a'
 
@@ -318,7 +322,7 @@ def _results_panel(owner: str) -> dict:
 
 
 def _jobs(results: dict) -> list:
-    jobs = job_manager.get_jobs_for(results.get('owner'))
+    jobs = job_manager.get_jobs_for(results.get('owner'), kind=KIND)
     order = {JobStatus.RUNNING: 0, JobStatus.QUEUED: 1,
              JobStatus.COMPLETED: 2, JobStatus.FAILED: 3}
     jobs.sort(key=lambda j: (order.get(j.status, 9), -j.created_at.timestamp()))
@@ -361,6 +365,19 @@ def _render_results(results: dict):
             _job_entry(job, first=index == 0, opened=job.id == opened)
 
 
+def _job_name(job) -> str:
+    """
+    What to call a job in the list: its file, or failing that its name.
+
+    A result that is not a path belongs to another page and should not be in
+    this list at all. Asking it for a filename anyway stopped the whole page
+    loading, so the name is only taken from a result that can carry one.
+    """
+    if isinstance(job.result, (str, Path)) and str(job.result).strip():
+        return Path(job.result).name
+    return job.name
+
+
 def _job_entry(job, first: bool, opened: bool = True):
     """One report: what it is, how it is doing, what it found, how to get it."""
     if not first:
@@ -377,7 +394,7 @@ def _job_entry(job, first: bool, opened: bool = True):
             ui.icon(icon).classes('text-lg').style(f'color: {colour};')
 
             with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
-                name = Path(job.result).name if job.result else job.name
+                name = _job_name(job)
                 ui.label(name).style(
                     'font-size: 0.85rem; font-weight: 540; overflow: hidden;'
                     'text-overflow: ellipsis; white-space: nowrap;')
@@ -569,7 +586,8 @@ async def _run(request, report, output_stem, owner, results):
     session nor the roster can be looked up here.
     """
     try:
-        job = job_manager.create_job(f'{report.name} Disposition Report', owner=owner)
+        job = job_manager.create_job(f'{report.name} Disposition Report',
+                                    owner=owner, kind=KIND)
         logger.info(
             f"Generating {report.name} report for "
             f"{request.start_date:%Y-%m-%d}..{request.end_date:%Y-%m-%d} "

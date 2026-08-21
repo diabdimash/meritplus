@@ -19,7 +19,7 @@ OWNER = 'session-under-test'
 @pytest.fixture
 def job():
     started = Job(id='job-under-test', name='Test Report', owner=OWNER,
-                  status=JobStatus.RUNNING)
+                  kind=page.KIND, status=JobStatus.RUNNING)
     job_manager.jobs[started.id] = started
     yield started
     job_manager.jobs.pop(started.id, None)
@@ -72,3 +72,18 @@ def test_an_unchanged_list_is_left_alone(job, results, monkeypatch):
 def test_another_session_sees_none_of_it(job):
     """Jobs are listed per owner; a signature for someone else stays empty."""
     assert page._signature(page._jobs({'owner': 'someone-else'})) == ()
+
+
+def test_a_job_from_another_page_is_not_in_this_list(results):
+    """
+    Certificates are not reports. Listed here, the run's result -- a list of
+    what was filed -- was asked for a filename and the page stopped loading.
+    """
+    other = Job(id='job-from-elsewhere', name='5 certificates', owner=OWNER,
+                kind='cos', status=JobStatus.COMPLETED)
+    other.result = [('COS Letter_x.pdf', True, 'Filed in Merit')]
+    job_manager.jobs[other.id] = other
+    try:
+        assert page._jobs(results) == []
+    finally:
+        job_manager.jobs.pop(other.id, None)

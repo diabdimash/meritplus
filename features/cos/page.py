@@ -46,6 +46,10 @@ from features.cos.generator import COSGenerator
 from ui.controls import ChoiceCards, group, hint, row, section
 from ui.layout import app_shell, panel, require_sign_in
 
+#: What this page's jobs are tagged with, so its list is its own work and
+#: not everything this person has run elsewhere in the app.
+KIND = 'cos'
+
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#3f7a5f'
 
@@ -856,7 +860,8 @@ def _generate(state: dict, panels: dict):
 
 async def _run_generate(state, panels, generator, template, rows,
                         output_pdf, output_word, owner, site_id):
-    job = job_manager.create_job(f'{len(rows)} certificates', owner=owner)
+    job = job_manager.create_job(f'{len(rows)} certificates', owner=owner,
+                                 kind=KIND)
     # Everything filing needs, kept from before the documents were written.
     job.payload['rows'] = [dict(entry) for entry in rows]
     job.payload['site_id'] = site_id
@@ -914,7 +919,8 @@ def _upload(state: dict, panels: dict):
 async def _run_upload(state, panels, ready, site_id, choices, auth, owner):
     from features.cos.uploader import COSUploader
 
-    job = job_manager.create_job(f'{len(ready)} certificates to Merit', owner=owner)
+    job = job_manager.create_job(f'{len(ready)} certificates to Merit',
+                                 owner=owner, kind=KIND)
 
     def work(current_job, *_):
         uploader = COSUploader()
@@ -978,7 +984,7 @@ def _tick(state: dict, panels: dict):
     stopped once. A run is followed by asking the job manager rather than by
     holding a reference to the job, so a reload picks up a run already going.
     """
-    jobs = job_manager.get_jobs_for(state['owner'])
+    jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
     signature = (state.get('busy'),
                  tuple((job.id, job.status, job.progress.current,
                         job.progress.message) for job in jobs))
@@ -1297,7 +1303,7 @@ def _render_results(state: dict):
     body = state['results']['body']
     body.clear()
 
-    jobs = job_manager.get_jobs_for(state['owner'])
+    jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
     jobs.sort(key=lambda j: -j.created_at.timestamp())
 
     with body:
@@ -1424,7 +1430,7 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
     from features.cos.uploader import COSUploader
 
     job = job_manager.create_job(f'{len(pairs)} certificates to Merit',
-                                 owner=owner)
+                                 owner=owner, kind=KIND)
 
     def work(current_job, *_):
         uploader = COSUploader()

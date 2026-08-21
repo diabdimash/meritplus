@@ -47,6 +47,11 @@ class Job:
     #: Session that started this job. Jobs are listed per owner so one person's
     #: reports are not visible or downloadable by everyone sharing the process.
     owner: Optional[str] = None
+    #: The feature that started it. Every page listed every job its owner had,
+    #: so a page showed another page's work and read its result as its own
+    #: shape: a report list rendering a run of certificates asked a list of
+    #: filed names for its filename and stopped the page loading.
+    kind: str = ''
     status: JobStatus = JobStatus.QUEUED
     progress: JobProgress = field(default_factory=JobProgress)
     result: Any = None
@@ -110,13 +115,15 @@ class JobManager:
         self._cleanup_task: Optional[asyncio.Task] = None
         logger.info(f"JobManager initialized with {self.executor._max_workers} workers")
     
-    def create_job(self, name: str, owner: Optional[str] = None) -> Job:
+    def create_job(self, name: str, owner: Optional[str] = None,
+                   kind: str = '') -> Job:
         """
         Create a new job
 
         Args:
             name: Job name
             owner: Session id of whoever started it, used to scope listings
+            kind: The feature it belongs to, used to scope them further
 
         Returns:
             Created job instance
@@ -125,6 +132,7 @@ class JobManager:
             id=str(uuid.uuid4()),
             name=name,
             owner=owner,
+            kind=kind,
         )
         self.jobs[job.id] = job
         logger.info(f"Created job: {job.id} - {name}")
@@ -183,18 +191,25 @@ class JobManager:
         """Every job in the process. For diagnostics -- not for the UI."""
         return list(self.jobs.values())
 
-    def get_jobs_for(self, owner: Optional[str]) -> list[Job]:
+    def get_jobs_for(self, owner: Optional[str],
+                     kind: Optional[str] = None) -> list[Job]:
         """
-        Jobs started by one session.
+        Jobs started by one session, and optionally by one feature.
 
         The reports list used to render get_all_jobs(), so everyone sharing the
         process saw -- and could download -- everyone else's reports. An unset
         owner matches nothing rather than everything, so a job that forgets to
         claim one stays private instead of becoming visible to all.
+
+        `kind` narrows it the same way and for the same reason. Owner alone is
+        the person, not the page, so every page listed everything that person
+        had run anywhere in the app. A job with no kind matches only a caller
+        that asks for none.
         """
         if owner is None:
             return []
-        return [job for job in self.jobs.values() if job.owner == owner]
+        return [job for job in self.jobs.values()
+                if job.owner == owner and (kind is None or job.kind == kind)]
     
     def get_active_jobs(self) -> list[Job]:
         """Get all active (queued or running) jobs"""
