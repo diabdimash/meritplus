@@ -59,6 +59,19 @@ def init_app():
     app.on_startup(housekeeping.start)
 
 
+@app.get('/healthz')
+def healthz():
+    """
+    Is this process able to serve.
+
+    A host restarts a container that stops answering, and it needs somewhere to
+    ask that is not a page: every page redirects a signed out visitor, so a
+    health check against one reads a redirect and cannot tell a working app
+    from a broken one.
+    """
+    return {'status': 'ok', 'version': settings.VERSION}
+
+
 @ui.page('/')
 def home():
     """Home page route"""

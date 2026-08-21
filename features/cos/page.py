@@ -42,7 +42,8 @@ from core import files, session, sites
 from core.api_client import ATTACHMENT_CERTIFICATE, MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
-from features.cos import codes, fill, naming, reader, sheet, source, templates
+from features.cos import (codes, convert, fill, naming, reader, sheet,
+                          source, templates)
 from features.cos.generator import COSGenerator
 from ui.controls import ChoiceCards, group, hint, row, section
 from ui.layout import app_shell, panel, require_sign_in
@@ -991,6 +992,14 @@ def _generate(state: dict, panels: dict):
     chosen = _chosen(state)
     if not chosen:
         _say(state, 'Nothing is selected', 'caution')
+        return
+
+    # Said before the run rather than after it. Without a converter the PDFs
+    # were simply not written, and the run reported success with nothing in it.
+    if state['pdf'].value and not convert.converter():
+        _say(state, 'This machine has neither Microsoft Word nor LibreOffice, '
+                    'so no PDF can be made. Turn PDF off to generate Word '
+                    'documents, or install LibreOffice.', 'caution')
         return
 
     # Refused rather than skipped. Generating the readable ones and quietly

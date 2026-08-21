@@ -450,7 +450,22 @@ class COSGenerator:
             if output_word:
                 results['word'] = str(word_path)
             
-            # Generate PDF if requested
+            # Generate PDF if requested.
+            #
+            # Word where there is Word, LibreOffice where there is not. This
+            # read "if output_pdf and word_app", so on a machine without Word
+            # -- which is any Linux container -- asking for a PDF produced no
+            # PDF and reported success.
+            if output_pdf and not word_app:
+                from features.cos import convert
+                made = convert.to_pdf(word_path, self.output_dir)
+                if made:
+                    results['pdf'] = str(made)
+                else:
+                    results['error'] = (
+                        'No PDF could be made: this machine has neither '
+                        'Microsoft Word nor LibreOffice.')
+
             if output_pdf and word_app:
                 pdf_path = self.output_dir / f"{clean_name}.pdf"
                 
