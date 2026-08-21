@@ -101,8 +101,3 @@ def test_a_failed_upload_clears_the_selection_and_the_notes():
 
 
 # -- filing ----------------------------------------------------------------
-
-def test_gather_no_longer_takes_a_parameter_it_ignores():
-    import inspect
-    from features.cos import source
-    assert 'wanted' not in inspect.signature(source.gather).parameters

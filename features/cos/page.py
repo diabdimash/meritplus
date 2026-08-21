@@ -687,6 +687,25 @@ def _fill(state: dict, panels: dict, overwrite: bool):
     ))
 
 
+def _keys_in_sheet(state: dict) -> List[str]:
+    """
+    Every serial and customer reference the selected rows name.
+
+    What the fill is actually about. Passed to Merit so it reads those joints
+    and not the whole rig.
+    """
+    chosen = set(_chosen(state))
+    keys = []
+    for index, entry in enumerate(state['rows']):
+        if index not in chosen:
+            continue
+        for column in ('SerialNum', 'CustomerRefNum'):
+            value = str(entry.get(column) or '').strip()
+            if value:
+                keys.append(value)
+    return keys
+
+
 def _site_for(rig: str) -> str:
     """
     The Merit site a rig name stands for.
@@ -725,7 +744,12 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
         def note(done, total, message):
             state['busy'] = f'{message} ({done} of {total})'
 
-        roster = await asyncio.to_thread(source.gather, auth, site_id, note)
+        # Only the joints this sheet names. Merit is asked for the buoyancy of
+        # one joint at a time, so filling four rows on a rig of two hundred
+        # used to make two hundred of those requests and use four.
+        wanted = _keys_in_sheet(state)
+        roster = await asyncio.to_thread(source.gather, auth, site_id, wanted,
+                                         note)
         if not len(roster):
             _say(state, 'Merit returned no joints for that site', 'caution')
             return
@@ -1480,7 +1504,13 @@ def _results_panel(state: dict) -> dict:
 
 
 def _render_results(state: dict):
-    body = state['results']['body']
+    # Asked for rather than indexed, as everything else that redraws here does.
+    # Reached before the panel exists -- or from a helper that only wanted to
+    # change what is selected -- indexing it raised KeyError.
+    panel_parts = state.get('results')
+    if not panel_parts:
+        return
+    body = panel_parts['body']
     body.clear()
 
     jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
@@ -1529,11 +1559,20 @@ def _result_row(state: dict, job, first: bool):
 
             documents = _generated_files(job)
             if job.status == JobStatus.COMPLETED and documents:
-                if not job.payload.get('filed') and job.payload.get('rows'):
-                    ui.button('File in Merit', icon='cloud_upload',
-                              on_click=lambda j=job: _file_generated(state, j)) \
-                        .props('outline no-caps dense') \
-                        .style(f'color: {ACCENT}; height: 30px; padding: 0 12px;')
+                if job.payload.get('rows'):
+                    picked = _picked_names(job, documents)
+                    button = ui.button(
+                        f'File {len(picked)} in Merit' if picked
+                        else 'File in Merit',
+                        icon='cloud_upload',
+                        on_click=lambda j=job: _file_generated(state, j))
+                    button.props('outline no-caps dense').style(
+                        f'color: {ACCENT}; height: 30px; padding: 0 12px;')
+                    button.set_enabled(bool(picked))
+                    if not picked:
+                        button.tooltip(
+                            'Every certificate in this run is already in Merit'
+                            if _filed_names(job) else 'Tick the ones to file')
                 ui.button(f'Download all ({len(documents)})', icon='download',
                           on_click=lambda d=documents, j=job: _download_all(d, j)) \
                     .props('unelevated no-caps dense') \
@@ -1545,7 +1584,7 @@ def _result_row(state: dict, job, first: bool):
                 .props('rounded color=primary').classes('mt-3')
 
         if job.status == JobStatus.COMPLETED and documents:
-            _document_list(documents)
+            _document_list(state, job, documents)
 
         if job.summary:
             with ui.row().classes('items-baseline gap-x-6 flex-wrap') \
@@ -1556,6 +1595,47 @@ def _result_row(state: dict, job, first: bool):
                             f'font-size: 0.95rem; font-weight: 620; color: {ACCENT};')
                         ui.label(label).style(
                             'font-size: 0.74rem; color: var(--text-muted);')
+
+
+def _filed_names(job) -> set:
+    """Which of a run's certificates are already in Merit."""
+    return set(job.payload.get('filed_names') or [])
+
+
+def _picked_names(job, documents) -> set:
+    """
+    Which of a run's certificates the file button will send.
+
+    Held on the job rather than in the row that draws it, because the results
+    list is rebuilt whenever anything changes and a checkbox owned by the
+    drawing would forget itself every second.
+
+    Everything not already filed, until somebody says otherwise: a run is
+    generated to be filed, and boxes that read as empty while the button files
+    them all anyway say two different things about the same state.
+    """
+    if 'to_file' not in job.payload:
+        job.payload['to_file'] = [d.name for d in documents
+                                  if d.name not in _filed_names(job)]
+    already = _filed_names(job)
+    return {name for name in job.payload['to_file'] if name not in already}
+
+
+def _toggle_document(state: dict, job, name: str, wanted: bool):
+    picked = set(job.payload.get('to_file') or [])
+    if wanted:
+        picked.add(name)
+    else:
+        picked.discard(name)
+    job.payload['to_file'] = sorted(picked)
+    _render_results(state)
+
+
+def _pick_all_documents(state: dict, job, documents, wanted: bool):
+    already = _filed_names(job)
+    job.payload['to_file'] = ([d.name for d in documents if d.name not in already]
+                              if wanted else [])
+    _render_results(state)
 
 
 def _generated_pairs(job) -> List[tuple]:
@@ -1593,8 +1673,16 @@ def _file_generated(state: dict, job):
         _say(state, 'Those certificates are no longer on disk', 'caution')
         return
 
+    # Only what is ticked, and never one that is already in Merit. Filing was
+    # all or nothing, so a run with one bad row could not be filed at all.
+    picked = _picked_names(job, [document for _entry, document in pairs])
+    pairs = [(entry, document) for entry, document in pairs
+             if document.name in picked]
+    if not pairs:
+        _say(state, 'None of those certificates are selected', 'caution')
+        return
+
     def go(choices):
-        job.payload['filed'] = True
         _busy(state, f'Filing {len(pairs)} certificates in Merit')
         asyncio.create_task(_run_file_rows(
             state=state, panels=state['_panels'], pairs=pairs, site_id=site_id,
@@ -1653,6 +1741,11 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
                 revision=int(parsed.revision) if parsed else 1)
             if sent:
                 filed += 1
+                # Named rather than counted, so a run filed in two goes knows
+                # which half it has already sent.
+                done = list(source_job.payload.get('filed_names') or [])
+                done.append(document.name)
+                source_job.payload['filed_names'] = done
             else:
                 refused += 1
                 reasons.append(f'{document.name}: {why}')
@@ -1667,7 +1760,6 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
         await job_manager.submit_job(job, work)
     except Exception as exc:
         logger.error(f"Filing failed: {exc}")
-        source_job.payload['filed'] = False
         state['busy'] = None
         _say(state, f'Filing failed: {exc}', 'critical')
 
@@ -1845,18 +1937,53 @@ def _generated_files(job) -> List[Path]:
     return found
 
 
-def _document_list(documents: List[Path]):
-    """Every certificate in the run, each downloadable on its own."""
+def _document_list(state: dict, job, documents: List[Path]):
+    """
+    Every certificate in the run: downloadable on its own, and tickable.
+
+    Filing was all or nothing, so a run of forty with one that should not go
+    could not be filed at all. One already in Merit shows as filed and has no
+    box, because filing it twice puts two of the same certificate on the joint.
+    """
+    already = _filed_names(job)
+    picked = _picked_names(job, documents)
+    fileable = [d for d in documents if d.name not in already]
+
+    if fileable and job.payload.get('rows'):
+        with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                .style('padding: 8px 0 2px 31px;'):
+            every = ui.checkbox(value=len(picked) == len(fileable)).props('dense')
+            every.on_value_change(
+                lambda event: _pick_all_documents(state, job, documents,
+                                                  event.value))
+            ui.label(f'{len(picked)} of {len(fileable)} to file'
+                     + (f', {len(already)} already in Merit' if already else '')) \
+                .style('font-size: 0.74rem; color: var(--text-muted);')
+
     with ui.column().classes('w-full gap-0') \
-            .style('padding: 10px 0 0 31px; max-height: 210px; overflow-y: auto;'):
+            .style('padding: 4px 0 0 31px; max-height: 210px; overflow-y: auto;'):
         for document in documents:
             with ui.row().classes('w-full items-center gap-2 no-wrap') \
                     .style('padding: 3px 0;'):
-                ui.icon('description').classes('text-sm') \
-                    .style('color: var(--text-faint);')
+                if document.name in already:
+                    ui.icon('check_circle').classes('text-sm') \
+                        .style('color: var(--positive);') \
+                        .tooltip('Already in Merit')
+                elif job.payload.get('rows'):
+                    box = ui.checkbox(
+                        value=document.name in picked).props('dense')
+                    box.on_value_change(
+                        lambda event, n=document.name:
+                            _toggle_document(state, job, n, event.value))
+                else:
+                    ui.icon('description').classes('text-sm') \
+                        .style('color: var(--text-faint);')
+
                 ui.label(document.name).style(
                     'font-size: 0.76rem; flex: 1; min-width: 0; overflow: hidden;'
-                    'text-overflow: ellipsis; white-space: nowrap;')
+                    'text-overflow: ellipsis; white-space: nowrap;'
+                    + ('color: var(--text-muted);' if document.name in already
+                       else ''))
                 ui.label(_size_of(document)).style(
                     'font-size: 0.72rem; color: var(--text-faint);')
                 ui.button(icon='download',

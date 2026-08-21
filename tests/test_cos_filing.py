@@ -100,3 +100,86 @@ def test_the_details_survive_without_a_browser_to_remember_them():
     assert page._filing_defaults()['number_source'] == 'certNum'
     page._remember_filing({'issued_by': 'x', 'number_source': 'certNum',
                            'is_current': True})
+
+
+# -- filing a run a few at a time ------------------------------------------
+
+class FakeJob:
+    """Enough of a job to hold what a run knows about itself."""
+
+    def __init__(self):
+        self.payload = {'rows': [{}, {}, {}]}
+
+
+def named(*names):
+    from pathlib import Path
+    return [Path(n) for n in names]
+
+
+def test_everything_is_ticked_to_begin_with():
+    """A run is generated to be filed; empty boxes over a button that files
+    them all anyway say two different things about the same state."""
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf', 'c.pdf')
+    assert page._picked_names(job, documents) == {'a.pdf', 'b.pdf', 'c.pdf'}
+
+
+def test_one_can_be_taken_out():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf', 'c.pdf')
+    page._picked_names(job, documents)
+    page._toggle_document({}, job, 'b.pdf', False)
+    assert page._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
+
+
+def test_one_can_be_put_back():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf')
+    page._picked_names(job, documents)
+    page._toggle_document({}, job, 'b.pdf', False)
+    page._toggle_document({}, job, 'b.pdf', True)
+    assert page._picked_names(job, documents) == {'a.pdf', 'b.pdf'}
+
+
+def test_all_of_them_can_be_cleared_at_once():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf')
+    page._pick_all_documents({}, job, documents, False)
+    assert page._picked_names(job, documents) == set()
+
+
+def test_a_certificate_already_in_merit_is_never_picked_again():
+    """Filing it twice puts two of the same certificate on the joint."""
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf')
+    job.payload['filed_names'] = ['a.pdf']
+    assert page._picked_names(job, documents) == {'b.pdf'}
+
+
+def test_selecting_everything_still_skips_what_is_filed():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf', 'c.pdf')
+    job.payload['filed_names'] = ['b.pdf']
+    page._pick_all_documents({}, job, documents, True)
+    assert page._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
+
+
+def test_a_run_filed_in_two_goes_knows_what_it_has_sent():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf', 'c.pdf')
+    page._pick_all_documents({}, job, documents, False)
+    page._toggle_document({}, job, 'a.pdf', True)
+    job.payload['filed_names'] = ['a.pdf']
+
+    # the rest are still there to send
+    page.job_payload_reset = None
+    job.payload.pop('to_file')
+    assert page._picked_names(job, documents) == {'b.pdf', 'c.pdf'}
+
+
+def test_a_fully_filed_run_has_nothing_left_to_pick():
+    job = FakeJob()
+    documents = named('a.pdf', 'b.pdf')
+    job.payload['filed_names'] = ['a.pdf', 'b.pdf']
+    assert page._picked_names(job, documents) == set()
+    assert page._filed_names(job) == {'a.pdf', 'b.pdf'}
