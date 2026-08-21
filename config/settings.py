@@ -17,6 +17,22 @@ except ImportError:  # dotenv is optional; real env vars still work without it
     pass
 
 
+def _env_hours(name: str, default: int) -> int:
+    """
+    Read a retention in hours. Zero, or anything unreadable, means keep.
+
+    Keeping is the default everywhere because deleting somebody's files is not
+    something a program should start doing because it was deployed.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return max(0, int(raw.strip()))
+    except ValueError:
+        return default
+
+
 def _env_bool(name: str, default: bool) -> bool:
     """Read a boolean env var. Accepts true/1/yes/on in any case."""
     raw = os.environ.get(name)
@@ -71,7 +87,22 @@ class Settings:
 
     # Job Settings
     MAX_CONCURRENT_JOBS = 3
-    JOB_CLEANUP_HOURS = 24
+    JOB_CLEANUP_HOURS = _env_hours('JOB_CLEANUP_HOURS', 24)
+
+    # How long anything written to outputs/ is kept, in hours. Zero is keep,
+    # and is the default: a checkout on somebody's machine must not start
+    # deleting the work already in it.
+    #
+    # A deployment sets both. The app generates a document, the person
+    # downloads it or it is filed into Merit, and Merit is the record from then
+    # on -- so nothing on the server needs to outlive the visit that made it.
+    # On a host with an ephemeral filesystem the files do not survive a deploy
+    # anyway, which makes keeping them a cost with nothing bought.
+    #
+    # OUTPUT_RETENTION_HOURS must exceed JOB_CLEANUP_HOURS when both are set,
+    # or a job would still be offering a download for a file that had gone.
+    TEMP_RETENTION_HOURS = _env_hours('TEMP_RETENTION_HOURS', 0)
+    OUTPUT_RETENTION_HOURS = _env_hours('OUTPUT_RETENTION_HOURS', 0)
     POLL_INTERVAL = 1.0  # seconds
     
     # Disposition Module Defaults

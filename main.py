@@ -10,8 +10,7 @@ from ui import theme
 from ui.login import create_login_page
 from core.logger import setup_logger
 from config.settings import settings
-from core.job_manager import job_manager
-import asyncio
+from core import housekeeping
 
 # Setup logging
 logger = setup_logger()
@@ -53,8 +52,11 @@ def init_app():
         </style>
     ''')
     
-    # Start job cleanup task
-    # asyncio.create_task(job_manager.start_cleanup_task())
+    # Sweeping jobs, sessions and old files is registered here and started on
+    # the event loop. It cannot start here: init_app runs before ui.run, so
+    # there is no loop yet, which is why the previous attempt at this sat
+    # commented out while three things accumulated with nothing removing them.
+    app.on_startup(housekeeping.start)
 
 
 @ui.page('/')
