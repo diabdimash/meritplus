@@ -34,6 +34,8 @@ class MeritAPIClient:
         self.base_url = settings.BASE_URL
         #: One site's risers, read once per client. See `risers_on_site`.
         self._rosters: Dict[str, List[Dict]] = {}
+        #: The total Merit reported beside the last search, where it reports one.
+        self._last_total: Optional[int] = None
     
     def search_inspections(self, site_ids: List[str], count: int = 300) -> Optional[Dict]:
         """
@@ -205,13 +207,23 @@ class MeritAPIClient:
         logger.error(f"Failed after {settings.MAX_RETRIES} attempts")
         return None
     
-    def search_risers(self, site_ids: List[str], count: int = 500) -> List[Dict]:
+    def search_risers(self, site_ids: List[str], count: int = 500,
+                      *, expired: bool = False, overdue: bool = False,
+                      assessment_due: bool = False, valid: bool = False,
+                      cert_before: Optional[datetime] = None,
+                      inspection_before: Optional[datetime] = None) -> List[Dict]:
         """
-        Every riser on the given sites.
+        Risers on the given sites, narrowed by Merit's own filters.
 
         The COS sheet is keyed by serial number or by joint number and Merit is
-        the only place that pairs the two, so the whole roster is fetched once
-        and matched locally rather than searched once per row.
+        the only place that pairs the two, so by default the whole roster is
+        fetched once and matched locally rather than searched once per row.
+
+        The filters exist because Merit already knows which joints are expired,
+        overdue or due assessment, and it is the authority on all three. Asking
+        it is one request and gives its answer; fetching every riser to work it
+        out here would be hundreds of requests and would give mine, which could
+        differ from what the customer sees in Merit itself.
 
         `state` asks for every lifecycle state bar scrapped, because a joint can
         hold a valid certificate while preserved or in repair.
@@ -227,13 +239,13 @@ class MeritAPIClient:
                     "filters": {
                         "status": [],
                         "state": ["3", "1", "2", "0"],
-                        "certBefore": None,
-                        "inspectionBefore": None,
+                        "certBefore": _stamp(cert_before),
+                        "inspectionBefore": _stamp(inspection_before),
                         "siteids": list(site_ids),
-                        "assessmentDue": False,
-                        "overdue": False,
-                        "valid": False,
-                        "expired": False,
+                        "assessmentDue": bool(assessment_due),
+                        "overdue": bool(overdue),
+                        "valid": bool(valid),
+                        "expired": bool(expired),
                         "now": int(time.time()),
                     }
                 }
@@ -247,14 +259,39 @@ class MeritAPIClient:
                 return []
 
             data = response.json()
-            risers = data.get('data', {}).get('risers', []) if data.get('success') else []
+            body = data.get('data') or {}
+            risers = body.get('risers', []) if data.get('success') else []
+
+            # Merit may report a total beside the page it returned. Recorded
+            # when it does, so a count can be had without carrying every row
+            # back; the key is looked for rather than assumed, because no
+            # captured response in tests/fixtures shows this endpoint.
+            self._last_total = next(
+                (body[key] for key in ('total', 'totalCount', 'recordsTotal',
+                                       'count')
+                 if isinstance(body.get(key), int)), None)
+
             logger.info(f"Found {len(risers)} risers on {len(site_ids)} site(s)")
             return risers
 
         except Exception as e:
             logger.error(f"Error searching risers: {e}")
+            self._last_total = None
             return []
 
+    def count_risers(self, site_ids: List[str], **filters) -> int:
+        """
+        How many risers match, without carrying them all back if it can be helped.
+
+        One row is asked for first: where Merit reports a total, that is the
+        answer and the rows are never fetched. Where it does not, the search is
+        repeated for real and the rows counted, which costs a second request
+        the first time and is still one question rather than one per joint.
+        """
+        self.search_risers(site_ids, count=1, **filters)
+        if self._last_total is not None:
+            return self._last_total
+        return len(self.search_risers(site_ids, count=2000, **filters))
 
     # ------------------------------------------------- library documents
     #
