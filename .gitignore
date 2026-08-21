@@ -72,3 +72,6 @@ htmlcov/
 # written at runtime, under DATA_DIR
 config/hidden_templates.json
 config/cos_templates/
+
+# Word writes these while a document is open. Never part of the project.
+~$*
