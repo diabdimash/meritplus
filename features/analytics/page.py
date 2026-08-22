@@ -1,49 +1,45 @@
 """
-Analytics, starting with what Merit can actually answer.
+Analytics: what needs doing, and how the fleet is standing.
 
-The dashboard's design turns on two facts about Merit that nothing in this
-repository records, there being no captured searchRisers response in
-tests/fixtures:
+Two views of one reading, because they answer different questions and mixing
+them makes both worse. Operations is for whoever plans the work -- what has
+lapsed, what lapses next, and which joints those are. Fleet is what a customer
+can be shown: how much of their string is in certificate, rig by rig.
 
-  1. Does a riser in a search result carry its certificate expiry? If it does,
-     twelve months of an expiry wall is one request per rig and the months are
-     bucketed here. If it does not, it is one request per month per rig -- 936
-     across the fleet, which is the same shape of mistake that once made
-     filling four rows of a COS sheet read two hundred joints one at a time.
+Both come from one request per rig. Merit carries every riser's certificate
+dates, so the whole reading is one pass and the rest is arithmetic in
+questions.py, which is where the counting is tested.
 
-  2. Does Merit report a total beside the page it returns? If it does, a count
-     costs one request and carries no rows back.
-
-This was first written as a script to run from a terminal, which could not
-work: a Merit session lives in memory for the browser that signed in, so a
-separate process has nothing to authenticate with. It belongs here, where the
-session already exists.
-
-What it finds decides the rest of this page, which is why the page starts as
-the question rather than as an empty dashboard.
+Charts have the joints listed underneath them on purpose. A count tells you
+there is a problem; the list tells you which joint it is, which is the part
+somebody can do something about.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List
 
 from nicegui import ui
 
+from config.settings import settings
 from core import session, sites
-from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.analytics import questions
-from ui.controls import group, hint, row, section
+from features.analytics.questions import STATE_COLOURS, STATE_WORDS
+from ui.controls import Segmented, group, hint, row, section
 from ui.layout import app_shell, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#8a4a5f'
 
-MAX_WIDTH = 1080
+MAX_WIDTH = 1180
 
-#: Anything named like one of these is worth reporting: it is what an expiry
-#: wall would be built from.
-TELLING = ('cert', 'expir', 'valid', 'due', 'date', 'inspect', 'overdue')
+OPERATIONS = 'What needs doing'
+FLEET = 'Fleet standing'
+
+#: How many joints the attention list shows before it stops. Long enough to be
+#: a work list, short enough to still be readable.
+LISTED = 60
 
 
 def create_analytics_page():
@@ -52,215 +48,358 @@ def create_analytics_page():
         return
 
     app_shell('Analytics Dashboard',
-              'Fleet condition and what needs doing, once Merit has been asked '
-              'what it can answer')
+              'What needs doing, and how the fleet is standing')
 
-    state = {'busy': False}
+    state = {
+        'rigs': [],        # questions.RigStanding, once read
+        'busy': None,
+        'read_at': None,
+        'owner': session.current().id,
+    }
 
     with ui.column().classes('w-full gap-4') \
             .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
-        with ui.element('div').classes('panel w-full'):
-            with ui.element('div').classes('panel-body'):
-                section('WHAT CAN MERIT ANSWER')
-                hint('The dashboard is built from Merit\'s own answers rather '
-                     'than from counting every joint here, so what it can be '
-                     'asked decides what the page looks like. This asks one '
-                     'rig and reports what came back. It reads only: nothing '
-                     'is written and no document is filed.')
+        _controls(state)
+        state['body'] = ui.element('div').classes('w-full')
 
-                with group():
-                    with row('Rig'):
-                        state['site'] = ui.select(
-                            options=sites.options(), with_input=True) \
-                            .props('outlined dense hide-bottom-space use-input '
-                                   'options-dense').classes('w-full')
-                        hint('Any rig with a reasonable number of joints on it')
-
-                with ui.row().classes('w-full items-center gap-3 no-wrap') \
-                        .style('margin-top: 10px;'):
-                    state['run'] = ui.button(
-                        'Ask Merit', icon='travel_explore',
-                        on_click=lambda: _ask(state)) \
-                        .props('unelevated no-caps') \
-                        .style(f'background: {ACCENT}; height: 34px; '
-                               f'padding: 0 16px;')
-                    state['spinner'] = ui.spinner(size='sm')
-                    state['spinner'].visible = False
-                    state['note'] = ui.label().style(
-                        'font-size: 0.82rem; color: var(--text-muted);')
-
-        state['answers'] = ui.element('div').classes('w-full')
+    _draw(state)
 
 
-def _ask(state: dict):
-    site_id = state['site'].value
-    if not site_id:
-        state['note'].text = 'Choose a rig first'
+# ------------------------------------------------------------- controls
+
+def _controls(state: dict):
+    with ui.element('div').classes('panel w-full'):
+        with ui.element('div').classes('panel-body'):
+            section('WHICH RIGS')
+            with group():
+                with row('Rigs'):
+                    state['sites'] = ui.select(
+                        options=sites.options(), multiple=True,
+                        with_input=True) \
+                        .props('outlined dense hide-bottom-space use-input '
+                               'use-chips options-dense').classes('w-full')
+                    state['sites'].on_value_change(lambda _: _cost(state))
+                    state['cost'] = hint('')
+
+            with ui.row().classes('w-full items-center gap-3 no-wrap') \
+                    .style('margin-top: 10px;'):
+                state['read'] = ui.button('Read from Merit', icon='refresh',
+                                          on_click=lambda: _read(state)) \
+                    .props('unelevated no-caps') \
+                    .style(f'background: {ACCENT}; height: 34px; padding: 0 16px;')
+                ui.button('Every rig', icon='select_all',
+                          on_click=lambda: _select_all(state)) \
+                    .props('flat no-caps dense') \
+                    .style(f'color: {ACCENT}; height: 34px;')
+                state['note'] = ui.label().style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+
+    _cost(state)
+
+
+def _chosen(state: dict) -> List[Dict]:
+    wanted = set(state['sites'].value or [])
+    return [site for site in sites.roster() if str(site.get('id')) in wanted]
+
+
+def _select_all(state: dict):
+    state['sites'].value = [str(s.get('id')) for s in sites.roster()]
+    state['sites'].update()
+    _cost(state)
+
+
+def _cost(state: dict):
+    picked = _chosen(state)
+    if not picked:
+        state['cost'].text = 'Nothing picked yet'
+        return
+    count = questions.requests_for(picked)
+    rigs = 'rig' if len(picked) == 1 else 'rigs'
+    state['cost'].text = (f'{len(picked)} {rigs}, {count} request'
+                          + ('' if count == 1 else 's') + ' to Merit')
+
+
+def _read(state: dict):
+    picked = _chosen(state)
+    if not picked:
+        state['note'].text = 'Pick at least one rig'
         return
     if state['busy']:
         return
-    state['busy'] = True
-    state['spinner'].visible = True
-    state['run'].set_enabled(False)
-    state['note'].text = 'Asking Merit...'
-    state['answers'].clear()
-    asyncio.create_task(_run(state, site_id))
+    state['busy'] = 'reading'
+    state['read'].set_enabled(False)
+    state['note'].text = f'Reading {len(picked)} rigs...'
+    asyncio.create_task(_run(state, picked))
 
 
-async def _run(state: dict, site_id: str):
+async def _run(state: dict, picked: List[Dict]):
     try:
         auth = session.get_auth()
-        found = await asyncio.to_thread(_interrogate, auth, site_id)
-        _show(state, found)
-        state['note'].text = 'Done'
+
+        def note(done, total, name):
+            state['note'].text = f'Reading {name} ({done} of {total})'
+
+        state['rigs'] = await asyncio.to_thread(
+            questions.read_rigs, auth, picked, note)
+        state['read_at'] = datetime.now()
+        broken = [rig for rig in state['rigs'] if rig.error]
+        joints = sum(rig.total for rig in state['rigs'])
+        state['note'].text = (
+            f'{joints} joints across {len(state["rigs"])} rigs'
+            + (f', {len(broken)} rigs could not be read' if broken else ''))
     except Exception as exc:
-        logger.error(f"Could not ask Merit: {exc}")
-        state['note'].text = f'Could not ask Merit: {exc}'
+        logger.error(f"Could not read the fleet: {exc}")
+        state['note'].text = f'Could not read Merit: {exc}'
     finally:
-        state['busy'] = False
-        state['spinner'].visible = False
-        state['run'].set_enabled(True)
+        state['busy'] = None
+        state['read'].set_enabled(True)
+    _draw(state)
 
 
-def _interrogate(auth, site_id: str) -> Dict:
-    """
-    Ask the three questions the design turns on. Reads only.
+# ------------------------------------------------------------- drawing
 
-    Every filter is asked for separately rather than trusted, because a filter
-    Merit ignores comes back as the whole rig and would look like a rig where
-    everything has expired.
-    """
-    api = MeritAPIClient(auth)
+def _draw(state: dict):
+    body = state.get('body')
+    if body is None:
+        return
+    body.clear()
+
+    with body:
+        if not state['rigs']:
+            _nothing_yet()
+            return
+
+        view = Segmented({OPERATIONS: OPERATIONS, FLEET: FLEET},
+                         value=state.get('view') or OPERATIONS)
+
+        def switch(_chosen=None):
+            state['view'] = view.value
+            _draw(state)
+
+        view.on_change(switch)
+
+        if (state.get('view') or OPERATIONS) == OPERATIONS:
+            _operations(state)
+        else:
+            _fleet(state)
+
+
+def _nothing_yet():
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                .style('padding: 18px;'):
+            ui.icon('insights').classes('text-base') \
+                .style('color: var(--text-faint);')
+            ui.label('Pick the rigs to look at and read them from Merit.') \
+                .style('font-size: 0.85rem; color: var(--text-muted);')
+
+
+# ------------------------------------------------------------- operations
+
+def _operations(state: dict):
     now = datetime.now()
-    found: Dict = {'fields': {}, 'telling': {}, 'total': None, 'counts': {},
-                   'sample': 0, 'error': ''}
+    rigs = state['rigs']
+    tally = questions.fleet_counts(rigs, now)
+    wall = questions.expiry_wall(rigs, now=now)
 
-    risers = api.search_risers([site_id], count=3)
-    found['sample'] = len(risers)
-    if risers:
-        first = risers[0]
-        found['fields'] = {key: type(value).__name__
-                           for key, value in sorted(first.items())}
-        found['telling'] = {
-            key: repr(first[key])[:60] for key in first
-            if any(word in key.lower() for word in TELLING)}
-
-    api.search_risers([site_id], count=1)
-    found['total'] = api._last_total
-
-    for label, kwargs in (
-            ('all joints', {}),
-            ('expired', {'expired': True}),
-            ('overdue', {'overdue': True}),
-            ('assessment due', {'assessment_due': True}),
-            ('valid', {'valid': True}),
-            ('certificate expires within 60 days',
-             {'cert_before': now + timedelta(days=60)}),
-            ('certificate expires within a year',
-             {'cert_before': now + timedelta(days=365)}),
-    ):
-        try:
-            found['counts'][label] = api.count_risers([site_id], **kwargs)
-        except Exception as exc:
-            found['counts'][label] = f'failed: {exc}'
-
-    return found
+    _headline(tally, wall, now)
+    _wall_chart(wall)
+    _attention(rigs, now)
 
 
-def _show(state: dict, found: Dict):
-    with state['answers']:
-        _counts_panel(found)
-        _fields_panel(found)
-        _verdict_panel(found)
-
-
-def _counts_panel(found: Dict):
+def _headline(tally: Dict[str, int], wall, now: datetime):
     with ui.element('div').classes('panel w-full'):
-        ui.label('What Merit counted').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            everything = found['counts'].get('all joints')
-            for label, value in found['counts'].items():
-                same = (isinstance(value, int) and isinstance(everything, int)
-                        and value == everything and label != 'all joints')
-                with ui.row().classes('w-full items-baseline gap-3 no-wrap') \
-                        .style('padding: 4px 0;'):
-                    ui.label(str(value)).style(
-                        f'font-size: 0.95rem; font-weight: 620; min-width: 60px;'
-                        f'color: {ACCENT};')
-                    ui.label(label).style('font-size: 0.82rem;')
-                    if same:
-                        ui.label('same as the whole rig, so this filter may be '
-                                 'ignored').style(
-                            'font-size: 0.74rem; color: var(--caution);')
-
-
-def _fields_panel(found: Dict):
-    with ui.element('div').classes('panel w-full'):
-        ui.label('What a riser record carries').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            if not found['fields']:
-                ui.label('Nothing came back for that rig.').style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
-                return
-
-            if found['telling']:
-                ui.label('Fields that look like a date or a certificate') \
-                    .style('font-size: 0.78rem; font-weight: 600;'
-                           'margin-bottom: 4px;')
-                for key, value in found['telling'].items():
-                    with ui.row().classes('w-full items-baseline gap-3 no-wrap'):
-                        ui.label(key).style(
-                            'font-size: 0.8rem; font-weight: 540; min-width: 220px;')
-                        ui.label(value).style(
-                            'font-size: 0.78rem; color: var(--text-muted);')
-            else:
-                ui.label('None of its fields look like a certificate or a date.') \
-                    .style('font-size: 0.82rem; color: var(--caution);')
-
-            with ui.expansion(f'Every field ({len(found["fields"])})') \
-                    .classes('w-full').style('margin-top: 8px;'):
-                for key, kind in found['fields'].items():
-                    ui.label(f'{key}  ·  {kind}').style(
+        with ui.row().classes('w-full items-stretch no-wrap') \
+                .style('padding: 4px 0;'):
+            for state_name in ('expired', 'expiring', 'valid', 'unknown'):
+                with ui.column().classes('gap-0').style(
+                        'flex: 1; padding: 14px 18px;'
+                        'border-right: 1px solid var(--border);'):
+                    ui.label(str(tally[state_name])).style(
+                        f'font-size: 1.6rem; font-weight: 650;'
+                        f'color: {STATE_COLOURS[state_name]};')
+                    ui.label(STATE_WORDS[state_name]).style(
                         'font-size: 0.76rem; color: var(--text-muted);')
+            with ui.column().classes('gap-0').style('flex: 1; padding: 14px 18px;'):
+                busiest = wall.busiest
+                ui.label(busiest or '—').style(
+                    'font-size: 1.6rem; font-weight: 650;')
+                ui.label(f'Busiest month · {wall.total_in(busiest)} due'
+                         if busiest else 'Nothing due in the window').style(
+                    'font-size: 0.76rem; color: var(--text-muted);')
 
 
-def _verdict_panel(found: Dict):
-    """What the answers mean for the dashboard, said plainly."""
-    has_expiry = bool(found['telling'])
-    reports_total = found['total'] is not None
-    roster = sites.roster()
+def _wall_chart(wall):
+    """
+    When certificates fall due, month by month, stacked by rig.
 
+    A rig is normally certified in one campaign, so its whole string comes due
+    together. The spikes are the point of this chart.
+    """
     with ui.element('div').classes('panel w-full'):
-        ui.label('What this means for the dashboard').classes('panel-header')
+        ui.label('When certificates fall due').classes('panel-header')
         with ui.element('div').classes('panel-body'):
-            _verdict_line(
-                has_expiry,
-                'A riser carries its expiry, so the expiry wall is one request '
-                'per rig and the months are worked out here.',
-                'A riser does not carry its expiry, so a month at a time it is '
-                '-- and the wall covers only the rigs you pick.')
-            _verdict_line(
-                reports_total,
-                f'Merit reports a total ({found["total"]}), so a count is one '
-                f'request and carries no rows back.',
-                'Merit reports no total, so every count costs two requests.')
+            if not any(any(row) for row in wall.rows.values()):
+                ui.label('Nothing falls due in the next twelve months.').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+            else:
+                ui.echart({
+                    'tooltip': {'trigger': 'axis',
+                                'axisPointer': {'type': 'shadow'}},
+                    'legend': {'type': 'scroll', 'bottom': 0,
+                               'textStyle': {'fontSize': 11}},
+                    'grid': {'left': 44, 'right': 16, 'top': 20, 'bottom': 56},
+                    'xAxis': {'type': 'category', 'data': wall.months,
+                              'axisLabel': {'fontSize': 11}},
+                    'yAxis': {'type': 'value', 'name': 'joints',
+                              'nameTextStyle': {'fontSize': 11}},
+                    'series': [
+                        {'name': name, 'type': 'bar', 'stack': 'due',
+                         'data': counts, 'emphasis': {'focus': 'series'}}
+                        for name, counts in wall.rows.items()
+                    ],
+                }).style('height: 300px;')
 
-            cost = questions.requests_for(
-                roster, wall=not has_expiry, merit_reports_totals=reports_total)
-            four = questions.requests_for(
-                roster[:4], wall=not has_expiry,
-                merit_reports_totals=reports_total)
-            ui.label(f'Reading all {len(roster)} rigs would be about {cost} '
-                     f'requests; four rigs about {four}.').style(
-                'font-size: 0.82rem; margin-top: 10px;')
-            hint('Which is why the dashboard will ask about the rigs you pick '
-                 'rather than the whole fleet.')
+            if wall.expired_total:
+                hint(f'{wall.expired_total} certificates have already lapsed '
+                     f'and are not in any month above. They are at the top of '
+                     f'the list below.')
 
 
-def _verdict_line(yes: bool, when_yes: str, when_no: str):
-    with ui.row().classes('w-full items-start gap-2 no-wrap') \
-            .style('padding: 4px 0;'):
-        ui.icon('check_circle' if yes else 'info').classes('text-base').style(
-            f'color: {"var(--positive)" if yes else "var(--caution)"};'
-            'margin-top: 2px;')
-        ui.label(when_yes if yes else when_no).style('font-size: 0.82rem;')
+def _attention(rigs, now: datetime):
+    listed = questions.attention_list(rigs, now)
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center justify-between no-wrap') \
+                .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
+            ui.label('Joints needing attention').classes('panel-header') \
+                .style('padding: 0; border: none;')
+            ui.label(f'{len(listed)} joints').style(
+                'font-size: 0.76rem; color: var(--text-muted);')
+
+        if not listed:
+            with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                    .style('padding: 15px 18px;'):
+                ui.icon('check_circle').classes('text-base') \
+                    .style('color: var(--positive);')
+                ui.label('Every joint on these rigs is in certificate.').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+            return
+
+        with ui.column().classes('w-full gap-0') \
+                .style('max-height: 420px; overflow-y: auto;'):
+            for rig, joint in listed[:LISTED]:
+                _attention_row(rig, joint, now)
+
+        if len(listed) > LISTED:
+            hint(f'{len(listed) - LISTED} more not shown.')
+
+
+def _attention_row(rig, joint, now: datetime):
+    state_name = joint.state(now)
+    days = joint.days_left(now)
+    with ui.row().classes('w-full items-center gap-3 no-wrap') \
+            .style('padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+        ui.element('div').style(
+            f'width: 3px; align-self: stretch; border-radius: 2px;'
+            f'background: {STATE_COLOURS[state_name]};')
+        ui.label(rig.name).style(
+            'font-size: 0.78rem; color: var(--text-muted); min-width: 190px;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(joint.label).style(
+            'font-size: 0.82rem; font-weight: 540; min-width: 110px;')
+        ui.label(joint.serial).style(
+            'font-size: 0.76rem; color: var(--text-muted); flex: 1;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(joint.expires.strftime('%d-%b-%y') if joint.expires else '—') \
+            .style('font-size: 0.78rem; min-width: 84px;')
+        ui.label(f'{abs(days)} days ago' if days is not None and days < 0
+                 else f'in {days} days' if days is not None else '') \
+            .style(f'font-size: 0.76rem; min-width: 96px;'
+                   f'color: {STATE_COLOURS[state_name]};')
+        ui.link('Merit', settings.MERIT_RISER_URL.format(id=joint.riser_id)) \
+            .props('target=_blank').style(
+            f'font-size: 0.76rem; color: {ACCENT}; text-decoration: none;')
+
+
+# ------------------------------------------------------------- fleet
+
+def _fleet(state: dict):
+    now = datetime.now()
+    rigs = state['rigs']
+    tally = questions.fleet_counts(rigs, now)
+
+    _fleet_split(tally)
+    _by_rig(rigs, now)
+    _fleet_footnotes(rigs)
+
+
+def _fleet_split(tally: Dict[str, int]):
+    total = sum(tally.values()) or 1
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Certification across these rigs').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ui.echart({
+                'tooltip': {'trigger': 'item'},
+                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
+                'series': [{
+                    'type': 'pie',
+                    'radius': ['45%', '70%'],
+                    'avoidLabelOverlap': True,
+                    'itemStyle': {'borderRadius': 4, 'borderColor': '#fff',
+                                  'borderWidth': 2},
+                    'label': {'show': False},
+                    'data': [
+                        {'value': tally[name], 'name': STATE_WORDS[name],
+                         'itemStyle': {'color': STATE_COLOURS[name]}}
+                        for name in ('valid', 'expiring', 'expired', 'unknown')
+                        if tally[name]
+                    ],
+                }],
+            }).style('height: 260px;')
+            certified = tally['valid'] + tally['expiring']
+            ui.label(f'{certified} of {total} joints hold a certificate that '
+                     f'has not lapsed.').style('font-size: 0.85rem;')
+
+
+def _by_rig(rigs, now: datetime):
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Rig by rig').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ordered = sorted(rigs, key=lambda r: -r.counts(now)['expired'])
+            ui.echart({
+                'tooltip': {'trigger': 'axis',
+                            'axisPointer': {'type': 'shadow'}},
+                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
+                'grid': {'left': 150, 'right': 20, 'top': 16, 'bottom': 50},
+                'xAxis': {'type': 'value', 'name': 'joints',
+                          'nameTextStyle': {'fontSize': 11}},
+                'yAxis': {'type': 'category',
+                          'data': [rig.name for rig in ordered],
+                          'axisLabel': {'fontSize': 10, 'width': 140,
+                                        'overflow': 'truncate'}},
+                'series': [
+                    {'name': STATE_WORDS[name], 'type': 'bar', 'stack': 'joints',
+                     'itemStyle': {'color': STATE_COLOURS[name]},
+                     'data': [rig.counts(now)[name] for rig in ordered]}
+                    for name in ('valid', 'expiring', 'expired', 'unknown')
+                ],
+            }).style(f'height: {max(220, 42 * len(ordered))}px;')
+
+
+def _fleet_footnotes(rigs):
+    life = questions.certificate_life(rigs)
+    broken = [rig for rig in rigs if rig.error]
+    if not life and not broken:
+        return
+    with ui.element('div').classes('panel w-full'):
+        with ui.element('div').classes('panel-body'):
+            if life:
+                ui.label(f'A certificate on these rigs usually runs {life} '
+                         f'days.').style('font-size: 0.82rem;')
+                if abs(life - 365) > 20:
+                    hint('The COS generator writes an expiry exactly a year '
+                         'after the inspection, so the two do not agree. Worth '
+                         'knowing which is right before the next batch.')
+            for rig in broken:
+                ui.label(f'{rig.name} could not be read: {rig.error}').style(
+                    'font-size: 0.8rem; color: var(--caution);')
