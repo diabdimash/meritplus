@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from features.cos.page import create_cos_page
+from features.analytics.page import create_analytics_page
 from features.databook.page import create_databook_page
 from features.disposition.page import create_disposition_page
 
@@ -112,11 +113,13 @@ FEATURES = [
     ),
     Feature(
         title='Analytics Dashboard',
-        description='Visualize inspection trends, condition statistics, and '
-                    'fleet health metrics',
+        description='Fleet condition and what needs doing, from Merit\'s own '
+                    'answers rather than a second opinion',
         icon='bar_chart',
         colour='#8a4a5f',
-        status='planned',
+        slug='analytics',
+        build=create_analytics_page,
+        status='active',
     ),
 ]
 
