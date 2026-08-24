@@ -96,13 +96,26 @@ def test_dates_are_written_as_dates_not_text(book):
     assert cell.number_format == 'dd-mmm-yy'
 
 
-def test_the_work_list_is_soonest_first(book):
+def test_the_work_list_is_latest_first(book):
     """The sheet somebody actually works through."""
     near = joint(cert_days=5, inspect_days=400, number='soon')
     far = joint(cert_days=-30, inspect_days=400, number='overdue')
-    page = book([rig(joints=[near, far])])['Needs doing']
-    joints = [row[3] for row in page.iter_rows(min_row=2, values_only=True)]
+    page = book([rig(joints=[near, far])])['Everything to do']
+    joints = [row[2] for row in page.iter_rows(min_row=2, values_only=True)]
     assert joints[0] == 'overdue'
+
+
+def test_the_workbook_holds_every_kind_of_work(book):
+    """
+    It used to hold certificates and inspections only, so an assessment nobody
+    had written and a draft somebody had left were on the page and not in the
+    file somebody took to a meeting.
+    """
+    page = book([rig(joints=[joint(cert_days=-10)])],
+                records=[record()])['Everything to do']
+    kinds = {row[0] for row in page.iter_rows(min_row=2, values_only=True)}
+    assert 'Renew certificate' in kinds
+    assert 'Finish draft' in kinds
 
 
 def test_a_run_with_nothing_stuck_has_no_stuck_sheet(book):
@@ -175,7 +188,7 @@ def test_a_scrapped_joint_is_in_the_joints_sheet_but_not_the_work_list():
                                           now=NOW))
     everything = [row[2] for row in
                   book['Joints'].iter_rows(min_row=2, values_only=True)]
-    work = [row[3] for row in
-            book['Needs doing'].iter_rows(min_row=2, values_only=True)]
+    work = [row[2] for row in
+            book['Everything to do'].iter_rows(min_row=2, values_only=True)]
     assert sorted(everything) == ['gone', 'live']
     assert 'gone' not in work

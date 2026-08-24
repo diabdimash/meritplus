@@ -22,7 +22,7 @@ from openpyxl.utils import get_column_letter
 
 from domain import catalog
 from features.analytics import documents as papers
-from features.analytics import questions, workflow
+from features.analytics import questions, todo, workflow
 
 HEADER_FILL = PatternFill('solid', fgColor='8A4A5F')
 HEADER_FONT = Font(color='FFFFFF', bold=True, size=10)
@@ -119,29 +119,24 @@ def _joints_sheet(book: Workbook, rigs, now: datetime):
     return page
 
 
-def _due_sheet(book: Workbook, rigs, now: datetime):
-    """Only what needs something, soonest first. The work list."""
-    page = _sheet(book, 'Needs doing',
-                  ['Due', 'What', 'Rig', 'Joint', 'Serial', 'Due date',
-                   'Days', 'Condition'],
-                  [14, 14, 26, 14, 22, 13, 8, 14])
-    listed = []
-    for kind, what in ((questions.CERTIFICATE, 'Certificate'),
-                       (questions.INSPECTION, 'Inspection')):
-        for rig, joint in questions.attention_list(rigs, now, kind):
-            listed.append((joint.due(kind), what, rig, joint, kind))
-    listed.sort(key=lambda item: item[0] or datetime.max)
+def _due_sheet(book: Workbook, rigs, records, now: datetime):
+    """
+    Everything owed, whatever kind, latest first.
 
+    The same list the page shows. It used to hold only certificates and
+    inspections, so an assessment nobody had written and a draft somebody had
+    left were on the page and not in the workbook.
+    """
+    page = _sheet(book, 'Everything to do',
+                  ['Do what', 'Rig', 'Joint', 'Serial', 'Detail', 'Date',
+                   'When', 'Days'],
+                  [20, 26, 14, 22, 34, 13, 14, 8])
     row = 1
-    for due, what, rig, joint, kind in listed:
+    for item in todo.gather(rigs, records, now):
         row += 1
-        standing = (joint.certificate_state(now)
-                    if kind == questions.CERTIFICATE
-                    else joint.inspection_state(now))
         page.append([
-            questions.DUE_WORDS[standing], what, rig.name,
-            joint.joint_number, joint.serial, due,
-            joint.days_left(now, kind), joint.condition_name,
+            item.kind, item.rig, item.joint, item.serial, item.detail,
+            item.when, item.says, item.days,
         ])
         _dated(page, row, (6,))
     return page
@@ -198,7 +193,7 @@ def write(destination, rigs: Sequence, records: Sequence = (),
 
     _cover(book, rigs, chosen or {}, now)
     _joints_sheet(book, rigs, now)
-    _due_sheet(book, rigs, now)
+    _due_sheet(book, rigs, records, now)
     # Only where there is something to put in it. A sheet called "Not moving"
     # holding nothing reads as nothing on file rather than nothing stuck, which
     # is the opposite of the truth and the better news of the two.
