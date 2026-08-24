@@ -1,0 +1,255 @@
+"""
+Where work is stuck, rather than where it is due.
+
+Inspections and assessments share a state machine -- DRAFT, PENDING, CONFIRMED,
+with REJECTED looping back -- and two people: one submits, one confirms. So one
+model serves both, and the interesting question is not how many are in each
+state but how long the ones that are not finished have been sitting there.
+
+Merit answers that with "colour red if any riser in this state more than 14
+days". A red tile tells you something is wrong and nothing else. What is here
+instead is the age of every unfinished record, oldest named, so the answer is
+"this one, started forty days ago, by this person".
+
+One honest limit, and it decides the wording. Neither row carries when a record
+entered its current state; an inspection row carries only `dateCreated` and an
+assessment only `assessedDate`. So age is measured from when the record was
+made, and the page says "started N days ago and not confirmed" rather than "N
+days in this state", which is a thing this cannot know.
+"""
+
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Callable, Dict, List, Optional, Sequence
+
+from core.api_client import MeritAPIClient
+from core.logger import logger
+
+#: The states a record moves through, in the order the diagrams draw them.
+FLOW = ('DRAFT', 'PENDING', 'CONFIRMED', 'REJECTED')
+
+#: Not finished, so somebody still owes it something.
+UNFINISHED = ('DRAFT', 'PENDING', 'REJECTED')
+
+#: How long a record can sit unfinished before it is worth naming. Merit's own
+#: threshold, kept so the two agree about what "too long" means.
+STALE_DAYS = 14
+
+FLOW_COLOURS = {
+    'DRAFT': '#9aa0a6', 'PENDING': '#c9862f',
+    'CONFIRMED': '#3f7a5f', 'REJECTED': '#b4453c',
+}
+
+INSPECTIONS, ASSESSMENTS = 'inspections', 'assessments'
+
+
+def _moment(value) -> Optional[datetime]:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    if value <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+@dataclass(frozen=True)
+class Record:
+    """One inspection or assessment, and where it has got to."""
+    kind: str
+    record_id: str
+    state: str
+    started: Optional[datetime]
+    joint: str = ''
+    serial: str = ''
+    rig: str = ''
+    account: str = ''
+    type_name: str = ''
+    raised_by: str = ''
+    finished_by: str = ''
+
+    def age(self, now: datetime) -> Optional[int]:
+        return None if self.started is None else (now - self.started).days
+
+    def stale(self, now: datetime, days: int = STALE_DAYS) -> bool:
+        """Unfinished and old enough to be worth naming."""
+        age = self.age(now)
+        return self.state in UNFINISHED and age is not None and age >= days
+
+    @property
+    def label(self) -> str:
+        return self.joint or self.serial or self.record_id
+
+
+def _state_of(row: Dict) -> str:
+    status = row.get('status') or {}
+    return str(status.get('name') or '').strip().upper() or 'UNKNOWN'
+
+
+def inspection_record(row: Dict) -> Optional[Record]:
+    riser = row.get('riser') or {}
+    if not row.get('id'):
+        return None
+    return Record(
+        kind=INSPECTIONS,
+        record_id=str(row['id']),
+        state=_state_of(row),
+        # Only dateCreated is on the row; there is no inspection date here.
+        started=_moment(row.get('dateCreated')),
+        joint=str(riser.get('jointNumber') or '').strip(),
+        serial=str(riser.get('serialNumber') or '').strip(),
+        rig=str((riser.get('site') or {}).get('name') or '').strip(),
+        account=str((riser.get('account') or {}).get('name') or '').strip(),
+        type_name=str((row.get('type') or {}).get('name') or '').strip(),
+        raised_by=str(row.get('createdBy') or '').strip(),
+        finished_by=str(row.get('confirmedBy') or '').strip(),
+    )
+
+
+def assessment_record(row: Dict) -> Optional[Record]:
+    riser = row.get('riser') or {}
+    if not row.get('id'):
+        return None
+    return Record(
+        kind=ASSESSMENTS,
+        record_id=str(row['id']),
+        state=_state_of(row),
+        started=_moment(row.get('assessedDate')),
+        joint=str(riser.get('jointNumber') or '').strip(),
+        serial=str(riser.get('serialNumber') or '').strip(),
+        rig=str((riser.get('site') or {}).get('name') or '').strip(),
+        account=str((riser.get('account') or {}).get('name') or '').strip(),
+        type_name=str(((riser.get('inspection') or {}).get('type') or {})
+                      .get('name') or '').strip(),
+        raised_by=str(row.get('assessor') or '').strip(),
+        finished_by=str(row.get('approver') or '').strip(),
+    )
+
+
+def read(auth, sites: Sequence[Dict],
+         progress: Optional[Callable[[int, int, str], None]] = None
+         ) -> List[Record]:
+    """
+    Every inspection and assessment on the given rigs.
+
+    Two requests per rig on top of the one the rest of the dashboard makes.
+    Worth saying, because that is what the page shows before it runs.
+    """
+    api = MeritAPIClient(auth)
+    found: List[Record] = []
+
+    for index, site in enumerate(sites, start=1):
+        site_id = str(site.get('id') or '')
+        name = str(site.get('name') or site_id)
+        if progress:
+            progress(index, len(sites), name)
+        if not site_id:
+            continue
+        try:
+            found.extend(record for record in
+                         (inspection_record(row)
+                          for row in api.inspection_rows([site_id]))
+                         if record)
+            found.extend(record for record in
+                         (assessment_record(row)
+                          for row in api.search_assessments([site_id]))
+                         if record)
+        except Exception as exc:
+            logger.error(f"Could not read the workflow for {name}: {exc}")
+
+    return found
+
+
+def requests_for(sites: Sequence[Dict]) -> int:
+    """Two each: one for inspections, one for assessments."""
+    return len(sites) * 2
+
+
+# -- what it adds up to ----------------------------------------------------
+
+def by_state(records: Sequence[Record], kind: Optional[str] = None
+             ) -> Dict[str, int]:
+    """How many sit at each step of the flow."""
+    counts = {state: 0 for state in FLOW}
+    for record in records:
+        if kind and record.kind != kind:
+            continue
+        counts[record.state] = counts.get(record.state, 0) + 1
+    return counts
+
+
+def ages(records: Sequence[Record], now: datetime,
+         kind: Optional[str] = None) -> Dict[str, List[int]]:
+    """
+    How long each unfinished record has been going, per state.
+
+    The distribution rather than a threshold: a state holding one thing from
+    last week and one from last March is not the same as one holding two from
+    Tuesday, and a red light says the same thing about both.
+    """
+    found: Dict[str, List[int]] = {state: [] for state in UNFINISHED}
+    for record in records:
+        if kind and record.kind != kind:
+            continue
+        if record.state not in UNFINISHED:
+            continue
+        age = record.age(now)
+        if age is not None:
+            found[record.state].append(age)
+    return {state: sorted(days) for state, days in found.items()}
+
+
+def stuck(records: Sequence[Record], now: datetime,
+          days: int = STALE_DAYS, kind: Optional[str] = None) -> List[Record]:
+    """Unfinished and old, oldest first. The list under the chart."""
+    found = [record for record in records
+             if record.stale(now, days) and (not kind or record.kind == kind)]
+    return sorted(found, key=lambda record: record.started or datetime.max)
+
+
+def waiting_on(records: Sequence[Record], now: datetime,
+               days: int = STALE_DAYS) -> Dict[str, int]:
+    """
+    Whose unfinished work it is, most first.
+
+    Both rows name two people -- one who raised it, one who confirms it -- and
+    an unfinished record is waiting on whoever raised it. Merit charts nobody.
+    """
+    counts: Counter = Counter()
+    for record in stuck(records, now, days):
+        counts[record.raised_by or 'Unattributed'] += 1
+    return dict(counts.most_common())
+
+
+def throughput(records: Sequence[Record], now: datetime,
+               months: int = 6) -> Dict[str, List[int]]:
+    """
+    Confirmed work per month, by kind. What actually got finished.
+
+    Counts by when the record was started, which is the only date either row
+    carries; for work that is confirmed quickly the two are near enough.
+    """
+    labels, starts = [], []
+    year, month = now.year, now.month
+    for _ in range(months):
+        month -= 1
+        if month < 1:
+            month, year = 12, year - 1
+        starts.append(datetime(year, month, 1))
+    starts.reverse()
+    labels = [start.strftime('%b %y') for start in starts]
+
+    rows = {INSPECTIONS: [0] * months, ASSESSMENTS: [0] * months}
+    for record in records:
+        if record.state != 'CONFIRMED' or record.started is None:
+            continue
+        for index, start in enumerate(starts):
+            end = (starts[index + 1] if index + 1 < months
+                   else datetime(now.year, now.month, 1))
+            if start <= record.started < end or (
+                    index == months - 1 and record.started >= start):
+                rows[record.kind][index] += 1
+                break
+    return {'months': labels, **rows}

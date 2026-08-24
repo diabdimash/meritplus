@@ -24,7 +24,7 @@ from nicegui import ui
 from config.settings import settings
 from core import session, sites
 from core.logger import logger
-from features.analytics import questions
+from features.analytics import questions, workflow
 from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
                                           DUE_WORDS, INSPECTION,
                                           STATE_COLOURS, STATE_WORDS)
@@ -40,6 +40,7 @@ MAX_WIDTH = 1180
 OPERATIONS = 'What needs doing'
 FLEET = 'Fleet standing'
 CONDITION = 'State and condition'
+WORKFLOW = 'Where work is stuck'
 
 #: How many joints the attention list shows before it stops. Long enough to be
 #: a work list, short enough to still be readable.
@@ -56,6 +57,7 @@ def create_analytics_page():
 
     state = {
         'rigs': [],        # questions.RigStanding, once read
+        'records': [],     # workflow.Record, inspections and assessments
         'busy': None,
         'read_at': None,
         'owner': session.current().id,
@@ -123,10 +125,11 @@ def _cost(state: dict):
     if not picked:
         state['cost'].text = 'Nothing picked yet'
         return
-    count = questions.requests_for(picked)
+    count = questions.requests_for(picked) + workflow.requests_for(picked)
     rigs = 'rig' if len(picked) == 1 else 'rigs'
-    state['cost'].text = (f'{len(picked)} {rigs}, {count} request'
-                          + ('' if count == 1 else 's') + ' to Merit')
+    state['cost'].text = (
+        f'{len(picked)} {rigs}, {count} requests to Merit: the joints, their '
+        f'inspections and their assessments')
 
 
 def _read(state: dict):
@@ -151,6 +154,12 @@ async def _run(state: dict, picked: List[Dict]):
 
         state['rigs'] = await asyncio.to_thread(
             questions.read_rigs, auth, picked, note)
+
+        def workflow_note(done, total, name):
+            state['note'].text = f'Reading work on {name} ({done} of {total})'
+
+        state['records'] = await asyncio.to_thread(
+            workflow.read, auth, picked, workflow_note)
         state['read_at'] = datetime.now()
         broken = [rig for rig in state['rigs'] if rig.error]
         joints = sum(rig.total for rig in state['rigs'])
@@ -234,8 +243,8 @@ def _draw(state: dict):
                 _nothing_yet()
             return
 
-        view = Segmented({OPERATIONS: OPERATIONS, FLEET: FLEET,
-                          CONDITION: CONDITION},
+        view = Segmented({OPERATIONS: OPERATIONS, WORKFLOW: WORKFLOW,
+                          CONDITION: CONDITION, FLEET: FLEET},
                          value=state.get('view') or OPERATIONS)
 
         def switch(_chosen=None):
@@ -247,6 +256,8 @@ def _draw(state: dict):
         chosen = state.get('view') or OPERATIONS
         if chosen == OPERATIONS:
             _operations(state)
+        elif chosen == WORKFLOW:
+            _workflow(state)
         elif chosen == FLEET:
             _fleet(state)
         else:
@@ -448,6 +459,171 @@ def _attention_row(rig, joint, now: datetime, kind: str = CERTIFICATE):
         ui.link('Merit', settings.MERIT_RISER_URL.format(id=joint.riser_id)) \
             .props('target=_blank').style(
             f'font-size: 0.76rem; color: {ACCENT}; text-decoration: none;')
+
+
+# ------------------------------------------------------------- workflow
+
+def _workflow(state: dict):
+    """
+    Where inspections and assessments have got to, and what is not moving.
+
+    Merit says "colour red if any riser in this state more than 14 days", which
+    tells you something is wrong and nothing else. This shows how long each
+    unfinished record has been going and names the oldest, so the answer is a
+    joint and a person rather than a colour.
+    """
+    now = datetime.now()
+    records = state.get('records') or []
+
+    if not records:
+        with ui.element('div').classes('panel w-full'):
+            with ui.row().classes('w-full items-center gap-2 no-wrap').style(
+                    'padding: 18px;'):
+                ui.icon('inbox').classes('text-base').style(
+                    'color: var(--text-faint);')
+                ui.label('No inspections or assessments on these rigs.').style(
+                    'font-size: 0.85rem; color: var(--text-muted);')
+        return
+
+    _flow_panel(records, now)
+    _ageing_panel(records, now)
+    _stuck_panel(records, now)
+
+
+def _flow_panel(records, now: datetime):
+    """The state machine with counts on it, one row per kind."""
+    with ui.element('div').classes('panel w-full'):
+        ui.label('How far along').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            for kind, title in ((workflow.INSPECTIONS, 'Inspections'),
+                                (workflow.ASSESSMENTS, 'Assessments')):
+                counts = workflow.by_state(records, kind)
+                if not sum(counts.values()):
+                    continue
+                with ui.row().classes('w-full items-center gap-2 no-wrap').style(
+                        'padding: 8px 0;'):
+                    ui.label(title).style(
+                        'font-size: 0.8rem; font-weight: 620; width: 108px;')
+                    for index, name in enumerate(workflow.FLOW):
+                        if index:
+                            ui.icon('chevron_right').classes('text-sm').style(
+                                'color: var(--text-faint);')
+                        with ui.column().classes('gap-0 items-center').style(
+                                'min-width: 92px; padding: 4px 8px;'
+                                'border-radius: 6px;'
+                                f'background: {workflow.FLOW_COLOURS[name]}14;'):
+                            ui.label(str(counts.get(name, 0))).style(
+                                f'font-size: 1.15rem; font-weight: 640;'
+                                f'color: {workflow.FLOW_COLOURS[name]};')
+                            ui.label(name.title()).style(
+                                'font-size: 0.7rem; color: var(--text-muted);')
+            hint('Records, not risers. One joint can have several, which is why '
+                 'these do not add up to the size of the fleet.')
+
+
+def _ageing_panel(records, now: datetime):
+    """
+    How long unfinished work has been going, as a spread rather than a light.
+
+    A state holding one thing from last week and one from March is not the same
+    as one holding two from Tuesday.
+    """
+    spread = workflow.ages(records, now)
+    if not any(spread.values()):
+        return
+
+    buckets = [(0, 7, 'under a week'), (7, 14, '1-2 weeks'),
+               (14, 30, '2-4 weeks'), (30, 90, '1-3 months'),
+               (90, 10_000, 'over 3 months')]
+    with ui.element('div').classes('panel w-full'):
+        ui.label('How long it has been sitting').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ui.echart({
+                'tooltip': {'trigger': 'axis',
+                            'axisPointer': {'type': 'shadow'}},
+                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
+                'grid': {'left': 46, 'right': 16, 'top': 20, 'bottom': 50},
+                'xAxis': {'type': 'category',
+                          'data': [label for _lo, _hi, label in buckets],
+                          'axisLabel': {'fontSize': 11}},
+                'yAxis': {'type': 'value', 'name': 'records',
+                          'nameTextStyle': {'fontSize': 11}},
+                'series': [
+                    {'name': state_name.title(), 'type': 'bar', 'stack': 'age',
+                     'itemStyle': {'color': workflow.FLOW_COLOURS[state_name]},
+                     'data': [sum(1 for age in days if lo <= age < hi)
+                              for lo, hi, _label in buckets]}
+                    for state_name, days in spread.items() if days
+                ],
+            }).style('height: 250px;')
+            hint(f'Counted from when the record was made: neither Merit row '
+                 f'says when something entered its current state. Anything '
+                 f'past {workflow.STALE_DAYS} days is listed below.')
+
+
+def _stuck_panel(records, now: datetime):
+    listed = workflow.stuck(records, now)
+    owed = workflow.waiting_on(records, now)
+
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center justify-between no-wrap').style(
+                'padding: 11px 18px; border-bottom: 1px solid var(--border);'):
+            ui.label('Not moving').classes('panel-header').style(
+                'padding: 0; border: none;')
+            ui.label(f'{len(listed)} records').style(
+                'font-size: 0.76rem; color: var(--text-muted);')
+
+        if not listed:
+            with ui.row().classes('w-full items-center gap-2 no-wrap').style(
+                    'padding: 15px 18px;'):
+                ui.icon('check_circle').classes('text-base').style(
+                    'color: var(--positive);')
+                ui.label('Nothing has been sitting unfinished.').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+            return
+
+        if owed:
+            with ui.row().classes('w-full items-center gap-4 no-wrap flex-wrap').style(
+                    'padding: 10px 18px; border-bottom: 1px solid var(--border);'):
+                ui.label('Waiting on').style(
+                    'font-size: 0.76rem; color: var(--text-muted);')
+                for who, count in list(owed.items())[:6]:
+                    ui.label(f'{who} · {count}').style(
+                        'font-size: 0.78rem; font-weight: 540;')
+
+        with ui.column().classes('w-full gap-0').style(
+                'max-height: 380px; overflow-y: auto;'):
+            for one in listed[:LISTED]:
+                _stuck_row(one, now)
+
+        if len(listed) > LISTED:
+            hint(f'{len(listed) - LISTED} more not shown.')
+
+
+def _stuck_row(one, now: datetime):
+    with ui.row().classes('w-full items-center gap-3 no-wrap').style(
+            'padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+        ui.element('div').style(
+            f'width: 3px; align-self: stretch; border-radius: 2px;'
+            f'background: {workflow.FLOW_COLOURS.get(one.state, "#999")};')
+        ui.label(one.state.title()).style(
+            f'font-size: 0.76rem; font-weight: 600; min-width: 76px;'
+            f'color: {workflow.FLOW_COLOURS.get(one.state, "#999")};')
+        ui.label('Inspection' if one.kind == workflow.INSPECTIONS
+                 else 'Assessment').style(
+            'font-size: 0.74rem; color: var(--text-muted); min-width: 82px;')
+        ui.label(one.rig).style(
+            'font-size: 0.76rem; color: var(--text-muted); min-width: 170px;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.label).style(
+            'font-size: 0.82rem; font-weight: 540; min-width: 96px;')
+        ui.label(one.type_name).style(
+            'font-size: 0.74rem; color: var(--text-muted); flex: 1;')
+        ui.label(one.raised_by).style(
+            'font-size: 0.76rem; min-width: 120px;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(f'{one.age(now)} days').style(
+            'font-size: 0.78rem; min-width: 74px; color: var(--text-muted);')
 
 
 # ------------------------------------------------------------- fleet

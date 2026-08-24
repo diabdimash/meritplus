@@ -1,0 +1,68 @@
+{
+  "data": {
+    "inspections": [
+      {
+        "confirmedBy": "David Alatorre",
+        "createdBy": "Devin Kline",
+        "dateCreated": 1785992400,
+        "id": "e17722a6-926c-11f1-a5f8-0242ac120002",
+        "riser": {
+          "account": {"id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62", "name": "HMH"},
+          "id": "5751f564-034e-11f0-8e81-0242ac120003",
+          "jointNumber": "BVS-016",
+          "rfid1": null,
+          "rfid2": null,
+          "riserState": 3,
+          "serialNumber": "10656566-003-56189",
+          "site": {"id": "621347b2-f086-11ef-bfee-0242ac130003",
+                   "name": "Constellation Brava Star"},
+          "status": {"id": 4}
+        },
+        "status": {"id": 3, "name": "CONFIRMED"},
+        "type": {"id": 3, "name": "Ad Hoc"}
+      },
+      {
+        "confirmedBy": "David Alatorre",
+        "createdBy": "Devin Kline",
+        "dateCreated": 1785992400,
+        "id": "99b575ee-926c-11f1-a987-0242ac120002",
+        "riser": {
+          "account": {"id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62", "name": "HMH"},
+          "id": "3188fc1a-034e-11f0-9fe3-0242ac120003",
+          "jointNumber": "BVS-014",
+          "rfid1": null,
+          "rfid2": null,
+          "riserState": 3,
+          "serialNumber": "10656566-003-56187",
+          "site": {"id": "621347b2-f086-11ef-bfee-0242ac130003",
+                   "name": "Constellation Brava Star"},
+          "status": {"id": 4}
+        },
+        "status": {"id": 3, "name": "CONFIRMED"},
+        "type": {"id": 3, "name": "Ad Hoc"}
+      },
+      {
+        "confirmedBy": "David Alatorre",
+        "createdBy": "Devin Kline",
+        "dateCreated": 1785992400,
+        "id": "0b2dbba0-926d-11f1-8751-0242ac120002",
+        "riser": {
+          "account": {"id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62", "name": "HMH"},
+          "id": "37b14ae6-0350-11f0-912d-0242ac120003",
+          "jointNumber": "BVS-027",
+          "rfid1": null,
+          "rfid2": null,
+          "riserState": 3,
+          "serialNumber": "10765953-001-56110",
+          "site": {"id": "621347b2-f086-11ef-bfee-0242ac130003",
+                   "name": "Constellation Brava Star"},
+          "status": {"id": 4}
+        },
+        "status": {"id": 3, "name": "CONFIRMED"},
+        "type": {"id": 3, "name": "Ad Hoc"}
+      }
+    ],
+    "total": 5
+  },
+  "success": true
+}
