@@ -546,6 +546,9 @@ body, .q-page, .nicegui-content {
     width: 100%;
     padding: 0 18px;
 }
+/* Sticky, and it has to sit inside whatever scrolls. Left outside the
+   scrolling box it is wider than the rows by exactly the scrollbar, and every
+   column lands a few pixels off. */
 .sheet-head {
     min-height: 34px;
     border-bottom: 1px solid var(--border);

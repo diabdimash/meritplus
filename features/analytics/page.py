@@ -49,6 +49,22 @@ PAPERWORK = 'Paperwork'
 #: a work list, short enough to still be readable.
 LISTED = 60
 
+#: Column tracks for the lists. Header and rows share one track list so they
+#: cannot drift apart: written twice, they line up until somebody changes one
+#: of them, and then they are wrong in a way nobody notices for a while.
+DUE_COLS = ('4px minmax(0, 1.6fr) 108px minmax(0, 1.3fr) 104px 92px 92px 60px')
+STUCK_COLS = ('4px 80px 92px minmax(0, 1.5fr) 100px 90px minmax(0, 1fr) 74px')
+PAPER_COLS = ('4px minmax(0, 1.4fr) minmax(0, 2fr) minmax(0, 1.3fr) 56px '
+              '82px 70px')
+
+
+def _headings(columns: str, names, padding: str = '8px 18px'):
+    """One header row on the same grid as the rows beneath it."""
+    with ui.element('div').classes('sheet-head').style(
+            f'--sheet-cols: {columns}; padding: {padding};'):
+        for name in names:
+            ui.label(name)
+
 
 def create_analytics_page():
     """Compose the page."""
@@ -727,6 +743,8 @@ def _attention(rigs, now: datetime, kind: str = CERTIFICATE):
 
         with ui.column().classes('w-full gap-0') \
                 .style('max-height: 420px; overflow-y: auto;'):
+            _headings(DUE_COLS, ('', 'Rig', 'Joint', 'Serial', 'Condition',
+                                'Due', 'When', ''))
             for rig, joint in listed[:LISTED]:
                 _attention_row(rig, joint, now, kind)
 
@@ -739,31 +757,28 @@ def _attention_row(rig, joint, now: datetime, kind: str = CERTIFICATE):
                   else joint.inspection_state(now))
     days = joint.days_left(now, kind)
     due = joint.due(kind)
-    with ui.row().classes('w-full items-center gap-3 no-wrap') \
-            .style('padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+    with ui.element('div').classes('sheet-row').style(
+            f'--sheet-cols: {DUE_COLS}; padding: 7px 18px;'):
         ui.element('div').style(
-            f'width: 3px; align-self: stretch; border-radius: 2px;'
+            f'align-self: stretch; border-radius: 2px;'
             f'background: {STATE_COLOURS[state_name]};')
-        ui.label(rig.name).style(
-            'font-size: 0.78rem; color: var(--text-muted); min-width: 190px;'
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(joint.label).style(
-            'font-size: 0.82rem; font-weight: 540; min-width: 110px;')
-        ui.label(joint.serial).style(
-            'font-size: 0.76rem; color: var(--text-muted); flex: 1;'
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(joint.condition_name if joint.condition_name else '') \
-            .style('font-size: 0.74rem; color: var(--text-muted);'
-                   'min-width: 92px;')
-        ui.label(due.strftime('%d-%b-%y') if due else '—') \
-            .style('font-size: 0.78rem; min-width: 84px;')
-        ui.label(f'{abs(days)} days ago' if days is not None and days < 0
-                 else f'in {days} days' if days is not None else '') \
-            .style(f'font-size: 0.76rem; min-width: 96px;'
-                   f'color: {STATE_COLOURS[state_name]};')
+        ui.label(rig.name).classes('sheet-text').style(
+            'color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(joint.label).classes('sheet-text').style('font-weight: 540;')
+        ui.label(joint.serial).classes('sheet-text').style(
+            'color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(joint.condition_name or '').classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted);')
+        ui.label(due.strftime('%d-%b-%y') if due else '—').classes('sheet-text')
+        ui.label(f'{abs(days)}d ago' if days is not None and days < 0
+                 else f'in {days}d' if days is not None else '') \
+            .classes('sheet-text').style(
+            f'font-size: 0.76rem; color: {STATE_COLOURS[state_name]};')
         ui.link('Merit', settings.MERIT_RISER_URL.format(id=joint.riser_id)) \
             .props('target=_blank').style(
-            f'font-size: 0.76rem; color: {ACCENT}; text-decoration: none;')
+            f'font-size: 0.75rem; color: {ACCENT}; text-decoration: none;')
 
 
 # ------------------------------------------------------------ paperwork
@@ -869,6 +884,8 @@ def _paper_list(state: dict, papers):
 
         with ui.column().classes('w-full gap-0').style(
                 'max-height: 420px; overflow-y: auto;'):
+            _headings(PAPER_COLS, ('', 'Kind', 'Title', 'Rig', 'Rev', 'Created',
+                                  'Size'))
             for one in listed[:LISTED]:
                 _paper_row(one)
 
@@ -877,26 +894,25 @@ def _paper_list(state: dict, papers):
 
 
 def _paper_row(one):
-    with ui.row().classes('w-full items-center gap-3 no-wrap').style(
-            'padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+    with ui.element('div').classes('sheet-row').style(
+            f'--sheet-cols: {PAPER_COLS}; padding: 7px 18px;'):
         ui.element('div').style(
-            f'width: 3px; align-self: stretch; border-radius: 2px;'
+            f'align-self: stretch; border-radius: 2px;'
             f'background: {documents.GROUP_COLOURS[one.group]};')
-        ui.label(one.type_name).style(
-            'font-size: 0.74rem; color: var(--text-muted); min-width: 190px;'
+        ui.label(one.type_name).classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.label).classes('sheet-text').style(
             'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.label).style(
-            'font-size: 0.82rem; flex: 1; min-width: 0;'
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.rig).style(
-            'font-size: 0.74rem; color: var(--text-muted); min-width: 170px;'
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(f'rev {one.revision}' if one.revision else '').style(
-            'font-size: 0.72rem; color: var(--text-faint); min-width: 52px;')
-        ui.label(one.created.strftime('%d-%b-%y') if one.created else '—').style(
-            'font-size: 0.76rem; min-width: 78px;')
-        ui.label(_size_of_bytes(one.size)).style(
-            'font-size: 0.72rem; color: var(--text-faint); min-width: 66px;')
+        ui.label(one.rig).classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.revision or '').classes('sheet-text').style(
+            'font-size: 0.72rem; color: var(--text-faint);')
+        ui.label(one.created.strftime('%d-%b-%y') if one.created else '—') \
+            .classes('sheet-text')
+        ui.label(_size_of_bytes(one.size)).classes('sheet-text').style(
+            'font-size: 0.72rem; color: var(--text-faint);')
 
 
 def _size_of_bytes(count: int) -> str:
@@ -1040,6 +1056,8 @@ def _stuck_panel(records, now: datetime):
 
         with ui.column().classes('w-full gap-0').style(
                 'max-height: 380px; overflow-y: auto;'):
+            _headings(STUCK_COLS, ('', 'State', 'Kind', 'Rig', 'Joint', 'Type',
+                                  'Raised by', 'Waiting'))
             for one in listed[:LISTED]:
                 _stuck_row(one, now)
 
@@ -1048,29 +1066,26 @@ def _stuck_panel(records, now: datetime):
 
 
 def _stuck_row(one, now: datetime):
-    with ui.row().classes('w-full items-center gap-3 no-wrap').style(
-            'padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+    colour = workflow.FLOW_COLOURS.get(one.state, '#999')
+    with ui.element('div').classes('sheet-row').style(
+            f'--sheet-cols: {STUCK_COLS}; padding: 7px 18px;'):
         ui.element('div').style(
-            f'width: 3px; align-self: stretch; border-radius: 2px;'
-            f'background: {workflow.FLOW_COLOURS.get(one.state, "#999")};')
-        ui.label(one.state.title()).style(
-            f'font-size: 0.76rem; font-weight: 600; min-width: 76px;'
-            f'color: {workflow.FLOW_COLOURS.get(one.state, "#999")};')
+            f'align-self: stretch; border-radius: 2px; background: {colour};')
+        ui.label(one.state.title()).classes('sheet-text').style(
+            f'font-size: 0.76rem; font-weight: 600; color: {colour};')
         ui.label('Inspection' if one.kind == workflow.INSPECTIONS
-                 else 'Assessment').style(
-            'font-size: 0.74rem; color: var(--text-muted); min-width: 82px;')
-        ui.label(one.rig).style(
-            'font-size: 0.76rem; color: var(--text-muted); min-width: 170px;'
+                 else 'Assessment').classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted);')
+        ui.label(one.rig).classes('sheet-text').style(
+            'color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.label).classes('sheet-text').style('font-weight: 540;')
+        ui.label(one.type_name).classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted);')
+        ui.label(one.raised_by).classes('sheet-text').style(
             'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.label).style(
-            'font-size: 0.82rem; font-weight: 540; min-width: 96px;')
-        ui.label(one.type_name).style(
-            'font-size: 0.74rem; color: var(--text-muted); flex: 1;')
-        ui.label(one.raised_by).style(
-            'font-size: 0.76rem; min-width: 120px;'
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(f'{one.age(now)} days').style(
-            'font-size: 0.78rem; min-width: 74px; color: var(--text-muted);')
+        ui.label(f'{one.age(now)}d').classes('sheet-text').style(
+            'color: var(--text-muted);')
 
 
 # ------------------------------------------------------------- fleet
