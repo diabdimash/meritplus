@@ -124,6 +124,42 @@ class Joint:
         due = self.due(kind)
         return None if due is None else (due - now).days
 
+    def soonest(self) -> Optional[datetime]:
+        """
+        Whichever falls first, the certificate or the inspection.
+
+        The planning question is "when does this joint next need something",
+        and a joint whose certificate is fine but whose inspection is overdue
+        needs something now. Filtering on either one alone hides the other.
+        """
+        dates = [when for when in (self.expires, self.next_inspection) if when]
+        return min(dates) if dates else None
+
+    def standing(self, now: datetime) -> str:
+        """Where the soonest of the two dates puts this joint."""
+        return _standing(self.soonest(), now)
+
+    def within(self, now: datetime, days: Optional[int]) -> bool:
+        """Whether anything is due on this joint inside that many days."""
+        if days is None:
+            return True
+        due = self.soonest()
+        return due is not None and (due - now).days <= days
+
+    def mentions(self, text: str) -> bool:
+        """Whether a search box would find this joint."""
+        wanted = (text or '').strip().casefold()
+        if not wanted:
+            return True
+        squashed = wanted.replace('-', '').replace(' ', '')
+        for field_value in (self.joint_number, self.serial, self.rig,
+                            self.account):
+            value = (field_value or '').casefold()
+            if wanted in value or (squashed and squashed in
+                                   value.replace('-', '').replace(' ', '')):
+                return True
+        return False
+
     @property
     def condition_name(self) -> str:
         return catalog.riser_status_name(self.condition) if self.condition else ''

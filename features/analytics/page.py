@@ -24,7 +24,9 @@ from nicegui import ui
 from config.settings import settings
 from core import session, sites
 from core.logger import logger
-from features.analytics import documents, questions, workflow
+from core import files
+from features.analytics import (documents, export, questions,
+                                 workflow)
 from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
                                           DUE_WORDS, INSPECTION,
                                           STATE_COLOURS, STATE_WORDS)
@@ -188,32 +190,56 @@ async def _run(state: dict, picked: List[Dict]):
 
 # ------------------------------------------------------------- filters
 
+#: How far ahead somebody plans. Anything is the default because the page is
+#: read to find out what is coming, not to confirm what you already knew.
+WINDOWS = {0: 'Any time', 30: 'Next 30 days', 60: 'Next 60 days',
+           90: 'Next 90 days', 180: 'Next 6 months', 365: 'Next year'}
+
+
 def _build_filters(state: dict):
     """
     Work out what there is to filter by, from what came back.
 
     Offered rather than fixed: a customer with nothing on these rigs is not
-    worth a checkbox, and a condition nothing carries would read as a category
-    that exists and is empty.
+    worth a checkbox, and a filter with one option is furniture.
     """
-    customers, states, conditions = set(), set(), set()
+    customers, types, states, conditions = set(), set(), set(), set()
     for rig in state['rigs']:
         for joint in rig.joints:
             if joint.account:
                 customers.add(joint.account)
+            if joint.inspection_type:
+                types.add(joint.inspection_type)
             if joint.state is not None:
                 states.add(joint.state)
             if joint.condition is not None:
                 conditions.add(joint.condition)
     state['offer'] = {
         'customers': sorted(customers),
+        'types': sorted(types),
         'states': sorted(states),
         'conditions': sorted(conditions),
     }
 
 
-def _passes(joint, chosen: dict) -> bool:
+def _passes(joint, chosen: dict, now) -> bool:
+    """
+    Whether a joint survives the filters.
+
+    Built around when it next needs something rather than what it is made of.
+    A condition filter answers "how damaged is the fleet", which is one view's
+    question; every other view is asking "what is coming and when", and the
+    filters have to be able to say that.
+    """
+    if not joint.mentions(chosen.get('search') or ''):
+        return False
     if chosen.get('customers') and joint.account not in chosen['customers']:
+        return False
+    if chosen.get('standing') and joint.standing(now) not in chosen['standing']:
+        return False
+    if not joint.within(now, chosen.get('within_days') or None):
+        return False
+    if chosen.get('types') and joint.inspection_type not in chosen['types']:
         return False
     if chosen.get('states') and joint.state not in chosen['states']:
         return False
@@ -233,9 +259,10 @@ def _rigs_shown(state: dict):
     chosen = state.get('filters') or {}
     if not any(chosen.values()):
         return state['rigs']
+    now = datetime.now()
     narrowed = []
     for rig in state['rigs']:
-        kept = [joint for joint in rig.joints if _passes(joint, chosen)]
+        kept = [joint for joint in rig.joints if _passes(joint, chosen, now)]
         narrowed.append(questions.RigStanding(
             site_id=rig.site_id, name=rig.name, account=rig.account,
             joints=kept, error=rig.error))
@@ -251,46 +278,84 @@ def _records_shown(state: dict):
 
 
 def _filter_bar(state: dict):
+    """
+    Filters about the work, not the metal.
+
+    The first version offered customer, riser state and condition, which is
+    what the data happened to carry rather than what anybody asks. Nothing you
+    could do with condition alone answers "what is coming in the next ninety
+    days", which is the only question this page exists for.
+    """
     offer = state.get('offer') or {}
     if not offer:
         return
     chosen = state.setdefault('filters', {})
+    on_condition = (state.get('view') or OPERATIONS) == CONDITION
 
     def change(name, value):
-        chosen[name] = value or []
+        chosen[name] = value
         _draw(state)
 
     with ui.element('div').classes('panel w-full'):
         with ui.row().classes('w-full items-center gap-3 no-wrap flex-wrap').style(
                 'padding: 10px 16px;'):
-            ui.icon('filter_alt').classes('text-base').style(
-                'color: var(--text-faint);')
+            ui.input(placeholder='Find a joint or serial',
+                     value=chosen.get('search') or '') \
+                .props('outlined dense clearable') \
+                .style('min-width: 210px;') \
+                .on_value_change(lambda e: change('search', e.value or ''))
 
-            if len(offer['customers']) > 1:
+            ui.select(options=dict(WINDOWS),
+                      value=chosen.get('within_days') or 0,
+                      label='Due within') \
+                .props('outlined dense options-dense') \
+                .style('min-width: 150px;') \
+                .on_value_change(lambda e: change('within_days', e.value or 0))
+
+            ui.select(options={name: questions.DUE_WORDS[name]
+                               for name in ('expired', 'expiring', 'valid',
+                                            'unknown')},
+                      multiple=True, value=chosen.get('standing') or [],
+                      label='Standing') \
+                .props('outlined dense options-dense use-chips') \
+                .style('min-width: 180px;') \
+                .on_value_change(lambda e: change('standing', e.value or []))
+
+            if len(offer.get('types') or []) > 1:
+                ui.select(options=offer['types'], multiple=True,
+                          value=chosen.get('types') or [],
+                          label='Inspection') \
+                    .props('outlined dense options-dense use-chips') \
+                    .style('min-width: 160px;') \
+                    .on_value_change(lambda e: change('types', e.value or []))
+
+            if len(offer.get('customers') or []) > 1:
                 ui.select(options=offer['customers'], multiple=True,
                           value=chosen.get('customers') or [],
                           label='Customer') \
                     .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 190px;') \
-                    .on_value_change(lambda e: change('customers', e.value))
+                    .style('min-width: 170px;') \
+                    .on_value_change(lambda e: change('customers', e.value or []))
 
-            if len(offer['states']) > 1:
-                ui.select(options={code: catalog.riser_state_name(code)
-                                   for code in offer['states']},
-                          multiple=True, value=chosen.get('states') or [],
-                          label='Riser state') \
-                    .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 190px;') \
-                    .on_value_change(lambda e: change('states', e.value))
-
-            if len(offer['conditions']) > 1:
+            # Where the metal is the question rather than the schedule.
+            if on_condition and len(offer.get('conditions') or []) > 1:
                 ui.select(options={code: catalog.riser_status_name(code).title()
                                    for code in offer['conditions']},
                           multiple=True, value=chosen.get('conditions') or [],
                           label='Condition') \
                     .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 180px;') \
-                    .on_value_change(lambda e: change('conditions', e.value))
+                    .style('min-width: 170px;') \
+                    .on_value_change(lambda e: change('conditions', e.value or []))
+                if len(offer.get('states') or []) > 1:
+                    ui.select(options={code: catalog.riser_state_name(code)
+                                       for code in offer['states']},
+                              multiple=True, value=chosen.get('states') or [],
+                              label='Riser state') \
+                        .props('outlined dense options-dense use-chips') \
+                        .style('min-width: 170px;') \
+                        .on_value_change(lambda e: change('states', e.value or []))
+
+            ui.element('div').style('flex: 1;')
 
             if any(chosen.values()):
                 shown = sum(len(rig.joints) for rig in _rigs_shown(state))
@@ -300,6 +365,37 @@ def _filter_bar(state: dict):
                 ui.button('Clear', on_click=lambda: (chosen.clear(),
                                                      _draw(state))) \
                     .props('flat no-caps dense').style(f'color: {ACCENT};')
+
+            ui.button('Excel', icon='download',
+                      on_click=lambda: _export(state)) \
+                .props('outline no-caps dense') \
+                .style(f'color: {ACCENT}; height: 30px;') \
+                .tooltip('Everything on screen, filters and all, as a workbook')
+
+
+def _export(state: dict):
+    """
+    Write what is on screen to a workbook and hand it over.
+
+    What is on screen, not everything read: an export that quietly holds more
+    than the page did is worse than none, because the numbers stop agreeing
+    with what somebody was just looking at.
+    """
+    rigs = _rigs_shown(state)
+    if not rigs:
+        state['note'].text = 'Nothing to export yet'
+        return
+    try:
+        folder = settings.OUTPUTS_DIR / 'analytics'
+        stamp = datetime.now().strftime('%Y%m%d_%H%M')
+        out = files.reserve_unique_path(folder, f'Merit analytics {stamp}.xlsx')
+        export.write(out, rigs, _records_shown(state), state.get('papers') or [],
+                     state.get('filters') or {})
+        ui.download.file(out, out.name)
+        state['note'].text = f'Exported {out.name}'
+    except Exception as exc:
+        logger.error(f"Could not export: {exc}")
+        state['note'].text = f'Could not write the workbook: {exc}'
 
 
 # --------------------------------------------------- what Merit sends
