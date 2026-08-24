@@ -467,6 +467,80 @@ class MeritAPIClient:
         logger.warning(f"No riser with serial {serial_number} on site {site_id}")
         return None
 
+    # ----------------------------------------------- assessments and documents
+
+    def search_assessments(self, site_ids: List[str], count: int = 2000,
+                           **filters) -> List[Dict]:
+        """
+        Assessments on the given sites, newest handling first.
+
+        Each row carries the riser it is about -- joint number, serial, account,
+        site, its condition and its state -- plus who assessed it, who approved
+        it, the workflow status and the inspection it came from. That is enough
+        for the assessment half of the dashboard without a second call per row.
+
+        What it does NOT carry is the next inspection dates. Those live on the
+        assessment detail, so anything about when an inspection is next due has
+        to come from somewhere else; see docs and the analytics questions module.
+        """
+        payload = {"data": {"term": "", "count": count, "page": 1,
+                            "sortDir": "desc", "sortCol": "assesseddate",
+                            "filters": {"status": [], "siteids": list(site_ids),
+                                        **filters}}}
+        return self._search('searchAssessments', payload, 'assessments',
+                            len(site_ids))
+
+    def search_library(self, site_ids: List[str], document_types=None,
+                       count: int = 2000, **filters) -> List[Dict]:
+        """
+        Documents on the given sites: certificates, data books, dispositions.
+
+        One endpoint for all of them, told apart by documentType -- see
+        domain.catalog.document_type_name. `document_types` narrows it to the
+        codes wanted, which is how Merit's own dashboard separates "Databooks"
+        from "Dispositions" from "Valid Certificates".
+        """
+        chosen = ([int(one) for one in document_types]
+                  if document_types is not None else [])
+        payload = {"data": {"term": "", "count": count, "page": 1,
+                            "sortDir": "desc", "sortCol": "createddate",
+                            "filters": {"documentTypes": chosen,
+                                        "siteids": list(site_ids),
+                                        **filters}}}
+        return self._search('searchLibrary', payload, 'libraryDocuments',
+                            len(site_ids))
+
+    def _search(self, endpoint: str, payload: Dict, holds: str,
+                sites: int) -> List[Dict]:
+        """
+        One search, unwrapped.
+
+        Every search endpoint answers the same shape: a list under its own name
+        beside a total. Written once so a new one is a name and a key rather
+        than another copy of the error handling.
+        """
+        try:
+            response = self._make_request(
+                'POST', f"{self.base_url}/{endpoint}", json=payload)
+            if not response or response.status_code != 200:
+                logger.error(f"{endpoint} failed: "
+                             f"{response.status_code if response else 'no response'}")
+                self._last_total = None
+                return []
+
+            body = response.json() or {}
+            found = body.get(holds) or []
+            self._last_total = (body.get('total')
+                                if isinstance(body.get('total'), int) else None)
+            logger.info(f"{endpoint}: {len(found)} of "
+                        f"{self._last_total if self._last_total is not None else len(found)}"
+                        f" on {sites} site(s)")
+            return found
+        except Exception as exc:
+            logger.error(f"Error in {endpoint}: {exc}")
+            self._last_total = None
+            return []
+
     def get_sites(self) -> List[Dict]:
         """
         Fetch all accounts and sites from the API

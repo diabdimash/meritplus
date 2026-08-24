@@ -1,0 +1,63 @@
+{
+  "assessments": [
+    {
+      "approver": "Dinmukhammed Abdimash",
+      "assessedDate": 1757998800,
+      "assessor": "Peter Ma",
+      "id": "56bfa6ee-60ac-11f0-99b5-0242ac120003",
+      "riser": {
+        "account": {"id": "08476b3c-89ab-11e6-9db6-02bad5eb3a69", "name": "Transocean"},
+        "id": "0673acb9-7ff0-11ee-9829-0e6ba5b74c62",
+        "inspection": {"id": "e2104ec6-5768-11f0-886a-0242ac120002",
+                       "type": {"id": 2, "name": "Annual"}},
+        "jointNumber": "90",
+        "rfid1": null,
+        "rfid2": null,
+        "serialNumber": "11053607-001-76200",
+        "site": {"name": "Deepwater Aquila"},
+        "status": {"id": 3}
+      },
+      "riserState": 3,
+      "status": {"id": 3, "name": "CONFIRMED"}
+    },
+    {
+      "approver": "Drew  Freeman",
+      "assessedDate": 1759986000,
+      "assessor": "Drew  Freeman",
+      "id": "011a0cdc-a52d-11f0-b105-0242ac120002",
+      "riser": {
+        "account": {"id": "08476b3c-89ab-11e6-9db6-02bad5eb3a69", "name": "Transocean"},
+        "id": "6e100309-7ff0-11ee-9829-0e6ba5b74c62",
+        "inspection": {"id": null, "type": {"id": null, "name": ""}},
+        "jointNumber": "97",
+        "rfid1": null,
+        "rfid2": null,
+        "serialNumber": "11053607-001-76207",
+        "site": {"name": "Deepwater Aquila"},
+        "status": {"id": 3}
+      },
+      "riserState": 3,
+      "status": {"id": 3, "name": "CONFIRMED"}
+    },
+    {
+      "approver": "Drew  Freeman",
+      "assessedDate": 1758690000,
+      "assessor": "Drew  Freeman",
+      "id": "7f79bc8e-9949-11f0-bacc-0242ac120003",
+      "riser": {
+        "account": {"id": "08476b3c-89ab-11e6-9db6-02bad5eb3a69", "name": "Transocean"},
+        "id": "9f8e0a03-7fef-11ee-9829-0e6ba5b74c62",
+        "inspection": {"id": null, "type": {"id": null, "name": ""}},
+        "jointNumber": "84",
+        "rfid1": null,
+        "rfid2": null,
+        "serialNumber": "11053607-001-76194",
+        "site": {"name": "Deepwater Aquila"},
+        "status": {"id": 5}
+      },
+      "riserState": 5,
+      "status": {"id": 3, "name": "CONFIRMED"}
+    }
+  ],
+  "total": 129
+}
