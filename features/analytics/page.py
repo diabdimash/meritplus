@@ -172,6 +172,12 @@ async def _run(state: dict, picked: List[Dict]):
 
         state['papers'] = await asyncio.to_thread(
             documents.read, auth, picked, paper_note)
+
+        # What has actually been inspected, which the riser row does not know:
+        # it carries the date the last assessment set, so a joint inspected
+        # last week reads as overdue until somebody writes the next assessment.
+        state['rigs'] = questions.apply_inspections(state['rigs'],
+                                                    state['records'])
         state['read_at'] = datetime.now()
         _build_filters(state)
         broken = [rig for rig in state['rigs'] if rig.error]
@@ -605,17 +611,20 @@ def _headline_row(title: str, tally: Dict[str, int], words: Dict[str, str],
             ui.label(title).style('font-size: 0.78rem; font-weight: 620;')
             ui.label('risers').style(
                 'font-size: 0.7rem; color: var(--text-faint);')
-        for name in ('expired', 'expiring', 'valid', 'unknown'):
+        shown = (('expired', 'expiring', 'valid', 'done', 'unknown')
+                 if kind == INSPECTION else
+                 ('expired', 'expiring', 'valid', 'unknown'))
+        for name in shown:
             with ui.column().classes('gap-0').style(
                     'flex: 1; padding: 12px 18px;'
                     'border-left: 1px solid var(--border);'):
-                figure = ui.label(str(tally[name])).style(
+                figure = ui.label(str(tally.get(name, 0))).style(
                     f'font-size: 1.45rem; font-weight: 650;'
                     f'color: {STATE_COLOURS[name]};')
                 ui.label(words[name]).style(
                     'font-size: 0.74rem; color: var(--text-muted);')
 
-                if state is not None and tally[name]:
+                if state is not None and tally.get(name):
                     _openable(figure)
                     figure.on('click', lambda _e, n=name: _open_joints(
                         state, f'{title}: {words[n].lower()}',
@@ -682,6 +691,13 @@ def _wall_chart(state: dict, wall, rigs, now: datetime):
                 hint(f'{tracks:.0%} of joints have the certificate expiring on '
                      f'the day the next inspection falls due, so the two bars '
                      f'are mostly the same work counted twice.')
+
+            waiting = questions.awaiting_assessment(rigs, now)
+            if waiting:
+                hint(f'{len(waiting)} joints have been inspected but not yet '
+                     f'assessed, so nothing says when their next inspection '
+                     f'is due. They are not counted as overdue; they need an '
+                     f'assessment rather than an inspector.')
 
             kinds = questions.inspection_types(rigs)
             if kinds:

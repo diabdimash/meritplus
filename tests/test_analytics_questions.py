@@ -386,3 +386,106 @@ def test_filtering_does_not_touch_what_was_read():
     held = _state([one], conditions=[SEVERE])
     page._rigs_shown(held)
     assert len(held['rigs'][0].joints) == 2
+
+
+# -- a joint that has been inspected is not overdue ------------------------
+
+def _inspection(riser_id='A-1', days_ago=10, state='CONFIRMED', kind='Annual'):
+    from features.analytics.workflow import INSPECTIONS, Record
+    return Record(kind=INSPECTIONS, record_id=f'i-{riser_id}', state=state,
+                  started=NOW - timedelta(days=days_ago), riser_id=riser_id,
+                  joint=riser_id, serial='s', rig='Deepwater Aquila',
+                  account='Transocean', type_name=kind,
+                  raised_by='Devin Kline', finished_by='David Alatorre')
+
+
+def test_a_joint_inspected_since_it_was_due_is_not_overdue():
+    """
+    Reported from live use: joints shown as overdue that had just been
+    inspected and confirmed. The riser row carries the date the last
+    assessment set, and no new assessment has been written, so the old date
+    stands. Merit's own rule covers this and mine did not.
+    """
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    assert one.joints[0].inspection_state(NOW) == 'expired'
+
+    applied = q.apply_inspections([one], [_inspection('A-1', days_ago=10)])
+    assert applied[0].joints[0].inspection_state(NOW) == 'done'
+
+
+def test_being_inspected_is_not_the_same_as_being_scheduled():
+    """
+    Nothing says when the next one is, because that is the assessment's job
+    and it has not been done. Calling it scheduled would hide real work.
+    """
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1')])
+    counts = applied[0].inspection_counts(NOW)
+    assert counts['done'] == 1
+    assert counts['valid'] == 0
+    assert counts['expired'] == 0
+
+
+def test_those_joints_are_listed_as_needing_an_assessment():
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1')])
+    waiting = q.awaiting_assessment(applied, NOW)
+    assert [j.label for _r, j in waiting] == ['A-1']
+
+
+def test_an_inspection_long_before_the_due_date_covers_nothing():
+    """Merit's ninety days: an inspection half a year early was not this one."""
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1', days_ago=400)])
+    assert applied[0].joints[0].inspection_state(NOW) == 'expired'
+
+
+def test_an_inspection_just_inside_ninety_days_does_cover_it():
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    # due 200 days ago; inspected 289 days ago is 89 days before it was due
+    applied = q.apply_inspections([one], [_inspection('A-1', days_ago=289)])
+    assert applied[0].joints[0].inspection_state(NOW) == 'done'
+
+
+@pytest.mark.parametrize('kind', ['Ad Hoc', 'ADHOC', ''])
+def test_an_ad_hoc_inspection_does_not_satisfy_a_due_date(kind):
+    """Merit's rule says so: "this will ignore ad hoc inspections"."""
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1', kind=kind)])
+    assert applied[0].joints[0].inspection_state(NOW) == 'expired'
+
+
+@pytest.mark.parametrize('state', ['DRAFT', 'PENDING', 'REJECTED'])
+def test_an_unconfirmed_inspection_has_not_happened(state):
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1', state=state)])
+    assert applied[0].joints[0].inspection_state(NOW) == 'expired'
+
+
+def test_the_most_recent_inspection_is_the_one_that_counts():
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections(
+        [one], [_inspection('A-1', days_ago=400), _inspection('A-1', days_ago=5)])
+    assert applied[0].joints[0].last_inspected == NOW - timedelta(days=5)
+
+
+def test_an_inspection_on_another_joint_covers_nothing():
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('B-2')])
+    assert applied[0].joints[0].inspection_state(NOW) == 'expired'
+
+
+def test_reading_no_inspections_leaves_everything_as_it_was():
+    """
+    None read is not the same as none exists, so nothing is assumed either
+    way and the joints come back untouched.
+    """
+    one = rig(joints=[joint(inspect_days=-200)])
+    assert q.apply_inspections([one], []) == [one]
+
+
+def test_a_certificate_is_untouched_by_any_of_this():
+    """Only the inspection side has this rule; a certificate expires or not."""
+    one = rig(joints=[joint(cert_days=-30, inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections([one], [_inspection('A-1')])
+    assert applied[0].joints[0].certificate_state(NOW) == 'expired'

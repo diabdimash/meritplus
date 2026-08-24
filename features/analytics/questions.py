@@ -29,7 +29,7 @@ Nothing in this module draws anything.
 """
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -49,17 +49,28 @@ NOT_COUNTED = (4, 5)          # Scrapped, Not in Program
 #: The two things that fall due, kept apart because they are different work.
 CERTIFICATE, INSPECTION = 'certificate', 'inspection'
 
+#: How near an inspection has to be to the date it was due to count as having
+#: covered it. Merit's own rule, kept so the two agree: an inspection is not
+#: the one that was due if it happened half a year early.
+COVERS_WITHIN = timedelta(days=90)
+
+#: Inspection types that satisfy a due date. Merit's rule says so in as many
+#: words: "This will ignore ad hoc inspections."
+COUNTS_AS_INSPECTION = ('major', 'annual')
+
 STATE_COLOURS = {
     'expired': '#b4453c', 'expiring': '#c9862f',
-    'valid': '#3f7a5f', 'unknown': '#9aa0a6',
+    'valid': '#3f7a5f', 'done': '#2c5f8a', 'unknown': '#9aa0a6',
 }
 STATE_WORDS = {
     'expired': 'Expired', 'expiring': 'Expiring soon',
-    'valid': 'In certificate', 'unknown': 'No date',
+    'valid': 'In certificate', 'done': 'Done, not assessed',
+    'unknown': 'No date',
 }
 DUE_WORDS = {
     'expired': 'Overdue', 'expiring': 'Due soon',
-    'valid': 'Scheduled', 'unknown': 'No date',
+    'valid': 'Scheduled', 'done': 'Inspected, awaiting assessment',
+    'unknown': 'No date',
 }
 
 #: Damage severity, worst last so a bar reads badness left to right.
@@ -122,6 +133,10 @@ class Joint:
     expires: Optional[datetime] = None
     next_inspection: Optional[datetime] = None
     inspection_type: str = ''
+    #: The most recent confirmed Major or Annual inspection on this joint, once
+    #: apply_inspections has been over it. None means none was read, which is
+    #: not the same as none exists.
+    last_inspected: Optional[datetime] = None
 
     @property
     def counted(self) -> bool:
@@ -131,7 +146,31 @@ class Joint:
     def certificate_state(self, now: datetime) -> str:
         return _standing(self.expires, now)
 
+    def inspected_since_due(self) -> bool:
+        """
+        Whether the inspection that was due has in fact happened.
+
+        Merit's own rule: a joint is not due when a Major or Annual inspection
+        sits in Confirmed state and is no earlier than ninety days before the
+        date it was due. The assessment that would set the next date may not
+        have been written yet, so the riser row still carries the old one --
+        which is why a joint inspected last week can read as years overdue.
+        """
+        if self.last_inspected is None or self.next_inspection is None:
+            return False
+        return self.last_inspected >= self.next_inspection - COVERS_WITHIN
+
     def inspection_state(self, now: datetime) -> str:
+        """
+        Where the next inspection stands.
+
+        "done" is its own answer rather than a kind of valid: the inspection
+        has happened and nothing says when the next one is, because that is the
+        assessment's job and it has not been done. Those joints need an
+        assessment, not an inspector.
+        """
+        if self.inspected_since_due():
+            return 'done'
         return _standing(self.next_inspection, now)
 
     def due(self, kind: str) -> Optional[datetime]:
@@ -279,6 +318,65 @@ def read_rigs(auth, sites: Sequence[Dict],
             rig.error = str(exc)
         found.append(rig)
 
+    return found
+
+
+def apply_inspections(rigs: Sequence[RigStanding], records: Sequence
+                      ) -> List[RigStanding]:
+    """
+    Tell each joint about the inspection it has actually had.
+
+    Without this the dashboard reports a joint inspected last week as overdue,
+    because the riser row carries the date the *last* assessment set and a new
+    assessment has not been written. Merit's own dashboard handles this and
+    mine did not, which is the difference between a work list somebody trusts
+    and one they learn to ignore.
+
+    Only Confirmed Major and Annual inspections count. Merit's rule says so in
+    as many words -- "this will ignore ad hoc inspections" -- and a draft
+    inspection has not happened yet whatever it is about.
+    """
+    latest: Dict[str, datetime] = {}
+    for record in records or ():
+        if getattr(record, 'kind', '') != 'inspections':
+            continue
+        if str(record.state).upper() != 'CONFIRMED':
+            continue
+        if str(record.type_name or '').strip().lower() not in COUNTS_AS_INSPECTION:
+            continue
+        when, riser_id = record.started, record.riser_id
+        if not riser_id or when is None:
+            continue
+        if riser_id not in latest or when > latest[riser_id]:
+            latest[riser_id] = when
+
+    if not latest:
+        return list(rigs)
+
+    return [
+        RigStanding(
+            site_id=rig.site_id, name=rig.name, account=rig.account,
+            error=rig.error,
+            joints=[replace(joint, last_inspected=latest.get(joint.riser_id))
+                    for joint in rig.joints],
+        )
+        for rig in rigs
+    ]
+
+
+def awaiting_assessment(rigs: Sequence[RigStanding],
+                        now: Optional[datetime] = None) -> List[tuple]:
+    """
+    Joints inspected but not yet assessed, as (rig, joint) pairs.
+
+    Real work, and a different job from an inspection: somebody has to write
+    the assessment that sets the next date. Merit counts these somewhere else
+    on its dashboard entirely, under Assessments Due.
+    """
+    now = now or datetime.now()
+    found = [(rig, joint) for rig in rigs for joint in rig.counted()
+             if joint.inspection_state(now) == 'done']
+    found.sort(key=lambda pair: pair[1].last_inspected or datetime.max)
     return found
 
 

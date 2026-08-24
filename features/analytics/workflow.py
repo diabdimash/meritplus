@@ -62,6 +62,9 @@ class Record:
     record_id: str
     state: str
     started: Optional[datetime]
+    #: The riser this is about. Needed to answer whether a joint that looks
+    #: overdue has in fact just been inspected.
+    riser_id: str = ''
     joint: str = ''
     serial: str = ''
     rig: str = ''
@@ -98,6 +101,7 @@ def inspection_record(row: Dict) -> Optional[Record]:
         state=_state_of(row),
         # Only dateCreated is on the row; there is no inspection date here.
         started=_moment(row.get('dateCreated')),
+        riser_id=str(riser.get('id') or '').strip(),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber') or '').strip(),
         rig=str((riser.get('site') or {}).get('name') or '').strip(),
@@ -117,6 +121,7 @@ def assessment_record(row: Dict) -> Optional[Record]:
         record_id=str(row['id']),
         state=_state_of(row),
         started=_moment(row.get('assessedDate')),
+        riser_id=str(riser.get('id') or '').strip(),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber') or '').strip(),
         rig=str((riser.get('site') or {}).get('name') or '').strip(),
