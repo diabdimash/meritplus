@@ -144,6 +144,18 @@ class ExpiryWall:
 
 # -- the one thing that talks to Merit -------------------------------------
 
+def sample_rows(auth, site_id: str, count: int = 3) -> List[Dict]:
+    """
+    A few riser rows exactly as Merit sends them, for looking inside.
+
+    The riser row carries account, assessment, rig and status as nested
+    objects, and what is in them decides how much of the dashboard needs a
+    second endpoint at all. Reported rather than assumed, as the certificate
+    dates were.
+    """
+    return MeritAPIClient(auth).search_risers([site_id], count=count)
+
+
 def read_rigs(auth, sites: Sequence[Dict],
               progress: Optional[Callable[[int, int, str], None]] = None
               ) -> List[RigStanding]:

@@ -91,6 +91,12 @@ def _controls(state: dict):
                           on_click=lambda: _select_all(state)) \
                     .props('flat no-caps dense') \
                     .style(f'color: {ACCENT}; height: 34px;')
+                ui.button('What is in a riser row', icon='travel_explore',
+                          on_click=lambda: _peek(state)) \
+                    .props('flat no-caps dense') \
+                    .style('color: var(--text-muted); height: 34px;') \
+                    .tooltip('Show one riser exactly as Merit sends it, with '
+                             'its nested objects opened out')
                 state['note'] = ui.label().style(
                     'font-size: 0.82rem; color: var(--text-muted);')
 
@@ -156,6 +162,58 @@ async def _run(state: dict, picked: List[Dict]):
     _draw(state)
 
 
+# --------------------------------------------------- what Merit sends
+
+def _peek(state: dict):
+    """
+    Show one riser row with its nested objects opened out.
+
+    The row carries account, assessment, rig and status as objects, and what is
+    inside assessment in particular decides whether the inspection-due timeline
+    needs a second endpoint or is already paid for by the request the dashboard
+    makes anyway.
+    """
+    picked = _chosen(state)
+    if not picked:
+        state['note'].text = 'Pick a rig first'
+        return
+    state['note'].text = 'Asking Merit for one riser...'
+    asyncio.create_task(_run_peek(state, str(picked[0].get('id'))))
+
+
+async def _run_peek(state: dict, site_id: str):
+    try:
+        rows = await asyncio.to_thread(
+            questions.sample_rows, session.get_auth(), site_id, 3)
+        state['peek'] = rows
+        state['note'].text = f'{len(rows)} rows read'
+    except Exception as exc:
+        logger.error(f"Could not read a riser row: {exc}")
+        state['peek'] = []
+        state['note'].text = f'Could not read a riser: {exc}'
+    _draw(state)
+
+
+def _peek_panel(rows):
+    with ui.element('div').classes('panel w-full'):
+        ui.label('A riser row, as Merit sends it').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            if not rows:
+                ui.label('Nothing came back for that rig.').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+                return
+            for key, value in sorted(rows[0].items()):
+                if isinstance(value, dict):
+                    with ui.expansion(f'{key}  ·  object with {len(value)} '
+                                      f'fields').classes('w-full'):
+                        for inner, held in sorted(value.items()):
+                            ui.label(f'{inner}  ·  {held!r}'[:200]).style(
+                                'font-size: 0.76rem; color: var(--text-muted);')
+                else:
+                    ui.label(f'{key}  ·  {value!r}'[:200]).style(
+                        'font-size: 0.78rem;')
+
+
 # ------------------------------------------------------------- drawing
 
 def _draw(state: dict):
@@ -165,8 +223,11 @@ def _draw(state: dict):
     body.clear()
 
     with body:
+        if state.get('peek') is not None:
+            _peek_panel(state['peek'])
         if not state['rigs']:
-            _nothing_yet()
+            if state.get('peek') is None:
+                _nothing_yet()
             return
 
         view = Segmented({OPERATIONS: OPERATIONS, FLEET: FLEET},
