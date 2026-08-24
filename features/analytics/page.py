@@ -24,7 +24,7 @@ from nicegui import ui
 from config.settings import settings
 from core import session, sites
 from core.logger import logger
-from features.analytics import questions, workflow
+from features.analytics import documents, questions, workflow
 from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
                                           DUE_WORDS, INSPECTION,
                                           STATE_COLOURS, STATE_WORDS)
@@ -41,6 +41,7 @@ OPERATIONS = 'What needs doing'
 FLEET = 'Fleet standing'
 CONDITION = 'State and condition'
 WORKFLOW = 'Where work is stuck'
+PAPERWORK = 'Paperwork'
 
 #: How many joints the attention list shows before it stops. Long enough to be
 #: a work list, short enough to still be readable.
@@ -58,6 +59,8 @@ def create_analytics_page():
     state = {
         'rigs': [],        # questions.RigStanding, once read
         'records': [],     # workflow.Record, inspections and assessments
+        'papers': [],      # documents.Document, the library
+        'filters': {},     # customer / state / condition, applied everywhere
         'busy': None,
         'read_at': None,
         'owner': session.current().id,
@@ -125,11 +128,12 @@ def _cost(state: dict):
     if not picked:
         state['cost'].text = 'Nothing picked yet'
         return
-    count = questions.requests_for(picked) + workflow.requests_for(picked)
+    count = (questions.requests_for(picked) + workflow.requests_for(picked)
+             + documents.requests_for(picked))
     rigs = 'rig' if len(picked) == 1 else 'rigs'
     state['cost'].text = (
         f'{len(picked)} {rigs}, {count} requests to Merit: the joints, their '
-        f'inspections and their assessments')
+        f'inspections, their assessments and the document library')
 
 
 def _read(state: dict):
@@ -160,7 +164,14 @@ async def _run(state: dict, picked: List[Dict]):
 
         state['records'] = await asyncio.to_thread(
             workflow.read, auth, picked, workflow_note)
+
+        def paper_note(done, total, name):
+            state['note'].text = f'Reading documents on {name} ({done} of {total})'
+
+        state['papers'] = await asyncio.to_thread(
+            documents.read, auth, picked, paper_note)
         state['read_at'] = datetime.now()
+        _build_filters(state)
         broken = [rig for rig in state['rigs'] if rig.error]
         joints = sum(rig.total for rig in state['rigs'])
         state['note'].text = (
@@ -173,6 +184,122 @@ async def _run(state: dict, picked: List[Dict]):
         state['busy'] = None
         state['read'].set_enabled(True)
     _draw(state)
+
+
+# ------------------------------------------------------------- filters
+
+def _build_filters(state: dict):
+    """
+    Work out what there is to filter by, from what came back.
+
+    Offered rather than fixed: a customer with nothing on these rigs is not
+    worth a checkbox, and a condition nothing carries would read as a category
+    that exists and is empty.
+    """
+    customers, states, conditions = set(), set(), set()
+    for rig in state['rigs']:
+        for joint in rig.joints:
+            if joint.account:
+                customers.add(joint.account)
+            if joint.state is not None:
+                states.add(joint.state)
+            if joint.condition is not None:
+                conditions.add(joint.condition)
+    state['offer'] = {
+        'customers': sorted(customers),
+        'states': sorted(states),
+        'conditions': sorted(conditions),
+    }
+
+
+def _passes(joint, chosen: dict) -> bool:
+    if chosen.get('customers') and joint.account not in chosen['customers']:
+        return False
+    if chosen.get('states') and joint.state not in chosen['states']:
+        return False
+    if chosen.get('conditions') and joint.condition not in chosen['conditions']:
+        return False
+    return True
+
+
+def _rigs_shown(state: dict):
+    """
+    The rigs as the filters leave them.
+
+    Filtering happens here rather than at Merit: everything was read once, so
+    narrowing costs nothing and changing a filter is instant instead of another
+    dozen requests.
+    """
+    chosen = state.get('filters') or {}
+    if not any(chosen.values()):
+        return state['rigs']
+    narrowed = []
+    for rig in state['rigs']:
+        kept = [joint for joint in rig.joints if _passes(joint, chosen)]
+        narrowed.append(questions.RigStanding(
+            site_id=rig.site_id, name=rig.name, account=rig.account,
+            joints=kept, error=rig.error))
+    return narrowed
+
+
+def _records_shown(state: dict):
+    chosen = state.get('filters') or {}
+    records = state.get('records') or []
+    if not chosen.get('customers'):
+        return records
+    return [one for one in records if one.account in chosen['customers']]
+
+
+def _filter_bar(state: dict):
+    offer = state.get('offer') or {}
+    if not offer:
+        return
+    chosen = state.setdefault('filters', {})
+
+    def change(name, value):
+        chosen[name] = value or []
+        _draw(state)
+
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center gap-3 no-wrap flex-wrap').style(
+                'padding: 10px 16px;'):
+            ui.icon('filter_alt').classes('text-base').style(
+                'color: var(--text-faint);')
+
+            if len(offer['customers']) > 1:
+                ui.select(options=offer['customers'], multiple=True,
+                          value=chosen.get('customers') or [],
+                          label='Customer') \
+                    .props('outlined dense options-dense use-chips') \
+                    .style('min-width: 190px;') \
+                    .on_value_change(lambda e: change('customers', e.value))
+
+            if len(offer['states']) > 1:
+                ui.select(options={code: catalog.riser_state_name(code)
+                                   for code in offer['states']},
+                          multiple=True, value=chosen.get('states') or [],
+                          label='Riser state') \
+                    .props('outlined dense options-dense use-chips') \
+                    .style('min-width: 190px;') \
+                    .on_value_change(lambda e: change('states', e.value))
+
+            if len(offer['conditions']) > 1:
+                ui.select(options={code: catalog.riser_status_name(code).title()
+                                   for code in offer['conditions']},
+                          multiple=True, value=chosen.get('conditions') or [],
+                          label='Condition') \
+                    .props('outlined dense options-dense use-chips') \
+                    .style('min-width: 180px;') \
+                    .on_value_change(lambda e: change('conditions', e.value))
+
+            if any(chosen.values()):
+                shown = sum(len(rig.joints) for rig in _rigs_shown(state))
+                held = sum(len(rig.joints) for rig in state['rigs'])
+                ui.label(f'{shown} of {held} joints').style(
+                    'font-size: 0.78rem; color: var(--text-muted);')
+                ui.button('Clear', on_click=lambda: (chosen.clear(),
+                                                     _draw(state))) \
+                    .props('flat no-caps dense').style(f'color: {ACCENT};')
 
 
 # --------------------------------------------------- what Merit sends
@@ -244,7 +371,8 @@ def _draw(state: dict):
             return
 
         view = Segmented({OPERATIONS: OPERATIONS, WORKFLOW: WORKFLOW,
-                          CONDITION: CONDITION, FLEET: FLEET},
+                          CONDITION: CONDITION, PAPERWORK: PAPERWORK,
+                          FLEET: FLEET},
                          value=state.get('view') or OPERATIONS)
 
         def switch(_chosen=None):
@@ -253,7 +381,12 @@ def _draw(state: dict):
 
         view.on_change(switch)
 
+        _filter_bar(state)
+
         chosen = state.get('view') or OPERATIONS
+        if chosen == PAPERWORK:
+            _paperwork(state)
+            return
         if chosen == OPERATIONS:
             _operations(state)
         elif chosen == WORKFLOW:
@@ -278,7 +411,7 @@ def _nothing_yet():
 
 def _operations(state: dict):
     now = datetime.now()
-    rigs = state['rigs']
+    rigs = _rigs_shown(state)
     kind = state.get('kind') or CERTIFICATE
     wall = questions.due_wall(rigs, now=now)
 
@@ -461,6 +594,148 @@ def _attention_row(rig, joint, now: datetime, kind: str = CERTIFICATE):
             f'font-size: 0.76rem; color: {ACCENT}; text-decoration: none;')
 
 
+# ------------------------------------------------------------ paperwork
+
+def _paperwork(state: dict):
+    """
+    Dispositions, data books and certificates: what is on file.
+
+    Merit shows three counts and no way through to them. Every group here opens
+    into the documents behind it, newest first, which is the order somebody
+    looks for one in.
+    """
+    now = datetime.now()
+    papers = state.get('papers') or []
+
+    if not papers:
+        with ui.element('div').classes('panel w-full'):
+            with ui.row().classes('w-full items-center gap-2 no-wrap').style(
+                    'padding: 18px;'):
+                ui.icon('folder_off').classes('text-base').style(
+                    'color: var(--text-faint);')
+                ui.label('No documents on these rigs.').style(
+                    'font-size: 0.85rem; color: var(--text-muted);')
+        return
+
+    groups = documents.by_group(papers)
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-stretch no-wrap'):
+            for group in (documents.DISPOSITIONS, documents.DATA_BOOKS,
+                          documents.CERTIFICATES, documents.OTHER):
+                with ui.column().classes('gap-0').style(
+                        'flex: 1; padding: 14px 18px;'
+                        'border-right: 1px solid var(--border);'):
+                    ui.label(str(groups[group])).style(
+                        f'font-size: 1.5rem; font-weight: 650;'
+                        f'color: {documents.GROUP_COLOURS[group]};')
+                    ui.label(documents.GROUP_WORDS[group]).style(
+                        'font-size: 0.75rem; color: var(--text-muted);')
+                    ui.label('documents').style(
+                        'font-size: 0.68rem; color: var(--text-faint);')
+            with ui.column().classes('gap-0').style('flex: 1; padding: 14px 18px;'):
+                ui.label(str(documents.current_certificates(papers, now))).style(
+                    'font-size: 1.5rem; font-weight: 650; color: var(--positive);')
+                ui.label('Certificates in date').style(
+                    'font-size: 0.75rem; color: var(--text-muted);')
+                ui.label('documents, not risers').style(
+                    'font-size: 0.68rem; color: var(--text-faint);')
+
+    _paper_kinds(papers)
+    _paper_list(state, papers)
+
+
+def _paper_kinds(papers):
+    """Each kind by its own name, which is where a mis-typed file shows up."""
+    kinds = documents.by_type(papers)
+    with ui.element('div').classes('panel w-full'):
+        ui.label('By kind').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ui.echart({
+                'tooltip': {'trigger': 'axis',
+                            'axisPointer': {'type': 'shadow'}},
+                'grid': {'left': 210, 'right': 24, 'top': 10, 'bottom': 32},
+                'xAxis': {'type': 'value', 'name': 'documents',
+                          'nameTextStyle': {'fontSize': 11}},
+                'yAxis': {'type': 'category',
+                          'data': list(reversed(list(kinds))),
+                          'axisLabel': {'fontSize': 10, 'width': 200,
+                                        'overflow': 'truncate'}},
+                'series': [{'type': 'bar',
+                            'data': list(reversed(list(kinds.values()))),
+                            'itemStyle': {'color': ACCENT}}],
+            }).style(f'height: {max(200, 34 * len(kinds))}px;')
+            if 'Re-Manufacture Data Book' in kinds:
+                hint(f'{kinds["Re-Manufacture Data Book"]} filed as '
+                     f'Re-Manufacture. Until recently this app filed every data '
+                     f'book that way; the upload page now asks which kind.')
+
+
+def _paper_list(state: dict, papers):
+    group = state.get('paper_group')
+    picker = Segmented(
+        {'': 'Everything',
+         documents.DISPOSITIONS: 'Dispositions',
+         documents.DATA_BOOKS: 'Data books',
+         documents.CERTIFICATES: 'Certificates'},
+        value=group or '')
+
+    def switch(_chosen=None):
+        state['paper_group'] = picker.value or None
+        _draw(state)
+
+    picker.on_change(switch)
+
+    listed = documents.recent(papers, group=group or None)
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center justify-between no-wrap').style(
+                'padding: 11px 18px; border-bottom: 1px solid var(--border);'):
+            ui.label('On file').classes('panel-header').style(
+                'padding: 0; border: none;')
+            ui.label(f'{len(listed)} documents · '
+                     f'{_size_of_bytes(documents.total_size(papers, group or None))}'
+                     ).style('font-size: 0.76rem; color: var(--text-muted);')
+
+        with ui.column().classes('w-full gap-0').style(
+                'max-height: 420px; overflow-y: auto;'):
+            for one in listed[:LISTED]:
+                _paper_row(one)
+
+        if len(listed) > LISTED:
+            hint(f'{len(listed) - LISTED} more not shown.')
+
+
+def _paper_row(one):
+    with ui.row().classes('w-full items-center gap-3 no-wrap').style(
+            'padding: 8px 18px; border-bottom: 1px solid var(--border);'):
+        ui.element('div').style(
+            f'width: 3px; align-self: stretch; border-radius: 2px;'
+            f'background: {documents.GROUP_COLOURS[one.group]};')
+        ui.label(one.type_name).style(
+            'font-size: 0.74rem; color: var(--text-muted); min-width: 190px;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.label).style(
+            'font-size: 0.82rem; flex: 1; min-width: 0;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(one.rig).style(
+            'font-size: 0.74rem; color: var(--text-muted); min-width: 170px;'
+            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(f'rev {one.revision}' if one.revision else '').style(
+            'font-size: 0.72rem; color: var(--text-faint); min-width: 52px;')
+        ui.label(one.created.strftime('%d-%b-%y') if one.created else '—').style(
+            'font-size: 0.76rem; min-width: 78px;')
+        ui.label(_size_of_bytes(one.size)).style(
+            'font-size: 0.72rem; color: var(--text-faint); min-width: 66px;')
+
+
+def _size_of_bytes(count: int) -> str:
+    step = float(count)
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if step < 1024 or unit == 'GB':
+            return f'{step:.0f} {unit}' if unit == 'B' else f'{step:.1f} {unit}'
+        step /= 1024
+    return f'{count} B'
+
+
 # ------------------------------------------------------------- workflow
 
 def _workflow(state: dict):
@@ -473,7 +748,7 @@ def _workflow(state: dict):
     joint and a person rather than a colour.
     """
     now = datetime.now()
-    records = state.get('records') or []
+    records = _records_shown(state)
 
     if not records:
         with ui.element('div').classes('panel w-full'):
@@ -630,7 +905,7 @@ def _stuck_row(one, now: datetime):
 
 def _fleet(state: dict):
     now = datetime.now()
-    rigs = state['rigs']
+    rigs = _rigs_shown(state)
     tally = questions.fleet_counts(rigs, now, CERTIFICATE)
 
     _fleet_split(tally)
@@ -701,7 +976,7 @@ def _condition(state: dict):
     joint in SEVERE condition is a different problem from a Preserved one, and a
     single count of "severe" hides which is which.
     """
-    rigs = state['rigs']
+    rigs = _rigs_shown(state)
     matrix = questions.condition_matrix(rigs)
 
     with ui.element('div').classes('panel w-full'):

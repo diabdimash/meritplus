@@ -308,3 +308,68 @@ def test_how_often_a_certificate_expires_on_the_inspection_date():
 def test_nothing_dated_gives_nothing_rather_than_zero():
     assert q.certificate_tracks_inspection([rig(joints=[joint()])]) is None
     assert q.certificate_life([rig(joints=[joint()])]) is None
+
+
+# -- the filters, which narrow what was already read -----------------------
+
+def _state(rigs, **filters):
+    return {'rigs': list(rigs), 'filters': filters}
+
+
+def test_nothing_chosen_narrows_nothing():
+    from features.analytics import page
+    one = rig(joints=[joint(), joint()])
+    assert page._rigs_shown(_state([one])) == [one]
+
+
+def test_a_customer_filter_keeps_only_that_customer():
+    from features.analytics import page
+    from dataclasses import replace
+    theirs = replace(joint(number='a'), account='Noble')
+    ours = joint(number='b')
+    shown = page._rigs_shown(_state([rig(joints=[theirs, ours])],
+                                    customers=['Noble']))
+    assert [j.label for j in shown[0].joints] == ['a']
+
+
+def test_a_condition_filter_keeps_only_those_grades():
+    from features.analytics import page
+    one = rig(joints=[joint(condition=SEVERE, number='bad'),
+                      joint(condition=MODERATE, number='ok')])
+    shown = page._rigs_shown(_state([one], conditions=[SEVERE]))
+    assert [j.label for j in shown[0].joints] == ['bad']
+
+
+def test_a_state_filter_keeps_only_those_states():
+    from features.analytics import page
+    one = rig(joints=[joint(state=ACTIVE, number='live'),
+                      joint(state=PRESERVED, number='stored')])
+    shown = page._rigs_shown(_state([one], states=[PRESERVED]))
+    assert [j.label for j in shown[0].joints] == ['stored']
+
+
+def test_filters_compose():
+    """All at once, not one at a time."""
+    from features.analytics import page
+    one = rig(joints=[joint(state=ACTIVE, condition=SEVERE, number='both'),
+                      joint(state=ACTIVE, condition=MODERATE, number='wrong grade'),
+                      joint(state=PRESERVED, condition=SEVERE, number='wrong state')])
+    shown = page._rigs_shown(_state([one], states=[ACTIVE], conditions=[SEVERE]))
+    assert [j.label for j in shown[0].joints] == ['both']
+
+
+def test_a_rig_left_with_nothing_is_still_a_rig():
+    """Dropping it would make the fleet look smaller than it is."""
+    from features.analytics import page
+    one = rig(joints=[joint(condition=MODERATE)])
+    shown = page._rigs_shown(_state([one], conditions=[SEVERE]))
+    assert len(shown) == 1 and shown[0].joints == []
+
+
+def test_filtering_does_not_touch_what_was_read():
+    """Read once, narrowed locally: changing a filter is not another request."""
+    from features.analytics import page
+    one = rig(joints=[joint(condition=SEVERE), joint(condition=MODERATE)])
+    held = _state([one], conditions=[SEVERE])
+    page._rigs_shown(held)
+    assert len(held['rigs'][0].joints) == 2
