@@ -20,8 +20,13 @@ NOW = datetime(2026, 8, 24)
 ACTIVE, SCRAPPED = 3, 4
 
 
-def joint(cert_days=None, inspect_days=None, inspected_days_ago=None,
+def joint(cert_days=None, inspect_days=300, inspected_days_ago=None,
           number='LGS-045', state=ACTIVE, kind='Annual'):
+    """
+    Scheduled by default. A joint with no next-inspection date is now due --
+    Merit's rule -- so leaving it unset would put an inspection into every
+    test that meant to be about something else.
+    """
     return Joint(
         riser_id=number, joint_number=number, serial='20091483-10450',
         account='Transocean', rig='Deepwater Aquila', condition=3, state=state,

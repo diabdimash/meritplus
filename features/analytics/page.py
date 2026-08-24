@@ -967,9 +967,12 @@ def _pipeline(state: dict, placed):
                     'text-align: right;')
                 ui.label('joints in total').style(
                     'font-size: 0.82rem; color: var(--text-muted);')
-            hint('Each joint is at exactly one stage, so these add up to the '
-                 'fleet. Work already under way is counted there rather than '
-                 'as work still to start.')
+            hint('Each joint is at exactly one stage, so these add up to '
+                 'the fleet. Work already under way is counted there rather '
+                 'than as work still to start.')
+            hint('Scrapped and out-of-programme joints are filtered out by '
+                 'Merit before this sees them, so that row counts only what '
+                 'came back. Merit's own dashboard leaves them out too.')
 
 
 def _pipeline_by_rig(placed):

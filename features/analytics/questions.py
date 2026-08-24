@@ -164,14 +164,31 @@ class Joint:
         """
         Where the next inspection stands.
 
-        "done" is its own answer rather than a kind of valid: the inspection
-        has happened and nothing says when the next one is, because that is the
-        assessment's job and it has not been done. Those joints need an
-        assessment, not an inspector.
+        No next date means due, which is Merit's rule and was not mine. Its
+        four clauses say a joint is due when there is no major or annual
+        inspection on file and no assessment setting a future date, and again
+        when the most recent assessment sets no next date at all. Both arrive
+        here as an empty nextInspectionDate, and both were being shown as "no
+        date" -- a joint nobody has ever inspected read as a joint with nothing
+        to do.
+
+        "done" stays its own answer: the inspection has happened and nothing
+        says when the next one is, because that is the assessment's job. Those
+        joints need an assessment, not an inspector.
         """
         if self.inspected_since_due():
             return 'done'
+        if self.next_inspection is None:
+            # Merit counts it due and cannot say from when; neither can this,
+            # because the riser row carries no assessment date and no date the
+            # joint was added.
+            return 'expired'
         return _standing(self.next_inspection, now)
+
+    @property
+    def inspection_date_known(self) -> bool:
+        """Whether anything says when this joint's inspection falls due."""
+        return self.next_inspection is not None
 
     def due(self, kind: str) -> Optional[datetime]:
         return self.expires if kind == CERTIFICATE else self.next_inspection

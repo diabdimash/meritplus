@@ -119,9 +119,13 @@ def gather(rigs: Sequence, records: Sequence = (),
         joint, rig_name = placed.joint, placed.rig
 
         if placed.stage == stages.INSPECTION_DUE and INSPECT in kinds:
+            # A joint with no next date is due and cannot say from when: the
+            # riser row carries no assessment date and no date the joint was
+            # added, so the row says which it is rather than showing a blank.
+            detail = (joint.inspection_type if joint.inspection_date_known
+                      else 'no inspection date on file')
             found.append(_item(INSPECT, rig_name, joint,
-                               joint.next_inspection, now,
-                               joint.inspection_type))
+                               joint.next_inspection, now, detail))
 
         elif placed.stage == stages.ASSESSMENT_DUE and ASSESS in kinds:
             found.append(_item(ASSESS, rig_name, joint, joint.last_inspected,

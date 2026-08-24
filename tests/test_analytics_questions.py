@@ -182,10 +182,25 @@ def test_an_inspection_is_read_the_same_way(days, expected):
     assert joint(inspect_days=days).inspection_state(NOW) == expected
 
 
-def test_no_date_is_its_own_answer():
+def test_a_certificate_with_no_date_is_its_own_answer():
     """Valid would hide it; expired would invent an emergency."""
     assert joint().certificate_state(NOW) == 'unknown'
-    assert joint().inspection_state(NOW) == 'unknown'
+
+
+def test_an_inspection_with_no_date_is_due_because_merit_says_so():
+    """
+    Merit's rule has four clauses; two say a joint is due when there is no
+    assessment at all, or one that sets no next date. Both arrive as an empty
+    nextInspectionDate. Shown as "no date" they read as a joint with nothing
+    to do, which is how a joint nobody has ever inspected disappeared.
+    """
+    assert joint().inspection_state(NOW) == 'expired'
+    assert joint().inspection_date_known is False
+
+
+def test_a_scheduled_inspection_still_reads_as_scheduled():
+    assert joint(inspect_days=300).inspection_state(NOW) == 'valid'
+    assert joint(inspect_days=300).inspection_date_known is True
 
 
 # -- what falls due --------------------------------------------------------
