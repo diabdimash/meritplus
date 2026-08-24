@@ -17,10 +17,24 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from core.api_client import ATTACHMENT_DATA_BOOK, MeritAPIClient
+from core.api_client import MeritAPIClient
 from core.auth import AuthManager
 from core.logger import logger
 from domain.serials import same_serial, strip_dashes
+
+
+#: The document types Merit calls a data book, and what it calls them. Which
+#: one a file is filed under is the person's to choose: this app filed every
+#: data book as 4, Re-Manufacture, which is a particular kind rather than the
+#: usual one, and nothing on screen said so.
+DATA_BOOK_TYPES = {
+    '2': 'Riser Data Book',
+    '4': 'Re-Manufacture Data Book',
+    '12': 'Bolt / Insert Data Book',
+}
+
+#: What a data book is unless somebody says otherwise. The ordinary kind.
+DEFAULT_DATA_BOOK_TYPE = '2'
 
 
 class DataBookUploader:
@@ -135,9 +149,17 @@ class DataBookUploader:
 
     def create_data_book(self, riser_id: str, site_id: str, file_path: str,
                          document_number: str, issued_by: str = '',
-                         issue_date=None) -> Tuple[bool, str]:
+                         issue_date=None,
+                         attachment_type: str = DEFAULT_DATA_BOOK_TYPE
+                         ) -> Tuple[bool, str]:
         """
         Record one data book against a riser.
+
+        `attachment_type` is which of Merit's data book types this is, and it
+        is chosen rather than fixed. Every data book this app filed went in as
+        4, Re-Manufacture -- a particular kind, not the usual one -- and Merit
+        counts the three separately, so they landed in the wrong bucket with
+        nothing on screen to show it.
 
         A data book does not expire and does not supersede anything, so it
         carries no expiry and is not marked as the certificate in force.
@@ -146,7 +168,7 @@ class DataBookUploader:
             file_path,
             riser_id=riser_id, site_id=site_id,
             number=document_number,
-            attachment_type=ATTACHMENT_DATA_BOOK,
+            attachment_type=str(attachment_type or DEFAULT_DATA_BOOK_TYPE),
             issued_by=issued_by,
             issue_date=issue_date,
             expiry_date=None,
@@ -154,7 +176,9 @@ class DataBookUploader:
         )
 
     def upload_databook(self, file_path: str, serial_number: str, site_id: str,
-                        issued_by: str = '') -> Tuple[bool, str, Optional[Dict]]:
+                        issued_by: str = '',
+                        attachment_type: str = DEFAULT_DATA_BOOK_TYPE
+                        ) -> Tuple[bool, str, Optional[Dict]]:
         """
         Find the joint and file the book against it.
 
@@ -173,7 +197,7 @@ class DataBookUploader:
             sent, why = self.create_data_book(
                 riser_id=riser_info['id'], site_id=site_id,
                 file_path=file_path, document_number=document_number,
-                issued_by=issued_by)
+                issued_by=issued_by, attachment_type=attachment_type)
             return (True, '', riser_info) if sent else (False, why, riser_info)
 
         except Exception as exc:

@@ -26,7 +26,9 @@ from core.api_client import MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
 from features.databook import identify
-from features.databook.uploader import DataBookUploader
+from features.databook.uploader import (DATA_BOOK_TYPES,
+                                        DEFAULT_DATA_BOOK_TYPE,
+                                        DataBookUploader)
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, panel, require_sign_in
 
@@ -44,6 +46,9 @@ MAX_WIDTH = 1180
 
 #: Where the person filing is remembered, as on the COS page.
 ISSUED_BY_KEY = 'databook_issued_by'
+
+#: And which kind of data book these are, which is the same answer most days.
+DOC_TYPE_KEY = 'databook_document_type'
 
 #: What a data book can arrive as. A zip because a rig's worth of them usually
 #: arrives as one.
@@ -153,12 +158,43 @@ def _file_fields(state: dict):
     hint('PDFs, named however they came. A zip is opened and every PDF in it '
          'is taken, so a whole rig can be dropped at once.')
 
+    with row('Filed as'):
+        try:
+            remembered = str(app.storage.user.get(DOC_TYPE_KEY) or '')
+        except Exception:
+            remembered = ''
+        state['doc_type'] = ui.select(
+            options=dict(DATA_BOOK_TYPES),
+            value=(remembered if remembered in DATA_BOOK_TYPES
+                   else DEFAULT_DATA_BOOK_TYPE)) \
+            .props('outlined dense hide-bottom-space options-dense') \
+            .classes('w-full')
+        state['doc_type'].on_value_change(lambda _: _remember_type(state))
+        hint('Merit keeps the three kinds apart and counts them separately. '
+             'Everything filed before this was a choice went in as '
+             'Re-Manufacture, which is the particular kind rather than the '
+             'ordinary one.')
+
     with row('Look inside'):
         state['read_inside'] = ui.switch(
             'Read the first pages when the name says nothing', value=True)
         hint('A file called Scan_0042 is identified from what is printed on '
              'its cover. Slower, and the only thing that works on a set that '
              'is not named after its joints.')
+
+
+def _remember_type(state: dict):
+    """Keep the choice: it is the same answer most days."""
+    try:
+        app.storage.user[DOC_TYPE_KEY] = state['doc_type'].value
+    except Exception:
+        pass
+
+
+def _chosen_type(state: dict) -> str:
+    picker = state.get('doc_type')
+    value = picker.value if picker else ''
+    return str(value or DEFAULT_DATA_BOOK_TYPE)
 
 
 async def _take_file(state: dict, event: events.UploadEventArguments):
@@ -598,7 +634,7 @@ def _file_them(state: dict, panels: dict):
         asyncio.create_task(_run_filing(
             state=state, panels=panels, indices=ready, site_id=site_id,
             issued_by=issued_by, auth=session.get_auth(),
-            owner=state['owner']))
+            owner=state['owner'], attachment_type=_chosen_type(state)))
 
     _who_is_filing(state, len(ready), go)
 
@@ -637,6 +673,12 @@ def _who_is_filing(state: dict, count: int, on_confirm):
 
             with ui.column().classes('w-full gap-0') \
                     .style('padding: 6px 22px 10px;'):
+                with row('Filed as'):
+                    ui.label(DATA_BOOK_TYPES.get(_chosen_type(state),
+                                                 'Data book')) \
+                        .style('font-size: 0.85rem;')
+                    hint('Change it in step 2 if that is not right')
+
                 with row('Issued by'):
                     who = ui.input(value=remembered,
                                    placeholder='The name Merit records '
@@ -671,7 +713,8 @@ def _who_is_filing(state: dict, count: int, on_confirm):
     dialog.open()
 
 
-async def _run_filing(state, panels, indices, site_id, issued_by, auth, owner):
+async def _run_filing(state, panels, indices, site_id, issued_by, auth, owner,
+                      attachment_type=DEFAULT_DATA_BOOK_TYPE):
     job = job_manager.create_job(f'{len(indices)} data books to Merit',
                                  owner=owner, kind=KIND)
 
@@ -690,7 +733,7 @@ async def _run_filing(state, panels, indices, site_id, issued_by, auth, owner):
                 # The file's own name, without any folders it came in
                 # under: those are whoever compiled the zip's filing.
                 document_number=Path(entry['name']).name.rsplit('.', 1)[0],
-                issued_by=issued_by)
+                issued_by=issued_by, attachment_type=attachment_type)
 
             entry['status'] = 'filed' if sent else 'refused'
             entry['outcome'] = '' if sent else why

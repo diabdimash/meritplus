@@ -12,7 +12,6 @@ from unittest import mock
 
 import pytest
 
-from core.api_client import ATTACHMENT_DATA_BOOK
 from features.databook.uploader import DataBookUploader
 
 
@@ -141,7 +140,7 @@ def test_a_data_book_is_filed_as_one(uploader, tmp_path):
         document_number='SN-11053607-001-76192 Data Book', issued_by='A Tester')
 
     assert ok and why == ''
-    assert sent['attachment_type'] == ATTACHMENT_DATA_BOOK
+    assert sent['attachment_type'] == '2'          # Riser Data Book
     assert sent['issued_by'] == 'A Tester'
 
 
@@ -197,3 +196,57 @@ def test_merits_reason_for_refusing_is_passed_back(uploader, tmp_path):
     book.write_bytes(b'%PDF')
     ok, why, _ = uploader.upload_databook(str(book), '11053607-001-76192', 's-1')
     assert not ok and why == 'Duplicate document number'
+
+
+# -- which kind of data book -----------------------------------------------
+
+def test_the_ordinary_kind_is_what_it_files_as_unless_told_otherwise():
+    """
+    It filed every data book as 4, Re-Manufacture -- a particular kind rather
+    than the usual one -- and Merit counts the three separately, so they went
+    into the wrong bucket with nothing on screen to show it.
+    """
+    from domain import catalog
+    from features.databook.uploader import DEFAULT_DATA_BOOK_TYPE
+    assert DEFAULT_DATA_BOOK_TYPE == '2'
+    assert catalog.document_type_name(2) == 'Riser Data Book'
+
+
+def test_every_kind_merit_knows_is_offered():
+    from domain import catalog
+    from features.databook.uploader import DATA_BOOK_TYPES
+    assert set(DATA_BOOK_TYPES) == {'2', '4', '12'}
+    for code, name in DATA_BOOK_TYPES.items():
+        assert catalog.document_type_name(int(code)) == name
+
+
+@pytest.mark.parametrize('code', ['2', '4', '12'])
+def test_the_kind_chosen_is_the_kind_filed(uploader, tmp_path, code):
+    sent = {}
+    uploader.merit.file_library_document =         lambda path, **kw: (sent.update(kw), (True, ''))[1]
+    book = tmp_path / 'book.pdf'
+    book.write_bytes(b'%PDF')
+    uploader.create_data_book(riser_id='r', site_id='s', file_path=str(book),
+                              document_number='book', attachment_type=code)
+    assert sent['attachment_type'] == code
+
+
+def test_the_kind_carries_through_the_whole_upload(uploader, tmp_path):
+    sent = {}
+    uploader.merit.file_library_document =         lambda path, **kw: (sent.update(kw), (True, ''))[1]
+    roster(uploader, [FULL])
+    book = tmp_path / 'SN-11053607-001-76192.pdf'
+    book.write_bytes(b'%PDF')
+    uploader.upload_databook(str(book), '11053607-001-76192', 's-1',
+                             attachment_type='12')
+    assert sent['attachment_type'] == '12'
+
+
+def test_nothing_chosen_falls_back_to_the_ordinary_kind(uploader, tmp_path):
+    sent = {}
+    uploader.merit.file_library_document =         lambda path, **kw: (sent.update(kw), (True, ''))[1]
+    book = tmp_path / 'book.pdf'
+    book.write_bytes(b'%PDF')
+    uploader.create_data_book(riser_id='r', site_id='s', file_path=str(book),
+                              document_number='book', attachment_type='')
+    assert sent['attachment_type'] == '2'
