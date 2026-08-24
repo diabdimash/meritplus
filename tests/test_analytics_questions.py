@@ -93,8 +93,21 @@ def test_everything_on_the_row_is_read(merit):
 
 def test_the_two_scales_are_named_apart(merit):
     one = q.read_rigs(None, [{'id': 's-1', 'name': 'Corcovado'}])[0].joints[0]
-    assert one.condition_name == 'MODERATE'
+    assert one.condition_name == 'Moderate'
     assert one.state_name == 'Active'
+
+
+@pytest.mark.parametrize('code, words', [
+    (1, 'No damage'), (2, 'Slight'), (3, 'Moderate'),
+    (4, 'Significant'), (5, 'Severe'), (0, 'Unknown'), (None, ''),
+])
+def test_damage_is_spelled_out(code, words):
+    """
+    Merit calls the best grade NONE. Title-cased that reads as a missing value
+    on a page of dates, so the one grade that is good news looked like absent
+    data.
+    """
+    assert q.condition_words(code) == words
 
 
 def test_a_rig_is_one_request(merit):

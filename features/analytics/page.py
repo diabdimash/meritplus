@@ -79,37 +79,39 @@ def create_analytics_page():
 # ------------------------------------------------------------- controls
 
 def _controls(state: dict):
-    with ui.element('div').classes('panel w-full'):
-        with ui.element('div').classes('panel-body'):
-            section('WHICH RIGS')
-            with group():
-                with row('Rigs'):
-                    state['sites'] = ui.select(
-                        options=sites.options(), multiple=True,
-                        with_input=True) \
-                        .props('outlined dense hide-bottom-space use-input '
-                               'use-chips options-dense').classes('w-full')
-                    state['sites'].on_value_change(lambda _: _cost(state))
-                    state['cost'] = hint('')
+    """
+    One line: which rigs, and go.
 
-            with ui.row().classes('w-full items-center gap-3 no-wrap') \
-                    .style('margin-top: 10px;'):
-                state['read'] = ui.button('Read from Merit', icon='refresh',
-                                          on_click=lambda: _read(state)) \
-                    .props('unelevated no-caps') \
-                    .style(f'background: {ACCENT}; height: 34px; padding: 0 16px;')
-                ui.button('Every rig', icon='select_all',
-                          on_click=lambda: _select_all(state)) \
-                    .props('flat no-caps dense') \
-                    .style(f'color: {ACCENT}; height: 34px;')
-                ui.button('What is in a riser row', icon='travel_explore',
-                          on_click=lambda: _peek(state)) \
-                    .props('flat no-caps dense') \
-                    .style('color: var(--text-muted); height: 34px;') \
-                    .tooltip('Show one riser exactly as Merit sends it, with '
-                             'its nested objects opened out')
-                state['note'] = ui.label().style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
+    This was a headed section, a labelled field, a hint, and three buttons, for
+    a page whose whole first question is "which rigs". Everything that was not
+    that has gone somewhere it belongs or gone entirely.
+    """
+    with ui.element('div').classes('panel w-full'):
+        with ui.row().classes('w-full items-center gap-3 no-wrap').style(
+                'padding: 12px 16px;'):
+            state['sites'] = ui.select(
+                options=sites.options(), multiple=True, with_input=True,
+                label='Rigs') \
+                .props('outlined dense hide-bottom-space use-input use-chips '
+                       'options-dense') \
+                .style('flex: 1; min-width: 240px;')
+            state['sites'].on_value_change(lambda _: _cost(state))
+
+            ui.button(icon='select_all', on_click=lambda: _select_all(state)) \
+                .props('flat dense').style('color: var(--text-faint);') \
+                .tooltip('Every rig')
+
+            state['read'] = ui.button('Read', icon='refresh',
+                                      on_click=lambda: _read(state)) \
+                .props('unelevated no-caps') \
+                .style(f'background: {ACCENT}; height: 34px; padding: 0 18px;')
+
+        with ui.row().classes('w-full items-center gap-3 no-wrap').style(
+                'padding: 0 16px 10px;'):
+            state['cost'] = ui.label().style(
+                'font-size: 0.75rem; color: var(--text-faint);')
+            state['note'] = ui.label().style(
+                'font-size: 0.78rem; color: var(--text-muted);')
 
     _cost(state)
 
@@ -133,9 +135,7 @@ def _cost(state: dict):
     count = (questions.requests_for(picked) + workflow.requests_for(picked)
              + documents.requests_for(picked))
     rigs = 'rig' if len(picked) == 1 else 'rigs'
-    state['cost'].text = (
-        f'{len(picked)} {rigs}, {count} requests to Merit: the joints, their '
-        f'inspections, their assessments and the document library')
+    state['cost'].text = f'{len(picked)} {rigs} · {count} requests to Merit'
 
 
 def _read(state: dict):
@@ -186,6 +186,98 @@ async def _run(state: dict, picked: List[Dict]):
         state['busy'] = None
         state['read'].set_enabled(True)
     _draw(state)
+
+
+# --------------------------------------------------------- one joint
+
+def _open_joints(state: dict, title: str, joints, kind=CERTIFICATE):
+    """
+    The joints behind a number.
+
+    Every figure and every bar on this page can be opened, because a count
+    tells you there is something and the list tells you what. Merit's own
+    dashboard says "does not link to any page" of half its tiles.
+    """
+    previous = state.pop('_joints_dialog', None)
+    if previous is not None:
+        try:
+            previous.delete()
+        except Exception:
+            pass
+
+    now = datetime.now()
+    joints = list(joints)
+
+    with ui.dialog() as dialog, ui.card().classes('p-0').style(
+            'width: 940px; max-width: 96vw;'):
+        with ui.column().classes('w-full gap-0'):
+            with ui.row().classes('w-full items-center justify-between no-wrap').style(
+                    'padding: 14px 20px; border-bottom: 1px solid var(--border);'):
+                with ui.column().classes('gap-0'):
+                    ui.label(title).style(
+                        'font-size: 0.95rem; font-weight: 620;')
+                    ui.label(f'{len(joints)} '
+                             + ('joint' if len(joints) == 1 else 'joints')
+                             ).style('font-size: 0.76rem; color: var(--text-muted);')
+                ui.button(icon='close', on_click=dialog.close).props(
+                    'flat dense size=sm').style('color: var(--text-faint);')
+
+            if not joints:
+                ui.label('Nothing here.').style(
+                    'padding: 18px 20px; font-size: 0.85rem;'
+                    'color: var(--text-muted);')
+            else:
+                with ui.element('div').classes('sheet-head').style(
+                        '--sheet-cols: minmax(0,1.6fr) 110px minmax(0,1.3fr) '
+                        '104px 104px 96px 64px; padding: 8px 20px;'):
+                    for heading in ('Rig', 'Joint', 'Serial', 'Certificate',
+                                    'Inspection', 'Condition', ''):
+                        ui.label(heading)
+
+                with ui.column().classes('w-full gap-0').style(
+                        'max-height: 60vh; overflow-y: auto;'):
+                    for rig_name, joint in joints:
+                        _joint_row(rig_name, joint, now)
+
+    state['_joints_dialog'] = dialog
+    dialog.open()
+
+
+def _joint_row(rig_name: str, joint, now: datetime):
+    with ui.element('div').classes('sheet-row').style(
+            '--sheet-cols: minmax(0,1.6fr) 110px minmax(0,1.3fr) 104px 104px '
+            '96px 64px; padding: 7px 20px;'):
+        ui.label(rig_name).classes('sheet-text').style(
+            'color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        ui.label(joint.label).classes('sheet-text').style('font-weight: 540;')
+        ui.label(joint.serial).classes('sheet-text').style(
+            'color: var(--text-muted); overflow: hidden;'
+            'text-overflow: ellipsis; white-space: nowrap;')
+        _when(joint.expires, joint.certificate_state(now))
+        _when(joint.next_inspection, joint.inspection_state(now))
+        ui.label(joint.condition_name).classes('sheet-text').style(
+            'font-size: 0.74rem; color: var(--text-muted);')
+        ui.link('Merit', settings.MERIT_RISER_URL.format(id=joint.riser_id)) \
+            .props('target=_blank').style(
+            f'font-size: 0.75rem; color: {ACCENT}; text-decoration: none;')
+
+
+def _when(moment, standing: str):
+    ui.label(moment.strftime('%d-%b-%y') if moment else '—').style(
+        f'font-size: 0.77rem; color: {STATE_COLOURS[standing]};')
+
+
+def _all_joints(rigs, keep=None):
+    """(rig name, joint) pairs, optionally narrowed."""
+    return [(rig.name, joint) for rig in rigs for joint in rig.counted()
+            if keep is None or keep(joint)]
+
+
+def _openable(label):
+    """A figure that reads as something you can press."""
+    label.style('cursor: pointer;').classes('opens')
+    return label
 
 
 # ------------------------------------------------------------- filters
@@ -339,7 +431,7 @@ def _filter_bar(state: dict):
 
             # Where the metal is the question rather than the schedule.
             if on_condition and len(offer.get('conditions') or []) > 1:
-                ui.select(options={code: catalog.riser_status_name(code).title()
+                ui.select(options={code: questions.condition_words(code)
                                    for code in offer['conditions']},
                           multiple=True, value=chosen.get('conditions') or [],
                           label='Condition') \
@@ -366,10 +458,11 @@ def _filter_bar(state: dict):
                                                      _draw(state))) \
                     .props('flat no-caps dense').style(f'color: {ACCENT};')
 
-            ui.button('Excel', icon='download',
+            ui.button('Export to Excel', icon='table_view',
                       on_click=lambda: _export(state)) \
-                .props('outline no-caps dense') \
-                .style(f'color: {ACCENT}; height: 30px;') \
+                .props('unelevated no-caps') \
+                .style('background: #1d6f42; color: white; height: 34px;'
+                       'padding: 0 16px; font-weight: 540;') \
                 .tooltip('Everything on screen, filters and all, as a workbook')
 
 
@@ -398,58 +491,6 @@ def _export(state: dict):
         state['note'].text = f'Could not write the workbook: {exc}'
 
 
-# --------------------------------------------------- what Merit sends
-
-def _peek(state: dict):
-    """
-    Show one riser row with its nested objects opened out.
-
-    The row carries account, assessment, rig and status as objects, and what is
-    inside assessment in particular decides whether the inspection-due timeline
-    needs a second endpoint or is already paid for by the request the dashboard
-    makes anyway.
-    """
-    picked = _chosen(state)
-    if not picked:
-        state['note'].text = 'Pick a rig first'
-        return
-    state['note'].text = 'Asking Merit for one riser...'
-    asyncio.create_task(_run_peek(state, str(picked[0].get('id'))))
-
-
-async def _run_peek(state: dict, site_id: str):
-    try:
-        rows = await asyncio.to_thread(
-            questions.sample_rows, session.get_auth(), site_id, 3)
-        state['peek'] = rows
-        state['note'].text = f'{len(rows)} rows read'
-    except Exception as exc:
-        logger.error(f"Could not read a riser row: {exc}")
-        state['peek'] = []
-        state['note'].text = f'Could not read a riser: {exc}'
-    _draw(state)
-
-
-def _peek_panel(rows):
-    with ui.element('div').classes('panel w-full'):
-        ui.label('A riser row, as Merit sends it').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            if not rows:
-                ui.label('Nothing came back for that rig.').style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
-                return
-            for key, value in sorted(rows[0].items()):
-                if isinstance(value, dict):
-                    with ui.expansion(f'{key}  ·  object with {len(value)} '
-                                      f'fields').classes('w-full'):
-                        for inner, held in sorted(value.items()):
-                            ui.label(f'{inner}  ·  {held!r}'[:200]).style(
-                                'font-size: 0.76rem; color: var(--text-muted);')
-                else:
-                    ui.label(f'{key}  ·  {value!r}'[:200]).style(
-                        'font-size: 0.78rem;')
-
-
 # ------------------------------------------------------------- drawing
 
 def _draw(state: dict):
@@ -459,11 +500,8 @@ def _draw(state: dict):
     body.clear()
 
     with body:
-        if state.get('peek') is not None:
-            _peek_panel(state['peek'])
         if not state['rigs']:
-            if state.get('peek') is None:
-                _nothing_yet()
+            _nothing_yet()
             return
 
         view = Segmented({OPERATIONS: OPERATIONS, WORKFLOW: WORKFLOW,
@@ -511,8 +549,8 @@ def _operations(state: dict):
     kind = state.get('kind') or CERTIFICATE
     wall = questions.due_wall(rigs, now=now)
 
-    _headline(rigs, wall, now)
-    _wall_chart(wall, rigs)
+    _headline(state, rigs, wall, now)
+    _wall_chart(state, wall, rigs, now)
 
     # Which kind of work the list underneath is about. The chart shows both;
     # a list has to be one thing or the other to be worked through.
@@ -527,7 +565,7 @@ def _operations(state: dict):
     _attention(rigs, now, kind)
 
 
-def _headline(rigs, wall, now: datetime):
+def _headline(state: dict, rigs, wall, now: datetime):
     """
     Two rows of figures, each saying what it counts.
 
@@ -539,9 +577,11 @@ def _headline(rigs, wall, now: datetime):
     inspections = questions.fleet_counts(rigs, now, INSPECTION)
 
     with ui.element('div').classes('panel w-full'):
-        _headline_row('Certificates', certificates, STATE_WORDS)
+        _headline_row('Certificates', certificates, STATE_WORDS,
+                      state, rigs, CERTIFICATE, now)
         ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
-        _headline_row('Inspections', inspections, DUE_WORDS)
+        _headline_row('Inspections', inspections, DUE_WORDS,
+                      state, rigs, INSPECTION, now)
 
         with ui.row().classes('w-full items-center gap-6 no-wrap').style(
                 'padding: 10px 18px; border-top: 1px solid var(--border);'):
@@ -556,7 +596,9 @@ def _headline(rigs, wall, now: datetime):
                     ).style('font-size: 0.78rem; color: var(--text-faint);')
 
 
-def _headline_row(title: str, tally: Dict[str, int], words: Dict[str, str]):
+def _headline_row(title: str, tally: Dict[str, int], words: Dict[str, str],
+                  state: dict = None, rigs=None, kind: str = CERTIFICATE,
+                  now: datetime = None):
     with ui.row().classes('w-full items-stretch no-wrap'):
         with ui.column().classes('gap-0 justify-center').style(
                 'width: 128px; padding: 12px 0 12px 18px;'):
@@ -567,14 +609,22 @@ def _headline_row(title: str, tally: Dict[str, int], words: Dict[str, str]):
             with ui.column().classes('gap-0').style(
                     'flex: 1; padding: 12px 18px;'
                     'border-left: 1px solid var(--border);'):
-                ui.label(str(tally[name])).style(
+                figure = ui.label(str(tally[name])).style(
                     f'font-size: 1.45rem; font-weight: 650;'
                     f'color: {STATE_COLOURS[name]};')
                 ui.label(words[name]).style(
                     'font-size: 0.74rem; color: var(--text-muted);')
 
+                if state is not None and tally[name]:
+                    _openable(figure)
+                    figure.on('click', lambda _e, n=name: _open_joints(
+                        state, f'{title}: {words[n].lower()}',
+                        _all_joints(rigs, lambda j, n=n: (
+                            j.certificate_state(now) if kind == CERTIFICATE
+                            else j.inspection_state(now)) == n), kind))
 
-def _wall_chart(wall, rigs):
+
+def _wall_chart(state: dict, wall, rigs, now: datetime):
     """
     What lands each month: certificates expiring and inspections falling due.
 
@@ -593,6 +643,15 @@ def _wall_chart(wall, rigs):
                 names = {CERTIFICATE: 'Certificates expiring',
                          INSPECTION: 'Inspections due'}
                 colours = {CERTIFICATE: '#8a4a5f', INSPECTION: '#2c5f8a'}
+                def opened(event):
+                    month = event.name
+                    kind = (CERTIFICATE if 'Certificates' in
+                            (event.series_name or '') else INSPECTION)
+                    _open_joints(
+                        state, f'{event.series_name} · {month}',
+                        _all_joints(rigs, lambda j, m=month, k=kind:
+                                    questions.falls_in(j.due(k), m)), kind)
+
                 ui.echart({
                     'tooltip': {'trigger': 'axis',
                                 'axisPointer': {'type': 'shadow'}},
@@ -608,7 +667,8 @@ def _wall_chart(wall, rigs):
                          'emphasis': {'focus': 'series'}}
                         for kind, counts in wall.rows.items()
                     ],
-                }).style('height: 300px;')
+                }, on_point_click=opened).style('height: 300px;')
+                hint('Any bar opens the joints behind it.')
 
             if wall.overdue_total:
                 overdue = ', '.join(
@@ -676,7 +736,7 @@ def _attention_row(rig, joint, now: datetime, kind: str = CERTIFICATE):
         ui.label(joint.serial).style(
             'font-size: 0.76rem; color: var(--text-muted); flex: 1;'
             'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(joint.condition_name.title() if joint.condition_name else '') \
+        ui.label(joint.condition_name if joint.condition_name else '') \
             .style('font-size: 0.74rem; color: var(--text-muted);'
                    'min-width: 92px;')
         ui.label(due.strftime('%d-%b-%y') if due else '—') \
@@ -1088,11 +1148,24 @@ def _condition(state: dict):
             conditions = matrix['conditions']
             biggest = max(matrix['cells'].values())
 
+            def opened(event):
+                value = event.value if isinstance(event.value, list) else None
+                if not value or len(value) < 2:
+                    return
+                condition = conditions[int(value[0])]
+                riser_state = states[int(value[1])]
+                _open_joints(
+                    state,
+                    f'{catalog.riser_state_name(riser_state)} · '
+                    f'{questions.condition_words(condition)}',
+                    _all_joints(rigs, lambda j, c=condition, s=riser_state:
+                                j.condition == c and j.state == s))
+
             ui.echart({
                 'tooltip': {'position': 'top'},
                 'grid': {'left': 110, 'right': 30, 'top': 20, 'bottom': 70},
                 'xAxis': {'type': 'category',
-                          'data': [catalog.riser_status_name(c).title()
+                          'data': [questions.condition_words(c)
                                    for c in conditions],
                           'name': 'condition',
                           'axisLabel': {'fontSize': 11},
@@ -1113,9 +1186,11 @@ def _condition(state: dict):
                     'label': {'show': True, 'fontSize': 11},
                     'emphasis': {'itemStyle': {'shadowBlur': 6}},
                 }],
-            }).style(f'height: {max(240, 62 * len(states))}px;')
+            }, on_point_click=opened).style(
+                f'height: {max(240, 62 * len(states))}px;')
 
-            hint('Condition is damage; state is where the joint is in its life. '
+            hint('Any cell opens the joints in it. '
+                 'Condition is damage; state is where the joint is in its life. '
                  'Two different scales, so a severe Active joint and a severe '
                  'Preserved one are not the same problem.')
 
@@ -1145,7 +1220,7 @@ def _condition_by_rig(rigs):
                           'axisLabel': {'fontSize': 10, 'width': 140,
                                         'overflow': 'truncate'}},
                 'series': [
-                    {'name': catalog.riser_status_name(grade).title(),
+                    {'name': questions.condition_words(grade),
                      'type': 'bar', 'stack': 'condition',
                      'itemStyle': {'color': CONDITION_COLOURS.get(grade, '#999')},
                      'data': [sum(1 for j in joints if j.condition == grade)

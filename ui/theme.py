@@ -663,6 +663,21 @@ body, .q-page, .nicegui-content {
 .q-btn { text-transform: none; font-weight: 500; letter-spacing: 0; }
 .q-btn--flat:hover { background: var(--surface-sunken); }
 .q-table thead th { font-weight: 600; color: var(--text-muted); }
+
+/* ------------------------------------------------------------- opens
+   A figure that can be pressed to see the joints behind it. Underlined on
+   hover rather than always: a page of numbers should not read as a page of
+   links, but a number that does something has to say so when pointed at. */
+.opens {
+    cursor: pointer;
+    transition: opacity 0.1s;
+}
+.opens:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    opacity: 0.8;
+}
+
 """
 
 

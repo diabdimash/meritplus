@@ -82,7 +82,7 @@ def _readable(name: str, value) -> str:
     if name == 'states':
         return ', '.join(catalog.riser_state_name(code) for code in value)
     if name == 'conditions':
-        return ', '.join(catalog.riser_status_name(code).title()
+        return ', '.join(questions.condition_words(code)
                          for code in value)
     if name == 'standing':
         return ', '.join(questions.DUE_WORDS.get(one, one) for one in value)
@@ -108,7 +108,7 @@ def _joints_sheet(book: Workbook, rigs, now: datetime):
             soonest = joint.soonest()
             page.append([
                 rig.name, joint.account, joint.joint_number, joint.serial,
-                joint.state_name, joint.condition_name.title(),
+                joint.state_name, joint.condition_name,
                 joint.issued, joint.expires,
                 questions.STATE_WORDS[joint.certificate_state(now)],
                 joint.next_inspection, joint.inspection_type,
@@ -141,7 +141,7 @@ def _due_sheet(book: Workbook, rigs, now: datetime):
         page.append([
             questions.DUE_WORDS[standing], what, rig.name,
             joint.joint_number, joint.serial, due,
-            joint.days_left(now, kind), joint.condition_name.title(),
+            joint.days_left(now, kind), joint.condition_name,
         ])
         _dated(page, row, (6,))
     return page

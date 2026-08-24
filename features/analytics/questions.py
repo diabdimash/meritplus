@@ -80,6 +80,23 @@ def _moment(value) -> Optional[datetime]:
         return None
 
 
+def condition_words(code: Optional[int]) -> str:
+    """
+    Damage severity, in words somebody can read.
+
+    Merit calls the best grade NONE, meaning no damage found. Title-cased that
+    becomes "None", which on a page of dates and numbers reads as a missing
+    value -- so the one grade that is good news looked like absent data. It is
+    spelled out instead.
+    """
+    if code is None:
+        return ''
+    if code == 1:
+        return 'No damage'
+    name = catalog.riser_status_name(code)
+    return name.title() if name else ''
+
+
 def _standing(due: Optional[datetime], now: datetime) -> str:
     """Where a date stands relative to today. One rule for both kinds of work."""
     if due is None:
@@ -162,7 +179,7 @@ class Joint:
 
     @property
     def condition_name(self) -> str:
-        return catalog.riser_status_name(self.condition) if self.condition else ''
+        return condition_words(self.condition)
 
     @property
     def state_name(self) -> str:
@@ -468,3 +485,18 @@ def certificate_tracks_inspection(rigs: Sequence[RigStanding]) -> Optional[float
     same = sum(1 for joint in both
                if abs((joint.expires - joint.next_inspection).days) <= 1)
     return same / len(both)
+
+
+def falls_in(due: Optional[datetime], month_label: str) -> bool:
+    """
+    Whether a date lands in a month written as "Nov 26".
+
+    Used to open a bar: the chart knows which month was clicked by its label,
+    and the joints behind it are the ones falling due in it.
+    """
+    if due is None or not month_label:
+        return False
+    try:
+        return due.strftime('%b %y') == month_label
+    except ValueError:
+        return False
