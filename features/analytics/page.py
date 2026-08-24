@@ -972,7 +972,7 @@ def _pipeline(state: dict, placed):
                  'than as work still to start.')
             hint('Scrapped and out-of-programme joints are filtered out by '
                  'Merit before this sees them, so that row counts only what '
-                 'came back. Merit's own dashboard leaves them out too.')
+                 'came back. Merit leaves them out of its own dashboard too.')
 
 
 def _pipeline_by_rig(placed):
