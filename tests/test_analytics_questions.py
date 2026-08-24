@@ -1,14 +1,16 @@
 """
-What the dashboard counts, and what it refuses to trust.
+What the dashboard counts, and what it refuses to.
 
-Merit was asked directly what it can answer. It carries certificateIssueDate
-and certificateExpirationDate on every riser, so one request per rig brings
-back everything -- but its expired, overdue and valid filters are ignored, each
-returning the whole rig. A dashboard built on those would have reported every
-joint on every rig as expired, which reads as a fleet emergency and is a bug.
+Merit was asked directly what its riser row carries, and it carries almost
+everything: the certificate dates, when the next inspection falls due and of
+what type, where the joint is in its life and how damaged it is. One request
+per rig, and the rest is arithmetic -- which is what these exercise, with no
+network anywhere near them.
 
-So everything here is worked out from the dates, and these tests are the proof
-that the arithmetic is right without a network anywhere near them.
+Two things it must not confuse. `condition` is damage; `state` is where the
+joint is in its life. And Merit excludes Scrapped and Not in Program from every
+count on its own dashboard, because a scrapped joint with a lapsed certificate
+is not work anybody has.
 """
 
 from datetime import datetime, timedelta
@@ -16,241 +18,293 @@ from datetime import datetime, timedelta
 import pytest
 
 from features.analytics import questions as q
-from features.analytics.questions import Joint, RigStanding
+from features.analytics.questions import CERTIFICATE, INSPECTION, Joint, RigStanding
 
 NOW = datetime(2026, 8, 22)
 
-
-def joint(expires_in_days=None, issued_days_ago=365, number='A-1', **kw):
-    expires = None if expires_in_days is None else NOW + timedelta(days=expires_in_days)
-    return Joint(riser_id=kw.get('riser_id', number),
-                 joint_number=number,
-                 serial=kw.get('serial', '11053607-001'),
-                 issued=NOW - timedelta(days=issued_days_ago),
-                 expires=expires)
+ACTIVE, PRESERVED, IN_REPAIR, SCRAPPED, NOT_IN_PROGRAMME = 3, 1, 2, 4, 5
+MODERATE, SEVERE = 3, 5
 
 
-def rig(name='Deepwater Aquila', joints=(), **kw):
-    return RigStanding(site_id=kw.get('site_id', 's-1'), name=name,
-                       account=kw.get('account', 'Transocean'),
+def joint(cert_days=None, inspect_days=None, state=ACTIVE, condition=MODERATE,
+          number='A-1', kind='Annual', issued_days_ago=365):
+    return Joint(
+        riser_id=number, joint_number=number, serial='11053607-001',
+        account='Transocean', rig='Deepwater Aquila',
+        condition=condition, state=state,
+        issued=NOW - timedelta(days=issued_days_ago),
+        expires=None if cert_days is None else NOW + timedelta(days=cert_days),
+        next_inspection=(None if inspect_days is None
+                         else NOW + timedelta(days=inspect_days)),
+        inspection_type=kind)
+
+
+def rig(name='Deepwater Aquila', joints=()):
+    return RigStanding(site_id='s-1', name=name, account='Transocean',
                        joints=list(joints))
 
 
-# -- where one joint stands ------------------------------------------------
+# -- reading the row -------------------------------------------------------
 
-@pytest.mark.parametrize('days, expected', [
-    (-15, 'expired'),      # the real one Merit returned: lapsed a fortnight ago
-    (-1, 'expired'),
-    (0, 'expiring'),
-    (30, 'expiring'),
-    (60, 'expiring'),
-    (61, 'valid'),
-    (300, 'valid'),
-])
-def test_a_certificate_is_read_from_its_expiry(days, expected):
-    assert joint(days).state(NOW) == expected
+ROW = {
+    'id': 'f73afea2-960e-11ef-850b-0242ac180002',
+    'jointNumber': '1',
+    'serialNumber': '10681554-001-9',
+    'account': {'id': 'a-1', 'name': 'Transocean'},
+    'rig': {'id': 'r-1', 'name': 'Deepwater Corcovado - Offshore'},
+    'status': {'id': 3},
+    'certificateIssueDate': 1781758800,
+    'certificateExpirationDate': 1813294800,
+    'assessment': {'nextInspectionDate': 1813294800,
+                   'nextInspectionType': {'id': 2, 'name': 'Annual'},
+                   'riserState': 3},
+}
 
-
-def test_a_joint_with_no_expiry_is_not_called_valid():
-    """
-    Unknown is its own answer. Counted as valid it would hide a joint nobody
-    has certified; counted as expired it would invent an emergency.
-    """
-    assert joint(None).state(NOW) == 'unknown'
-
-
-def test_days_left_is_reported_for_planning():
-    assert joint(45).days_left(NOW) == 45
-    assert joint(-15).days_left(NOW) == -15
-    assert joint(None).days_left(NOW) is None
-
-
-def test_a_joint_is_named_by_its_joint_number():
-    assert joint(30, number='LGS-045').label == 'LGS-045'
-
-
-# -- reading Merit's rows --------------------------------------------------
 
 class FakeApi:
-    def __init__(self, risers, counter):
-        self.risers, self.counter = risers, counter
+    def __init__(self, rows, calls):
+        self.rows, self.calls = rows, calls
 
     def search_risers(self, site_ids, count=500, **filters):
-        self.counter.append((tuple(site_ids), filters))
-        return list(self.risers)
+        self.calls.append((tuple(site_ids), filters))
+        return list(self.rows)
 
 
 @pytest.fixture
 def merit(monkeypatch):
     calls = []
-    rows = [
-        {'id': 'r-1', 'jointNumber': 'A-1', 'serialNumber': '11053607-001',
-         'certificateIssueDate': 1749618000,
-         'certificateExpirationDate': 1786078800},
-        {'id': 'r-2', 'jointNumber': 'A-2', 'serialNumber': '11053607-002',
-         'certificateIssueDate': None, 'certificateExpirationDate': None},
-    ]
     monkeypatch.setattr(q, 'MeritAPIClient',
-                        lambda auth: FakeApi(rows, calls))
+                        lambda auth: FakeApi([ROW], calls))
     return calls
 
 
+def test_everything_on_the_row_is_read(merit):
+    one = q.read_rigs(None, [{'id': 's-1', 'name': 'Corcovado'}])[0].joints[0]
+    assert one.joint_number == '1'
+    assert one.serial == '10681554-001-9'
+    assert one.account == 'Transocean'
+    assert one.rig == 'Deepwater Corcovado - Offshore'
+    assert one.condition == 3
+    assert one.state == 3
+    assert one.expires == datetime.fromtimestamp(1813294800)
+    assert one.next_inspection == datetime.fromtimestamp(1813294800)
+    assert one.inspection_type == 'Annual'
+
+
+def test_the_two_scales_are_named_apart(merit):
+    one = q.read_rigs(None, [{'id': 's-1', 'name': 'Corcovado'}])[0].joints[0]
+    assert one.condition_name == 'MODERATE'
+    assert one.state_name == 'Active'
+
+
 def test_a_rig_is_one_request(merit):
-    q.read_rigs(None, [{'id': 's-1', 'name': 'Aquila'}])
+    q.read_rigs(None, [{'id': 's-1', 'name': 'X'}])
     assert len(merit) == 1
 
 
-def test_the_fleet_is_one_request_per_rig(merit):
-    sites = [{'id': f's-{n}', 'name': f'Rig {n}'} for n in range(52)]
-    q.read_rigs(None, sites)
-    assert len(merit) == 52
-    assert q.requests_for(sites) == 52
-
-
-def test_merits_own_expired_filter_is_never_asked_for(merit):
-    """
-    Asked directly, it returned 113 of 113 joints. A dashboard built on it
-    would have called every joint on every rig expired.
-    """
-    q.read_rigs(None, [{'id': 's-1', 'name': 'Aquila'}])
+def test_merits_own_filters_are_never_asked_for(merit):
+    """Asked directly, expired returned 113 of 113 joints."""
+    q.read_rigs(None, [{'id': 's-1', 'name': 'X'}])
     for _sites, filters in merit:
-        assert not filters.get('expired')
-        assert not filters.get('overdue')
-        assert not filters.get('valid')
+        assert not any(filters.get(name) for name in
+                       ('expired', 'overdue', 'valid'))
 
 
-def test_the_dates_merit_sent_are_read(merit):
-    rigs = q.read_rigs(None, [{'id': 's-1', 'name': 'Aquila'}])
-    first = rigs[0].joints[0]
-    assert first.issued == datetime.fromtimestamp(1749618000)
-    assert first.expires == datetime.fromtimestamp(1786078800)
-
-
-def test_a_riser_without_dates_is_carried_with_none(merit):
-    rigs = q.read_rigs(None, [{'id': 's-1', 'name': 'Aquila'}])
-    assert rigs[0].joints[1].expires is None
+def test_a_row_with_no_assessment_is_still_read(monkeypatch):
+    bare = {'id': 'r-9', 'jointNumber': '9', 'serialNumber': 's'}
+    monkeypatch.setattr(q, 'MeritAPIClient', lambda auth: FakeApi([bare], []))
+    one = q.read_rigs(None, [{'id': 's-1', 'name': 'X'}])[0].joints[0]
+    assert one.next_inspection is None
+    assert one.state is None
 
 
 def test_a_rig_that_cannot_be_read_is_kept_and_says_why(monkeypatch):
-    """A rig missing from a dashboard reads as a rig with nothing wrong."""
     class Broken:
         def search_risers(self, *a, **k):
             raise RuntimeError('Merit said no')
 
     monkeypatch.setattr(q, 'MeritAPIClient', lambda auth: Broken())
-    rigs = q.read_rigs(None, [{'id': 's-1', 'name': 'Aquila'}])
-    assert len(rigs) == 1
+    rigs = q.read_rigs(None, [{'id': 's-1', 'name': 'X'}])
     assert 'Merit said no' in rigs[0].error
-    assert rigs[0].total == 0
 
 
-# -- what a rig adds up to -------------------------------------------------
+# -- who is counted --------------------------------------------------------
 
-def test_a_rig_counts_each_state():
-    one = rig(joints=[joint(-10, number='A'), joint(30, number='B'),
-                      joint(200, number='C'), joint(None, number='D')])
-    assert one.counts(NOW) == {'expired': 1, 'expiring': 1, 'valid': 1,
-                               'unknown': 1}
-
-
-def test_what_needs_attention_is_worst_first():
-    one = rig(joints=[joint(50, number='soon'), joint(-30, number='long gone'),
-                      joint(-1, number='just went'), joint(300, number='fine')])
-    assert [j.label for j in one.needing_attention(NOW)] == \
-        ['long gone', 'just went', 'soon']
+@pytest.mark.parametrize('state, counted', [
+    (ACTIVE, True), (PRESERVED, True), (IN_REPAIR, True),
+    (SCRAPPED, False), (NOT_IN_PROGRAMME, False), (None, True),
+])
+def test_scrapped_and_out_of_programme_joints_are_not_work(state, counted):
+    """Merit leaves both out of every count, and a lapsed certificate on a
+    scrapped joint is nobody's job."""
+    assert joint(state=state).counted is counted
 
 
-def test_a_valid_joint_needs_no_attention():
-    assert rig(joints=[joint(300)]).needing_attention(NOW) == []
+def test_an_excluded_joint_is_in_no_tally():
+    one = rig(joints=[joint(-10, state=ACTIVE), joint(-10, state=SCRAPPED)])
+    assert one.certificate_counts(NOW)['expired'] == 1
 
 
-# -- the wall --------------------------------------------------------------
+def test_what_was_left_out_is_said():
+    """A joint dropped without explanation is one somebody goes looking for."""
+    one = rig(joints=[joint(state=SCRAPPED), joint(state=NOT_IN_PROGRAMME),
+                      joint(state=ACTIVE)])
+    assert q.excluded([one]) == {'Scrapped': 1, 'Not in Program': 1}
 
-def test_a_rig_certified_in_one_campaign_shows_as_a_spike():
-    """
-    Which is what the real fleet does: 112 of 113 joints expiring inside sixty
-    days, because the whole string was done at once. The spike is the month
-    somebody has to plan for.
-    """
-    campaign = rig(joints=[joint(75, number=f'J-{n}') for n in range(40)])
-    wall = q.expiry_wall([campaign], months=12, now=NOW)
-    counts = wall.rows['Deepwater Aquila']
-    assert max(counts) == 40
-    assert sum(counts) == 40
+
+# -- where a date stands ---------------------------------------------------
+
+@pytest.mark.parametrize('days, expected', [
+    (-15, 'expired'), (-1, 'expired'), (0, 'expiring'),
+    (60, 'expiring'), (61, 'valid'), (300, 'valid'),
+])
+def test_a_certificate_is_read_from_its_expiry(days, expected):
+    assert joint(cert_days=days).certificate_state(NOW) == expected
+
+
+@pytest.mark.parametrize('days, expected', [
+    (-15, 'expired'), (30, 'expiring'), (200, 'valid'),
+])
+def test_an_inspection_is_read_the_same_way(days, expected):
+    assert joint(inspect_days=days).inspection_state(NOW) == expected
+
+
+def test_no_date_is_its_own_answer():
+    """Valid would hide it; expired would invent an emergency."""
+    assert joint().certificate_state(NOW) == 'unknown'
+    assert joint().inspection_state(NOW) == 'unknown'
+
+
+# -- what falls due --------------------------------------------------------
+
+def test_certificates_and_inspections_are_one_chart_with_two_kinds():
+    one = rig(joints=[joint(cert_days=40, inspect_days=100)])
+    wall = q.due_wall([one], now=NOW)
+    assert wall.rows[CERTIFICATE][2] == 1        # Oct
+    assert wall.rows[INSPECTION][3] == 1         # Dec-ish, later month
+    assert sum(wall.rows[CERTIFICATE]) == 1
+    assert sum(wall.rows[INSPECTION]) == 1
+
+
+def test_a_campaign_shows_as_a_spike():
+    """112 of 113 due inside sixty days is what the real fleet does."""
+    campaign = rig(joints=[joint(cert_days=75, number=f'J-{n}')
+                           for n in range(40)])
+    wall = q.due_wall([campaign], now=NOW, kinds=(CERTIFICATE,))
+    assert max(wall.rows[CERTIFICATE]) == 40
+
+
+def test_what_is_already_past_is_not_put_into_a_future_month():
+    one = rig(joints=[joint(cert_days=-40, number=f'J-{n}') for n in range(30)])
+    wall = q.due_wall([one], now=NOW, kinds=(CERTIFICATE,))
+    assert wall.overdue[CERTIFICATE] == 30
+    assert sum(wall.rows[CERTIFICATE]) == 0
+    assert wall.overdue_total == 30
 
 
 def test_the_busiest_month_is_named():
-    campaign = rig(joints=[joint(75, number=f'J-{n}') for n in range(40)])
-    wall = q.expiry_wall([campaign], months=12, now=NOW)
+    one = rig(joints=[joint(cert_days=75, number=f'J-{n}') for n in range(9)])
+    wall = q.due_wall([one], now=NOW, kinds=(CERTIFICATE,))
     assert wall.busiest == 'Nov 26'
 
 
-def test_an_already_expired_joint_is_not_put_into_a_future_month():
-    """A rig with thirty lapsed certificates must not put thirty into August."""
-    one = rig(joints=[joint(-40, number=f'J-{n}') for n in range(30)]
-                     + [joint(45, number='later')])
-    wall = q.expiry_wall([one], months=12, now=NOW)
-    assert wall.already['Deepwater Aquila'] == 30
-    assert sum(wall.rows['Deepwater Aquila']) == 1
-    assert wall.expired_total == 30
+def test_a_scrapped_joint_falls_due_for_nobody():
+    one = rig(joints=[joint(cert_days=40, state=SCRAPPED)])
+    wall = q.due_wall([one], now=NOW)
+    assert sum(wall.rows[CERTIFICATE]) == 0
 
 
-def test_a_joint_expiring_past_the_window_is_in_no_month():
-    one = rig(joints=[joint(900)])
-    wall = q.expiry_wall([one], months=12, now=NOW)
-    assert sum(wall.rows['Deepwater Aquila']) == 0
+# -- what kind of inspection -----------------------------------------------
+
+def test_the_kinds_of_inspection_coming_are_counted():
+    """
+    Merit charts Major and Annual separately and then warns the two can add up
+    to more than the total. Counting joints rather than obligations makes that
+    footnote unnecessary.
+    """
+    one = rig(joints=[joint(inspect_days=10, kind='Annual', number='a'),
+                      joint(inspect_days=10, kind='Major', number='b'),
+                      joint(inspect_days=10, kind='Major', number='c'),
+                      joint(inspect_days=900, kind='Major', number='d')])
+    assert q.inspection_types([one], NOW) == {'Annual': 1, 'Major': 2}
 
 
-def test_a_joint_with_no_expiry_is_in_no_month_and_not_expired():
-    one = rig(joints=[joint(None)])
-    wall = q.expiry_wall([one], months=12, now=NOW)
-    assert sum(wall.rows['Deepwater Aquila']) == 0
-    assert wall.already['Deepwater Aquila'] == 0
+def test_an_inspection_with_no_type_is_still_counted():
+    one = rig(joints=[joint(inspect_days=10, kind='')])
+    assert q.inspection_types([one], NOW) == {'Unstated': 1}
 
 
-def test_two_rigs_are_counted_into_the_same_month():
-    """22 August plus forty days is October, which is where all three land."""
-    wall = q.expiry_wall([rig('Aquila', [joint(40)]),
-                          rig('Voyager', [joint(40), joint(40)])],
-                         months=12, now=NOW)
-    assert wall.total_in('Oct 26') == 3
-    assert len(wall.rows) == 2
+# -- state against condition -----------------------------------------------
+
+def test_the_matrix_places_a_joint_by_both_scales():
+    """
+    An Active joint in SEVERE condition is a different problem from a
+    Preserved one, and one count of "severe" hides which.
+    """
+    one = rig(joints=[joint(state=ACTIVE, condition=SEVERE, number='a'),
+                      joint(state=PRESERVED, condition=SEVERE, number='b'),
+                      joint(state=ACTIVE, condition=SEVERE, number='c')])
+    matrix = q.condition_matrix([one])
+    assert matrix['cells'][(ACTIVE, SEVERE)] == 2
+    assert matrix['cells'][(PRESERVED, SEVERE)] == 1
+    assert matrix['states'] == [PRESERVED, ACTIVE]
+    assert matrix['conditions'] == [SEVERE]
+
+
+def test_a_joint_missing_either_scale_is_not_placed():
+    one = rig(joints=[joint(state=None, condition=SEVERE),
+                      joint(state=ACTIVE, condition=None)])
+    assert q.condition_matrix([one])['cells'] == {}
 
 
 # -- across the fleet ------------------------------------------------------
 
-def test_the_fleet_tally_adds_the_rigs_up():
-    fleet = [rig('Aquila', [joint(-5), joint(300)]),
-             rig('Voyager', [joint(-5), joint(30)])]
-    assert q.fleet_counts(fleet, NOW) == {'expired': 2, 'expiring': 1,
-                                          'valid': 1, 'unknown': 0}
+def test_the_fleet_tally_can_be_asked_for_either_kind():
+    fleet = [rig('A', [joint(cert_days=-5, inspect_days=300)]),
+             rig('B', [joint(cert_days=300, inspect_days=-5)])]
+    assert q.fleet_counts(fleet, NOW, CERTIFICATE)['expired'] == 1
+    assert q.fleet_counts(fleet, NOW, INSPECTION)['expired'] == 1
 
 
-def test_the_attention_list_crosses_rigs_worst_first():
-    fleet = [rig('Aquila', [joint(50, number='A-soon')]),
-             rig('Voyager', [joint(-30, number='V-gone')])]
-    listed = q.attention_list(fleet, NOW)
-    assert [j.label for _r, j in listed] == ['V-gone', 'A-soon']
-    assert listed[0][0].name == 'Voyager'
+def test_the_attention_list_is_soonest_first_and_crosses_rigs():
+    fleet = [rig('A', [joint(cert_days=50, number='A-soon')]),
+             rig('B', [joint(cert_days=-30, number='B-gone')])]
+    listed = q.attention_list(fleet, NOW, CERTIFICATE)
+    assert [j.label for _r, j in listed] == ['B-gone', 'A-soon']
+    assert listed[0][0].name == 'B'
+
+
+def test_the_attention_list_can_be_asked_about_inspections():
+    fleet = [rig('A', [joint(cert_days=300, inspect_days=-3, number='overdue')])]
+    assert [j.label for _r, j in q.attention_list(fleet, NOW, INSPECTION)] \
+        == ['overdue']
 
 
 def test_the_attention_list_can_be_cut_short():
-    fleet = [rig(joints=[joint(-n, number=f'J-{n}') for n in range(1, 30)])]
-    assert len(q.attention_list(fleet, NOW, limit=10)) == 10
+    fleet = [rig(joints=[joint(cert_days=-n, number=f'J-{n}')
+                         for n in range(1, 30)])]
+    assert len(q.attention_list(fleet, NOW, CERTIFICATE, limit=10)) == 10
 
 
-# -- how long a certificate lasts ------------------------------------------
+# -- two things worth reporting rather than assuming -----------------------
 
-def test_the_certificate_life_is_reported_rather_than_assumed():
+def test_the_certificate_life_is_measured():
+    """The COS generator writes a year; real joints carried 365 and 422."""
+    one = rig(joints=[Joint('r', 'A-1', 's', issued=datetime(2026, 6, 18),
+                            expires=datetime(2027, 6, 18))])
+    assert q.certificate_life([one]) == 365
+
+
+def test_how_often_a_certificate_expires_on_the_inspection_date():
     """
-    The COS generator writes an expiry exactly a year after the inspection.
-    The first real riser read from Merit carried 422 days, so the two do not
-    agree and it is worth being able to see which.
+    On the first real joint read they were the same date. Where that holds,
+    Merit's two charts are one chart, and saying so beats drawing both.
     """
-    one = rig(joints=[Joint('r', 'A-1', 's', datetime(2025, 6, 11),
-                            datetime(2026, 8, 7))])
-    assert q.certificate_life([one]) == 422
+    one = rig(joints=[joint(cert_days=100, inspect_days=100, number='a'),
+                      joint(cert_days=100, inspect_days=200, number='b')])
+    assert q.certificate_tracks_inspection([one]) == 0.5
 
 
-def test_no_dated_certificates_gives_nothing_rather_than_zero():
-    assert q.certificate_life([rig(joints=[joint(None)])]) is None
+def test_nothing_dated_gives_nothing_rather_than_zero():
+    assert q.certificate_tracks_inspection([rig(joints=[joint()])]) is None
+    assert q.certificate_life([rig(joints=[joint()])]) is None

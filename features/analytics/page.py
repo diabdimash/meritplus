@@ -25,7 +25,10 @@ from config.settings import settings
 from core import session, sites
 from core.logger import logger
 from features.analytics import questions
-from features.analytics.questions import STATE_COLOURS, STATE_WORDS
+from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
+                                          DUE_WORDS, INSPECTION,
+                                          STATE_COLOURS, STATE_WORDS)
+from domain import catalog
 from ui.controls import Segmented, group, hint, row, section
 from ui.layout import app_shell, require_sign_in
 
@@ -36,6 +39,7 @@ MAX_WIDTH = 1180
 
 OPERATIONS = 'What needs doing'
 FLEET = 'Fleet standing'
+CONDITION = 'State and condition'
 
 #: How many joints the attention list shows before it stops. Long enough to be
 #: a work list, short enough to still be readable.
@@ -230,7 +234,8 @@ def _draw(state: dict):
                 _nothing_yet()
             return
 
-        view = Segmented({OPERATIONS: OPERATIONS, FLEET: FLEET},
+        view = Segmented({OPERATIONS: OPERATIONS, FLEET: FLEET,
+                          CONDITION: CONDITION},
                          value=state.get('view') or OPERATIONS)
 
         def switch(_chosen=None):
@@ -239,10 +244,13 @@ def _draw(state: dict):
 
         view.on_change(switch)
 
-        if (state.get('view') or OPERATIONS) == OPERATIONS:
+        chosen = state.get('view') or OPERATIONS
+        if chosen == OPERATIONS:
             _operations(state)
-        else:
+        elif chosen == FLEET:
             _fleet(state)
+        else:
+            _condition(state)
 
 
 def _nothing_yet():
@@ -260,81 +268,136 @@ def _nothing_yet():
 def _operations(state: dict):
     now = datetime.now()
     rigs = state['rigs']
-    tally = questions.fleet_counts(rigs, now)
-    wall = questions.expiry_wall(rigs, now=now)
+    kind = state.get('kind') or CERTIFICATE
+    wall = questions.due_wall(rigs, now=now)
 
-    _headline(tally, wall, now)
-    _wall_chart(wall)
-    _attention(rigs, now)
+    _headline(rigs, wall, now)
+    _wall_chart(wall, rigs)
 
+    # Which kind of work the list underneath is about. The chart shows both;
+    # a list has to be one thing or the other to be worked through.
+    picker = Segmented({CERTIFICATE: 'Certificates', INSPECTION: 'Inspections'},
+                       value=kind)
 
-def _headline(tally: Dict[str, int], wall, now: datetime):
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-stretch no-wrap') \
-                .style('padding: 4px 0;'):
-            for state_name in ('expired', 'expiring', 'valid', 'unknown'):
-                with ui.column().classes('gap-0').style(
-                        'flex: 1; padding: 14px 18px;'
-                        'border-right: 1px solid var(--border);'):
-                    ui.label(str(tally[state_name])).style(
-                        f'font-size: 1.6rem; font-weight: 650;'
-                        f'color: {STATE_COLOURS[state_name]};')
-                    ui.label(STATE_WORDS[state_name]).style(
-                        'font-size: 0.76rem; color: var(--text-muted);')
-            with ui.column().classes('gap-0').style('flex: 1; padding: 14px 18px;'):
-                busiest = wall.busiest
-                ui.label(busiest or '—').style(
-                    'font-size: 1.6rem; font-weight: 650;')
-                ui.label(f'Busiest month · {wall.total_in(busiest)} due'
-                         if busiest else 'Nothing due in the window').style(
-                    'font-size: 0.76rem; color: var(--text-muted);')
+    def switch(_chosen=None):
+        state['kind'] = picker.value
+        _draw(state)
+
+    picker.on_change(switch)
+    _attention(rigs, now, kind)
 
 
-def _wall_chart(wall):
+def _headline(rigs, wall, now: datetime):
     """
-    When certificates fall due, month by month, stacked by rig.
+    Two rows of figures, each saying what it counts.
 
-    A rig is normally certified in one campaign, so its whole string comes due
-    together. The spikes are the point of this chart.
+    Merit's dashboard needs four footnotes to explain why its numbers do not
+    reconcile, and the cause is tiles that silently count different things.
+    Every figure here says "risers" and which kind of work it is about.
+    """
+    certificates = questions.fleet_counts(rigs, now, CERTIFICATE)
+    inspections = questions.fleet_counts(rigs, now, INSPECTION)
+
+    with ui.element('div').classes('panel w-full'):
+        _headline_row('Certificates', certificates, STATE_WORDS)
+        ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
+        _headline_row('Inspections', inspections, DUE_WORDS)
+
+        with ui.row().classes('w-full items-center gap-6 no-wrap').style(
+                'padding: 10px 18px; border-top: 1px solid var(--border);'):
+            busiest = wall.busiest
+            ui.label(f'Busiest month: {busiest} · {wall.total_in(busiest)} '
+                     f'items' if busiest else 'Nothing falls due in the window'
+                     ).style('font-size: 0.8rem; color: var(--text-muted);')
+            left_out = questions.excluded(rigs)
+            if left_out:
+                ui.label('Left out: ' + ', '.join(
+                    f'{count} {name}' for name, count in sorted(left_out.items()))
+                    ).style('font-size: 0.78rem; color: var(--text-faint);')
+
+
+def _headline_row(title: str, tally: Dict[str, int], words: Dict[str, str]):
+    with ui.row().classes('w-full items-stretch no-wrap'):
+        with ui.column().classes('gap-0 justify-center').style(
+                'width: 128px; padding: 12px 0 12px 18px;'):
+            ui.label(title).style('font-size: 0.78rem; font-weight: 620;')
+            ui.label('risers').style(
+                'font-size: 0.7rem; color: var(--text-faint);')
+        for name in ('expired', 'expiring', 'valid', 'unknown'):
+            with ui.column().classes('gap-0').style(
+                    'flex: 1; padding: 12px 18px;'
+                    'border-left: 1px solid var(--border);'):
+                ui.label(str(tally[name])).style(
+                    f'font-size: 1.45rem; font-weight: 650;'
+                    f'color: {STATE_COLOURS[name]};')
+                ui.label(words[name]).style(
+                    'font-size: 0.74rem; color: var(--text-muted);')
+
+
+def _wall_chart(wall, rigs):
+    """
+    What lands each month: certificates expiring and inspections falling due.
+
+    Merit draws these as two charts. They are the same planning question -- when
+    does work arrive -- so they are one chart with two kinds side by side, and a
+    month where both land is visible at a glance instead of by comparing two
+    pictures.
     """
     with ui.element('div').classes('panel w-full'):
-        ui.label('When certificates fall due').classes('panel-header')
+        ui.label('What lands when').classes('panel-header')
         with ui.element('div').classes('panel-body'):
             if not any(any(row) for row in wall.rows.values()):
                 ui.label('Nothing falls due in the next twelve months.').style(
                     'font-size: 0.82rem; color: var(--text-muted);')
             else:
+                names = {CERTIFICATE: 'Certificates expiring',
+                         INSPECTION: 'Inspections due'}
+                colours = {CERTIFICATE: '#8a4a5f', INSPECTION: '#2c5f8a'}
                 ui.echart({
                     'tooltip': {'trigger': 'axis',
                                 'axisPointer': {'type': 'shadow'}},
-                    'legend': {'type': 'scroll', 'bottom': 0,
-                               'textStyle': {'fontSize': 11}},
-                    'grid': {'left': 44, 'right': 16, 'top': 20, 'bottom': 56},
+                    'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
+                    'grid': {'left': 46, 'right': 16, 'top': 20, 'bottom': 52},
                     'xAxis': {'type': 'category', 'data': wall.months,
                               'axisLabel': {'fontSize': 11}},
-                    'yAxis': {'type': 'value', 'name': 'joints',
+                    'yAxis': {'type': 'value', 'name': 'risers',
                               'nameTextStyle': {'fontSize': 11}},
                     'series': [
-                        {'name': name, 'type': 'bar', 'stack': 'due',
-                         'data': counts, 'emphasis': {'focus': 'series'}}
-                        for name, counts in wall.rows.items()
+                        {'name': names[kind], 'type': 'bar', 'data': counts,
+                         'itemStyle': {'color': colours[kind]},
+                         'emphasis': {'focus': 'series'}}
+                        for kind, counts in wall.rows.items()
                     ],
                 }).style('height: 300px;')
 
-            if wall.expired_total:
-                hint(f'{wall.expired_total} certificates have already lapsed '
-                     f'and are not in any month above. They are at the top of '
-                     f'the list below.')
+            if wall.overdue_total:
+                overdue = ', '.join(
+                    f'{count} {"certificates" if kind == CERTIFICATE else "inspections"}'
+                    for kind, count in wall.overdue.items() if count)
+                hint(f'{overdue} already past, in no month above. They are at '
+                     f'the top of the list below.')
+
+            tracks = questions.certificate_tracks_inspection(rigs)
+            if tracks is not None and tracks > 0.9:
+                hint(f'{tracks:.0%} of joints have the certificate expiring on '
+                     f'the day the next inspection falls due, so the two bars '
+                     f'are mostly the same work counted twice.')
+
+            kinds = questions.inspection_types(rigs)
+            if kinds:
+                hint('Inspections coming: ' + ', '.join(
+                    f'{count} {name}' for name, count in sorted(kinds.items())))
 
 
-def _attention(rigs, now: datetime):
-    listed = questions.attention_list(rigs, now)
+def _attention(rigs, now: datetime, kind: str = CERTIFICATE):
+    listed = questions.attention_list(rigs, now, kind)
     with ui.element('div').classes('panel w-full'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
-            ui.label('Joints needing attention').classes('panel-header') \
+            ui.label('Certificates to renew' if kind == CERTIFICATE
+                     else 'Inspections to book').classes('panel-header') \
                 .style('padding: 0; border: none;')
-            ui.label(f'{len(listed)} joints').style(
+            ui.label(f'{len(listed)} risers').style(
                 'font-size: 0.76rem; color: var(--text-muted);')
 
         if not listed:
@@ -342,22 +405,24 @@ def _attention(rigs, now: datetime):
                     .style('padding: 15px 18px;'):
                 ui.icon('check_circle').classes('text-base') \
                     .style('color: var(--positive);')
-                ui.label('Every joint on these rigs is in certificate.').style(
+                ui.label('Nothing needs doing on these rigs.').style(
                     'font-size: 0.82rem; color: var(--text-muted);')
             return
 
         with ui.column().classes('w-full gap-0') \
                 .style('max-height: 420px; overflow-y: auto;'):
             for rig, joint in listed[:LISTED]:
-                _attention_row(rig, joint, now)
+                _attention_row(rig, joint, now, kind)
 
         if len(listed) > LISTED:
             hint(f'{len(listed) - LISTED} more not shown.')
 
 
-def _attention_row(rig, joint, now: datetime):
-    state_name = joint.state(now)
-    days = joint.days_left(now)
+def _attention_row(rig, joint, now: datetime, kind: str = CERTIFICATE):
+    state_name = (joint.certificate_state(now) if kind == CERTIFICATE
+                  else joint.inspection_state(now))
+    days = joint.days_left(now, kind)
+    due = joint.due(kind)
     with ui.row().classes('w-full items-center gap-3 no-wrap') \
             .style('padding: 8px 18px; border-bottom: 1px solid var(--border);'):
         ui.element('div').style(
@@ -371,7 +436,10 @@ def _attention_row(rig, joint, now: datetime):
         ui.label(joint.serial).style(
             'font-size: 0.76rem; color: var(--text-muted); flex: 1;'
             'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(joint.expires.strftime('%d-%b-%y') if joint.expires else '—') \
+        ui.label(joint.condition_name.title() if joint.condition_name else '') \
+            .style('font-size: 0.74rem; color: var(--text-muted);'
+                   'min-width: 92px;')
+        ui.label(due.strftime('%d-%b-%y') if due else '—') \
             .style('font-size: 0.78rem; min-width: 84px;')
         ui.label(f'{abs(days)} days ago' if days is not None and days < 0
                  else f'in {days} days' if days is not None else '') \
@@ -387,7 +455,7 @@ def _attention_row(rig, joint, now: datetime):
 def _fleet(state: dict):
     now = datetime.now()
     rigs = state['rigs']
-    tally = questions.fleet_counts(rigs, now)
+    tally = questions.fleet_counts(rigs, now, CERTIFICATE)
 
     _fleet_split(tally)
     _by_rig(rigs, now)
@@ -426,7 +494,8 @@ def _by_rig(rigs, now: datetime):
     with ui.element('div').classes('panel w-full'):
         ui.label('Rig by rig').classes('panel-header')
         with ui.element('div').classes('panel-body'):
-            ordered = sorted(rigs, key=lambda r: -r.counts(now)['expired'])
+            ordered = sorted(
+                rigs, key=lambda r: -r.certificate_counts(now)['expired'])
             ui.echart({
                 'tooltip': {'trigger': 'axis',
                             'axisPointer': {'type': 'shadow'}},
@@ -441,10 +510,102 @@ def _by_rig(rigs, now: datetime):
                 'series': [
                     {'name': STATE_WORDS[name], 'type': 'bar', 'stack': 'joints',
                      'itemStyle': {'color': STATE_COLOURS[name]},
-                     'data': [rig.counts(now)[name] for rig in ordered]}
+                     'data': [rig.certificate_counts(now)[name]
+                              for rig in ordered]}
                     for name in ('valid', 'expiring', 'expired', 'unknown')
                 ],
             }).style(f'height: {max(220, 42 * len(ordered))}px;')
+
+
+def _condition(state: dict):
+    """
+    Every counted joint placed by where it is in its life and how damaged it is.
+
+    Merit shows this as a table of numbers. The pair is what matters: an Active
+    joint in SEVERE condition is a different problem from a Preserved one, and a
+    single count of "severe" hides which is which.
+    """
+    rigs = state['rigs']
+    matrix = questions.condition_matrix(rigs)
+
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Where every joint stands').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            if not matrix['cells']:
+                ui.label('No joint on these rigs carries both a state and a '
+                         'condition.').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+                return
+
+            states = matrix['states']
+            conditions = matrix['conditions']
+            biggest = max(matrix['cells'].values())
+
+            ui.echart({
+                'tooltip': {'position': 'top'},
+                'grid': {'left': 110, 'right': 30, 'top': 20, 'bottom': 70},
+                'xAxis': {'type': 'category',
+                          'data': [catalog.riser_status_name(c).title()
+                                   for c in conditions],
+                          'name': 'condition',
+                          'axisLabel': {'fontSize': 11},
+                          'nameTextStyle': {'fontSize': 11}},
+                'yAxis': {'type': 'category',
+                          'data': [catalog.riser_state_name(s) for s in states],
+                          'axisLabel': {'fontSize': 11}},
+                'visualMap': {'min': 0, 'max': biggest, 'calculable': False,
+                              'orient': 'horizontal', 'left': 'center',
+                              'bottom': 0, 'itemHeight': 90,
+                              'textStyle': {'fontSize': 11},
+                              'inRange': {'color': ['#f2ede9', ACCENT]}},
+                'series': [{
+                    'type': 'heatmap',
+                    'data': [[ci, si, matrix['cells'].get((s, c), 0)]
+                             for si, s in enumerate(states)
+                             for ci, c in enumerate(conditions)],
+                    'label': {'show': True, 'fontSize': 11},
+                    'emphasis': {'itemStyle': {'shadowBlur': 6}},
+                }],
+            }).style(f'height: {max(240, 62 * len(states))}px;')
+
+            hint('Condition is damage; state is where the joint is in its life. '
+                 'Two different scales, so a severe Active joint and a severe '
+                 'Preserved one are not the same problem.')
+
+    _condition_by_rig(rigs)
+
+
+def _condition_by_rig(rigs):
+    """The same joints, by rig, so a bad rig is visible rather than averaged."""
+    counted = [(rig, [j for j in rig.counted() if j.condition]) for rig in rigs]
+    counted = [(rig, joints) for rig, joints in counted if joints]
+    if not counted:
+        return
+
+    grades = sorted({j.condition for _r, joints in counted for j in joints})
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Condition, rig by rig').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ui.echart({
+                'tooltip': {'trigger': 'axis',
+                            'axisPointer': {'type': 'shadow'}},
+                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
+                'grid': {'left': 150, 'right': 20, 'top': 16, 'bottom': 50},
+                'xAxis': {'type': 'value', 'name': 'risers',
+                          'nameTextStyle': {'fontSize': 11}},
+                'yAxis': {'type': 'category',
+                          'data': [rig.name for rig, _j in counted],
+                          'axisLabel': {'fontSize': 10, 'width': 140,
+                                        'overflow': 'truncate'}},
+                'series': [
+                    {'name': catalog.riser_status_name(grade).title(),
+                     'type': 'bar', 'stack': 'condition',
+                     'itemStyle': {'color': CONDITION_COLOURS.get(grade, '#999')},
+                     'data': [sum(1 for j in joints if j.condition == grade)
+                              for _rig, joints in counted]}
+                    for grade in grades
+                ],
+            }).style(f'height: {max(220, 42 * len(counted))}px;')
 
 
 def _fleet_footnotes(rigs):

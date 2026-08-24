@@ -1,57 +1,70 @@
 """
-The questions the dashboard asks, and what it costs to ask them.
+What the dashboard asks Merit, and what it works out for itself.
 
-Merit was asked directly what it can answer, from inside the app, and gave
-three answers that between them settled the design:
+Merit was asked directly, from inside the app, and the riser row turned out to
+carry almost everything:
 
-  1. Every riser carries certificateIssueDate and certificateExpirationDate as
-     epoch seconds. So one request per rig brings back everything the whole
-     dashboard needs, and every count below is worked out here from those rows
-     rather than asked for again.
+    account          {id, name}
+    rig              {id, name}
+    status           {id}                  -- damage severity, SLIGHT..SEVERE
+    certificateIssueDate / certificateExpirationDate
+    assessment       {nextInspectionDate, nextInspectionType, riserState}
 
-  2. Merit's expired, overdue and valid filters are ignored -- each returned
-     the entire rig, 113 of 113. Built on those, a dashboard would have
-     reported every joint on every rig as expired and overdue, which looks like
-     a fleet emergency and is a bug. They are not used.
+So one request per rig answers certificates, when the next inspection falls
+due and of what type, where the joint is in its life, and how damaged it is.
+The fleet is 52 requests. Merit's own expired/overdue/valid filters are not
+used: asked directly, each returned the whole rig, and a dashboard built on
+them would have called every joint expired.
 
-  3. Merit reports a total beside the page, which no longer matters now that
-     the rows are wanted anyway.
+Two scales here are easy to confuse and must not be. `condition` is damage --
+SLIGHT, MODERATE, SIGNIFICANT, SEVERE. `state` is where the joint is in its
+life -- Preserved, In Repair, Active, Scrapped, Not in Program. Merit's own
+dashboard excludes Scrapped and Not in Program from every count, and so does
+this, because a scrapped joint with a lapsed certificate is not work.
 
-That makes the fleet 52 requests rather than the 936 the first design would
-have cost. Everything after `read_rigs` is a pure function of what it returned,
-so it is tested without a network at all.
+Workflow states -- an inspection or assessment sitting in DRAFT or PENDING --
+come from the two searches in core.api_client, not from here.
+
+Nothing in this module draws anything.
 """
 
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
+from domain import catalog
 
-#: How far ahead the wall looks.
 MONTHS_AHEAD = 12
 
-#: What counts as "soon" for a certificate that has not lapsed yet: long enough
-#: to plan an inspection around, short enough to still be a warning.
-EXPIRING_SOON = timedelta(days=60)
+#: Not lapsed yet, but close enough to plan around.
+SOON = timedelta(days=60)
 
-#: What a joint's certificate can be. Ordered worst first, which is the order
-#: they are worth reading in.
-STATES = ('expired', 'expiring', 'valid', 'unknown')
+#: States Merit leaves out of every count on its own dashboard, and so does
+#: this: a scrapped joint with a lapsed certificate is not work anybody has.
+NOT_COUNTED = (4, 5)          # Scrapped, Not in Program
+
+#: The two things that fall due, kept apart because they are different work.
+CERTIFICATE, INSPECTION = 'certificate', 'inspection'
 
 STATE_COLOURS = {
-    'expired': '#b4453c',
-    'expiring': '#c9862f',
-    'valid': '#3f7a5f',
-    'unknown': '#9aa0a6',
+    'expired': '#b4453c', 'expiring': '#c9862f',
+    'valid': '#3f7a5f', 'unknown': '#9aa0a6',
+}
+STATE_WORDS = {
+    'expired': 'Expired', 'expiring': 'Expiring soon',
+    'valid': 'In certificate', 'unknown': 'No date',
+}
+DUE_WORDS = {
+    'expired': 'Overdue', 'expiring': 'Due soon',
+    'valid': 'Scheduled', 'unknown': 'No date',
 }
 
-STATE_WORDS = {
-    'expired': 'Expired',
-    'expiring': 'Expiring soon',
-    'valid': 'In certificate',
-    'unknown': 'No certificate date',
+#: Damage severity, worst last so a bar reads badness left to right.
+CONDITION_COLOURS = {
+    1: '#3f7a5f', 2: '#7ba05b', 3: '#c9a227', 4: '#c9862f', 5: '#b4453c',
 }
 
 
@@ -67,24 +80,57 @@ def _moment(value) -> Optional[datetime]:
         return None
 
 
+def _standing(due: Optional[datetime], now: datetime) -> str:
+    """Where a date stands relative to today. One rule for both kinds of work."""
+    if due is None:
+        return 'unknown'
+    if due < now:
+        return 'expired'
+    return 'expiring' if due <= now + SOON else 'valid'
+
+
 @dataclass(frozen=True)
 class Joint:
-    """One riser, and where its certificate stands."""
+    """One riser and everything the row said about it."""
     riser_id: str
     joint_number: str
     serial: str
-    issued: Optional[datetime]
-    expires: Optional[datetime]
+    account: str = ''
+    rig: str = ''
+    #: Damage severity, 1..5. Not the same scale as `state`.
+    condition: Optional[int] = None
+    #: Where the joint is in its life, 0..5.
+    state: Optional[int] = None
+    issued: Optional[datetime] = None
+    expires: Optional[datetime] = None
+    next_inspection: Optional[datetime] = None
+    inspection_type: str = ''
 
-    def state(self, now: datetime, soon: timedelta = EXPIRING_SOON) -> str:
-        if self.expires is None:
-            return 'unknown'
-        if self.expires < now:
-            return 'expired'
-        return 'expiring' if self.expires <= now + soon else 'valid'
+    @property
+    def counted(self) -> bool:
+        """Scrapped and out-of-programme joints are nobody's work."""
+        return self.state not in NOT_COUNTED
 
-    def days_left(self, now: datetime) -> Optional[int]:
-        return None if self.expires is None else (self.expires - now).days
+    def certificate_state(self, now: datetime) -> str:
+        return _standing(self.expires, now)
+
+    def inspection_state(self, now: datetime) -> str:
+        return _standing(self.next_inspection, now)
+
+    def due(self, kind: str) -> Optional[datetime]:
+        return self.expires if kind == CERTIFICATE else self.next_inspection
+
+    def days_left(self, now: datetime, kind: str = CERTIFICATE) -> Optional[int]:
+        due = self.due(kind)
+        return None if due is None else (due - now).days
+
+    @property
+    def condition_name(self) -> str:
+        return catalog.riser_status_name(self.condition) if self.condition else ''
+
+    @property
+    def state_name(self) -> str:
+        return catalog.riser_state_name(self.state) if self.state is not None else ''
 
     @property
     def label(self) -> str:
@@ -93,79 +139,69 @@ class Joint:
 
 @dataclass
 class RigStanding:
-    """A rig, its joints, and what that adds up to."""
+    """A rig and its joints."""
     site_id: str
     name: str
     account: str = ''
     joints: List[Joint] = field(default_factory=list)
-    #: Set when Merit could not be read, so the page says "not known" rather
-    #: than drawing a zero that looks like good news.
     error: str = ''
 
-    def counts(self, now: datetime) -> Dict[str, int]:
-        tally = {state: 0 for state in STATES}
-        for joint in self.joints:
-            tally[joint.state(now)] += 1
-        return tally
+    def counted(self) -> List[Joint]:
+        return [joint for joint in self.joints if joint.counted]
 
-    def needing_attention(self, now: datetime) -> List[Joint]:
-        """Worst first, then soonest, which is the order to work through."""
-        wanted = [j for j in self.joints if j.state(now) in ('expired', 'expiring')]
-        return sorted(wanted, key=lambda j: (j.expires or datetime.max))
+    def certificate_counts(self, now: datetime) -> Dict[str, int]:
+        return _tally(self.counted(), lambda j: j.certificate_state(now))
+
+    def inspection_counts(self, now: datetime) -> Dict[str, int]:
+        return _tally(self.counted(), lambda j: j.inspection_state(now))
 
     @property
     def total(self) -> int:
         return len(self.joints)
 
 
-@dataclass
-class ExpiryWall:
-    """How many certificates fall due each month, per rig."""
-    months: List[str] = field(default_factory=list)
-    rows: Dict[str, List[int]] = field(default_factory=dict)
-    #: Already lapsed, which belongs to no future month.
-    already: Dict[str, int] = field(default_factory=dict)
-
-    def total_in(self, month: str) -> int:
-        if month not in self.months:
-            return 0
-        index = self.months.index(month)
-        return sum(row[index] for row in self.rows.values())
-
-    @property
-    def busiest(self) -> Optional[str]:
-        totals = [self.total_in(month) for month in self.months]
-        return self.months[totals.index(max(totals))] if any(totals) else None
-
-    @property
-    def expired_total(self) -> int:
-        return sum(self.already.values())
+def _tally(joints, of) -> Dict[str, int]:
+    counts = {name: 0 for name in STATE_WORDS}
+    for joint in joints:
+        counts[of(joint)] += 1
+    return counts
 
 
 # -- the one thing that talks to Merit -------------------------------------
 
 def sample_rows(auth, site_id: str, count: int = 3) -> List[Dict]:
-    """
-    A few riser rows exactly as Merit sends them, for looking inside.
-
-    The riser row carries account, assessment, rig and status as nested
-    objects, and what is in them decides how much of the dashboard needs a
-    second endpoint at all. Reported rather than assumed, as the certificate
-    dates were.
-    """
+    """A few riser rows exactly as Merit sends them, for looking inside."""
     return MeritAPIClient(auth).search_risers([site_id], count=count)
+
+
+def _joint_from(row: Dict, rig_fallback: str) -> Optional[Joint]:
+    identifier = row.get('id')
+    if not identifier:
+        return None
+    assessment = row.get('assessment') or {}
+    kind = (assessment.get('nextInspectionType') or {})
+    return Joint(
+        riser_id=str(identifier),
+        joint_number=str(row.get('jointNumber') or '').strip(),
+        serial=str(row.get('serialNumber') or '').strip(),
+        account=str((row.get('account') or {}).get('name') or '').strip(),
+        rig=str((row.get('rig') or {}).get('name') or rig_fallback).strip(),
+        condition=(row.get('status') or {}).get('id'),
+        state=assessment.get('riserState'),
+        issued=_moment(row.get('certificateIssueDate')),
+        expires=_moment(row.get('certificateExpirationDate')),
+        next_inspection=_moment(assessment.get('nextInspectionDate')),
+        inspection_type=str(kind.get('name') or '').strip(),
+    )
 
 
 def read_rigs(auth, sites: Sequence[Dict],
               progress: Optional[Callable[[int, int, str], None]] = None
               ) -> List[RigStanding]:
     """
-    Every joint on the given rigs, with its certificate dates.
+    Every joint on the given rigs, with everything the row carries.
 
-    One request per rig, and the only request the dashboard makes. Merit's
-    expired and overdue filters are deliberately not used: asked directly, each
-    returned the whole rig, so a dashboard built on them would have called
-    every joint expired.
+    One request per rig, and the only request the dashboard makes.
     """
     api = MeritAPIClient(auth)
     found = []
@@ -181,17 +217,10 @@ def read_rigs(auth, sites: Sequence[Dict],
         rig = RigStanding(site_id=site_id, name=name,
                           account=str(site.get('account') or ''))
         try:
-            for riser in api.search_risers([site_id]):
-                identifier = riser.get('id')
-                if not identifier:
-                    continue
-                rig.joints.append(Joint(
-                    riser_id=str(identifier),
-                    joint_number=str(riser.get('jointNumber') or '').strip(),
-                    serial=str(riser.get('serialNumber') or '').strip(),
-                    issued=_moment(riser.get('certificateIssueDate')),
-                    expires=_moment(riser.get('certificateExpirationDate')),
-                ))
+            for row in api.search_risers([site_id]):
+                joint = _joint_from(row, name)
+                if joint:
+                    rig.joints.append(joint)
         except Exception as exc:
             logger.error(f"Could not read {name}: {exc}")
             rig.error = str(exc)
@@ -201,18 +230,42 @@ def read_rigs(auth, sites: Sequence[Dict],
 
 
 def requests_for(sites: Sequence[Dict]) -> int:
-    """
-    What reading these rigs costs: one request each.
-
-    Worth stating. The first design of this asked Merit a question per month
-    per rig and would have cost 936 for the fleet, which is the same shape of
-    mistake that once made filling four rows of a COS sheet read two hundred
-    joints one at a time.
-    """
+    """One request each."""
     return len(sites)
 
 
-# -- everything else is arithmetic on what came back -----------------------
+# -- what falls due, and when ----------------------------------------------
+
+@dataclass
+class DueWall:
+    """
+    What lands each month, kept apart by what kind of work it is.
+
+    Merit shows certificates expiring and inspections due as two charts. They
+    are the same planning question -- when does work arrive -- so they are one
+    chart here, with the kinds stacked rather than separated.
+    """
+    months: List[str] = field(default_factory=list)
+    #: kind -> a count per month
+    rows: Dict[str, List[int]] = field(default_factory=dict)
+    #: kind -> how many are already past, which belongs to no future month
+    overdue: Dict[str, int] = field(default_factory=dict)
+
+    def total_in(self, month: str) -> int:
+        if month not in self.months:
+            return 0
+        index = self.months.index(month)
+        return sum(row[index] for row in self.rows.values())
+
+    @property
+    def busiest(self) -> Optional[str]:
+        totals = [self.total_in(month) for month in self.months]
+        return self.months[totals.index(max(totals))] if any(totals) else None
+
+    @property
+    def overdue_total(self) -> int:
+        return sum(self.overdue.values())
+
 
 def _month_starts(now: datetime, count: int) -> List[datetime]:
     starts, year, month = [], now.year, now.month
@@ -224,67 +277,129 @@ def _month_starts(now: datetime, count: int) -> List[datetime]:
     return starts
 
 
-def expiry_wall(rigs: Sequence[RigStanding], months: int = MONTHS_AHEAD,
-                now: Optional[datetime] = None) -> ExpiryWall:
+def due_wall(rigs: Sequence[RigStanding], months: int = MONTHS_AHEAD,
+             now: Optional[datetime] = None,
+             kinds: Sequence[str] = (CERTIFICATE, INSPECTION)) -> DueWall:
     """
-    When each rig's certificates fall due, month by month.
+    Certificates expiring and inspections falling due, month by month.
 
-    A rig is usually certified in one campaign, so its whole string comes due
-    together: this is a wall with spikes in it, not a smooth slope, and the
-    spike is the month somebody has to plan for.
+    A rig is normally certified in one campaign, so its whole string comes due
+    together and this has spikes in it rather than a slope. The spike is the
+    month somebody has to plan around.
     """
     now = now or datetime.now()
     starts = _month_starts(now, months)
-    wall = ExpiryWall(months=[start.strftime('%b %y') for start in starts])
+    wall = DueWall(months=[start.strftime('%b %y') for start in starts])
 
-    for rig in rigs:
+    for kind in kinds:
         row = [0] * months
-        already = 0
-        for joint in rig.joints:
-            if joint.expires is None:
-                continue
-            if joint.expires < starts[0]:
-                already += 1
-                continue
-            for index, start in enumerate(starts):
-                end = (starts[index + 1] if index + 1 < months
-                       else datetime(start.year + (start.month == 12),
-                                     start.month % 12 + 1, 1))
-                if start <= joint.expires < end:
-                    row[index] += 1
-                    break
-        wall.rows[rig.name] = row
-        wall.already[rig.name] = already
+        past = 0
+        for rig in rigs:
+            for joint in rig.counted():
+                due = joint.due(kind)
+                if due is None:
+                    continue
+                if due < starts[0]:
+                    past += 1
+                    continue
+                for index, start in enumerate(starts):
+                    end = (starts[index + 1] if index + 1 < months
+                           else datetime(start.year + (start.month == 12),
+                                         start.month % 12 + 1, 1))
+                    if start <= due < end:
+                        row[index] += 1
+                        break
+        wall.rows[kind] = row
+        wall.overdue[kind] = past
 
     return wall
 
 
-def fleet_counts(rigs: Sequence[RigStanding],
-                 now: Optional[datetime] = None) -> Dict[str, int]:
-    """One tally across every rig read."""
+def inspection_types(rigs: Sequence[RigStanding],
+                     now: Optional[datetime] = None) -> Dict[str, int]:
+    """
+    What kind of inspections are coming: Major, Annual, or unstated.
+
+    Merit charts these separately and warns that Major due plus Annual due can
+    exceed the total. Counting the joints rather than the obligations makes
+    that footnote unnecessary.
+    """
     now = now or datetime.now()
-    tally = {state: 0 for state in STATES}
+    counts: Counter = Counter()
     for rig in rigs:
-        for state, count in rig.counts(now).items():
-            tally[state] += count
-    return tally
+        for joint in rig.counted():
+            if joint.inspection_state(now) in ('expired', 'expiring'):
+                counts[joint.inspection_type or 'Unstated'] += 1
+    return dict(counts)
 
 
-def attention_list(rigs: Sequence[RigStanding],
-                   now: Optional[datetime] = None,
+# -- the fleet, by state and condition -------------------------------------
+
+def condition_matrix(rigs: Sequence[RigStanding]) -> Dict:
+    """
+    Every counted joint placed by state and condition.
+
+    Merit shows this as a table of numbers. The pair is what matters: an Active
+    joint in SEVERE condition is a different problem from a Preserved one, and
+    a single count of "severe" hides which.
+    """
+    cells: Counter = Counter()
+    states, conditions = set(), set()
+    for rig in rigs:
+        for joint in rig.counted():
+            if joint.state is None or joint.condition is None:
+                continue
+            cells[(joint.state, joint.condition)] += 1
+            states.add(joint.state)
+            conditions.add(joint.condition)
+    return {
+        'cells': dict(cells),
+        'states': sorted(states),
+        'conditions': sorted(conditions),
+    }
+
+
+def fleet_counts(rigs: Sequence[RigStanding], now: Optional[datetime] = None,
+                 kind: str = CERTIFICATE) -> Dict[str, int]:
+    """One tally across every rig read, for whichever kind of work."""
+    now = now or datetime.now()
+    counts = {name: 0 for name in STATE_WORDS}
+    for rig in rigs:
+        source = (rig.certificate_counts(now) if kind == CERTIFICATE
+                  else rig.inspection_counts(now))
+        for name, count in source.items():
+            counts[name] += count
+    return counts
+
+
+def excluded(rigs: Sequence[RigStanding]) -> Dict[str, int]:
+    """
+    What was left out, and why. Said rather than silently dropped.
+
+    A joint missing from a dashboard with no explanation is a joint somebody
+    will eventually go looking for.
+    """
+    counts: Counter = Counter()
+    for rig in rigs:
+        for joint in rig.joints:
+            if not joint.counted:
+                counts[joint.state_name or 'Unknown'] += 1
+    return dict(counts)
+
+
+def attention_list(rigs: Sequence[RigStanding], now: Optional[datetime] = None,
+                   kind: str = CERTIFICATE,
                    limit: Optional[int] = None) -> List[tuple]:
-    """
-    Every joint needing something, worst first, as (rig, joint) pairs.
-
-    The list under the charts. A count tells you there is a problem; this tells
-    you which joint it is, which is the part somebody can act on.
-    """
+    """Every joint needing something, soonest first, as (rig, joint) pairs."""
     now = now or datetime.now()
     found = []
     for rig in rigs:
-        for joint in rig.needing_attention(now):
-            found.append((rig, joint))
-    found.sort(key=lambda pair: (pair[1].expires or datetime.max))
+        for joint in rig.counted():
+            standing = (joint.certificate_state(now) if kind == CERTIFICATE
+                        else joint.inspection_state(now))
+            if standing in ('expired', 'expiring'):
+                found.append((rig, joint))
+    found.sort(key=lambda pair: (pair[1].due(kind) or datetime.max))
     return found[:limit] if limit else found
 
 
@@ -292,12 +407,28 @@ def certificate_life(rigs: Sequence[RigStanding]) -> Optional[int]:
     """
     The usual gap between a certificate being issued and expiring, in days.
 
-    Reported rather than assumed. The COS generator writes an expiry exactly a
-    year after the inspection, and the first real riser read here carried 422
-    days, so the two do not agree and it is worth being able to see which.
+    Reported rather than assumed: the COS generator writes exactly a year, and
+    real joints have carried both 365 and 422.
     """
     spans = sorted(
         (joint.expires - joint.issued).days
         for rig in rigs for joint in rig.joints
         if joint.issued and joint.expires and joint.expires > joint.issued)
     return spans[len(spans) // 2] if spans else None
+
+
+def certificate_tracks_inspection(rigs: Sequence[RigStanding]) -> Optional[float]:
+    """
+    How often a certificate expires on the day the next inspection falls due.
+
+    On the first real joint read they were the same date to the second. Where
+    that holds, Merit's two charts are one chart and saying so is more honest
+    than drawing both; where it does not, both are worth showing.
+    """
+    both = [joint for rig in rigs for joint in rig.counted()
+            if joint.expires and joint.next_inspection]
+    if not both:
+        return None
+    same = sum(1 for joint in both
+               if abs((joint.expires - joint.next_inspection).days) <= 1)
+    return same / len(both)
