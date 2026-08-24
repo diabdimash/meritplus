@@ -114,8 +114,8 @@ def test_the_workbook_holds_every_kind_of_work(book):
     page = book([rig(joints=[joint(cert_days=-10)])],
                 records=[record()])['Everything to do']
     kinds = {row[0] for row in page.iter_rows(min_row=2, values_only=True)}
-    assert 'Renew certificate' in kinds
-    assert 'Finish draft' in kinds
+    assert 'Certificate due' in kinds
+    assert 'Unfinished record' in kinds
 
 
 def test_a_run_with_nothing_stuck_has_no_stuck_sheet(book):

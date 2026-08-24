@@ -20,14 +20,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 
-from features.analytics import questions, workflow
+from features.analytics import questions, stages, workflow
 
-#: What a piece of work can be. Ordered by who does it rather than by urgency,
-#: since urgency is the date's job.
-RENEW = 'Renew certificate'
-INSPECT = 'Book inspection'
-ASSESS = 'Write assessment'
-FINISH = 'Finish draft'
+#: What a piece of work can be, named the way Merit names things rather than
+#: with an invented verb. "Book inspection" was asked about and fairly: Merit
+#: has no booking, an inspection is performed and submitted, so the honest
+#: label is the fact rather than an instruction nobody can follow.
+RENEW = 'Certificate due'
+INSPECT = 'Inspection due'
+ASSESS = 'Assessment due'
+FINISH = 'Unfinished record'
 
 KINDS = (RENEW, INSPECT, ASSESS, FINISH)
 
@@ -97,46 +99,74 @@ def gather(rigs: Sequence, records: Sequence = (),
     """
     Everything owed across the rigs given, latest first.
 
-    Nothing is asked of Merit: the certificates and inspection dates came off
-    the riser row, and the drafts came from the records already read for the
-    workflow. This is arithmetic on both.
+    Built from where each joint stands rather than from each fact separately,
+    which is what stops one job being listed twice. A joint whose inspection is
+    overdue and whose draft inspection is open owes one thing -- finish the
+    draft -- not two, and an assessment somebody has started is not also an
+    assessment nobody has written.
+
+    A certificate is the exception and is asked separately: it expires whatever
+    else is happening, so a joint can owe a certificate and something else at
+    once, and those really are two jobs.
+
+    Nothing is asked of Merit. The dates came off the riser row and the records
+    were already read for the workflow view.
     """
     now = now or datetime.now()
     found: List[Item] = []
 
-    for rig in rigs:
-        for joint in rig.counted():
-            if RENEW in kinds:
-                standing = joint.certificate_state(now)
-                if standing in ('expired', 'expiring'):
-                    found.append(_item(RENEW, rig.name, joint, joint.expires, now))
+    for placed in stages.place(rigs, records, now):
+        joint, rig_name = placed.joint, placed.rig
 
-            if INSPECT in kinds:
-                standing = joint.inspection_state(now)
-                if standing in ('expired', 'expiring'):
-                    found.append(_item(INSPECT, rig.name, joint,
-                                       joint.next_inspection, now,
-                                       joint.inspection_type))
-                elif standing == 'done':
-                    # Inspected, and nothing says when the next one is until
-                    # somebody writes the assessment. That is the work.
-                    if ASSESS in kinds:
-                        found.append(_item(
-                            ASSESS, rig.name, joint, joint.last_inspected, now,
-                            'inspected, next date unset'))
+        if placed.stage == stages.INSPECTION_DUE and INSPECT in kinds:
+            found.append(_item(INSPECT, rig_name, joint,
+                               joint.next_inspection, now,
+                               joint.inspection_type))
 
+        elif placed.stage == stages.ASSESSMENT_DUE and ASSESS in kinds:
+            found.append(_item(ASSESS, rig_name, joint, joint.last_inspected,
+                               now, 'inspected, next date unset'))
+
+        elif placed.stage in (stages.INSPECTING, stages.ASSESSING)                 and FINISH in kinds:
+            record = placed.record
+            if record is not None and record.stale(now):
+                what = ('inspection' if record.kind == workflow.INSPECTIONS
+                        else 'assessment')
+                who = f' · {record.raised_by}' if record.raised_by else ''
+                found.append(Item(
+                    kind=FINISH, rig=rig_name, joint=joint.joint_number,
+                    serial=joint.serial, riser_id=joint.riser_id,
+                    account=joint.account, when=record.started,
+                    days=None if record.started is None
+                    else -(record.age(now) or 0),
+                    detail=f'{record.state.title()} {what}{who}'))
+
+        # A certificate expires whatever else is going on, so it is asked for
+        # every joint rather than only where nothing else is outstanding.
+        if RENEW in kinds and placed.stage != stages.OUT:
+            if joint.certificate_state(now) in ('expired', 'expiring'):
+                found.append(_item(RENEW, rig_name, joint, joint.expires, now))
+
+    # An unfinished record whose riser was not among the joints read is still
+    # somebody's work. Placing joints is what removes the double counting, and
+    # a record with no joint to place has nothing to double count with -- so it
+    # is added rather than quietly lost, which is how a list stops being
+    # trustworthy.
     if FINISH in kinds:
+        placed_risers = {one.joint.riser_id
+                         for one in stages.place(rigs, records, now)}
         for record in workflow.stuck(records, now):
+            if record.riser_id in placed_risers:
+                continue
+            what = ('inspection' if record.kind == workflow.INSPECTIONS
+                    else 'assessment')
+            who = f' · {record.raised_by}' if record.raised_by else ''
             found.append(Item(
                 kind=FINISH, rig=record.rig, joint=record.joint,
                 serial=record.serial, riser_id=record.riser_id,
                 account=record.account, when=record.started,
                 days=None if record.started is None else -(record.age(now) or 0),
-                detail=f'{record.state.title()} '
-                       f'{"inspection" if record.kind == workflow.INSPECTIONS else "assessment"}'
-                       f' · {record.raised_by}' if record.raised_by else
-                       record.state.title(),
-            ))
+                detail=f'{record.state.title()} {what}{who}'))
 
     # Latest first. Anything without a date goes last rather than pretending
     # to be urgent.

@@ -27,17 +27,36 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 
 #: The states a record moves through, in the order the diagrams draw them.
-FLOW = ('DRAFT', 'PENDING', 'CONFIRMED', 'REJECTED')
+#: NEW is in the workflow diagrams but not in Merit's catalogue, which holds
+#: only 1..4 -- it is the state before a first save, so nothing persisted ever
+#: carries it. It is listed anyway because a record in it is not finished.
+FLOW = ('NEW', 'DRAFT', 'PENDING', 'CONFIRMED', 'REJECTED')
 
-#: Not finished, so somebody still owes it something.
-UNFINISHED = ('DRAFT', 'PENDING', 'REJECTED')
+#: The one state that means somebody is done with it.
+FINISHED = 'CONFIRMED'
+
+
+def unfinished(state: str) -> bool:
+    """
+    Whether a record still owes somebody something.
+
+    Anything that is not confirmed, rather than a list of the states that are
+    not. Listed, a state Merit adds -- or NEW, which the diagrams have and the
+    catalogue does not -- would fall through and be counted as neither done nor
+    outstanding, which is the one answer that is certainly wrong.
+    """
+    return str(state or '').strip().upper() != FINISHED
+
+
+#: Kept for the places that read it as a set. Derived, so it cannot drift.
+UNFINISHED = tuple(state for state in FLOW if state != FINISHED)
 
 #: How long a record can sit unfinished before it is worth naming. Merit's own
 #: threshold, kept so the two agree about what "too long" means.
 STALE_DAYS = 14
 
 FLOW_COLOURS = {
-    'DRAFT': '#9aa0a6', 'PENDING': '#c9862f',
+    'NEW': '#b6bcc2', 'DRAFT': '#9aa0a6', 'PENDING': '#c9862f',
     'CONFIRMED': '#3f7a5f', 'REJECTED': '#b4453c',
 }
 
@@ -79,7 +98,12 @@ class Record:
     def stale(self, now: datetime, days: int = STALE_DAYS) -> bool:
         """Unfinished and old enough to be worth naming."""
         age = self.age(now)
-        return self.state in UNFINISHED and age is not None and age >= days
+        return unfinished(self.state) and age is not None and age >= days
+
+    @property
+    def is_open(self) -> bool:
+        """Somebody is part way through this, however long ago they started."""
+        return unfinished(self.state)
 
     @property
     def label(self) -> str:
@@ -198,8 +222,9 @@ def ages(records: Sequence[Record], now: datetime,
     for record in records:
         if kind and record.kind != kind:
             continue
-        if record.state not in UNFINISHED:
+        if not unfinished(record.state):
             continue
+        found.setdefault(record.state, [])
         age = record.age(now)
         if age is not None:
             found[record.state].append(age)

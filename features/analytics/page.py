@@ -25,7 +25,7 @@ from config.settings import settings
 from core import session, sites
 from core.logger import logger
 from core import files
-from features.analytics import (documents, export, questions, todo,
+from features.analytics import (documents, export, questions, stages, todo,
                                 workflow)
 from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
                                           DUE_WORDS, INSPECTION,
@@ -44,7 +44,7 @@ MAX_WIDTH = 1180
 #: the headline, in a donut and in a bar, and the work somebody owed was spread
 #: across three of them so that seeing all of it meant adding up by hand.
 TODO = 'Everything to do'
-CONDITION = 'Fleet health'
+CONDITION = 'Where everything stands'
 PAPERWORK = 'Paperwork'
 
 #: How many joints the attention list shows before it stops. Long enough to be
@@ -899,6 +899,113 @@ def _size_of_bytes(count: int) -> str:
 # ------------------------------------------------------------- fleet
 
 def _condition(state: dict):
+    """Where the inventory stands, then how damaged it is."""
+    rigs = _rigs_shown(state)
+    placed = stages.place(rigs, _records_shown(state), datetime.now())
+
+    _pipeline(state, placed)
+    _pipeline_by_rig(placed)
+    _damage(state, rigs)
+
+
+def _pipeline(state: dict, placed):
+    """
+    Every joint at one stage of the round it goes through.
+
+    A list of exceptions says what is wrong; this says where the inventory is,
+    which is a different question. The stages add up to the fleet exactly,
+    because each joint is at one of them, and every figure opens the joints in
+    it.
+    """
+    counts = stages.counts(placed)
+    total = sum(counts.values()) or 1
+
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Where every joint stands').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            for stage in stages.ORDER:
+                count = counts[stage]
+                if not count:
+                    continue
+                share = count / total
+                with ui.row().classes('w-full items-center gap-3 no-wrap') \
+                        .style('padding: 5px 0;'):
+                    figure = ui.label(str(count)).style(
+                        f'font-size: 1.05rem; font-weight: 640; width: 56px;'
+                        f'text-align: right; color: {stages.COLOURS[stage]};')
+                    ui.label(stages.WORDS[stage]).style(
+                        'font-size: 0.82rem; font-weight: 540; width: 176px;')
+                    with ui.element('div').style(
+                            'flex: 1; height: 20px; border-radius: 4px;'
+                            'background: var(--surface-sunken);'
+                            'overflow: hidden;'):
+                        ui.element('div').style(
+                            f'width: {share * 100:.1f}%; height: 100%;'
+                            f'background: {stages.COLOURS[stage]};'
+                            f'border-radius: 4px;')
+                    ui.label(f'{share:.0%}').style(
+                        'font-size: 0.75rem; color: var(--text-muted);'
+                        'width: 42px; text-align: right;')
+                    ui.label(stages.MEANS[stage]).style(
+                        'font-size: 0.74rem; color: var(--text-faint);'
+                        'width: 300px;')
+
+                    if count:
+                        _openable(figure)
+                        figure.on('click', lambda _e, st=stage: _open_joints(
+                            state, stages.WORDS[st],
+                            [(one.rig, one.joint)
+                             for one in stages.at(placed, st)]))
+
+            ui.element('div').style(
+                'width: 100%; border-top: 1px solid var(--border);'
+                'margin-top: 8px;')
+            with ui.row().classes('w-full items-center gap-3 no-wrap').style(
+                    'padding: 8px 0 0;'):
+                ui.label(str(total)).style(
+                    'font-size: 1.05rem; font-weight: 640; width: 56px;'
+                    'text-align: right;')
+                ui.label('joints in total').style(
+                    'font-size: 0.82rem; color: var(--text-muted);')
+            hint('Each joint is at exactly one stage, so these add up to the '
+                 'fleet. Work already under way is counted there rather than '
+                 'as work still to start.')
+
+
+def _pipeline_by_rig(placed):
+    """The same stages per rig, because a bad rig disappears into an average."""
+    rows = stages.by_rig(placed)
+    if len(rows) < 2:
+        return
+    names = sorted(rows, key=lambda name: -sum(
+        rows[name][stage] for stage in stages.OWED))
+
+    with ui.element('div').classes('panel w-full'):
+        ui.label('Rig by rig').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            ui.echart({
+                'tooltip': {'trigger': 'axis',
+                            'axisPointer': {'type': 'shadow'}},
+                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11},
+                           'type': 'scroll'},
+                'grid': {'left': 160, 'right': 24, 'top': 12, 'bottom': 56},
+                'xAxis': {'type': 'value', 'name': 'joints',
+                          'nameTextStyle': {'fontSize': 11}},
+                'yAxis': {'type': 'category', 'data': list(reversed(names)),
+                          'axisLabel': {'fontSize': 10, 'width': 150,
+                                        'overflow': 'truncate'}},
+                'series': [
+                    {'name': stages.WORDS[stage], 'type': 'bar',
+                     'stack': 'stage',
+                     'itemStyle': {'color': stages.COLOURS[stage]},
+                     'data': [rows[name][stage] for name in reversed(names)]}
+                    for stage in stages.ORDER
+                    if any(rows[name][stage] for name in names)
+                ],
+            }).style(f'height: {max(220, 44 * len(names))}px;')
+
+
+def _damage(state: dict, rigs):
     """
     Every counted joint placed by where it is in its life and how damaged it is.
 
@@ -906,11 +1013,10 @@ def _condition(state: dict):
     joint in SEVERE condition is a different problem from a Preserved one, and a
     single count of "severe" hides which is which.
     """
-    rigs = _rigs_shown(state)
     matrix = questions.condition_matrix(rigs)
 
     with ui.element('div').classes('panel w-full'):
-        ui.label('Where every joint stands').classes('panel-header')
+        ui.label('How damaged the steel is').classes('panel-header')
         with ui.element('div').classes('panel-body'):
             if not matrix['cells']:
                 ui.label('No joint on these rigs carries both a state and a '
@@ -921,6 +1027,16 @@ def _condition(state: dict):
             states = matrix['states']
             conditions = matrix['conditions']
             biggest = max(matrix['cells'].values())
+            cells = matrix['cells']
+
+            # Totals down the side and along the bottom, which a grid of
+            # numbers is nearly useless without: a cell of 8 means nothing
+            # until you know whether the row holds 10 or 300.
+            per_state = {s: sum(cells.get((s, c), 0) for c in conditions)
+                         for s in states}
+            per_condition = {c: sum(cells.get((s, c), 0) for s in states)
+                             for c in conditions}
+            grand = sum(cells.values())
 
             def opened(event):
                 value = event.value if isinstance(event.value, list) else None
@@ -937,15 +1053,22 @@ def _condition(state: dict):
 
             ui.echart({
                 'tooltip': {'position': 'top'},
-                'grid': {'left': 110, 'right': 30, 'top': 20, 'bottom': 70},
+                # Room under the axis for two lines of label; the old grid
+                # cut the condition names in half.
+                'grid': {'left': 150, 'right': 30, 'top': 20, 'bottom': 96},
                 'xAxis': {'type': 'category',
-                          'data': [questions.condition_words(c)
+                          # The grade with its number, asked for and right:
+                          # "3 - Moderate" is what Merit's own screens say and
+                          # what somebody reading a report will look for.
+                          'data': [f'{c} - {questions.condition_words(c)}'
+                                   f'\n({per_condition[c]})'
                                    for c in conditions],
-                          'name': 'condition',
-                          'axisLabel': {'fontSize': 11},
+                          'axisLabel': {'fontSize': 11, 'lineHeight': 14,
+                                        'interval': 0},
                           'nameTextStyle': {'fontSize': 11}},
                 'yAxis': {'type': 'category',
-                          'data': [catalog.riser_state_name(s) for s in states],
+                          'data': [f'{catalog.riser_state_name(s)}  '
+                                   f'({per_state[s]})' for s in states],
                           'axisLabel': {'fontSize': 11}},
                 'visualMap': {'min': 0, 'max': biggest, 'calculable': False,
                               'orient': 'horizontal', 'left': 'center',
@@ -963,9 +1086,11 @@ def _condition(state: dict):
             }, on_point_click=opened).style(
                 f'height: {max(240, 62 * len(states))}px;')
 
-            hint('Any cell opens the joints in it. '
-                 'Condition is damage; state is where the joint is in its '
-                 'life. Two different scales, so a severe Active joint and a '
-                 'severe Preserved one are not the same problem.')
+            ui.label(f'{grand} joints carry both a state and a grade.').style(
+                'font-size: 0.82rem; margin-top: 8px;')
+            hint('Row and column totals are in brackets. Any cell opens the '
+                 'joints in it. Condition is damage; state is where the joint '
+                 'is in its life -- two different scales, so a severe Active '
+                 'joint and a severe Preserved one are not the same problem.')
 
 
