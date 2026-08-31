@@ -392,7 +392,7 @@ def test_the_line_switch_is_drawn_once_by_the_flange_that_owns_it():
     import inspect
     body = inspect.getsource(workspace._picked_joint)
     assert '_line_switch' not in body
-    assert '_big_flange' in body
+    assert 'big_flange' in body
 
 
 def test_picking_a_joint_fetches_what_the_drawing_needs():
@@ -404,7 +404,7 @@ def test_picking_a_joint_fetches_what_the_drawing_needs():
     import inspect
     body = inspect.getsource(workspace._wire)
     assert 'learn_shape' in body
-    assert '_fetch_assessment' in body
+    assert 'fetch_assessment' in body
 
 
 def test_a_segment_with_nothing_behind_it_is_not_a_way_in():
@@ -865,7 +865,7 @@ def test_a_name_beside_the_flange_grows_away_from_it():
 
 
 def test_every_line_on_the_drawing_is_named():
-    from features.analytics.prototype import AUX_LINES
+    from features.analytics.joint_icon import AUX_LINES
     assert len(workspace.key_marks()) == len(AUX_LINES)
     assert {name for name, *_ in workspace.key_marks()} == {
         'Choke', 'Kill', 'Mud Boost', 'Hydraulic 1', 'Hydraulic 2'}
@@ -1089,16 +1089,16 @@ def test_remaining_life_opens_the_assessment_and_a_grade_the_inspection():
 
 
 def test_every_part_of_the_drawing_can_be_clicked():
-    from features.analytics import prototype
-    from features.analytics.prototype import AUX_LINES
-    drawn = prototype._hit(1, 2, 13, 'Choke Line', False)
+    from features.analytics import joint_icon, record_view
+    from features.analytics.joint_icon import AUX_LINES
+    drawn = joint_icon._hit(1, 2, 13, 'Choke Line', False)
     assert "emitEvent('proto_part','Choke Line')" in drawn
     assert '"' not in drawn.split('onclick="')[1].split('">')[0], \
         'a quote inside the handler closes the attribute early'
     # and every line has a name the record can be opened at
     for _label, part, _bore, _angle in AUX_LINES:
-        assert prototype.part_anchor(part).startswith('rec-part-')
-    assert prototype.part_anchor('Main Tube') == 'rec-part-main-tube'
+        assert record_view.part_anchor(part).startswith('rec-part-')
+    assert record_view.part_anchor('Main Tube') == 'rec-part-main-tube'
 
 
 # -- how the page behaves while it is working, and when it fails -----------

@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 
 from core.api_client import MeritAPIClient
-from features.analytics import prototype
+from features.analytics import photos
 
 
 class FakeAuth:
@@ -37,13 +37,13 @@ def photograph(width=900, height=600) -> bytes:
 
 @pytest.fixture(autouse=True)
 def empty_cache():
-    prototype._PHOTOS.clear()
-    prototype._PHOTO_IDS.clear()
-    prototype._THUMB_BY = None
+    photos._PHOTOS.clear()
+    photos._PHOTO_IDS.clear()
+    photos._THUMB_BY = None
     yield
-    prototype._PHOTOS.clear()
-    prototype._PHOTO_IDS.clear()
-    prototype._THUMB_BY = None
+    photos._PHOTOS.clear()
+    photos._PHOTO_IDS.clear()
+    photos._THUMB_BY = None
 
 
 #: "not given", so a test can say the full photograph is missing without that
@@ -101,7 +101,7 @@ def test_other_calls_still_retry_a_server_error():
 # -- the page --------------------------------------------------------------
 
 def token_for(api, attachment, thumb):
-    return asyncio.run(prototype._photo_token(api, attachment, thumb=thumb))
+    return asyncio.run(photos.photo_token(api, attachment, thumb=thumb))
 
 
 def test_the_strip_asks_merit_for_its_own_thumbnail():
@@ -156,16 +156,16 @@ def test_the_strip_and_the_viewer_share_one_fetch():
 
     assert api.fetch_file.call_count == 1, 'opening the viewer refetched it'
     assert small != full
-    assert len(prototype._PHOTOS[small][1]) < len(prototype._PHOTOS[full][1])
+    assert len(photos._PHOTOS[small][1]) < len(photos._PHOTOS[full][1])
 
 
 def test_the_thumbnail_is_small_enough_for_a_strip():
     body = photograph(4000, 3000)
-    small = prototype._shrink(body)
+    small = photos.shrink(body)
 
     assert small is not None
     with Image.open(io.BytesIO(small)) as shrunk:
-        assert max(shrunk.size) <= prototype.THUMB_PX
+        assert max(shrunk.size) <= photos.THUMB_PX
     assert len(small) < len(body) / 10
 
 
@@ -176,7 +176,7 @@ def test_a_photograph_pillow_cannot_read_is_still_shown_whole():
     small = token_for(api, shot, thumb=True)
 
     assert small is not None, 'an unreadable photograph emptied the strip'
-    assert prototype._PHOTOS[small][1] == b'not an image at all'
+    assert photos._PHOTOS[small][1] == b'not an image at all'
 
 
 def test_a_photograph_merit_will_not_send_is_reported_as_missing():

@@ -20,9 +20,11 @@ import pathlib
 import pytest
 
 #: The calls that start work in a task of its own.
-STARTERS = ('create_task', 'create', '_step_task')
+STARTERS = ('create_task', 'create', 'step_task')
 
-WATCHED = ('features/analytics/prototype.py',
+WATCHED = ('features/analytics/record_view.py',
+           'features/analytics/photos.py',
+           'features/analytics/riser_facts.py',
            'features/analytics/page.py')
 
 

@@ -9,7 +9,7 @@ in a strip along the top, and the two things that grow -- the fleet and the
 joint being read -- scroll inside their own columns.
 
 The joint icon is deliberately NOT the drawing's. The drawing shows a circle
-with dots around it; this uses the flange already drawn in `prototype.py`,
+with dots around it; this uses the flange already drawn in `joint_icon`,
 which is the thing itself seen down the bore, at both sizes. Everything else
 follows the drawing.
 """
@@ -29,15 +29,11 @@ from core.logger import logger
 
 from features.analytics import (merit, palette, questions, reconcile,
                                 stages, todo, workflow)
-# The joint icons and the record window, drawn once and used by both variants.
-# Reaching into a sibling for these is not how a settled module would be
-# arranged; it is how two prototypes share one drawing without a third module
-# that exists only to hold it.
-from features.analytics.prototype import (AUX_LINES,
-                                          _big_flange, _buoyant, _date,
-                                          _fetch_assessment, _flange,
-                                          _is_pup, _ring, _show_record,
-                                          learn_shape)
+from features.analytics.joint_icon import (AUX_LINES, big_flange, flange,
+                                          ring)
+from features.analytics.record_view import show_record
+from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
+                                            is_pup, learn_shape)
 
 #: How far the as-at slider reaches either side of today, in days.
 BACK, ON = 360, 720
@@ -590,21 +586,21 @@ def _shortfalls(state: dict):
 
     Loud on purpose. Every other failure on this page makes a number smaller,
     and a smaller number is good news: fewer certificates owed, less work
-    outstanding. So a read that came back short is the one fault that cannot
+    outstanding. So a read that came back held is the one fault that cannot
     be left to a log line -- nobody goes looking for the reason a figure
     improved.
     """
-    short = state.get('shortfalls') or []
-    if not short:
+    held = state.get('shortfalls') or []
+    if not held:
         return
-    with ui.element('div').classes('ws-short'):
-        ui.label('Some of this read is missing').classes('ws-short-head')
-        for one in short[:4]:
-            ui.label(one).classes('ws-short-line')
-        if len(short) > 4:
-            ui.label(f'and {len(short) - 4} more').classes('ws-short-line')
+    with ui.element('div').classes('ws-held'):
+        ui.label('Some of this read is missing').classes('ws-held-head')
+        for one in held[:4]:
+            ui.label(one).classes('ws-held-line')
+        if len(held) > 4:
+            ui.label(f'and {len(held) - 4} more').classes('ws-held-line')
         ui.label('Every count below is at least this much too low. '
-                 'Read again before working from it.').classes('ws-short-note')
+                 'Read again before working from it.').classes('ws-held-note')
 
 
 def _source(state: dict, placed):
@@ -1547,7 +1543,7 @@ def _merit_joints(tally):
 
 
 #: A joint that does not exist, so the key can draw the same flange the
-#: rack draws. `_flange` reads a placed joint, and passing None raised on the
+#: rack draws. `flange` reads a placed joint, and passing None raised on the
 #: first attribute -- so the panel that explains the drawing was the one panel
 #: that would not open.
 _SAMPLE = SimpleNamespace(
@@ -1683,11 +1679,11 @@ def _key_glyph():
     is where there is room for them. Drawn at the flange's own width they ran
     off both edges and the first and last letters were cut off.
 
-    The same geometry the rack draws, from `_ring`, so the key cannot drift
+    The same geometry the rack draws, from `ring`, so the key cannot drift
     from the thing it explains.
     """
     grey = palette.FAINT
-    body = _ring(KEY_SIZE, KEY_CX, KEY_CY, KEY_TUBE,
+    body = ring(KEY_SIZE, KEY_CX, KEY_CY, KEY_TUBE,
                  lambda part: grey, True, grey)
     marks = ''.join(
         f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}" '
@@ -1914,7 +1910,7 @@ def _pip(state: dict, one):
                   f'type="button" style="background:{tint}">'
                   f'{grade if grade is not None else ""}</button>')
     pip.tooltip(f'{_name_of(one)} · {stages.WORDS.get(one.stage, "")}'
-                f' · condition {grade} · {_date(one.joint.next_inspection)}')
+                f' · condition {grade} · {date(one.joint.next_inspection)}')
     pip.on('click', lambda: _again(state, ws_picked=one.joint.riser_id))
 
 
@@ -2139,7 +2135,7 @@ def _row_html(state: dict, one, asof: datetime) -> str:
         f'<td class="c">{_badge_html(joint.condition)}</td>'
         f'<td class="w"><span class="ws-dot" style="border-color:{tint}">'
         f'</span>{html.escape(stages.WORDS.get(one.stage, ""))}</td>'
-        f'<td class="d">{_date(due)}</td>'
+        f'<td class="d">{date(due)}</td>'
         f'<td class="t">{html.escape(_type_of(joint))}</td>'
         f'<td class="o">{_days_html(days)}</td></tr>')
 
@@ -2192,7 +2188,7 @@ def _wire(state: dict):
         _again(state, ws_picked=riser_id)
         if riser_id and await learn_shape(state, riser_id):
             _again(state)
-        if riser_id and await _fetch_assessment(state, riser_id):
+        if riser_id and await fetch_assessment(state, riser_id):
             _again(state)
 
     ui.on('proto_pick', pick)
@@ -2257,7 +2253,7 @@ async def _open_part(state: dict, part):
             f'No {"assessment" if life else "inspection"} on file for this '
             f'joint', type='warning')
         return
-    await _show_record(state, record, part=str(part))
+    await show_record(state, record, part=str(part))
 
 
 def _rack(state: dict, shown):
@@ -2297,8 +2293,8 @@ def _joint(state: dict, one):
         # `selected=False`: the flange draws its own ring when told it is
         # picked, and the tile already draws one. Both, and a picked joint
         # wore two frames.
-        _html(_flange(one, False, pup=_is_pup(state, joint),
-                      buoyant=_buoyant(state, joint)))
+        _html(flange(one, False, pup=is_pup(state, joint),
+                      buoyant=buoyant(state, joint)))
 
 
 # -- the rail: the fleet, or the one joint being read ---------------------
@@ -2343,7 +2339,7 @@ def _learn_about(state: dict, riser_id: str):
     async def learn():
         try:
             changed = await learn_shape(state, riser_id)
-            if await _fetch_assessment(state, riser_id):
+            if await fetch_assessment(state, riser_id):
                 changed = True
         except Exception as exc:
             logger.error(f"Could not read {riser_id}: {exc}")
@@ -2592,10 +2588,10 @@ def _picked_joint(state: dict, found, asof: datetime):
                      or 'Not fit to return to service').classes('ws-band-unfit')
 
     # The detailed icon, as variant D draws it -- one picture, four reads.
-    # `_big_flange` draws the Worst/Box/Pin/Life switch itself, so adding one
+    # `big_flange` draws the Worst/Box/Pin/Life switch itself, so adding one
     # here put two of them on the rail, one above the other.
     with ui.element('div').classes('ws-shape'):
-        _big_flange(state, found)
+        big_flange(state, found)
 
     _sheet(state, joint)
     _records(state, joint)
@@ -2606,7 +2602,7 @@ def _facts(state: dict, joint):
         joint.riser_id, {}).get('length')
     return (
         ('Length', f'{length:g} ft' if length else '—'),
-        ('Buoyancy', 'Pup, slick' if _is_pup(state, joint) else 'Buoyant'),
+        ('Buoyancy', 'Pup, slick' if is_pup(state, joint) else 'Buoyant'),
         ('State', _state_word(joint)),
     )
 
@@ -2619,11 +2615,11 @@ def _sheet(state: dict, joint):
     """
     rows = (
         ('Serial', joint.serial or '-', '', True),
-        ('Certificate', _date(joint.expires), '', True),
-        ('Next due', _date(joint.next_inspection),
+        ('Certificate', date(joint.expires), '', True),
+        ('Next due', date(joint.next_inspection),
          getattr(joint, 'due_words', '') or '', True),
-        ('Last major', _date(getattr(joint, 'last_major', None)), '', True),
-        ('Last annual', _date(getattr(joint, 'last_annual', None)), '', True),
+        ('Last major', date(getattr(joint, 'last_major', None)), '', True),
+        ('Last annual', date(getattr(joint, 'last_annual', None)), '', True),
     )
     with ui.element('div').classes('ws-sheet'):
         for label, value, note, mono in rows:
@@ -2674,10 +2670,10 @@ def _record(state: dict, record):
         with ui.element('span').classes('ws-rec-when'):
             ui.label(said.title()).classes('ws-rec-state').style(
                 f'color: {tint};')
-            ui.label(_date(record.started)).classes('ws-rec-date')
+            ui.label(date(record.started)).classes('ws-rec-date')
 
     async def open_it(_event=None):
-        await _show_record(state, record)
+        await show_record(state, record)
 
     row.on('click', open_it)
 

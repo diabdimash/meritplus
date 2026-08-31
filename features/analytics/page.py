@@ -27,8 +27,9 @@ from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
-from features.analytics import (documents, export, merit, palette,
-                                prototype, questions, workflow, workspace)
+from features.analytics import (documents, export, joint_icon, merit,
+                                palette, photos, questions, record_view,
+                                riser_facts, workflow, workspace)
 from ui.controls import Segmented, group, hint
 from ui.layout import app_shell, require_sign_in
 
@@ -117,11 +118,12 @@ def create_analytics_page():
         state['do_export'] = lambda: _export(state)
         state['draw_paperwork'] = lambda: _paperwork(state)
 
-        # Two stylesheets, composed here rather than by one importing the
-        # other: workspace.py reads the joint icons out of prototype.py, so
-        # prototype.py reaching back for its CSS made a cycle that only
-        # worked when prototype happened to be imported first.
-        ui.add_head_html(prototype.CSS + workspace.CSS)
+        # Each module's own rules, gathered here. Composed by the page
+        # rather than by one module importing another's stylesheet, which is
+        # how a cycle gets made that works only while the imports happen to
+        # fall in one particular order.
+        ui.add_head_html(joint_icon.CSS + photos.CSS + record_view.CSS
+                         + workspace.CSS)
         state['body'] = ui.element('div').classes('w-full')
 
     _draw(state)
@@ -566,6 +568,17 @@ async def _fetch(state: dict, picked: List[Dict], auth, api):
         state['read_at'] = datetime.now()
         with api.timing.span('Building filters'):
             _build_filters(state)
+
+        # Every joint's length and buoyancy, learned in the background a
+        # batch at a time. The riser row does not carry either, and asking
+        # for a whole fleet up front is a hundred and forty requests of dead
+        # time before anything can be shown. Not awaited: the fleet is
+        # already useful, and the rack marks its pups as the answers land.
+        previous = state.get('shape_learner')
+        if previous is not None and not previous.done():
+            previous.cancel()
+        state['shape_learner'] = asyncio.create_task(
+            riser_facts.keep_learning(state, auth, lambda: _draw(state)))
 
         broken = [rig for rig in state['rigs'] if rig.error]
         joints = sum(rig.total for rig in state['rigs'])
