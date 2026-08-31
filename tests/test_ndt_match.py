@@ -195,3 +195,60 @@ def test_an_absorbed_joint_says_what_it_became():
     assert len(gone) == 1
     assert gone[0].absorbed == 'TO-DDS3-005'
     assert gone[0].files == 0
+
+
+# -- Merit's number is the end of the id, not the last piece of it ---------
+#
+# A real campaign: files named 01022026-AMS-053-MW.scn, where 01022026 is the
+# day the crew scanned and AMS-053 is what Merit calls the joint. Taking only
+# the last piece gives 053, which Merit does not hold, so the match used to
+# fall through to bare digits and find whichever joint came to 53.
+
+AMS = [{'id': f'r{n}', 'jointNumber': f'AMS-{n:03d}',
+        'serialNumber': f'1105-{70000 + n}'} for n in range(1, 100)]
+
+
+def dated(date, joint='AMS-053'):
+    return [f'{date}-{joint}-{w}.{e}'
+            for w in gather.OWED for e in ('scn', 'csv')]
+
+
+def test_a_date_prefixed_id_finds_merits_joint():
+    got = gather.gather(dated('01022026'))
+    found = match.resolve(got.joints, AMS)[0]
+    assert found.placed and found.riser.number == 'AMS-053'
+    assert found.how == 'joint number'
+
+
+def test_the_same_joint_scanned_on_several_days_is_one_joint():
+    """
+    Seven date prefixes on the page, all the same joint. Left apart each day
+    is a quarter of a joint and the campaign reads as ten percent finished.
+    """
+    files = dated('01022026')[:4] + dated('01292026')[4:]
+    got = gather.gather(files)
+    assert len(got.joints) == 2 and not any(j.complete for j in got.joints)
+
+    merged = match.merge(match.resolve(got.joints, AMS))
+    assert len(merged) == 1
+    assert merged[0].joint.complete
+
+
+def test_the_longest_ending_that_merit_knows_wins():
+    """Not the shortest: 053 alone must not beat AMS-053."""
+    got = gather.gather(dated('01022026'))
+    found = match.resolve(got.joints, AMS)[0]
+    assert found.riser.number == 'AMS-053'
+
+
+def test_a_bare_number_still_matches_a_bare_number():
+    plain = [{'id': 'r-5', 'jointNumber': '005', 'serialNumber': 'x'}]
+    got = gather.gather(files('TO-DDS3-005'))
+    assert match.resolve(got.joints, plain)[0].riser.id == 'r-5'
+
+
+def test_the_failure_says_what_it_looked_for():
+    got = gather.gather(dated('01022026', 'AMS-999'))
+    found = match.resolve(got.joints, AMS)[0]
+    assert not found.placed
+    assert 'AMS-999' in found.how

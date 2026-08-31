@@ -74,6 +74,12 @@ class Weld:
     scan_no: str
     scan: Optional[str] = None
     data: Optional[str] = None
+    #: Extra files that landed in this same weld. A weld kept none, so a
+    #: second file for one slot was dropped without a word: seventy-six of
+    #: three and a half thousand on a campaign whose folders repeat a joint
+    #: across several days. The accounting caught it, which is the only
+    #: reason anybody knew it was happening.
+    spares: List[str] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -140,7 +146,8 @@ class Joint:
     def files(self) -> int:
         return sum(bool(p.scan) + bool(p.data) + len(p.spares)
                    for p in self.pieces.values()) \
-            + sum(bool(w.scan) + bool(w.data) for w in self.welds)
+            + sum(bool(w.scan) + bool(w.data) + len(w.spares)
+                  for w in self.welds)
 
     def absorb(self, other: 'Joint') -> None:
         """
@@ -347,9 +354,7 @@ def _put(slot, name: naming.Name) -> None:
     if already is None:
         setattr(slot, where, name.filename)
         return
-    spares = getattr(slot, 'spares', None)
-    if spares is None:                      # a weld keeps no spares
-        return
+    spares = slot.spares
     # Prefer the later scan number, so S2 displaces S1 rather than being
     # dropped behind it.
     if name.scan > getattr(slot, 'scan_no', naming.FIRST_SCAN):

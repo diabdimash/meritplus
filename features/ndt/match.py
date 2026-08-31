@@ -46,6 +46,18 @@ def _digits(text) -> str:
     return found.lstrip('0') or ('0' if found else '')
 
 
+def _endings(joint_id: str):
+    """
+    Every ending of a joint id, longest first.
+
+    01022026-AMS-053 gives 01022026-AMS-053, then AMS-053, then 053. Merit
+    holds one of them and the prefix is whatever the campaign put in front.
+    """
+    parts = [p for p in str(joint_id or '').split('-') if p]
+    for at in range(len(parts)):
+        yield '-'.join(parts[at:])
+
+
 def _numberish(text) -> bool:
     """
     Whether this is a joint number at all, rather than a word with a digit in.
@@ -157,14 +169,22 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
         if want is not None:
             out.append(Match(joint=joint, riser=want, how='chosen by hand'))
             continue
-        # The digits-only try is offered only for something that is already a
-        # number. It is what lets 005 find joint 5, and what must never be let
-        # near MID2: stripping its letters leaves 2, and 2 is somebody's joint.
-        tries = [(loose(joint.number), 'joint number')]
+        # Every ending of the id, longest first, then the bare digits.
+        #
+        # A joint id carries a prefix nobody agreed on -- a date, a project
+        # code, the folder it was found in -- and Merit's own number is the
+        # end of it: 01022026-AMS-053 is Merit's AMS-053. Taking only the last
+        # piece gives 053, which matches nothing Merit holds, so it used to
+        # fall through to the digits and match any joint whose number came to
+        # 53. That is the two joints share this joint number on the page, and
+        # under it a scan filed against whichever joint happened to answer.
+        #
+        # Longest first, so the most specific ending that Merit knows wins.
+        tries = [(loose(ending), 'joint number')
+                 for ending in _endings(joint.id)]
         if _numberish(joint.number):
             tries.append((_digits(joint.number),
                           'joint number, leading zeros aside'))
-        tries.append((loose(joint.id), 'serial number'))
         placed = None
         for key, how in tries:
             found = by.get(key) or []
@@ -176,9 +196,13 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
                                how=f'{len(found)} joints share this '
                                    f'{how.split(",")[0]}')
                 break
+        # Say what was looked for, not just the last piece of it. "No joint
+        # numbered 091" is puzzling when the joint on the rig is AMS-091 and
+        # the id read was 01022026-AMS-091.
+        looked = ' or '.join(list(_endings(joint.id))[:3]) or joint.id
         out.append(placed or Match(
             joint=joint,
-            how=f'no joint numbered {joint.number} on this rig'))
+            how=f'no joint on this rig answers to {looked}'))
     return out
 
 

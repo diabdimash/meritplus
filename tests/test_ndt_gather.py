@@ -181,3 +181,25 @@ def test_same_named_files_in_different_folders_are_different_files():
     assert len(got.joints) == 2
     ok, out = got.accounted
     assert ok and out == 2
+
+
+# -- a weld keeps its spares too ------------------------------------------
+
+def test_a_second_file_for_one_weld_is_not_dropped():
+    """
+    It was, silently. Seventy-six files out of three and a half thousand went
+    missing on a campaign whose folders repeat a joint across several days,
+    and only the accounting knew.
+    """
+    files = ['TO-AMS-053-BOX-GW.scn', 'TO-AMS-053-BOX-GW-COPY.scn']
+    got = gather.gather(files)
+    ok, out = got.accounted
+    assert ok, f'{out} out of {got.seen}'
+    assert len(got.joints[0].welds[0].spares) == 1
+
+
+def test_however_many_land_in_one_weld():
+    files = [f'TO-AMS-053-BOX-GW-{n}.scn' for n in range(6)]
+    got = gather.gather(files)
+    ok, out = got.accounted
+    assert ok and out == 6
