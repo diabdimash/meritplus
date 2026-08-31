@@ -200,6 +200,7 @@ def draw(state: dict):
             return
         _busy_bar(state)
         _troubles(state)
+        _underserved(state)
         _source(state, placed)
         _shortfalls(state)
         _strip(state, placed, shown)
@@ -559,6 +560,28 @@ def _troubles(state: dict):
             _html('<button class="ws-link quiet" type="button">dismiss'
                   '</button>').on(
                 'click', lambda: _again(state, troubles=[]))
+
+
+def _underserved(state: dict):
+    """
+    Where Merit counts more than it will hand over.
+
+    Said quietly and once, because it is not a fault and reading again will
+    not change it: asked page by page and again as one whole page, the same
+    rows come back. The library does this -- 147 counted, 105 served.
+
+    Kept out of the alarm bar on purpose. A warning that fires on every read
+    is one nobody reads by the third day, and then the read that really is
+    short goes past unnoticed too.
+    """
+    held = state.get('underserved') or []
+    if not held:
+        return
+    with ui.element('div').classes('ws-underserved'):
+        for one in held[:3]:
+            ui.label(one)
+        if len(held) > 3:
+            ui.label(f'and {len(held) - 3} more')
 
 
 def _shortfalls(state: dict):
@@ -3430,6 +3453,14 @@ CSS = '''
   100% { transform: translateX(400%); }
 }
 .ws-busy-word { flex: none; font-size: .72rem; color: var(--muted); }
+
+/* Merit counting more than it serves. A statement, not an alarm: reading
+   again cannot change it, so it is set at the weight of a footnote. */
+.ws-underserved {
+  padding: 7px 30px 8px; border-bottom: 1px solid var(--line);
+  background: var(--inset); font-size: .71rem; color: var(--muted);
+  line-height: 1.45;
+}
 
 /* What went wrong. Not a toast: a read that failed leaves the old numbers on
    screen, and a message that fades leaves somebody reading them. */

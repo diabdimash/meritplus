@@ -555,6 +555,7 @@ async def _fetch(state: dict, picked: List[Dict], auth, api):
         # can say it, because a short read makes every figure too low and a
         # figure that is too low reads as good news.
         state['shortfalls'] = list(api.shortfalls)
+        state['underserved'] = list(api.underserved)
 
         # What has actually been inspected, which the riser row does not know:
         # it carries the date the last assessment set, so a joint inspected
@@ -607,6 +608,7 @@ async def _ask_merit(state: dict, auth, picked: List[Dict], api):
                 merit.read, auth, [str(site.get('id')) for site in picked],
                 state['merit_filters'], note, None, api)
         state['shortfalls'] = list(api.shortfalls)
+        state['underserved'] = list(api.underserved)
     except asyncio.CancelledError:
         raise
     except Exception as exc:                                  # noqa: BLE001

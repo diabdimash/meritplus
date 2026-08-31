@@ -130,10 +130,23 @@ class Reading:
     #: What Merit said matched. None means Merit did not say, which is not
     #: the same as nought and not the same as complete.
     total: Optional[int] = None
-    #: Every row Merit said there was, in hand.
+    #: Merit's total, reached.
     complete: bool = False
     #: Why not, when not. Empty when complete.
     trouble: str = ''
+    #: Short of the total, but this is every row the endpoint will give.
+    #:
+    #: Asked page by page and again as one whole page, the same rows came
+    #: back both times. There is no further way to ask, so the rows are not
+    #: a hole somebody can read again to fill -- they are the answer, beside
+    #: a total that counts something the search leaves out.
+    #:
+    #: Kept apart from `complete` on purpose. A server that silently caps
+    #: every response at the same number looks exactly like this from
+    #: outside, and calling that complete is how a fleet quietly loses four
+    #: hundred joints. So it stays not-complete, and only the wording
+    #: softens.
+    served_all: bool = False
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -183,6 +196,11 @@ class MeritAPIClient:
         #: figure derived from it too low, and a number that is too low reads
         #: as good news. The page says so; the log is read by nobody.
         self.shortfalls: List[str] = []
+        #: Reads that came back short and cannot come back fuller -- Merit
+        #: counting more than it serves. Kept apart from `shortfalls`: one is
+        #: a hole worth reading again for, the other is the shape of the
+        #: endpoint, and an alarm that fires on every read stops being read.
+        self.underserved: List[str] = []
     
     def search_inspections(self, site_ids: List[str], count: int = 300) -> Optional[Dict]:
         """
@@ -816,8 +834,9 @@ class MeritAPIClient:
         self._last_reading = reading
         if not reading.complete and reading.trouble:
             logger.warning(reading.trouble)
-            if reading.trouble not in self.shortfalls:
-                self.shortfalls.append(reading.trouble)
+            held = self.underserved if reading.served_all else self.shortfalls
+            if reading.trouble not in held:
+                held.append(reading.trouble)
         return reading.rows
 
     def status_dashboard(self, site_ids: List[str]) -> Dict:
@@ -914,22 +933,41 @@ class MeritAPIClient:
                            f'{endpoint} sent no total, so this cannot be '
                            f'checked for completeness')
 
-        # Rows that arrived twice mean rows that never arrived at all: the
-        # page boundary moved under us, which is what happens when the sort
-        # column has ties -- searchInspections sorts by dateCreated, and
-        # records made in the same batch share one. A single page has no
-        # boundary to move, so the whole set is asked for at once.
-        if twice and total <= ONE_PAGE:
+        # Short of the total. Ask for the whole set in one page before
+        # believing it.
+        #
+        # Paging can come up short two ways. Rows arriving twice means the
+        # boundary moved under us -- an unstable sort, which searchInspections
+        # has because it orders by dateCreated and records made in one batch
+        # share it. Running out of rows early means Merit stopped handing
+        # them over, and searchLibrary does that: 105 of a stated 147, with
+        # no duplicates and no cap reached.
+        #
+        # A single page has no boundary to move and nothing to run out
+        # between, so it separates the two. If it returns the total, paging
+        # was the fault and this is the answer. If it returns the same short
+        # count, the rows are not there to be had and the total is counting
+        # something the search then leaves out -- which is a different thing
+        # to tell somebody, and not one to raise an alarm about on every read.
+        if total <= ONE_PAGE and len(rows) < total:
             logger.warning(
-                f'{endpoint} sent {twice} rows twice across pages; asking '
-                f'for all {total} in one page instead.')
+                f'{endpoint} gave {len(rows)} of {total}; asking for all '
+                f'{total} in one page to see which of the two it is.')
             whole = self._search(endpoint, _with_page(payload, 1, total),
                                  holds, sites)
             if len(whole) >= total:
                 return Reading(list(whole), total, True)
-            # No better. Keep whichever attempt saw more of the fleet.
             if len(whole) > len(rows):
                 rows = list(whole)
+            elif len(whole) == len(rows) and not twice:
+                # Asked page by page and again as one page; the same rows
+                # came back. There is no further way to ask.
+                return Reading(
+                    rows, total, False,
+                    f'{endpoint} counts {total} and serves {len(rows)} · '
+                    f'asked page by page and all at once, the same rows come '
+                    f'back, so this is every one it will give',
+                    served_all=True)
 
         # Both facts where both are true. A server ignoring `page` repeats
         # rows and has nothing past page one, and saying only one of those

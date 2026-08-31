@@ -1313,3 +1313,27 @@ def test_a_heading_is_a_button_so_a_keyboard_can_reach_it():
     assert 'aria-label="Sort by Next due"' in said
     assert 'data-sort="d"' in said
     assert workspace.ARROWS['up'] in said
+
+
+def test_merit_counting_more_than_it_serves_is_not_shown_as_a_failure():
+    """
+    searchLibrary counts 147 and hands over 105. Reading again cannot change
+    that, so it is a statement rather than an alarm -- and an alarm that
+    fires on every read is one nobody reads by the third day, which is how
+    the read that really is short goes past unnoticed too.
+    """
+    import inspect
+    src = inspect.getsource(workspace._underserved)
+    assert "state.get('underserved')" in src
+    assert 'ws-underserved' in src
+    # and it is not the red bar
+    assert 'ws-trouble' not in src
+    css = workspace.CSS
+    assert '.ws-underserved' in css and '#a32b23' not in css.split(
+        '.ws-underserved')[1].split('}')[0]
+
+
+def test_the_two_kinds_of_short_read_are_drawn_apart():
+    import inspect
+    src = inspect.getsource(workspace.draw)
+    assert '_troubles(state)' in src and '_underserved(state)' in src

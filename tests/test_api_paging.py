@@ -151,7 +151,9 @@ def test_a_total_merit_will_not_serve_stops_at_the_cap():
                          1, 10)
     assert not reading.complete
     assert str(PAGE_CAP) in reading.trouble
-    assert len(api.asked) == PAGE_CAP
+    # The pages, then one last try for the whole set at once.
+    assert len(api.asked) == PAGE_CAP + 1
+    assert api.asked[-1]['count'] == 10_000
 
 
 def test_an_early_empty_page_is_not_reported_as_the_page_limit():
@@ -160,13 +162,60 @@ def test_an_early_empty_page_is_not_reported_as_the_page_limit():
     of ending short fell into one message, so the report described something
     that had not happened and the real reason went unsaid.
     """
+    # Paging stops early, and the whole-set retry finds the rest -- so the
+    # gap was the paging, which is the case worth repairing.
+    every = rows(0, 400)
+
     api = client([rows(0, 100), []], total=400)
+
+    def request(method, url, json=None, **kw):
+        data = (json or {}).get('data') or {}
+        page, count = int(data.get('page') or 1), int(data.get('count') or 0)
+        api.asked.append({'page': page, 'count': count, 'filters': None})
+        if count >= 400:
+            return FakeResponse({'assessments': every, 'total': 400})
+        return FakeResponse({'assessments': rows(0, 100) if page == 1 else [],
+                             'total': 400})
+
+    api._make_request = request
     reading = api._pages('searchAssessments', {'data': {}}, 'assessments',
                          1, 100)
-    assert not reading.complete
-    assert 'ran out of rows' in reading.trouble
-    assert str(PAGE_CAP) not in reading.trouble
-    assert '100 of 400' in reading.trouble
+    assert reading.complete, reading.trouble
+    assert len(reading) == 400
+    assert str(PAGE_CAP) not in (reading.trouble or '')
+
+
+def test_an_endpoint_that_counts_more_than_it_serves_is_not_a_hole():
+    """
+    searchLibrary said 147 and handed over 105, with no duplicates and no cap
+    reached. Asked page by page and again as one whole page, the same rows
+    come back -- so there is no further way to ask and nothing to read again
+    for. That is the shape of the endpoint, not a gap in the read, and an
+    alarm that fires on every read stops being read.
+    """
+    api = client([rows(0, 105), []], holds='libraryDocuments', total=147)
+    reading = api._pages('searchLibrary', {'data': {}}, 'libraryDocuments',
+                         1, 500)
+    assert not reading.complete, 'a cap that never moves looks just like this'
+    assert reading.served_all
+    assert 'counts 147 and serves 105' in reading.trouble
+    assert 'every one it will give' in reading.trouble
+    assert len(reading) == 105
+
+
+def test_the_two_kinds_of_short_read_are_reported_apart():
+    """
+    One is a hole worth reading again for; the other is how the endpoint
+    behaves. Put in one list they would be shown with one voice.
+    """
+    api = client([rows(0, 105), []], holds='libraryDocuments', total=147)
+    api.search_library(['s-1'], count=500)
+    assert api.underserved and not api.shortfalls
+
+    repeating = rows(0, 40)
+    other = client([repeating, repeating, repeating], total=400)
+    other.search_assessments(['s-1'], count=40)
+    assert other.shortfalls and not other.underserved
 
 
 def test_an_empty_page_ends_it():
@@ -238,14 +287,13 @@ def test_the_real_searches_all_page():
 def test_a_short_read_outlives_the_call_that_made_it():
     """
     A list of rows cannot say whether it is the whole answer. Returning one
-    is what let a page of a fleet be counted as the fleet, so the shortfall
+    is what let a page of a fleet be counted as the fleet, so what was missed
     is kept on the client where the page can ask about it afterwards.
     """
     api = client([rows(0, 100)], total=900)
-    api._make_request_original = api._make_request
     got = api.search_assessments(['s-1'], count=100)
     assert len(got) == 100
-    assert api.shortfalls, 'the shortfall was dropped on the floor'
+    assert api.underserved or api.shortfalls, 'it was dropped on the floor'
     assert not api.last_reading.complete
     assert api.last_reading.short_by == 800
 
@@ -261,4 +309,4 @@ def test_the_same_shortfall_is_not_said_twice():
     api = client([rows(0, 10)], total=99)
     api.search_assessments(['s-1'], count=10)
     api.search_assessments(['s-1'], count=10)
-    assert len(api.shortfalls) == 1
+    assert len(api.underserved) + len(api.shortfalls) == 1
