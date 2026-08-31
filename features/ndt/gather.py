@@ -194,6 +194,16 @@ class Aside:
     why: str
     joint: str = ''
 
+    @property
+    def shown(self) -> str:
+        """The name alone. `filename` is the path, which is its identity."""
+        return self.filename.replace(chr(92), '/').rpartition('/')[2]
+
+    @property
+    def folder(self) -> str:
+        """Where it sat, which is worth seeing when the name says little."""
+        return self.filename.replace(chr(92), '/').rpartition('/')[0]
+
 
 @dataclass
 class Gathering:

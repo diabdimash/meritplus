@@ -67,9 +67,19 @@ def _esc(text) -> str:
 
 
 def _cell(filename: Optional[str]) -> str:
-    if filename:
-        return f'<span class="ndt-file">{_esc(filename)}</span>'
-    return '<span class="ndt-gone">missing</span>'
+    """
+    One file, by its name, with its path where the pointer goes.
+
+    The name because a column of PROJECT/DAY2/RHI-DODI-53731/MW.scn is a
+    column of one repeated prefix; the path on hover because when a campaign
+    is laid out one folder per joint, the name alone is MW.scn sixty times.
+    """
+    if not filename:
+        return '<span class="ndt-gone">missing</span>'
+    plain = filename.replace(chr(92), '/')
+    leaf = plain.rpartition('/')[2]
+    return (f'<span class="ndt-file" title="{_esc(plain)}">'
+            f'{_esc(leaf)}</span>')
 
 
 def joints_table(matches: List, found: gather.Gathering,

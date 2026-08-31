@@ -91,6 +91,15 @@ class Name:
     kind: str
     #: Empty when the name was understood, otherwise why it was not.
     trouble: str = ''
+    #: The folder the joint id was taken from, when the filename had
+    #: none. Worth carrying: it is the one place anything but the name
+    #: is read, and somebody should be able to see that it happened.
+    from_folder: str = ''
+
+    @property
+    def shown(self) -> str:
+        """The filename alone. `filename` is the path, its identity."""
+        return self.filename.replace(chr(92), '/').rpartition('/')[2]
 
     @property
     def understood(self) -> bool:
@@ -195,6 +204,41 @@ def _anchor(marks: list) -> int:
     return -1
 
 
+def _joint_folder(folders: str) -> str:
+    """
+    The nearest folder that looks like it names a joint, or nothing.
+
+    Nearest first, because a campaign nests project / day / joint as often as
+    project / joint. A folder is skipped when it says something other than a
+    joint: one that is only a marker is a GW or MT folder, and one with no
+    digit in it anywhere is a label rather than an identifier.
+
+    This is a guess, and it is the only one in this module. It is allowed
+    because it is visible: the joint carries `from_folder`, the page says so,
+    and the roster will refuse it anyway if it is wrong. A joint invented from
+    a folder called DAY1 comes back as no joint numbered DAY1 on this rig.
+    """
+    for folder in reversed([f for f in folders.split('/') if f]):
+        tokens = _tokens(folder)
+        if not tokens:
+            continue
+        if all(_mark(t)[0] is not None for t in tokens):
+            continue                      # a GW or a CAL folder, not a joint
+        return folder
+    return ''
+
+
+def _has_number(parts) -> bool:
+    """
+    Whether these parts amount to a joint id at all.
+
+    A joint has a number in it. Asked of the whole id rather than of the folder
+    alone, because a layout of RHI-DODI / 53731-MW.scn has the prefix on the
+    folder and the number in the name, and neither half passes on its own.
+    """
+    return any(ch.isdigit() for part in parts for ch in part)
+
+
 def read(filename: str, practice: bool = True) -> Name:
     """
     Read one filename. Never raises: a name it cannot read comes back saying so.
@@ -208,9 +252,9 @@ def read(filename: str, practice: bool = True) -> Name:
     is how somebody overrules the substring rule for a joint whose real name
     contains one, which is the cost that rule was always going to have.
     """
-    dot = filename.rfind('.')
-    stem, ext = (filename[:dot], filename[dot:].lower()) if dot > 0 \
-        else (filename, '')
+    folders, _, leaf = filename.replace(chr(92), '/').rpartition('/')
+    dot = leaf.rfind('.')
+    stem, ext = (leaf[:dot], leaf[dot:].lower()) if dot > 0 else (leaf, '')
 
     def bad(why: str) -> Name:
         return Name(filename=filename, joint='', what='', where=None,
@@ -246,7 +290,22 @@ def read(filename: str, practice: bool = True) -> Name:
     else:
         ahead = []
 
-    if len(joint_parts) < LEAST_JOINT_PARTS:
+    from_folder = ''
+    if len(joint_parts) < LEAST_JOINT_PARTS and folders:
+        # A campaign laid out one folder per joint names its files MW.scn, and
+        # writes the joint on the folder instead. The filename is still what
+        # says which tube; only the joint id is taken from the path, and only
+        # when the filename could not supply one, so a file that landed in the
+        # wrong folder is still read by its own name.
+        from_folder = _joint_folder(folders)
+        if from_folder:
+            with_folder = _tokens(from_folder) + joint_parts
+            if _has_number(with_folder):
+                joint_parts = with_folder
+            else:
+                from_folder = ''      # a label like SCANS, not a joint
+
+    if len(joint_parts) < (1 if from_folder else LEAST_JOINT_PARTS):
         return bad(f'joint id is only {len(joint_parts)} part(s) before '
                    f'{rest[0]}; expected client, rig and number')
 
@@ -272,7 +331,7 @@ def read(filename: str, practice: bool = True) -> Name:
 
     return Name(filename=filename, joint='-'.join(joint_parts), what=what,
                 where=where, scan=scan, calibration=calibration,
-                kind=KINDS[ext])
+                kind=KINDS[ext], from_folder=from_folder)
 
 
 #: A run of digits with letter O typed for zero. Only fires on a token that is

@@ -407,7 +407,10 @@ def _rescue_row(state: dict, item: gather.Aside):
     with ui.element('div').style(
             'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; '
             'padding: 6px 0; border-bottom: 1px solid var(--border);'):
-        ui.label(item.filename).classes('ndt-file').style('min-width: 290px')
+        with ui.element('div').style('min-width: 290px'):
+            ui.label(item.shown).classes('ndt-file')
+            if item.folder:
+                ui.label(item.folder).classes('text-xs ndt-dim')
         ui.label(item.why).classes('text-xs ndt-dim').style('min-width: 180px')
 
         ui.select(options=_joint_choices(state), label='joint',

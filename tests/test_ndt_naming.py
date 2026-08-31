@@ -209,3 +209,66 @@ def test_a_joint_number_is_not_mistaken_for_a_marker():
     """48128 must not be read as 4812 with a scan number 8 glued on."""
     got = naming.read('RHI-DODI-48128-GW.scn')
     assert got.joint == 'RHI-DODI-48128' and got.scan == 'S1'
+
+
+# -- when the folder carries the joint -------------------------------------
+#
+# A campaign is laid out one folder per joint as often as it is laid out by
+# type and day. Then the files inside are called MW.scn, and the joint id is
+# on the folder because it would be repetitive in the name.
+#
+# The filename stays authoritative. The folder is read only for a joint id the
+# name could not supply, so a file that landed in the wrong folder is still
+# read by its own name -- which is the premise the whole module rests on.
+
+def test_the_joint_can_come_from_the_folder():
+    got = naming.read('PROJECT/RHI-DODI-53731/MW.scn')
+    assert got.understood
+    assert got.joint == 'RHI-DODI-53731' and got.what == 'MW'
+    assert got.from_folder == 'RHI-DODI-53731'
+
+
+def test_the_joint_folder_is_found_however_deep():
+    got = naming.read('PROJECT/DAY1/BATCH2/RHI-DODI-53731/MW.csv')
+    assert got.joint == 'RHI-DODI-53731'
+
+
+def test_the_folder_and_the_name_can_share_the_joint():
+    """RHI-DODI on the folder, the number in the name."""
+    got = naming.read('PROJECT/RHI-DODI/53731-MW.scn')
+    assert got.joint == 'RHI-DODI-53731'
+
+
+def test_a_type_folder_is_not_a_joint():
+    """GW/ and MT/ say what is inside, not which joint."""
+    got = naming.read('PROJECT/GW/RHI-DODI-53731-BOX-GW.scn')
+    assert got.joint == 'RHI-DODI-53731' and got.from_folder == ''
+
+
+def test_a_label_folder_is_not_a_joint():
+    got = naming.read('PROJECT/SCANS/MW.scn')
+    assert not got.understood
+
+
+def test_the_filename_still_wins_over_the_folder():
+    """
+    The premise of the module. A file that landed in the wrong folder is read
+    by its name, and reading the folder first would undo that.
+    """
+    got = naming.read('PROJECT/RHI-DODI-53731/RHI-DODI-99999-MW.scn')
+    assert got.joint == 'RHI-DODI-99999' and got.from_folder == ''
+
+
+def test_a_bare_name_with_no_folder_still_fails():
+    assert not naming.read('MW.scn').understood
+
+
+def test_the_path_is_the_identity_and_the_name_is_what_is_shown():
+    got = naming.read('PROJECT/RHI-DODI-53731/MW.scn')
+    assert got.filename == 'PROJECT/RHI-DODI-53731/MW.scn'
+    assert got.shown == 'MW.scn'
+
+
+def test_backslashes_are_a_separator_too():
+    got = naming.read(r'PROJECT\RHI-DODI-53731\MW.scn')
+    assert got.joint == 'RHI-DODI-53731' and got.shown == 'MW.scn'

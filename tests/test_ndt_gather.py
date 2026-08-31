@@ -158,3 +158,26 @@ def test_the_summary_counts_what_it_says():
     got = gather.gather(four('TO-DDS3-005') + ['TO-DDS3-006-MW.scn',
                                                'TO-DDS3-006-MW.csv'])
     assert got.summary() == '2 joints · 1 complete · 1 unfinished'
+
+
+# -- one folder per joint --------------------------------------------------
+
+def test_a_campaign_laid_out_one_folder_per_joint():
+    files = [f'PROJECT/RHI-DODI-{n}/{w}.{e}'
+             for n in ('53731', '48128')
+             for w in gather.OWED for e in ('scn', 'csv')]
+    got = gather.gather(files)
+    assert len(got.joints) == 2
+    assert all(j.complete for j in got.joints)
+
+
+def test_same_named_files_in_different_folders_are_different_files():
+    """
+    By name alone MW.scn in sixty joint folders is one file, and fifty-nine
+    joints vanish. The path is the identity for exactly this reason.
+    """
+    files = [f'PROJECT/RHI-DODI-{n}/MW.scn' for n in ('53731', '48128')]
+    got = gather.gather(files)
+    assert len(got.joints) == 2
+    ok, out = got.accounted
+    assert ok and out == 2

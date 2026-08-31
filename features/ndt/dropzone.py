@@ -71,12 +71,18 @@ _SCRIPT = """
     });
   }
 
-  async function walk(entry, out) {
+  /* The path, not just the name. Two reasons, and the second is a bug that
+     would be invisible: a campaign laid out as one folder per joint names its
+     files MW.scn in every one of them, so by name alone sixty files are one
+     file. And when the folder carries the joint id the filename cannot, the
+     path is the only place left to read it from. */
+  async function walk(entry, out, prefix) {
     if (!entry) { return; }
-    if (entry.isFile) { out.push(entry.name); return; }
+    if (entry.isFile) { out.push(prefix + entry.name); return; }
     if (entry.isDirectory) {
       var kids = await readAll(entry.createReader());
-      for (var i = 0; i < kids.length; i++) { await walk(kids[i], out); }
+      var deeper = prefix + entry.name + '/';
+      for (var i = 0; i < kids.length; i++) { await walk(kids[i], out, deeper); }
     }
   }
 
@@ -107,7 +113,7 @@ _SCRIPT = """
     }
     var out = [];
     if (entries.length) {
-      for (i = 0; i < entries.length; i++) { await walk(entries[i], out); }
+      for (i = 0; i < entries.length; i++) { await walk(entries[i], out, ''); }
     } else {
       /* A browser without the entry API still gives loose files. */
       var files = e.dataTransfer.files;
@@ -128,7 +134,10 @@ _SCRIPT = """
     var input = e.target.closest && e.target.closest('[data-ndt-input]');
     if (!input) { return; }
     var out = [], files = input.files, i;
-    for (i = 0; i < files.length; i++) { out.push(files[i].name); }
+    for (i = 0; i < files.length; i++) {
+      /* webkitRelativePath is set by a folder picker and empty otherwise. */
+      out.push(files[i].webkitRelativePath || files[i].name);
+    }
     emitEvent('ndt_names', out);
   });
 })();
