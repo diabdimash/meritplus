@@ -1,0 +1,256 @@
+"""
+What an NDT filename says, and what it means on a riser joint.
+
+An NDT project arrives as hundreds of scan files and their data exports, in
+whatever folders the crew happened to make, named by whoever was holding the
+laptop. The folders are worthless -- the same joint's files are routinely
+spread across three of them -- so nothing here looks at a path. The filename is
+the record.
+
+    <CLIENT>-<RIG>-<JOINT>-[WHERE-]<WHAT>[-SCAN][anything].ext
+
+The part worth knowing is that WHAT is not an arbitrary code. The four scan
+types are the four tubes of a riser joint, which is why there are four:
+
+    MW   the main tube wall
+    BR   the booster line
+    CK   the choke line
+    KL   the kill line
+
+and GW is a girth weld, taken at one of the three places Merit already divides
+a joint into -- BOX, MID and PIN. So a parsed filename is not a label to put in
+a spreadsheet column; it is a component of a riser that Merit has a record for,
+and the whole point of reading the name is to be able to file the scan against
+that component.
+
+Two kinds of file are not results and must never be counted as one. A token
+beginning CAL is a calibration run, done to prove the kit was working; and
+anything with TEST or ELEM in it is somebody's practice scan. Both are kept and
+shown, because they were in the folder and a file nobody can account for is
+worse than a file in the wrong list, but neither makes a joint any more
+complete.
+"""
+
+import re
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+#: The four tubes, by the code the scanner writes. The name beside each is
+#: Merit's, because that is what the scan is eventually filed against.
+LINES = {
+    'MW': 'Main Tube',
+    'BR': 'Mud Boost',
+    'CK': 'Choke Line',
+    'KL': 'Kill Line',
+}
+
+#: The weld type, which unlike the four above is taken at a place rather than
+#: on a tube.
+WELD = 'GW'
+
+#: Where a weld was taken, in Merit's own division of a joint.
+PLACES = {
+    'BOX': 'box',
+    'MID': 'mainTube',
+    'PIN': 'pin',
+}
+
+#: A scan number: S2, SC2, SN2, S10. Files without one are the first scan.
+SCAN = re.compile(r'^S[A-Z]*\d+$')
+FIRST_SCAN = 'S1'
+
+#: Practice files. Matched as substrings because they arrive glued to other
+#: words -- TESTNOB is real. The cost is that a joint genuinely called LATEST
+#: would be set aside; NDT joints are not, and being told about a file is
+#: recoverable in a way that silently counting a practice scan is not.
+PRACTICE = ('TEST', 'ELEM')
+
+#: What a scanner writes and what its export is.
+KINDS = {'.scn': 'scan', '.csv': 'data'}
+
+#: A joint id is at least client, rig and number.
+LEAST_JOINT_PARTS = 3
+
+
+@dataclass(frozen=True)
+class Name:
+    """One filename, read."""
+
+    filename: str
+    #: The joint as written, before it is matched against Merit's roster.
+    #: Deliberately not corrected here -- see `understood` below.
+    joint: str
+    #: 'MW', 'BR', 'CK', 'KL' or 'GW'.
+    what: str
+    #: 'BOX', 'MID' or 'PIN' for a weld; None for a line scan.
+    where: Optional[str]
+    scan: str
+    #: A calibration run rather than a result.
+    calibration: bool
+    #: 'scan' for .scn, 'data' for .csv.
+    kind: str
+    #: Empty when the name was understood, otherwise why it was not.
+    trouble: str = ''
+
+    @property
+    def understood(self) -> bool:
+        return not self.trouble
+
+    @property
+    def counts(self) -> bool:
+        """Whether this file makes a joint any more complete."""
+        return self.understood and not self.calibration
+
+    @property
+    def component(self) -> Optional[str]:
+        """Merit's component this belongs to, where the name says."""
+        if self.what == WELD:
+            return PLACES.get(self.where or '')
+        return 'mainTube' if self.what == 'MW' else None
+
+    @property
+    def part(self) -> str:
+        """What it is, in words, for a person reading a list."""
+        if self.what == WELD:
+            place = {'BOX': 'box end', 'MID': 'mid joint',
+                     'PIN': 'pin end'}.get(self.where or '', 'unplaced')
+            return f'Girth weld, {place}'
+        return LINES.get(self.what, self.what)
+
+
+def _tokens(stem: str) -> list:
+    """
+    The name in pieces, with the ways it is mistyped already gone.
+
+    Doubled dashes and underscores are separators typed twice or typed wrong;
+    an empty piece is never meaningful, so both collapse rather than becoming
+    a token that matches nothing.
+    """
+    return [piece for piece in re.split(r'[-_\s]+', stem.upper()) if piece]
+
+
+def _is_calibration(token: str) -> bool:
+    """CAL, CALOUT, CAL5, CALIN -- all of them, one rule."""
+    return token.startswith('CAL')
+
+
+def _anchor(tokens: list) -> int:
+    """
+    Where the joint id stops: the first token that says what the file is.
+
+    Leftmost, not rightmost, and that is the whole trick. Read from the right,
+    a name like ...-BOX-S2-GW hands the joint everything up to the final GW,
+    inventing a joint that does not exist and that no other file shares. Read
+    from the left, BOX ends the joint and the rest describes the scan.
+    """
+    for at, token in enumerate(tokens):
+        if token in LINES or token == WELD or token in PLACES \
+                or _is_calibration(token):
+            return at
+    return -1
+
+
+def read(filename: str) -> Name:
+    """
+    Read one filename. Never raises: a name it cannot read comes back saying so.
+
+    Nothing is discarded. A file that makes no sense is still a file somebody
+    put in the folder, and it is returned with `trouble` set so it can be shown
+    rather than dropped -- an NDT project where the tool quietly ignored eleven
+    files is worse than one where it lists them.
+    """
+    dot = filename.rfind('.')
+    stem, ext = (filename[:dot], filename[dot:].lower()) if dot > 0 \
+        else (filename, '')
+
+    def bad(why: str) -> Name:
+        return Name(filename=filename, joint='', what='', where=None,
+                    scan=FIRST_SCAN, calibration=False,
+                    kind=KINDS.get(ext, ''), trouble=why)
+
+    if ext not in KINDS:
+        return bad(f'not a scan or a data export ({ext or "no extension"})')
+
+    upper = stem.upper()
+    for word in PRACTICE:
+        if word in upper:
+            return bad(f'practice file: the name contains {word}')
+
+    tokens = _tokens(stem)
+    at = _anchor(tokens)
+    if at < 0:
+        return bad('no scan type in the name (expected one of '
+                   + ', '.join([*LINES, WELD]) + ')')
+
+    joint_parts, rest = tokens[:at], tokens[at:]
+
+    # A scan number is written wherever the inspector got to it, including
+    # before the type -- TO-DDS3-005-S2-MW. Left in the joint id it makes a
+    # second joint out of the same pipe, so it is lifted out; but only while
+    # what remains is still a joint id, so a rig genuinely called S2 keeps its
+    # name and the file goes to review rather than losing a part quietly.
+    ahead = [t for t in joint_parts if SCAN.match(t)]
+    if ahead and len(joint_parts) - len(ahead) >= LEAST_JOINT_PARTS:
+        joint_parts = [t for t in joint_parts if not SCAN.match(t)]
+    else:
+        ahead = []
+
+    if len(joint_parts) < LEAST_JOINT_PARTS:
+        return bad(f'joint id is only {len(joint_parts)} part(s) before '
+                   f'{rest[0]}; expected client, rig and number')
+
+    what = next((t for t in rest if t in LINES or t == WELD), '')
+    where = next((t for t in rest if t in PLACES), None)
+    scan = next((t for t in rest if SCAN.match(t)), ahead[0] if ahead
+                else FIRST_SCAN)
+    calibration = any(_is_calibration(t) for t in rest)
+
+    if not what:
+        # Reached by a name anchored on a place or a calibration token with no
+        # type after it: CLIENT-RIG-005-BOX-S2. It is a weld by every other
+        # sign, and saying so is better than sending it to review for a letter
+        # pair the inspector left off.
+        what = WELD if (where or calibration) else ''
+    if not what:
+        return bad('a place but no scan type in the name')
+
+    return Name(filename=filename, joint='-'.join(joint_parts), what=what,
+                where=where, scan=scan, calibration=calibration,
+                kind=KINDS[ext])
+
+
+#: A run of digits with letter O typed for zero. Only fires on a token that is
+#: otherwise all digits, so 10FT and 1OMHZ are left alone.
+_OH = re.compile(r'^[0-9O]+$')
+
+
+def tidy(joint: str) -> str:
+    """
+    The joint id with the unambiguous mistypings put right.
+
+    Only the ones that cannot mean anything else: a letter O inside a run of
+    digits is a zero, because there is no joint numbered with a letter. Rig
+    name misspellings -- DSS3 for DDS3 -- are deliberately NOT corrected here.
+    They were, by a hardcoded rule, and a hardcoded rule cannot tell a typo
+    from a rig that really is called DSS. Merit knows every joint on the rig;
+    matching against that roster settles it with evidence instead of a guess,
+    which is what features/ndt/match.py does.
+    """
+    out = []
+    for token in joint.upper().split('-'):
+        if _OH.match(token) and 'O' in token:
+            token = token.replace('O', '0')
+        out.append(token)
+    return '-'.join(out)
+
+
+def number_of(joint: str) -> Tuple[str, str]:
+    """
+    A joint id split into what identifies the rig and what identifies the joint.
+
+    The last piece is the joint number and everything before it says whose rig
+    it is. Kept apart because matching wants them apart: the number is what
+    appears on Merit's joint, the prefix is what tells two rigs apart.
+    """
+    parts = tidy(joint).split('-')
+    return '-'.join(parts[:-1]), parts[-1] if parts else ''

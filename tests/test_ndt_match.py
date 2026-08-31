@@ -1,0 +1,197 @@
+"""
+Placing gathered files on the joints Merit actually holds.
+
+The case worth reading first is the rig misspelling. The old tool corrected
+DSS to DDS with a hardcoded rule; here nothing is corrected, and both spellings
+land on the same joint because the joint number is the identifier and the rest
+of the id is context typed by hand.
+"""
+
+from features.ndt import gather, match
+
+
+def roster(*pairs):
+    """Merit rows: (id, jointNumber, serialNumber)."""
+    return [{'id': i, 'jointNumber': n, 'serialNumber': s} for i, n, s in pairs]
+
+
+RIG = roster(('r-5', '005', '11053607-001-76192'),
+             ('r-6', '006', '11053607-001-76193'),
+             ('r-7', '007', '11053607-001-76194'))
+
+
+def files(joint):
+    return [f'{joint}-{w}.{e}' for w in gather.OWED for e in ('scn', 'csv')]
+
+
+def placed(joint_id, rows=RIG):
+    got = gather.gather(files(joint_id))
+    return match.resolve(got.joints, rows)[0]
+
+
+# -- the point of the module ----------------------------------------------
+
+def test_a_rig_misspelling_lands_on_the_right_joint_anyway():
+    """No DSS -> DDS rule anywhere. The joint number does the work."""
+    assert placed('TO-DDS3-005').riser.id == 'r-5'
+    assert placed('TO-DSS3-005').riser.id == 'r-5'
+
+
+def test_and_so_does_a_typed_zero():
+    assert placed('TO-DDS3-OO5').riser.id == 'r-5'
+
+
+def test_a_wholly_different_client_prefix_still_matches():
+    """The prefix is context, not an identifier."""
+    assert placed('XX-WHATEVER-005').riser.id == 'r-5'
+
+
+# -- how a number is written ----------------------------------------------
+
+def test_leading_zeros_do_not_matter():
+    assert placed('TO-DDS3-5', roster(('r-5', '005', 'x'))).riser.id == 'r-5'
+    assert placed('TO-DDS3-005', roster(('r-5', '5', 'x'))).riser.id == 'r-5'
+
+
+def test_a_joint_number_with_a_prefix_on_merits_side():
+    assert placed('TO-DDS3-005', roster(('r-5', 'LGS-005', 'x'))).riser.id == 'r-5'
+
+
+def test_a_campaign_that_names_files_by_serial():
+    got = gather.gather(files('TO-DDS3-11053607-001-76192'))
+    found = match.resolve(got.joints, RIG)[0]
+    assert found.placed and found.riser.id == 'r-5'
+
+
+def test_the_tail_of_a_serial_is_enough():
+    assert placed('TO-DDS3-76193').riser.id == 'r-6'
+
+
+# -- when it should not guess ---------------------------------------------
+
+def test_a_number_no_joint_has_is_not_placed():
+    found = placed('TO-DDS3-999')
+    assert not found.placed and not found.ambiguous
+    assert found.state == 'unplaced'
+    assert '999' in found.how
+
+
+def test_two_joints_sharing_a_number_ask_rather_than_pick():
+    two = roster(('r-a', '005', 'aaa'), ('r-b', '005', 'bbb'))
+    found = placed('TO-DDS3-005', two)
+    assert not found.placed
+    assert found.ambiguous and len(found.candidates) == 2
+    assert found.state == 'ambiguous'
+
+
+def test_an_empty_roster_places_nothing_and_does_not_raise():
+    found = placed('TO-DDS3-005', [])
+    assert found.state == 'unplaced'
+
+
+def test_rows_missing_fields_do_not_raise():
+    found = placed('TO-DDS3-005', [{'id': 'r-1'}, {}])
+    assert found.state == 'unplaced'
+
+
+# -- what it says at the end ----------------------------------------------
+
+def test_the_summary_counts_each_outcome():
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DDS3-999'))
+    found = match.resolve(got.joints, RIG)
+    assert match.summary(found) == '1 matched · 1 not on this rig'
+
+
+def test_the_summary_mentions_a_choice_when_there_is_one():
+    two = roster(('r-a', '005', 'aaa'), ('r-b', '005', 'bbb'))
+    got = gather.gather(files('TO-DDS3-005'))
+    assert 'need a choice' in match.summary(match.resolve(got.joints, two))
+
+
+def test_how_says_what_matched_it():
+    assert placed('TO-DDS3-005').how == 'joint number'
+
+
+# -- the payoff: piles that turn out to be one joint ----------------------
+
+def test_two_spellings_of_a_rig_become_one_joint():
+    """
+    The whole reason for matching against the roster instead of correcting
+    names. Nothing about the strings DDS3 and DSS3 says they are the same rig;
+    joint 005 existing says it.
+    """
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DSS3-005'))
+    assert len(got.joints) == 2, 'gathering cannot know they are one'
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert len(merged) == 1
+    assert merged[0].riser.id == 'r-5'
+
+
+def test_and_the_merged_joint_is_counted_right():
+    """
+    Half the files under each spelling. Apart, each half looks unfinished and
+    somebody is sent offshore to rescan a joint that was finished.
+    """
+    half = ['TO-DDS3-005-MW.scn', 'TO-DDS3-005-MW.csv',
+            'TO-DDS3-005-BR.scn', 'TO-DDS3-005-BR.csv']
+    rest = ['TO-DSS3-005-CK.scn', 'TO-DSS3-005-CK.csv',
+            'TO-DSS3-005-KL.scn', 'TO-DSS3-005-KL.csv']
+    got = gather.gather(half + rest)
+    assert not any(j.complete for j in got.joints)
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert len(merged) == 1
+    assert merged[0].joint.complete
+
+
+def test_merging_keeps_every_spelling():
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DSS3-005'))
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert merged[0].joint.spellings == {'TO-DDS3-005', 'TO-DSS3-005'}
+
+
+def test_merging_loses_no_files():
+    both = files('TO-DDS3-005') + files('TO-DSS3-005')
+    got = gather.gather(both)
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert sum(m.joint.files for m in merged) == len(both)
+
+
+def test_unplaced_joints_are_never_merged_together():
+    """Two joints nobody could place are not thereby the same joint."""
+    got = gather.gather(files('TO-DDS3-998') + files('TO-DDS3-999'))
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert len(merged) == 2
+
+
+def test_merging_is_harmless_when_there_is_nothing_to_merge():
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DDS3-006'))
+    found = match.resolve(got.joints, RIG)
+    assert len(match.merge(found)) == 2
+
+
+def test_merging_says_that_it_happened():
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DSS3-005'))
+    merged = match.merge(match.resolve(got.joints, RIG))
+    assert 'another way' in merged[0].how
+
+
+def test_merging_keeps_the_file_accounting_honest():
+    """
+    absorb moves files by reference. A joint that kept its copy would be
+    counted twice and the accounting would report more files out than went in.
+    It did, once, which is why this test exists.
+    """
+    both = files('TO-DDS3-005') + files('TO-DSS3-005') + ['readme.txt']
+    got = gather.gather(both)
+    match.merge(match.resolve(got.joints, RIG))
+    ok, out = got.accounted
+    assert ok, f'{out} out of {got.seen} in'
+
+
+def test_an_absorbed_joint_says_what_it_became():
+    got = gather.gather(files('TO-DDS3-005') + files('TO-DSS3-005'))
+    match.merge(match.resolve(got.joints, RIG))
+    gone = [j for j in got.joints if j.absorbed]
+    assert len(gone) == 1
+    assert gone[0].absorbed == 'TO-DDS3-005'
+    assert gone[0].files == 0

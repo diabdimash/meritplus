@@ -1,0 +1,198 @@
+"""
+Which joint on the rig each pile of files actually belongs to.
+
+This is where the old approach is deliberately abandoned. It corrected joint
+ids with hardcoded rules -- DSS3 became DDS3, always -- which works until
+somebody has a rig really called DSS, and cannot ever tell you which it was.
+The rule was a guess written down.
+
+Merit knows every joint on the rig. So the joint number is matched against
+that roster, and the rest of the id is treated as what it is: context typed by
+hand, useful for telling two rigs apart and worth nothing as an identifier. A
+file saying DSS3-005 and a file saying DDS3-005 both land on joint 005 because
+joint 005 exists and there is no joint DSS3; no rule required, and the answer
+carries its evidence.
+
+Three outcomes, and the difference between them is the point:
+
+    matched      one joint on the rig has this number
+    ambiguous    more than one does, so a person chooses
+    unplaced     none does, and the files are shown rather than filed
+
+Nothing is guessed at when the evidence is thin. An unplaced joint is a
+question for somebody who knows the campaign, not a thing to resolve by
+picking the nearest string.
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional
+
+from features.ndt.gather import Joint
+
+#: Punctuation and spacing differ between how Merit stores a number and how an
+#: inspector types it. Compared without either, they agree.
+_LOOSE = re.compile(r'[^0-9A-Z]')
+
+
+def loose(text) -> str:
+    """A number with everything that is not part of it taken out."""
+    return _LOOSE.sub('', str(text or '').upper())
+
+
+def _digits(text) -> str:
+    """Just the digits, with leading zeros dropped: 005, 0005 and 5 agree."""
+    found = re.sub(r'\D', '', str(text or ''))
+    return found.lstrip('0') or ('0' if found else '')
+
+
+@dataclass
+class Riser:
+    """One joint on the rig, as Merit holds it."""
+
+    id: str
+    number: str
+    serial: str
+
+    @classmethod
+    def from_row(cls, row: Dict) -> 'Riser':
+        return cls(id=str(row.get('id') or ''),
+                   number=str(row.get('jointNumber') or '').strip(),
+                   serial=str(row.get('serialNumber') or '').strip())
+
+
+@dataclass
+class Match:
+    """One gathered joint, and what it turned out to be on the rig."""
+
+    joint: Joint
+    riser: Optional[Riser] = None
+    #: Every riser that could be meant, when more than one could.
+    candidates: List[Riser] = field(default_factory=list)
+    #: How it was matched, or why it was not.
+    how: str = ''
+
+    @property
+    def placed(self) -> bool:
+        return self.riser is not None
+
+    @property
+    def ambiguous(self) -> bool:
+        return self.riser is None and len(self.candidates) > 1
+
+    @property
+    def state(self) -> str:
+        if self.placed:
+            return 'matched'
+        return 'ambiguous' if self.ambiguous else 'unplaced'
+
+
+def _index(risers: Iterable[Riser]) -> Dict[str, List[Riser]]:
+    """
+    The roster, keyed every way a filename might refer to a joint.
+
+    One riser appears under several keys -- its number, its number without
+    leading zeros, its serial, and the tail of its serial -- because which of
+    those an inspector typed is not knowable in advance.
+    """
+    by: Dict[str, List[Riser]] = {}
+
+    def put(key: str, riser: Riser):
+        if key:
+            here = by.setdefault(key, [])
+            if riser not in here:
+                here.append(riser)
+
+    for riser in risers:
+        put(loose(riser.number), riser)
+        put(_digits(riser.number), riser)
+        put(loose(riser.serial), riser)
+        # Split the serial as written. loose() has already taken the dashes
+        # out, so splitting its result on a dash returns the whole string and
+        # the tail rule silently never fires.
+        tail = riser.serial.rsplit('-', 1)[-1]
+        put(loose(tail), riser)
+        put(_digits(tail), riser)
+    return by
+
+
+def resolve(joints: Iterable[Joint], rows: Iterable[Dict]) -> List[Match]:
+    """
+    Place every gathered joint on the rig, or say why it could not be placed.
+
+    The joint number is tried first as written and then as a bare number, so
+    005 finds joint 5 and joint 0005. The full id is tried too, for a campaign
+    that names files by serial rather than by joint number.
+    """
+    risers = [Riser.from_row(r) for r in rows]
+    by = _index(risers)
+    out = []
+
+    for joint in joints:
+        tries = (
+            (loose(joint.number), 'joint number'),
+            (_digits(joint.number), 'joint number, leading zeros aside'),
+            (loose(joint.id), 'serial number'),
+        )
+        placed = None
+        for key, how in tries:
+            found = by.get(key) or []
+            if len(found) == 1:
+                placed = Match(joint=joint, riser=found[0], how=how)
+                break
+            if len(found) > 1:
+                placed = Match(joint=joint, candidates=list(found),
+                               how=f'{len(found)} joints share this '
+                                   f'{how.split(",")[0]}')
+                break
+        out.append(placed or Match(
+            joint=joint,
+            how=f'no joint numbered {joint.number} on this rig'))
+    return out
+
+
+def merge(matches: List[Match]) -> List[Match]:
+    """
+    Fold together the piles that turned out to be the same joint.
+
+    This is the payoff of matching against the roster rather than correcting
+    names. Two piles reaching the same riser are the same joint by the only
+    authority that can say so, and left apart they are worse than untidy: a
+    joint whose files were typed two ways shows up twice, each half looking
+    incomplete, and somebody is sent offshore to rescan a joint that was
+    finished.
+
+    Order is kept. The first pile seen takes in the others, so the id shown is
+    the one most of the files agreed on rather than whichever sorted first.
+    """
+    out: List[Match] = []
+    held: Dict[str, Match] = {}
+    for found in matches:
+        if not found.placed:
+            out.append(found)
+            continue
+        already = held.get(found.riser.id)
+        if already is None:
+            held[found.riser.id] = found
+            out.append(found)
+            continue
+        already.joint.absorb(found.joint)
+        # Said whether or not the two were matched the same way. That a joint's
+        # files were typed two ways is worth knowing at the source, and it is
+        # the one thing a merge hides if it goes unmentioned.
+        if 'another way' not in already.how:
+            already.how = f'{already.how}, and files typed another way'
+    return out
+
+
+def summary(matches: List[Match]) -> str:
+    """What the matching came to, in one line."""
+    placed = sum(m.placed for m in matches)
+    unsure = sum(m.ambiguous for m in matches)
+    lost = len(matches) - placed - unsure
+    parts = [f'{placed} matched']
+    if unsure:
+        parts.append(f'{unsure} need a choice')
+    if lost:
+        parts.append(f'{lost} not on this rig')
+    return ' · '.join(parts)

@@ -1,0 +1,168 @@
+"""
+Reading an NDT filename.
+
+The cases here are the ones the folders actually contain: typed by different
+inspectors, on different days, with the scan number in a different place each
+time. Every one of them is a shape that was seen rather than one that was
+imagined, which is why some of them look unreasonable.
+"""
+
+from features.ndt import naming
+
+
+def test_a_plain_line_scan():
+    got = naming.read('TO-DDS3-005-MW.scn')
+    assert got.understood
+    assert got.joint == 'TO-DDS3-005'
+    assert got.what == 'MW'
+    assert got.kind == 'scan'
+    assert got.scan == 'S1'
+    assert not got.calibration
+
+
+def test_the_data_export_beside_it():
+    got = naming.read('TO-DDS3-005-MW.csv')
+    assert got.understood and got.kind == 'data' and got.what == 'MW'
+
+
+def test_each_type_is_a_tube_of_the_joint():
+    """Which is why there are four of them and not four hundred."""
+    assert naming.read('TO-DDS3-005-BR.scn').part == 'Mud Boost'
+    assert naming.read('TO-DDS3-005-CK.scn').part == 'Choke Line'
+    assert naming.read('TO-DDS3-005-KL.scn').part == 'Kill Line'
+    assert naming.read('TO-DDS3-005-MW.scn').part == 'Main Tube'
+
+
+def test_a_weld_says_where_it_was_taken():
+    got = naming.read('TO-DDS3-005-BOX-GW.scn')
+    assert got.what == 'GW' and got.where == 'BOX'
+    assert got.component == 'box'
+    assert got.part == 'Girth weld, box end'
+
+
+def test_the_three_places_are_merits_own_components():
+    assert naming.read('TO-DDS3-005-BOX-GW.scn').component == 'box'
+    assert naming.read('TO-DDS3-005-MID-GW.scn').component == 'mainTube'
+    assert naming.read('TO-DDS3-005-PIN-GW.scn').component == 'pin'
+
+
+def test_a_scan_number_wherever_it_was_put():
+    for name in ('TO-DDS3-005-MW-S2.scn', 'TO-DDS3-005-S2-MW.scn',
+                 'TO-DDS3-005-MW-S2-EXTRA.scn'):
+        assert naming.read(name).scan == 'S2', name
+
+
+def test_scan_numbers_are_written_several_ways():
+    assert naming.read('TO-DDS3-005-MW-SC2.scn').scan == 'SC2'
+    assert naming.read('TO-DDS3-005-MW-SN2.scn').scan == 'SN2'
+    assert naming.read('TO-DDS3-005-MW-S10.scn').scan == 'S10'
+
+
+def test_no_scan_number_is_the_first_scan():
+    assert naming.read('TO-DDS3-005-MW.scn').scan == 'S1'
+
+
+# -- the trick that stops phantom joints ----------------------------------
+
+def test_the_joint_ends_at_the_first_marker_not_the_last():
+    """
+    Read from the right, this hands the joint 'TO-DDS3-005-BOX-S2' and invents
+    a joint no other file belongs to. Read from the left, BOX ends it.
+    """
+    got = naming.read('TO-DDS3-005-BOX-S2-GW.scn')
+    assert got.joint == 'TO-DDS3-005'
+    assert got.what == 'GW' and got.where == 'BOX' and got.scan == 'S2'
+
+
+def test_a_place_with_no_type_is_still_a_weld():
+    got = naming.read('TO-DDS3-005-BOX-S2.scn')
+    assert got.understood and got.what == 'GW' and got.where == 'BOX'
+
+
+# -- what must never be counted -------------------------------------------
+
+def test_calibration_is_kept_but_never_counted():
+    for name in ('TO-DDS3-005-CAL-GW.scn', 'TO-DDS3-005-CALOUT-TOFD-GW.scn',
+                 'TO-DDS3-005-CAL5-MW.scn', 'TO-DDS3-005-CAL-IN-MW.scn'):
+        got = naming.read(name)
+        assert got.calibration, name
+        assert got.understood, name          # kept, and shown
+        assert not got.counts, name          # but proves nothing about a joint
+
+
+def test_practice_files_are_set_aside():
+    for name in ('TO-DDS3-005-TEST-MW.scn', 'TO-DDS3-TESTNOB-005-MW.scn',
+                 'TO-DDS3-005-ELEM-MW.scn'):
+        got = naming.read(name)
+        assert not got.understood, name
+        assert 'practice' in got.trouble, name
+
+
+def test_a_glued_practice_word_is_still_caught():
+    """TESTNOB is real, which is why this matches a substring."""
+    assert not naming.read('TO-DDS3-TESTNOB-005-MW.scn').understood
+
+
+def test_the_cost_of_that_is_admitted():
+    """A joint genuinely called LATEST would be set aside. Known, and shown."""
+    got = naming.read('TO-LATEST-005-MW.scn')
+    assert not got.understood and 'TEST' in got.trouble
+
+
+# -- names that cannot be read come back saying why ------------------------
+
+def test_no_type_at_all():
+    got = naming.read('TO-DDS3-005-SOMETHING.scn')
+    assert not got.understood and 'no scan type' in got.trouble
+
+
+def test_too_few_parts_before_the_type():
+    got = naming.read('DDS3-MW.scn')
+    assert not got.understood and 'joint id is only' in got.trouble
+
+
+def test_a_file_that_is_neither_a_scan_nor_an_export():
+    got = naming.read('notes.txt')
+    assert not got.understood and 'not a scan' in got.trouble
+
+
+def test_nothing_ever_raises():
+    for name in ('', '.', '-', '.scn', 'x.scn', '---.csv', 'a-b-c-.scn'):
+        got = naming.read(name)
+        assert isinstance(got, naming.Name), name
+
+
+# -- separators typed twice or typed wrong ---------------------------------
+
+def test_doubled_and_wrong_separators_collapse():
+    for name in ('TO--DDS3-005-MW.scn', 'TO-DDS3_005-MW.scn',
+                 'TO-DDS3 005-MW.scn'):
+        assert naming.read(name).joint.replace('_', '-') == 'TO-DDS3-005', name
+
+
+def test_case_does_not_matter():
+    assert naming.read('to-dds3-005-mw.scn').what == 'MW'
+
+
+# -- tidying, and what it deliberately does not do -------------------------
+
+def test_letter_o_in_a_number_is_a_zero():
+    assert naming.tidy('TO-DDS3-OO5') == 'TO-DDS3-005'
+
+
+def test_a_real_alphanumeric_token_is_left_alone():
+    assert naming.tidy('TO-DDS3-10FT') == 'TO-DDS3-10FT'
+    assert naming.tidy('TO-DDS3-1OMHZ') == 'TO-DDS3-1OMHZ'
+
+
+def test_a_rig_misspelling_is_not_guessed_at():
+    """
+    DSS3 is left as it is. A hardcoded DSS -> DDS rule cannot tell a typo from
+    a rig that really is called DSS; Merit's roster can, and that is where the
+    question is settled.
+    """
+    assert naming.tidy('TO-DSS3-005') == 'TO-DSS3-005'
+
+
+def test_the_number_is_separable_from_the_rig():
+    assert naming.number_of('TO-DDS3-OO5') == ('TO-DDS3', '005')
