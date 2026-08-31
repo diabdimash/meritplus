@@ -14,6 +14,7 @@ it to; the session one was never called from anywhere.
 
 import asyncio
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,23 @@ from core.job_manager import JobStatus, job_manager
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def never_the_real_storage(tmp_path, monkeypatch):
+    """
+    No test may reach the real .nicegui, whether it says storage or not.
+
+    Written after a test that only asked for the `outputs` fixture called
+    sweep(), which reaches every sweep there is, and removed ninety-six files
+    from the checkout it was running in. The `outputs` fixture has guarded
+    against exactly this since it was written; the storage sweep arrived later
+    and was only guarded where it was named.
+    """
+    somewhere_else = tmp_path / 'not-the-real-nicegui'
+    somewhere_else.mkdir()
+    monkeypatch.setattr(housekeeping, '_storage_dir', lambda: somewhere_else)
+    return somewhere_else
 
 
 @pytest.fixture
@@ -214,7 +232,10 @@ def test_the_sweep_never_raises(outputs, monkeypatch):
                         lambda *a, **kw: (_ for _ in ()).throw(OSError('disk')))
     monkeypatch.setattr(housekeeping, 'prune_files',
                         lambda *a, **kw: (_ for _ in ()).throw(OSError('disk')))
-    assert housekeeping.sweep() == {'jobs': 0, 'sessions': 0, 'files': 0}
+    monkeypatch.setattr(housekeeping, 'prune_user_storage',
+                        lambda *a, **kw: (_ for _ in ()).throw(OSError('disk')))
+    assert housekeeping.sweep() == {'jobs': 0, 'sessions': 0, 'files': 0,
+                                    'storage': 0}
 
 
 def test_starting_without_a_loop_says_so_rather_than_raising():
@@ -314,3 +335,142 @@ def test_a_bad_retention_in_the_environment_falls_back_to_keeping(monkeypatch):
     assert _env_hours('SOME_RETENTION', 0) == 0
     monkeypatch.setenv('SOME_RETENTION', '6')
     assert _env_hours('SOME_RETENTION', 0) == 6
+
+
+# -- browser storage -------------------------------------------------------
+#
+# NiceGUI writes one file per browser session into .nicegui/ and removes it for
+# none of them. It prunes the tab storage beside it and not this. The checkout
+# these tests were written in had a hundred and twelve, ten holding an email
+# address, none of which anything would ever have taken off the disk.
+
+@pytest.fixture
+def storage(never_the_real_storage, monkeypatch):
+    """The stand-in .nicegui, with a deployment's settings on it."""
+    from nicegui import app
+    monkeypatch.setattr(housekeeping, '_live_sessions', set)
+    monkeypatch.setattr(settings, 'USER_STORAGE_RETENTION_HOURS', 30 * 24)
+    assert app is not None          # the import is the point: it must exist
+    return never_the_real_storage
+
+
+def stored(root, sid, held, age):
+    """A browser storage file holding `held`, last written `age` ago."""
+    import json
+    import os
+    path = root / f'storage-user-{sid}.json'
+    path.write_text(json.dumps(held), encoding='utf-8')
+    when = (datetime.now() - age).timestamp()
+    os.utime(path, (when, when))
+    return path
+
+
+def test_a_pointer_to_a_session_that_has_gone_is_swept(storage):
+    """
+    `sid` indexes core.session's table, which is memory: it is emptied after
+    twelve idle hours and by every restart. A file holding nothing else points
+    at something that has already gone.
+    """
+    dead = stored(storage, 'aaa', {'sid': 'aaa'}, 2 * DAY)
+    assert housekeeping.prune_user_storage() == 1
+    assert not dead.exists()
+
+
+def test_a_pointer_is_kept_while_what_it_points_at_could_live(storage):
+    fresh = stored(storage, 'bbb', {'sid': 'bbb'}, HOUR)
+    assert housekeeping.prune_user_storage() == 0
+    assert fresh.exists()
+
+
+def test_a_remembered_email_is_kept_far_longer_than_a_pointer(storage):
+    """Past the session timeout, well short of the retention."""
+    known = stored(storage, 'ccc', {'sid': 'ccc', 'email': 'a@b.c'}, 5 * DAY)
+    assert housekeeping.prune_user_storage() == 0
+    assert known.exists()
+
+
+def test_a_remembered_email_goes_in_the_end(storage):
+    old = stored(storage, 'ddd', {'sid': 'ddd', 'email': 'a@b.c'}, 400 * DAY)
+    assert housekeeping.prune_user_storage() == 1
+    assert not old.exists()
+
+
+def test_a_file_that_will_not_parse_is_worth_nothing_to_anyone(storage):
+    """NiceGUI reads it, fails the same way, and carries on with an empty dict."""
+    broken = storage / 'storage-user-eee.json'
+    broken.write_text('{not json', encoding='utf-8')
+    import os
+    when = (datetime.now() - 2 * DAY).timestamp()
+    os.utime(broken, (when, when))
+    assert housekeeping.prune_user_storage() == 1
+    assert not broken.exists()
+
+
+def test_a_session_this_process_is_holding_open_is_left_alone(storage, monkeypatch):
+    """Sweeping a file in use is work done to have NiceGUI write it again."""
+    live = stored(storage, 'fff', {'sid': 'fff'}, 400 * DAY)
+    monkeypatch.setattr(housekeeping, '_live_sessions', lambda: {'fff'})
+    assert housekeeping.prune_user_storage() == 0
+    assert live.exists()
+
+
+def test_the_general_storage_is_never_swept(storage):
+    """It is the app's own, not a browser's, however old it gets."""
+    import os
+    shared = storage / 'storage-general.json'
+    shared.write_text('{"anything": 1}', encoding='utf-8')
+    when = (datetime.now() - 400 * DAY).timestamp()
+    os.utime(shared, (when, when))
+    housekeeping.prune_user_storage()
+    assert shared.exists()
+
+
+def test_a_retention_of_zero_keeps_everything(storage, monkeypatch):
+    monkeypatch.setattr(settings, 'USER_STORAGE_RETENTION_HOURS', 0)
+    kept = stored(storage, 'ggg', {'sid': 'ggg'}, 400 * DAY)
+    assert housekeeping.prune_user_storage() == 0
+    assert kept.exists()
+
+
+def test_browser_storage_is_swept_by_default(monkeypatch):
+    """
+    Unlike outputs, which default to keeping. These are not anybody's work:
+    what is lost is a remembered email address, and being signed in is held
+    somewhere else entirely.
+    """
+    from config.settings import Settings
+    assert Settings.USER_STORAGE_RETENTION_HOURS == 30 * 24
+
+
+def test_a_missing_storage_folder_is_not_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(housekeeping, '_storage_dir', lambda: tmp_path / 'nope')
+    monkeypatch.setattr(settings, 'USER_STORAGE_RETENTION_HOURS', 24)
+    assert housekeeping.prune_user_storage() == 0
+
+
+def test_the_sweep_runs_it_and_says_so(storage):
+    stored(storage, 'hhh', {'sid': 'hhh'}, 400 * DAY)
+    done = housekeeping.sweep()
+    assert done['storage'] == 1
+
+
+def test_a_failing_storage_sweep_does_not_stop_the_others(monkeypatch):
+    """Nothing here is allowed to take the loop down with it."""
+    def broken():
+        raise OSError('disk went away')
+    monkeypatch.setattr(housekeeping, 'prune_user_storage', broken)
+    done = housekeeping.sweep()
+    assert done['storage'] == 0
+
+
+def test_no_test_here_can_reach_the_real_storage_folder(never_the_real_storage):
+    """
+    The guard, asserted rather than assumed.
+
+    It is autouse, so this passes whether or not the test asks for it -- which
+    is the point: a test added later that calls sweep() and never says the word
+    storage is covered too.
+    """
+    from nicegui import app
+    assert housekeeping._storage_dir() == never_the_real_storage
+    assert housekeeping._storage_dir() != Path(app.storage.path)

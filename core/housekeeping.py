@@ -1,13 +1,16 @@
 """
 The sweep that keeps a long running process from filling up.
 
-Three things accumulated and nothing removed any of them. Jobs stayed in memory
+Four things accumulated and nothing removed any of them. Jobs stayed in memory
 for the life of the process; sessions stayed with them, each holding somebody's
-Merit cookies long after they had gone; and files were written to outputs and
-never taken away, which on this machine had reached 1.7 GB across a thousand
-files before anybody looked.
+Merit cookies long after they had gone; files were written to outputs and never
+taken away, which on this machine had reached 1.7 GB across a thousand files
+before anybody looked; and NiceGUI wrote a storage file for every browser it
+ever answered and removed it for none of them, which is a hundred and twelve
+files here after an afternoon of restarts, ten of them holding somebody's email
+address with nothing that would ever take it off the disk.
 
-All three already had a way to clean them up. The job sweep was written and
+Three of the four already had a way to clean them up. The job sweep was written and
 commented out at the call site, because it was started with asyncio.create_task
 from a synchronous function that runs before there is a loop to attach it to.
 Session pruning was written and never called at all. File retention was never
@@ -21,14 +24,23 @@ app generates a document, somebody downloads it or it is filed into Merit, and
 Merit is the record from then on. Jobs and sessions are swept either way: they
 are memory rather than anybody's files, and nothing is lost by dropping them.
 
+Browser storage is swept either way too, for the same reason: what NiceGUI
+leaves in .nicegui/ is a remembered email address and a remembered document
+type, not anybody's work and not anybody's session. Being signed in is held in
+core.session, in memory, and is already gone twelve idle hours or one restart
+before any of this applies.
+
 Nothing here is allowed to raise. A sweep that fails takes the loop down with
 it and the leak comes back silently, which is worse than a file left on disk.
 """
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from nicegui import app
 
 from config.settings import settings
 from core import session
@@ -52,6 +64,11 @@ def temp_retention() -> Optional[timedelta]:
 def output_retention() -> Optional[timedelta]:
     """Reports, certificates, filled spreadsheets. What somebody asked for."""
     return _retention(settings.OUTPUT_RETENTION_HOURS)
+
+
+def storage_retention() -> Optional[timedelta]:
+    """A browser's remembered email and preferences, in .nicegui/."""
+    return _retention(settings.USER_STORAGE_RETENTION_HOURS)
 
 #: Swept, with what they hold and how long it lives.
 #:   - outputs/          disposition reports, written to the root
@@ -134,6 +151,108 @@ def prune_files(now: datetime = None) -> Dict[str, int]:
     return removed
 
 
+#: Written by NiceGUI for every browser it has ever answered, and removed by
+#: it for none of them. One file per session cookie, named for the session id.
+STORAGE_GLOB = 'storage-user-*.json'
+
+#: The only thing most of these files hold. It is an index into core.session's
+#: table, which lives in memory: it is emptied by prune() after twelve idle
+#: hours, and by any restart at all. So a file holding nothing else is a
+#: pointer to something that has usually already gone, and is worth keeping
+#: only as long as the thing it points at could still be there.
+POINTER_ONLY = {'sid'}
+
+
+def _storage_dir() -> Path:
+    """Where NiceGUI keeps them. It is configurable, so ask rather than guess."""
+    return Path(app.storage.path)
+
+
+def _live_sessions() -> set:
+    """
+    Session ids this process currently holds open.
+
+    Not a correctness requirement -- NiceGUI writes the file again the next
+    time the dict changes, so removing one underneath a live session loses the
+    remembered email and nothing more. It is here because sweeping a file that
+    is in use to have it immediately rewritten is pointless work, and because
+    a sweep should not race the thing it is tidying up after.
+    """
+    return set(getattr(app.storage, '_users', {}))
+
+
+def _worth_keeping(path: Path) -> bool:
+    """
+    Whether this file holds anything somebody would miss.
+
+    A file that will not parse is included in the answer: NiceGUI reads it,
+    fails the same way, and carries on with an empty dict, so it is already
+    worth nothing to anyone.
+    """
+    try:
+        held = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:
+        return False
+    return bool(set(held) - POINTER_ONLY) if isinstance(held, dict) else False
+
+
+def prune_user_storage(now: datetime = None) -> int:
+    """
+    Remove browser storage files nobody can still be using.
+
+    Two ages, because the files are two different things. One that remembers
+    an email address or a document type is a convenience worth a month. One
+    that holds only a session id is a pointer into memory this process no
+    longer has, so it is kept for as long as that memory would have lived and
+    no longer.
+
+    Being signed in is not among what is lost either way. The Merit cookies
+    are held server side in core.session and are already gone by the time any
+    of this applies; what a swept file costs its owner is typing their address
+    again.
+    """
+    retention = storage_retention()
+    if retention is None:
+        return 0
+
+    folder = _storage_dir()
+    if not folder.exists():
+        return 0
+
+    now = now or datetime.now()
+    kept_until = now - retention
+    pointers_until = now - session.SESSION_IDLE_TIMEOUT
+    live = _live_sessions()
+    gone = 0
+
+    for path in folder.glob(STORAGE_GLOB):
+        try:
+            if not path.is_file():
+                continue
+            if path.stem[len('storage-user-'):] in live:
+                continue
+            # Last written, not last visited: NiceGUI only writes when the
+            # stored data changes, so a file whose owner visits daily and
+            # changes nothing still ages. That is why neither cut-off is
+            # short, and why nothing that matters is decided by this one.
+            touched = datetime.fromtimestamp(path.stat().st_mtime)
+            cutoff = kept_until if _worth_keeping(path) else pointers_until
+            if touched >= cutoff:
+                continue
+            path.unlink()
+            gone += 1
+        except OSError as exc:
+            # Gone since the listing, or held open. Neither is worth stopping
+            # the sweep for.
+            logger.debug(f"Left {path.name} where it was: {exc}")
+        except Exception as exc:
+            logger.warning(f"Could not consider {path}: {exc}")
+
+    if gone:
+        logger.info(f"Removed {gone} browser storage file(s) from {folder.name}")
+    return gone
+
+
 def sweep() -> Dict[str, int]:
     """
     One pass over all three. Safe to call at any time, and never raises.
@@ -141,7 +260,7 @@ def sweep() -> Dict[str, int]:
     Returns what it removed, which is what the tests read and what goes in the
     log so a process that is quietly failing to clean up says so.
     """
-    done = {'jobs': 0, 'sessions': 0, 'files': 0}
+    done = {'jobs': 0, 'sessions': 0, 'files': 0, 'storage': 0}
 
     try:
         before = len(job_manager.jobs)
@@ -160,9 +279,15 @@ def sweep() -> Dict[str, int]:
     except Exception as exc:
         logger.error(f"File sweep failed: {exc}")
 
+    try:
+        done['storage'] = prune_user_storage()
+    except Exception as exc:
+        logger.error(f"Browser storage sweep failed: {exc}")
+
     if any(done.values()):
         logger.info(f"Housekeeping removed {done['jobs']} job(s), "
-                    f"{done['sessions']} session(s), {done['files']} file(s)")
+                    f"{done['sessions']} session(s), {done['files']} file(s), "
+                    f"{done['storage']} browser storage file(s)")
     return done
 
 
@@ -175,7 +300,8 @@ async def run_forever():
         f"Housekeeping every {SWEEP_INTERVAL_SECONDS // 60} minutes: jobs after "
         f"{settings.JOB_CLEANUP_HOURS}h, sessions after "
         f"{session.SESSION_IDLE_TIMEOUT}, working files "
-        f"{said(temp_retention())}, outputs {said(output_retention())}")
+        f"{said(temp_retention())}, outputs {said(output_retention())}, "
+        f"browser storage {said(storage_retention())}")
     while True:
         try:
             await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
