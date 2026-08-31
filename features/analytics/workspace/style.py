@@ -58,6 +58,10 @@ CSS = '''
   gap: 24px; flex-wrap: wrap; padding: 15px 30px 14px;
   border-bottom: 1px solid var(--line);
 }
+.ws-head-left {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  min-width: 0; row-gap: 4px;
+}
 .ws-head-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Placeholders, breathing slowly. Slow on purpose: a fast pulse reads as
    something going wrong, and nothing is. */
@@ -167,10 +171,6 @@ CSS = '''
 }
 
 /* -- where the numbers came from --------------------------------------- */
-.ws-source {
-  flex: none; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-  padding: 9px 30px; border-bottom: 1px solid var(--line);
-}
 .ws-source-words { font-size: .74rem; color: var(--faint); }
 .ws-source-note { font-size: .72rem; color: var(--muted); }
 .ws-merit {
@@ -412,7 +412,7 @@ CSS = '''
 }
 @media (max-width: 900px) {
   .ws-head { flex-wrap: wrap; gap: 12px; }
-  .ws-filters, .ws-source, .ws-busy, .ws-trouble, .ws-short,
+  .ws-filters, .ws-head, .ws-busy, .ws-trouble, .ws-short,
   .ws-discs, .ws-fleet, .ws-when { padding-left: 18px; padding-right: 18px; }
   .ws-strip { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
   .ws-owed, .ws-summary, .ws-summary-rows, .ws-picked, .ws-sheet {

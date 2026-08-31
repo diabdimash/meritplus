@@ -21,7 +21,7 @@ from features.analytics.workspace.fleet import (MONTHS, _columns, _fleet,
 from features.analytics.workspace.common import (_asof, _html, _read,
     _shown)
 from features.analytics.workspace.controls import (_busy_bar, _filters,
-    _head, _shortfalls, _source, _troubles, _underserved)
+    _head, _shortfalls, _troubles, _underserved)
 from features.analytics.workspace.panels import (_disclosures)
 from features.analytics.workspace.strip import (_jobs_owed, _strip)
 from features.analytics.workspace.rail import (_rail)
@@ -50,7 +50,6 @@ def draw(state: dict):
         _busy_bar(state)
         _troubles(state)
         _underserved(state)
-        _source(state, placed)
         _shortfalls(state)
         _strip(state, placed, shown)
         _filters(state, shown)
@@ -74,9 +73,6 @@ def _skeleton(state: dict):
     waiting for its data -- and it says where every part of the answer will
     appear, which is worth something before the first read.
     """
-    with ui.element('div').classes('ws-source'):
-        ui.label('No rigs read yet').classes('ws-source-words')
-
     with ui.element('div').classes('ws-strip ws-strip-skel'):
         for _ in range(4):
             with ui.element('div').classes('ws-stage ws-skel-stage'):

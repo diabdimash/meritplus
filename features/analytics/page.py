@@ -79,7 +79,8 @@ def create_analytics_page():
         return
 
     app_shell('Analytics Dashboard',
-              'What needs doing, and how the fleet is standing')
+              'What needs doing, and how the fleet is standing',
+              width=PAGE_WIDTH)
 
     state = {
         'rigs': [],        # questions.RigStanding, once read

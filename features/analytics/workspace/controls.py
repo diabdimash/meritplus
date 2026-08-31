@@ -31,20 +31,31 @@ SOON_MIN, SOON_MAX = 1, 365
 
 def _head(state: dict, placed):
     """
-    What is read, and the buttons that read and export it. Not a heading.
+    One row: what was read on the left, what reads it on the right.
 
-    It carried one until the page had three of them: the shell's own title,
-    an eyebrow repeating its first word, and an h1 rephrasing its subtitle.
-    The shell names the page, because that is the name in the sidebar and
-    every other module puts it there; this names nothing and holds the
-    controls, directly above the line that says what they returned.
+    It carried a heading until the page had three of them -- the shell's own
+    title, an eyebrow repeating its first word, and an h1 rephrasing its
+    subtitle -- and a second row beneath it saying what had been read. Neither
+    filled its row, so the card opened with two thin bands and a title nobody
+    needed. The shell names the page; this states the reading and offers the
+    controls that change it, on the one line.
+
+    The expanded Merit filters wrap underneath rather than sit in the row:
+    .ws-merit is flex-basis 100% and this row wraps.
     """
     with ui.element('div').classes('ws-head'):
+        with ui.element('div').classes('ws-head-left'):
+            if state.get('rigs'):
+                _read_words(state, placed)
+            else:
+                ui.label('No rigs read yet').classes('ws-source-words')
         with ui.element('div').classes('ws-head-right'):
             _rig_picker(state)
             _export_button(state)
             _html('<button class="ws-btn go" type="button">Read</button>').on(
                 'click', lambda: _read_now(state))
+        if state.get('rigs') and state.get('ws_merit'):
+            _merit_filters(state)
 
 
 def _read_now(state: dict):
@@ -259,27 +270,30 @@ def _shortfalls(state: dict):
                  'Read again before working from it.').classes('ws-held-note')
 
 
-def _source(state: dict, placed):
-    """Where the numbers came from, and what was asked of Merit."""
+def _read_words(state: dict, placed):
+    """
+    Where the numbers came from, and what was asked of Merit.
+
+    Drawn into the head's left side rather than a band of its own. It was a
+    row to itself, carrying one short sentence across the full width of the
+    card while the row above it carried three buttons and nothing else.
+    """
     live = len(_rigs_shown(state))
     open_now = bool(state.get('ws_merit'))
     said = merit.narrowed(_asked(state))
 
-    with ui.element('div').classes('ws-source'):
-        ui.label(f'{live} rig{"" if live == 1 else "s"} · {len(placed)} '
-                 f'joints read from Merit').classes('ws-source-words')
-        toggle = _html(
-            f'<button class="ws-link ws-link-row" type="button">'
-            f'Merit filters {_caret(open_now)}</button>')
-        toggle.on('click', lambda: _again(state, ws_merit=not open_now))
-        if said:
-            ui.label(' · '.join(said)).classes('ws-source-note')
-            _html('<button class="ws-link quiet" type="button">'
-                  'reset</button>').on('click', lambda: _all_defaults(state))
-        if state.get('ws_merit_dirty'):
-            ui.label('read again to apply').classes('ws-source-dirty')
-        if open_now:
-            _merit_filters(state)
+    ui.label(f'{live} rig{"" if live == 1 else "s"} · {len(placed)} '
+             f'joints read from Merit').classes('ws-source-words')
+    toggle = _html(
+        f'<button class="ws-link ws-link-row" type="button">'
+        f'Merit filters {_caret(open_now)}</button>')
+    toggle.on('click', lambda: _again(state, ws_merit=not open_now))
+    if said:
+        ui.label(' · '.join(said)).classes('ws-source-note')
+        _html('<button class="ws-link quiet" type="button">'
+              'reset</button>').on('click', lambda: _all_defaults(state))
+    if state.get('ws_merit_dirty'):
+        ui.label('read again to apply').classes('ws-source-dirty')
 
 
 def _asked(state: dict):
