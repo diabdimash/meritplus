@@ -1,0 +1,42 @@
+{
+    "data": {
+        "sitesWithStatusInfo": [
+            {
+                "assessments": {
+                    "assessedinyear": 105,
+                    "dayssincelastassessmentconfirmed": 3,
+                    "dayssincelastassessmentconfirmedriserid": "b5a0c2b4-960f-11ef-aad4-0242ac180002",
+                    "draftcount": 0,
+                    "duecount": 42,
+                    "oldestunassessedriser": 452,
+                    "oldestunassessedriserriserid": "ad2e61c2-97a4-11ef-8fa9-0242ac180002",
+                    "pendingcount": 0
+                },
+                "certification": {
+                    "dispositioncount": 6,
+                    "oemdatabookscount": 121,
+                    "validcount": 89
+                },
+                "inspections": {
+                    "dayssincelastinspectionconfirmed": 51,
+                    "dayssincelastinspectionconfirmedriserid": "08644870-9243-11ef-bbb5-0242ac180002",
+                    "dayssinceoldestinspectionconfirmed": 629,
+                    "dayssinceoldestinspectionconfirmedriserid": "4f9014a2-9240-11ef-8d86-0242ac180002",
+                    "draftcount": 0,
+                    "overduecount": 59,
+                    "pendingcount": 0
+                },
+                "operations": {
+                    "dayslatchedtowell": 205.0,
+                    "dayslatchedtowelloperationid": "81c53786-2e3e-11f1-a05d-0242ac130002",
+                    "dayssincelastupdate": 25,
+                    "dayssincelastupdateoperationid": "81c53786-2e3e-11f1-a05d-0242ac130002",
+                    "lastdailyreportentered": 25,
+                    "numberoflatchedwells": 1,
+                    "unconfirmedwells": 0
+                }
+            }
+        ]
+    },
+    "success": true
+}

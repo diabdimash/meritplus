@@ -1,0 +1,136 @@
+{
+ "data": {
+  "assessment": {
+   "assessedDate": 1749790800,
+   "assessor": "Peter Ma",
+   "auxLinesStatus": 4,
+   "chokeLineBoxAnomaly": 3,
+   "chokeLinePinAnomaly": 4,
+   "chokeLineRemainingLife": 12,
+   "currentExpiry": null,
+   "hydraulicLine1BoxAnomaly": 3,
+   "hydraulicLine1PinAnomaly": 3,
+   "hydraulicLine1RemainingLife": null,
+   "hydraulicLine2BoxAnomaly": 3,
+   "hydraulicLine2PinAnomaly": 3,
+   "hydraulicLine2RemainingLife": null,
+   "id": "53ed321c-62ee-11f0-8cd8-0242ac120003",
+   "killLineBoxAnomaly": 3,
+   "killLinePinAnomaly": 4,
+   "killLineRemainingLife": 12,
+   "lastAnnualInspectionDate": 1742014800,
+   "lastCKInspectionDate": 1742014800,
+   "lastMajorInspectionDate": 1742014800,
+   "mainTubeBoxAnomaly": 3,
+   "mainTubePinAnomaly": 4,
+   "mainTubeRemainingLife": 2,
+   "mudBoostBoxAnomaly": 4,
+   "mudBoostPinAnomaly": 4,
+   "mudBoostRemainingLife": 11,
+   "newExpiry": null,
+   "nextCKInspectionDate": 1805086800,
+   "nextInspectionDate": 1773550800,
+   "nextInspectionType": 2,
+   "nextMajorInspectionDate": 1805086800,
+   "nextStandardInspectionDate": 1773550800,
+   "nonDeferredMajorInspectionDate": 1805086800,
+   "notes": "This riser joint is fit for service. Based on this detailed inspection, the overall condition of the riser joint is 4. The next detailed inspection must be carried out in 2 years.",
+   "presentRiserStatus": 4,
+   "rejectedBy": "ffd034ca-5f4d-11eb-b830-0e6ba5b74c62",
+   "rejectionNotes": "on the disposition we recorded 2 yrs as remaining life on main tube.",
+   "rejectionReason": {
+    "id": 5,
+    "name": "OTHER"
+   },
+   "riserId": "182cc632-97a8-11ef-8fa9-0242ac180002",
+   "riserState": 3,
+   "status": 3,
+   "thicknessCondition": null,
+   "thicknessLife": null,
+   "wallStatus": 4,
+   "weldACondition": 3,
+   "weldALife": 12,
+   "weldBCondition": 3,
+   "weldBLife": 12,
+   "weldCCondition": 3,
+   "weldCLife": 12,
+   "weldsStatus": 3,
+   "zoneAssessedAgainst": 1
+  },
+  "assetSummary": {
+   "AvgMaxRiserAngle": 0.33,
+   "AvgMaxWaveHeight": 4.62,
+   "AvgMudWeight": 9.47,
+   "AvgWavePeriod": 10.19,
+   "DaysWet": 353,
+   "MaxMaxRiserAngle": 0.6,
+   "MaxMaxWaveHeight": 26.24,
+   "MaxMudWeight": 11,
+   "MaxWavePeriod": 16,
+   "MinimumLifeRemainingFatigue": null,
+   "MinimumLifeRemainingGML": null,
+   "ZoneDays": [
+    54,
+    414,
+    0,
+    0,
+    0
+   ]
+  },
+  "inspections": [
+   {
+    "components": {},
+    "createdBy": "Dinmukhammed Abdimash",
+    "dateCreated": 1781578800,
+    "id": "30d0c38a-6a71-11f1-b2cd-0242ac120002",
+    "status": {
+     "id": 3,
+     "name": "CONFIRMED"
+    },
+    "type": {
+     "id": 2,
+     "name": "Annual"
+    }
+   },
+   {
+    "components": {},
+    "createdBy": "Jhony Hidalgo",
+    "dateCreated": 1742076000,
+    "id": "e65b0aa8-0f05-11f0-b93c-0242ac120003",
+    "status": {
+     "id": 3,
+     "name": "CONFIRMED"
+    },
+    "type": {
+     "id": 1,
+     "name": "Major"
+    }
+   }
+  ],
+  "riser": {
+   "account": {
+    "id": "08476b3c-89ab-11e6-9db6-02bad5eb3a69",
+    "name": "Transocean"
+   },
+   "buoyancy": 1,
+   "dryWeight": 68012,
+   "flangeOd": 46.5,
+   "id": "182cc632-97a8-11ef-8fa9-0242ac180002",
+   "jointNumber": "120",
+   "length": 90,
+   "nominalDiameter": 21,
+   "numberOfBuoyancyModules": null,
+   "rig": {
+    "id": "7fe0acc0-d999-11ef-9c44-0242ac120003",
+    "name": "Deepwater Corcovado - Offshore"
+   },
+   "riserType": 2,
+   "scrapState": 0,
+   "serialNumber": "20081575-75",
+   "status": 4,
+   "wallThickness": 0.9375,
+   "waterDepth": 10000
+  }
+ },
+ "success": true
+}

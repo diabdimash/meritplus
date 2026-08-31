@@ -36,11 +36,26 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
+from features.analytics import palette
 
 MONTHS_AHEAD = 12
 
 #: Not lapsed yet, but close enough to plan around.
+#:
+#: The default, not the rule. How far ahead is worth planning is a question
+#: about how the fleet is run -- how long a joint waits for a slot, how far
+#: out the schedule is written -- and sixty days was one answer to it baked in
+#: as though it were Merit's. Everything that reads it takes a `soon` argument
+#: and falls back here, so a page can widen the horizon without a second
+#: definition of "expiring" existing anywhere.
 SOON = timedelta(days=60)
+
+
+def horizon(soon=None) -> timedelta:
+    """How far ahead counts as soon: what was asked for, or the default."""
+    if soon is None:
+        return SOON
+    return soon if isinstance(soon, timedelta) else timedelta(days=int(soon))
 
 #: States Merit leaves out of every count on its own dashboard, and so does
 #: this: a scrapped joint with a lapsed certificate is not work anybody has.
@@ -58,9 +73,50 @@ COVERS_WITHIN = timedelta(days=90)
 #: words: "This will ignore ad hoc inspections."
 COUNTS_AS_INSPECTION = ('major', 'annual')
 
+#: The two kinds, which are different jobs on different clocks. A joint can be
+#: due a major while its annual is years away, and the assessment that sets the
+#: dates sets them separately and labels them separately.
+MAJOR, ANNUAL = 'major', 'annual'
+
+INSPECTION_WORDS = {MAJOR: 'Major', ANNUAL: 'Annual', '': 'Inspection'}
+
+#: Conditions a joint cannot go back to work on. Merit's scale puts 5 at
+#: "Severe damage or deterioration", and a major inspection that ends there has
+#: not finished the job: the joint owes another one whatever its next date says,
+#: because it cannot return to service without a valid condition.
+#:
+#: Applied on the condition itself rather than on which inspection found it.
+#: The riser row carries the condition and not the inspection that set it, and
+#: a joint at 5 cannot work regardless of who noticed -- erring the other way
+#: would let a joint back into service on a technicality about provenance.
+BLOCKS_RETURN = (5,)
+
+#: Remaining life at or below this means the same thing. It lives on the
+#: assessment detail -- one request per riser -- so nothing populates it yet;
+#: the rule is written for it so that switching it on is a matter of filling
+#: the field rather than finding every place that needed to know.
+SPENT_LIFE = 0.0
+
+
+def inspection_kind(name) -> str:
+    """
+    Which of the two an inspection or a due date is, or '' for neither.
+
+    Ad hoc lands here as '' along with anything Merit adds later, which is
+    right: neither satisfies a due date, and neither is one.
+    """
+    low = str(name or '').strip().lower()
+    return low if low in (MAJOR, ANNUAL) else ''
+
+#: Where a date stands, from palette.py. Overdue borrows the top of the
+#: condition ramp because it is the same kind of fact -- this needs attention
+#: now -- rather than a sixth hue that has to be learned separately.
 STATE_COLOURS = {
-    'expired': '#b4453c', 'expiring': '#c9862f',
-    'valid': '#3f7a5f', 'done': '#2c5f8a', 'unknown': '#9aa0a6',
+    'expired': palette.CONDITION[5],
+    'expiring': palette.stage('inspecting'),
+    'valid': palette.stage('settled'),
+    'done': palette.stage('certificate_due'),
+    'unknown': palette.stage('out'),
 }
 STATE_WORDS = {
     'expired': 'Expired', 'expiring': 'Expiring soon',
@@ -73,10 +129,11 @@ DUE_WORDS = {
     'unknown': 'No date',
 }
 
-#: Damage severity, worst last so a bar reads badness left to right.
-CONDITION_COLOURS = {
-    1: '#3f7a5f', 2: '#7ba05b', 3: '#c9a227', 4: '#c9862f', 5: '#b4453c',
-}
+#: Damage severity as an ordered ramp, from palette.py. Condition is a scale,
+#: so it reads as one: worse is further along rather than a different hue that
+#: has to be looked up.
+CONDITION_COLOURS = {grade: palette.condition(grade)
+                     for grade in (1, 2, 3, 4, 5)}
 
 
 def _moment(value) -> Optional[datetime]:
@@ -108,13 +165,13 @@ def condition_words(code: Optional[int]) -> str:
     return name.title() if name else ''
 
 
-def _standing(due: Optional[datetime], now: datetime) -> str:
+def _standing(due: Optional[datetime], now: datetime, soon=None) -> str:
     """Where a date stands relative to today. One rule for both kinds of work."""
     if due is None:
         return 'unknown'
     if due < now:
         return 'expired'
-    return 'expiring' if due <= now + SOON else 'valid'
+    return 'expiring' if due <= now + horizon(soon) else 'valid'
 
 
 @dataclass(frozen=True)
@@ -137,30 +194,110 @@ class Joint:
     #: apply_inspections has been over it. None means none was read, which is
     #: not the same as none exists.
     last_inspected: Optional[datetime] = None
+    #: The same, kept apart by kind, because they are different jobs on
+    #: different clocks and an annual does not discharge a major.
+    last_major: Optional[datetime] = None
+    last_annual: Optional[datetime] = None
+    #: Years left in the worst component, where it has been read. None means
+    #: nobody looked, which is not the same as none left -- see SPENT_LIFE.
+    remaining_life: Optional[float] = None
 
     @property
     def counted(self) -> bool:
         """Scrapped and out-of-programme joints are nobody's work."""
         return self.state not in NOT_COUNTED
 
-    def certificate_state(self, now: datetime) -> str:
-        return _standing(self.expires, now)
+    def certificate_state(self, now: datetime, soon=None) -> str:
+        return _standing(self.expires, now, soon)
+
+    @property
+    def due_kind(self) -> str:
+        """
+        Which kind the next date is for: major, annual, or unstated.
+
+        The riser row carries one next date and the type that goes with it,
+        which is the soonest of the two the assessment set. So this says which
+        job is next, not which jobs exist.
+        """
+        return inspection_kind(self.inspection_type)
+
+    @property
+    def due_words(self) -> str:
+        """'Major', 'Annual', or 'Inspection' where the row does not say."""
+        return INSPECTION_WORDS[self.due_kind]
+
+    @property
+    def last_of_due_kind(self) -> Optional[datetime]:
+        """
+        The last confirmed inspection of the kind that is actually due.
+
+        An annual does not discharge a major. Merit's rule pairs them --
+        "no major / annual inspection in Confirmed State, that is not earlier
+        than 90 days before the next major / annual inspection date" -- and
+        this compared against whichever inspection came last, whatever kind it
+        was, so an annual closed out a major that nobody had done.
+
+        Where the row does not say which kind is due, the newest of either is
+        the best that can be said, and saying nothing would report every such
+        joint as never inspected.
+        """
+        if self.due_kind == MAJOR:
+            return self.last_major
+        if self.due_kind == ANNUAL:
+            return self.last_annual
+        return self.last_inspected
+
+    @property
+    def fit_to_return(self) -> bool:
+        """
+        Whether the joint is in a state it can go back to work in.
+
+        A major inspection that ends in condition 5, or with nothing left in
+        the worst component, has not finished the job. The joint cannot return
+        to service without a valid condition, so it owes another inspection
+        whatever its next date says -- an inspection that produced an
+        unusable answer is not an inspection that has been done.
+
+        Remaining life is only counted where it was actually read. None means
+        nobody looked, and treating that as nothing left would put the whole
+        fleet out of service on missing data.
+        """
+        if self.condition in BLOCKS_RETURN:
+            return False
+        if self.remaining_life is not None and self.remaining_life <= SPENT_LIFE:
+            return False
+        return True
+
+    @property
+    def why_unfit(self) -> str:
+        """Said on the row, because "due" without a reason is not actionable."""
+        if self.condition in BLOCKS_RETURN:
+            return f'condition {self.condition} - not fit to return to service'
+        if self.remaining_life is not None and self.remaining_life <= SPENT_LIFE:
+            return 'no remaining life - not fit to return to service'
+        return ''
 
     def inspected_since_due(self) -> bool:
         """
         Whether the inspection that was due has in fact happened.
 
-        Merit's own rule: a joint is not due when a Major or Annual inspection
-        sits in Confirmed state and is no earlier than ninety days before the
-        date it was due. The assessment that would set the next date may not
-        have been written yet, so the riser row still carries the old one --
-        which is why a joint inspected last week can read as years overdue.
-        """
-        if self.last_inspected is None or self.next_inspection is None:
-            return False
-        return self.last_inspected >= self.next_inspection - COVERS_WITHIN
+        Merit's own rule: a joint is not due when an inspection of the kind
+        due sits in Confirmed state and is no earlier than ninety days before
+        the date it was due. The assessment that would set the next date may
+        not have been written yet, so the riser row still carries the old one
+        -- which is why a joint inspected last week can read as years overdue.
 
-    def inspection_state(self, now: datetime) -> str:
+        An inspection that left the joint unfit to return does not count, however
+        recent. It happened; it did not settle anything.
+        """
+        if not self.fit_to_return:
+            return False
+        last = self.last_of_due_kind
+        if last is None or self.next_inspection is None:
+            return False
+        return last >= self.next_inspection - COVERS_WITHIN
+
+    def inspection_state(self, now: datetime, soon=None) -> str:
         """
         Where the next inspection stands.
 
@@ -176,6 +313,10 @@ class Joint:
         says when the next one is, because that is the assessment's job. Those
         joints need an assessment, not an inspector.
         """
+        if not self.fit_to_return:
+            # Owed now, whatever the next date says. A joint that cannot go
+            # back to work is not "valid until March".
+            return 'expired'
         if self.inspected_since_due():
             return 'done'
         if self.next_inspection is None:
@@ -183,7 +324,7 @@ class Joint:
             # because the riser row carries no assessment date and no date the
             # joint was added.
             return 'expired'
-        return _standing(self.next_inspection, now)
+        return _standing(self.next_inspection, now, soon)
 
     @property
     def inspection_date_known(self) -> bool:
@@ -208,9 +349,9 @@ class Joint:
         dates = [when for when in (self.expires, self.next_inspection) if when]
         return min(dates) if dates else None
 
-    def standing(self, now: datetime) -> str:
+    def standing(self, now: datetime, soon=None) -> str:
         """Where the soonest of the two dates puts this joint."""
-        return _standing(self.soonest(), now)
+        return _standing(self.soonest(), now, soon)
 
     def within(self, now: datetime, days: Optional[int]) -> bool:
         """Whether anything is due on this joint inside that many days."""
@@ -304,17 +445,99 @@ def _joint_from(row: Dict, rig_fallback: str) -> Optional[Joint]:
     )
 
 
+def _row_site(row: Dict) -> str:
+    """Which rig a riser row is about, by whatever it carries."""
+    rig = row.get('rig') or row.get('site') or {}
+    if not isinstance(rig, dict):
+        return ''
+    return str(rig.get('id') or rig.get('name') or '').strip()
+
+
 def read_rigs(auth, sites: Sequence[Dict],
-              progress: Optional[Callable[[int, int, str], None]] = None
-              ) -> List[RigStanding]:
+              progress: Optional[Callable[[int, int, str], None]] = None,
+              api=None) -> List[RigStanding]:
     """
     Every joint on the given rigs, with everything the row carries.
 
-    One request per rig, and the only request the dashboard makes.
-    """
-    api = MeritAPIClient(auth)
-    found = []
+    One request for all of them where the rows can be told apart, and one per
+    rig where they cannot. searchRisers takes a list of site ids -- Merit's
+    own dashboard sends one -- so ten rigs need not be ten round trips.
 
+    The catch is attribution. A riser row is put on a rig by the name it
+    carries, so two chosen rigs sharing a name would take each other's joints,
+    and a row carrying no rig at all could not be placed. Neither can happen
+    one rig at a time, because then the request itself says which rig. So the
+    batched read is attempted, checked, and abandoned for the loop if the
+    rows do not support it -- rather than trusting a payload no captured
+    fixture covers.
+    """
+    api = api or MeritAPIClient(auth)
+    together = _read_together(api, sites, progress)
+    if together is not None:
+        return together
+    return _read_one_by_one(api, sites, progress)
+
+
+def _read_together(api, sites: Sequence[Dict], progress=None
+                   ) -> Optional[List[RigStanding]]:
+    """
+    Every rig in one request, or None if the rows cannot be told apart.
+
+    None rather than a half-right answer: joints on the wrong rig would show
+    up as a rig with too many and a rig with too few, and nothing on the page
+    would look broken.
+    """
+    wanted = [site for site in sites if str(site.get('id') or '')]
+    if len(wanted) < 2:
+        return None                      # nothing to save
+
+    by_id, by_name = {}, {}
+    for site in wanted:
+        rig = RigStanding(site_id=str(site['id']),
+                          name=str(site.get('name') or site['id']),
+                          account=str(site.get('account') or ''))
+        by_id[rig.site_id] = rig
+        if rig.name in by_name:
+            # Two rigs called the same thing. A row naming one of them cannot
+            # say which, so this read is not one that can be batched.
+            return None
+        by_name[rig.name] = rig
+
+    if progress:
+        progress(1, 1, f'{len(wanted)} rigs')
+    try:
+        rows = api.search_risers([rig.site_id for rig in by_id.values()])
+    except Exception as exc:
+        logger.error(f"Could not read {len(wanted)} rigs together: {exc}")
+        return None
+
+    placed = []
+    for row in rows:
+        mark = _row_site(row)
+        rig = by_id.get(mark) or by_name.get(mark)
+        if rig is None:
+            # A row this cannot place. Everything it holds would be lost or,
+            # worse, quietly attributed to whichever rig was asked for first.
+            logger.warning(
+                'searchRisers rows do not say which rig they are on; '
+                'reading one rig at a time instead.')
+            return None
+        joint = _joint_from(row, rig.name)
+        if joint:
+            placed.append((rig, joint))
+
+    for rig, joint in placed:
+        rig.joints.append(joint)
+    return list(by_id.values())
+
+
+def _read_one_by_one(api, sites: Sequence[Dict], progress=None
+                     ) -> List[RigStanding]:
+    """
+    One request per rig. The request says which rig, so nothing can be
+    misplaced, and one rig failing leaves the others readable.
+    """
+    found = []
     for index, site in enumerate(sites, start=1):
         site_id = str(site.get('id') or '')
         name = str(site.get('name') or site_id)
@@ -352,20 +575,32 @@ def apply_inspections(rigs: Sequence[RigStanding], records: Sequence
     Only Confirmed Major and Annual inspections count. Merit's rule says so in
     as many words -- "this will ignore ad hoc inspections" -- and a draft
     inspection has not happened yet whatever it is about.
+
+    The two kinds are kept apart. They are different jobs on different clocks:
+    a joint can owe a major while its annual is years off, and the assessment
+    that sets the dates sets and labels them separately. Collapsed into one
+    date, a confirmed annual closed out a major nobody had done -- a joint
+    reported as inspected when the inspection it owed had not happened.
     """
     latest: Dict[str, datetime] = {}
+    by_kind: Dict[str, Dict[str, datetime]] = {MAJOR: {}, ANNUAL: {}}
+
     for record in records or ():
         if getattr(record, 'kind', '') != 'inspections':
             continue
         if str(record.state).upper() != 'CONFIRMED':
             continue
-        if str(record.type_name or '').strip().lower() not in COUNTS_AS_INSPECTION:
+        kind = inspection_kind(record.type_name)
+        if not kind:
             continue
         when, riser_id = record.started, record.riser_id
         if not riser_id or when is None:
             continue
         if riser_id not in latest or when > latest[riser_id]:
             latest[riser_id] = when
+        held = by_kind[kind]
+        if riser_id not in held or when > held[riser_id]:
+            held[riser_id] = when
 
     if not latest:
         return list(rigs)
@@ -374,7 +609,10 @@ def apply_inspections(rigs: Sequence[RigStanding], records: Sequence
         RigStanding(
             site_id=rig.site_id, name=rig.name, account=rig.account,
             error=rig.error,
-            joints=[replace(joint, last_inspected=latest.get(joint.riser_id))
+            joints=[replace(joint,
+                            last_inspected=latest.get(joint.riser_id),
+                            last_major=by_kind[MAJOR].get(joint.riser_id),
+                            last_annual=by_kind[ANNUAL].get(joint.riser_id))
                     for joint in rig.joints],
         )
         for rig in rigs
@@ -386,9 +624,15 @@ def awaiting_assessment(rigs: Sequence[RigStanding],
     """
     Joints inspected but not yet assessed, as (rig, joint) pairs.
 
-    Real work, and a different job from an inspection: somebody has to write
-    the assessment that sets the next date. Merit counts these somewhere else
-    on its dashboard entirely, under Assessments Due.
+    Real work: somebody has to write the assessment that sets the next date.
+
+    This is **not** Merit's Assessments Due, which this once said it was and
+    which cost the page its agreement with Merit. Merit's rule is "no
+    assessment on file, or the most recent one over a year old" -- about the
+    assessment's age, with no mention of an inspection. That rule lives in
+    `rules.assessment_due` and is the one the counts are built on. This
+    question is narrower and is kept because it is worth asking; anything
+    comparing itself to Merit should not ask it.
     """
     now = now or datetime.now()
     found = [(rig, joint) for rig in rigs for joint in rig.counted()
@@ -398,8 +642,19 @@ def awaiting_assessment(rigs: Sequence[RigStanding],
 
 
 def requests_for(sites: Sequence[Dict]) -> int:
-    """One request each."""
-    return len(sites)
+    """
+    One for the lot where the rows can be told apart, one each where not.
+
+    A floor, not a promise: paging asks again for every page past the first,
+    so a fleet with more joints than fit in a page costs more than this says.
+    The number is what the read starts at, which is what it is shown for.
+    """
+    wanted = [site for site in sites if str(site.get('id') or '')]
+    if len(wanted) < 2:
+        return len(wanted)
+    names = [str(site.get('name') or site['id']) for site in wanted]
+    # Two rigs sharing a name cannot be read together; see `_read_together`.
+    return 1 if len(set(names)) == len(names) else len(wanted)
 
 
 # -- what falls due, and when ----------------------------------------------

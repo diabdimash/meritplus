@@ -428,6 +428,111 @@ def test_a_joint_inspected_since_it_was_due_is_not_overdue():
     assert applied[0].joints[0].inspection_state(NOW) == 'done'
 
 
+def test_a_joint_at_condition_five_is_not_fit_to_return():
+    """
+    Merit's scale puts 5 at severe. A major that ends there has not finished
+    the job -- the joint cannot go back to work without a valid condition.
+    """
+    from dataclasses import replace as _replace
+    unfit = _replace(joint(inspect_days=300), condition=5)
+    assert unfit.fit_to_return is False
+    assert 'condition 5' in unfit.why_unfit
+    # Owed now, not "valid until next March".
+    assert unfit.inspection_state(NOW) == 'expired'
+
+
+def test_a_joint_at_condition_four_is_fit():
+    from dataclasses import replace as _replace
+    assert _replace(joint(inspect_days=300), condition=4).fit_to_return is True
+
+
+def test_nothing_left_means_not_fit():
+    from dataclasses import replace as _replace
+    spent = _replace(joint(inspect_days=300), remaining_life=0)
+    assert spent.fit_to_return is False
+    assert 'remaining life' in spent.why_unfit
+
+
+def test_life_nobody_measured_is_not_life_spent():
+    """
+    Nothing populates remaining life yet -- it is on the assessment detail,
+    one request per riser. Treating None as nothing left would put the whole
+    fleet out of service on missing data.
+    """
+    from dataclasses import replace as _replace
+    assert _replace(joint(inspect_days=300),
+                    remaining_life=None).fit_to_return is True
+
+
+def test_an_unfit_joint_is_never_counted_as_inspected():
+    """It happened. It did not settle anything."""
+    from dataclasses import replace as _replace
+    unfit = _replace(joint(inspect_days=-30), condition=5,
+                     last_annual=NOW - timedelta(days=5))
+    assert unfit.inspected_since_due() is False
+
+
+def test_the_two_kinds_are_kept_apart():
+    """
+    Major and annual are different jobs on different clocks. Collapsed into
+    one date, a confirmed annual closed out a major nobody had done -- a joint
+    reported as inspected when the inspection it owed had not happened.
+    """
+    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
+    applied = q.apply_inspections(
+        [one], [_inspection('A-1', days_ago=10, kind='Annual'),
+                _inspection('A-1', days_ago=300, kind='Major')])
+    joint_ = applied[0].joints[0]
+    assert joint_.last_annual == NOW - timedelta(days=10)
+    assert joint_.last_major == NOW - timedelta(days=300)
+    assert joint_.last_inspected == NOW - timedelta(days=10)
+
+
+def test_a_joint_owing_a_major_is_not_covered_by_an_annual():
+    owes_major = rig(joints=[joint(inspect_days=-30, number='A-1',
+                                   kind='Major')])
+    applied = q.apply_inspections(
+        [owes_major], [_inspection('A-1', days_ago=10, kind='Annual')])
+    assert applied[0].joints[0].inspected_since_due() is False
+    assert applied[0].joints[0].inspection_state(NOW) == 'expired'
+
+
+def test_a_joint_owing_a_major_is_covered_by_a_major():
+    owes_major = rig(joints=[joint(inspect_days=-30, number='A-1',
+                                   kind='Major')])
+    applied = q.apply_inspections(
+        [owes_major], [_inspection('A-1', days_ago=10, kind='Major')])
+    assert applied[0].joints[0].inspection_state(NOW) == 'done'
+
+
+def test_an_ad_hoc_inspection_sets_no_date_at_all():
+    """Merit: "this will ignore ad hoc inspections"."""
+    one = rig(joints=[joint(inspect_days=-30, number='A-1')])
+    applied = q.apply_inspections(
+        [one], [_inspection('A-1', days_ago=5, kind='Ad Hoc')])
+    assert applied[0].joints[0].last_inspected is None
+    assert applied[0].joints[0].last_annual is None
+
+
+def test_which_kind_is_due_is_read_off_the_row():
+    assert joint(kind='Major').due_kind == q.MAJOR
+    assert joint(kind='Annual').due_words == 'Annual'
+    assert joint(kind='Ad Hoc').due_kind == ''
+    assert joint(kind='').due_words == 'Inspection'
+
+
+def test_an_unstated_kind_falls_back_to_whichever_came_last():
+    """
+    Saying nothing would report every such joint as never inspected. The
+    newest of either is the best that can be said when the row does not say
+    which kind is due.
+    """
+    one = rig(joints=[joint(inspect_days=-30, number='A-1', kind='')])
+    applied = q.apply_inspections(
+        [one], [_inspection('A-1', days_ago=10, kind='Annual')])
+    assert applied[0].joints[0].last_of_due_kind == NOW - timedelta(days=10)
+
+
 def test_being_inspected_is_not_the_same_as_being_scheduled():
     """
     Nothing says when the next one is, because that is the assessment's job
