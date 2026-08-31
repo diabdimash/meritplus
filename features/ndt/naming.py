@@ -150,7 +150,7 @@ def _anchor(tokens: list) -> int:
     return -1
 
 
-def read(filename: str) -> Name:
+def read(filename: str, practice: bool = True) -> Name:
     """
     Read one filename. Never raises: a name it cannot read comes back saying so.
 
@@ -158,6 +158,10 @@ def read(filename: str) -> Name:
     put in the folder, and it is returned with `trouble` set so it can be shown
     rather than dropped -- an NDT project where the tool quietly ignored eleven
     files is worse than one where it lists them.
+
+    `practice` off reads the name as if TEST and ELEM were ordinary words. It
+    is how somebody overrules the substring rule for a joint whose real name
+    contains one, which is the cost that rule was always going to have.
     """
     dot = filename.rfind('.')
     stem, ext = (filename[:dot], filename[dot:].lower()) if dot > 0 \
@@ -172,9 +176,10 @@ def read(filename: str) -> Name:
         return bad(f'not a scan or a data export ({ext or "no extension"})')
 
     upper = stem.upper()
-    for word in PRACTICE:
-        if word in upper:
-            return bad(f'practice file: the name contains {word}')
+    if practice:
+        for word in PRACTICE:
+            if word in upper:
+                return bad(f'practice file: the name contains {word}')
 
     tokens = _tokens(stem)
     at = _anchor(tokens)

@@ -3,38 +3,45 @@ The NDT file loader: a campaign's scans, sorted onto the joints they belong to.
 
 An NDT campaign comes back as several hundred files with no usable folder
 structure and no two inspectors naming things the same way. What somebody needs
-from that pile is one answer -- which joints are finished -- and then for the
+from that pile is one answer, which joints are finished, and then for the
 finished ones to reach Merit without being dragged there by hand.
 
 The page is built around that, in the order the work happens:
 
     1  which rig      so there is a roster to match against
     2  the files      dropped in, however they are organised
-    3  what they are  every joint, what it owes, and what could not be placed
+    3  what they are  every joint, tube by tube, with the filenames written out
 
-Reading is deliberately separate from filing. Nothing is sent to Merit until
-somebody has looked at the third panel and pressed the button, because the
-matching is a judgement about somebody else's fieldwork and it should be seen
-before it is acted on.
+The third part is a table rather than a summary because at sixty joints and
+eight hundred files a summary answers nothing. The question is which files
+landed on which joint, and a gap in a column is the thing being looked for, so
+every tube gets a row whether or not there is a file for it.
+
+Anything the parser got wrong can be corrected, and the correction changes the
+counts. Corrections are decisions kept in an Edits and applied on a fresh read
+of the filenames, never written over the parse, so one can be undone and a bad
+one costs nothing.
 
 The parts that decide anything are not here. Reading a filename is in
-naming.py, laying a pile out as joints is in gather.py, and placing those
-joints on the rig is in match.py -- all three pure, none of them importing
-NiceGUI, all three tested on the filenames that actually turn up. This module
-draws the answer and takes the instructions.
+naming.py, laying the pile out is in gather.py, placing it on the rig is in
+match.py and the corrections are in edits.py, all four pure and none importing
+NiceGUI. This module draws the answer and takes the instructions.
 """
 
 import asyncio
-from typing import List
+from types import SimpleNamespace
+from typing import Dict, List
 
 from nicegui import ui
 
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import dropzone, gather, match
+from features.ndt import dropzone, gather, match, naming, report
+from features.ndt import edits as corrections
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, require_sign_in
+
 
 def create_ndt_page():
     """Compose the page."""
@@ -49,11 +56,14 @@ def create_ndt_page():
         'risers': [],        # the chosen rig's roster, from Merit
         'gathering': None,   # gather.Gathering
         'matches': [],       # match.Match
-        'again': 0,
-        'busy': False,
+        'edits': corrections.Edits(),
+        'again': 0,          # duplicates ignored on the last drop
+        'view': 'lines',     # which table is showing
+        'hide_done': False,
         'owner': session.current().id,
     }
 
+    ui.add_head_html(report.CSS)
     dropzone.wire(lambda names: _take(state, names))
 
     with ui.column().classes('w-full gap-4 page-width'):
@@ -126,7 +136,8 @@ def _file_fields(state: dict):
             'display: flex; align-items: baseline; gap: 12px; '
             'margin-top: 10px;'):
         state['file_note'] = hint('Nothing dropped in yet')
-        ui.button('Start again', on_click=lambda: _forget(state))             .props('flat dense no-caps')
+        ui.button('Start again', on_click=lambda: _forget(state)) \
+            .props('flat dense no-caps')
 
 
 def _take(state: dict, names: List[str]) -> None:
@@ -147,13 +158,21 @@ def _take(state: dict, names: List[str]) -> None:
 
 def _forget(state: dict):
     state['filenames'] = []
+    state['edits'] = corrections.Edits()
     _rematch(state)
 
 
 # ----------------------------------------------------------------- the work
 
 def _rematch(state: dict):
-    """Re-read the pile and re-place it. Cheap: it is all strings."""
+    """
+    Read the pile again and place it again. Cheap: it is all strings.
+
+    Read from the filenames every time, with the corrections applied on the
+    way through, rather than edited in place. That is what lets a correction
+    be undone, and what lets the same folder be dropped again without losing
+    the work somebody has done on it.
+    """
     names = state['filenames']
     again = state.get('again') or 0
     state['file_note'].text = (
@@ -161,11 +180,30 @@ def _rematch(state: dict):
         + (f', {again} already seen and ignored' if again else '')
         if names else 'Nothing dropped in yet')
 
-    state['gathering'] = gather.gather(names) if names else None
+    fixes = state['edits']
+    state['gathering'] = gather.gather(names, fixes) if names else None
     state['matches'] = (
-        match.resolve(state['gathering'].joints, state['risers'])
+        match.merge(match.resolve(state['gathering'].joints,
+                                  state['risers'], fixes))
         if state['gathering'] and state['risers'] else [])
     _draw(state)
+
+
+def _shown(state: dict) -> List:
+    """
+    The joints to draw: matched where a rig is chosen, gathered otherwise.
+
+    Before a rig is chosen there is nothing to match against, so the gathered
+    joints stand in with a placed=False shape the tables can read the same way.
+    Absorbed joints are left out: they hold no files, having given them to the
+    joint they turned out to be.
+    """
+    if state['matches']:
+        return state['matches']
+    found = state['gathering']
+    return [SimpleNamespace(joint=j, placed=False, riser=None,
+                            how='no rig chosen', ambiguous=False)
+            for j in (found.joints if found else []) if not j.absorbed]
 
 
 def _draw(state: dict):
@@ -177,105 +215,199 @@ def _draw(state: dict):
         found = state['gathering']
         if not found or not found.seen:
             return
-        _accounting(found)
-        _joints(state, found)
+        _headline(state, found)
+        _tables(state, found)
         if found.calibrations:
-            _aside_panel('Calibration runs', found.calibrations,
+            _aside_panel(state, 'Calibration runs', found.calibrations,
                          'Kept because they were in the folder. A calibration '
                          'proves the kit was working, not that a joint was '
                          'scanned, so none of these count towards a joint.')
         if found.review:
-            _aside_panel('Set aside', found.review,
+            _aside_panel(state, 'Set aside', found.review,
                          'Nothing here was thrown away. Each says why it could '
-                         'not be read, so a name typed wrong can be fixed at '
-                         'the source rather than guessed at here.')
+                         'not be read. Put one right and the counts above '
+                         'change.')
 
 
-def _accounting(found: gather.Gathering):
+def _headline(state: dict, found: gather.Gathering):
     """
-    What the pile came to, and the proof that none of it was lost.
+    What is outstanding, per tube.
 
-    The second line is the one that matters. Every count on this page is only
-    worth reading if every file went somewhere, so that is asserted and shown
-    rather than assumed.
+    Per tube rather than per joint on purpose. "Two joints unfinished" sends
+    somebody to find out what is unfinished about them; "eleven kill lines
+    outstanding" sends them to do eleven scans.
     """
+    shown = _shown(state)
+    tally = report.counts(shown, found)
     ok, out = found.accounted
+
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('panel-body'):
-            ui.label(found.summary()).classes('text-base font-medium')
+            with ui.element('div').style(
+                    'display: flex; gap: 30px; flex-wrap: wrap; '
+                    'align-items: baseline;'):
+                _figure(f'{tally["complete"]} of {tally["joints"]}',
+                        'joints complete')
+                for what in gather.OWED:
+                    owed = tally['joints'] - tally[what]
+                    _figure(str(tally[what]), naming.LINES[what].lower(),
+                            f'{owed} owed' if owed else 'all in')
+                _figure(str(tally['welds']), 'girth welds')
+
+            note = (f'{out} of {found.seen} files accounted for'
+                    + (f', {found.dropped} left out by hand'
+                       if found.dropped else '') + '.')
             if ok:
-                hint(f'{out} of {found.seen} files accounted for: every one is '
-                     f'against a joint, in the calibration list, or set aside.')
+                hint(note + ' Every one is against a joint, in the '
+                            'calibration list, or set aside.')
             else:
-                ui.label(f'{out} of {found.seen} files accounted for. '
-                         f'{found.seen - out} went missing, which is a bug in '
-                         f'this tool. Do not trust the counts above.') \
+                ui.label(f'{note} {found.seen - out} went missing, which is a '
+                         f'bug in this tool. Do not trust the counts above.') \
                     .classes('status status-critical')
 
+            if state['edits']:
+                _corrections_note(state)
 
-def _joints(state: dict, found: gather.Gathering):
-    """
-    Every joint, once.
 
-    Once a rig is chosen the matched list is what is drawn, not the gathered
-    one, because matching is what merges the piles that turned out to be the
-    same joint. Drawn from the gathered list a joint typed two ways appears
-    twice, each half looking unfinished.
-    """
+def _corrections_note(state: dict):
+    made = state['edits'].count
+    with ui.element('div').style('display: flex; gap: 10px; '
+                                 'align-items: baseline;'):
+        hint(f'{made} correction{"" if made == 1 else "s"} applied by hand.')
+        ui.button('Undo all', on_click=lambda: _undo_all(state)) \
+            .props('flat dense no-caps')
+
+
+def _figure(number: str, label: str, note: str = ''):
+    with ui.element('div'):
+        ui.label(number).style('font-size: 1.5rem; font-weight: 620; '
+                               'line-height: 1.1;')
+        ui.label(label).classes('text-xs').style('color: var(--text-muted);')
+        if note:
+            ui.label(note).classes('text-xs ndt-dim')
+
+
+def _tables(state: dict, found: gather.Gathering):
+    shown = _shown(state)
     with ui.element('div').classes('panel w-full'):
-        ui.label('The joints').classes('panel-header')
+        with ui.element('div').classes('panel-header').style(
+                'display: flex; gap: 16px; align-items: center;'):
+            ui.label('The files, joint by joint')
+            ui.space()
+            ui.toggle({'lines': 'Lines', 'welds': 'Girth welds'},
+                      value=state['view'],
+                      on_change=lambda e: _set(state, 'view', e.value)) \
+                .props('dense unelevated no-caps')
+            ui.checkbox('Only unfinished', value=state['hide_done'],
+                        on_change=lambda e: _set(state, 'hide_done', e.value)) \
+                .props('dense')
         with ui.element('div').classes('panel-body'):
-            if state['matches']:
-                hint(match.summary(state['matches']))
-                for placed in state['matches']:
-                    _joint_row(placed.joint, placed)
-                return
-            if not state['risers']:
-                hint('Choose a rig above to place these on the joints Merit holds. '
-                     'Until then a joint typed two ways is listed twice, '
-                     'because only the roster can say they are one joint.')
-            for joint in found.joints:
-                _joint_row(joint, None)
+            if not state['matches']:
+                hint('Choose a rig above to place these on the joints Merit '
+                     'holds. Until then a joint typed two ways is listed '
+                     'twice, because only the roster can say they are one.')
+            if state['view'] == 'welds':
+                report.welds_table(shown)
+            else:
+                report.joints_table(shown, found, state['hide_done'], None)
 
 
-def _joint_row(joint: gather.Joint, found):
-    tone = ('positive' if joint.complete
-            else 'caution' if joint.part_done else 'critical')
-    with ui.element('div').classes('w-full').style(
-            'display: flex; gap: 16px; align-items: baseline; '
-            'padding: 8px 0; border-top: 1px solid var(--border);'):
-        ui.label(joint.id).classes('font-medium').style('min-width: 190px')
-        ui.label(joint.words()).classes(f'status status-{tone}') \
-            .style('min-width: 260px')
-        ui.label(_placing(found)).classes('text-sm')
-        if len(joint.spellings) > 1:
-            ui.label('typed ' + ', '.join(sorted(joint.spellings))) \
-                .classes('text-xs')
-        if joint.welds:
-            ui.label(f'{len(joint.welds)} girth weld'
-                     f'{"" if len(joint.welds) == 1 else "s"}') \
-                .classes('text-xs')
+def _set(state: dict, key: str, value):
+    state[key] = value
+    _draw(state)
 
 
-def _placing(found) -> str:
-    if found is None:
-        return ''
-    if found.placed:
-        return f'joint {found.riser.number} · {found.riser.serial}'
-    if found.ambiguous:
-        return (f'{len(found.candidates)} joints could be meant — '
-                f'needs a choice')
-    return found.how
+def _undo_all(state: dict):
+    state['edits'] = corrections.Edits()
+    _rematch(state)
 
 
-def _aside_panel(heading: str, items: List[gather.Aside], why: str):
+# ------------------------------------------------------- correcting a file
+
+def _aside_panel(state: dict, heading: str, items, why: str):
+    """
+    The files that count towards nothing, and the means to change that.
+
+    Each row carries the two things needed to rescue a file: which joint it
+    belongs to and which tube it is. Both are needed, and a half-answer is
+    shown as a half-answer rather than counted as something it is not.
+    """
     with ui.element('div').classes('panel w-full'):
         ui.label(f'{heading} ({len(items)})').classes('panel-header')
         with ui.element('div').classes('panel-body'):
             hint(why)
             for item in items:
-                with ui.element('div').classes('w-full').style(
-                        'display: flex; gap: 16px; padding: 4px 0;'):
-                    ui.label(item.filename).style('min-width: 320px') \
-                        .classes('text-sm')
-                    ui.label(item.why).classes('text-sm')
+                _rescue_row(state, item)
+
+
+def _rescue_row(state: dict, item: gather.Aside):
+    fixes = state['edits']
+    with ui.element('div').style(
+            'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; '
+            'padding: 6px 0; border-bottom: 1px solid var(--border);'):
+        ui.label(item.filename).classes('ndt-file').style('min-width: 290px')
+        ui.label(item.why).classes('text-xs ndt-dim').style('min-width: 180px')
+
+        ui.select(options=_joint_choices(state), label='joint',
+                  value=fixes.joint.get(item.filename), with_input=True,
+                  on_change=lambda e, f=item.filename: _put(
+                      state, fixes.joint, f, e.value)) \
+            .props('outlined dense options-dense hide-bottom-space use-input') \
+            .style('min-width: 170px')
+
+        ui.select(options=_type_choices(), label='line',
+                  value=fixes.what.get(item.filename),
+                  on_change=lambda e, f=item.filename: _put(
+                      state, fixes.what, f, e.value)) \
+            .props('outlined dense options-dense hide-bottom-space') \
+            .style('min-width: 132px')
+
+        if item.why != 'calibration run':
+            ui.button('Read it anyway',
+                      on_click=lambda f=item.filename: _keep(state, f)) \
+                .props('flat dense no-caps')
+        ui.button('Leave it out',
+                  on_click=lambda f=item.filename: _drop(state, f)) \
+            .props('flat dense no-caps')
+        if fixes.touched(item.filename):
+            ui.button('Undo',
+                      on_click=lambda f=item.filename: _undo(state, f)) \
+                .props('flat dense no-caps')
+
+
+def _joint_choices(state: dict) -> Dict[str, str]:
+    """Every joint already known, so a file is moved onto a real one."""
+    found = state['gathering']
+    return {j.id: j.id for j in (found.joints if found else [])
+            if not j.absorbed}
+
+
+def _type_choices() -> Dict[str, str]:
+    out = {w: naming.LINES[w] for w in gather.OWED}
+    out[naming.WELD] = 'Girth weld'
+    return out
+
+
+def _put(state: dict, where: dict, filename: str, value):
+    if value:
+        where[filename] = value
+    else:
+        where.pop(filename, None)
+    _rematch(state)
+
+
+def _keep(state: dict, filename: str):
+    state['edits'].kept.add(filename)
+    state['edits'].dropped.discard(filename)
+    _rematch(state)
+
+
+def _drop(state: dict, filename: str):
+    state['edits'].dropped.add(filename)
+    state['edits'].kept.discard(filename)
+    _rematch(state)
+
+
+def _undo(state: dict, filename: str):
+    state['edits'].clear(filename)
+    _rematch(state)

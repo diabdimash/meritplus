@@ -116,19 +116,35 @@ def _index(risers: Iterable[Riser]) -> Dict[str, List[Riser]]:
     return by
 
 
-def resolve(joints: Iterable[Joint], rows: Iterable[Dict]) -> List[Match]:
+def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
+            edits=None) -> List[Match]:
     """
     Place every gathered joint on the rig, or say why it could not be placed.
 
     The joint number is tried first as written and then as a bare number, so
     005 finds joint 5 and joint 0005. The full id is tried too, for a campaign
     that names files by serial rather than by joint number.
+
+    A joint somebody has chosen by hand skips all of that. Those are the two
+    cases the roster cannot settle on its own -- two joints sharing a number,
+    or a joint the roster does not have -- and a person who knows the campaign
+    is better evidence than another rule.
     """
     risers = [Riser.from_row(r) for r in rows]
     by = _index(risers)
+    # Keyed only by risers that have an id. A row Merit returned without one
+    # would otherwise sit under the empty string, and the lookup below would
+    # find it for every joint nobody had chosen a riser for.
+    picked = {r.id: r for r in risers if r.id}
+    chosen = dict(getattr(edits, 'riser', None) or {})
     out = []
 
     for joint in joints:
+        asked = chosen.get(joint.id)
+        want = picked.get(asked) if asked else None
+        if want is not None:
+            out.append(Match(joint=joint, riser=want, how='chosen by hand'))
+            continue
         tries = (
             (loose(joint.number), 'joint number'),
             (_digits(joint.number), 'joint number, leading zeros aside'),

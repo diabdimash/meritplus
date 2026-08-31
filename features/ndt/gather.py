@@ -30,6 +30,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from features.ndt import edits as corrections
 from features.ndt import naming
 
 #: The four tubes every joint owes. Ordered as an inspector reads them.
@@ -195,6 +196,9 @@ class Gathering:
     review: List[Aside] = field(default_factory=list)
     #: How many filenames went in, for the accounting below.
     seen: int = 0
+    #: How many were left out because somebody said to. Counted apart so the
+    #: accounting still balances: a file dropped on purpose is not a file lost.
+    dropped: int = 0
 
     @property
     def accounted(self) -> Tuple[bool, int]:
@@ -227,16 +231,29 @@ def _key(name: naming.Name) -> str:
     return naming.tidy(name.joint)
 
 
-def gather(filenames: Iterable[str]) -> Gathering:
+def gather(filenames: Iterable[str], edits=None) -> Gathering:
     """
     Read every filename and lay the pile out as joints.
 
     Order does not matter and neither does where a file came from: the scan
     and its export are matched by what they say about themselves, so a pair
     split across two folders is still a pair.
+
+    `edits` are the corrections somebody has made by hand. They are applied
+    here, on a fresh read of the pile, rather than by editing the result: the
+    same folder dropped again is the same filenames, so a correction made an
+    hour ago still applies, and undoing one costs nothing because nothing was
+    overwritten to make it.
     """
-    names = [naming.read(f) for f in filenames]
-    out = Gathering(seen=len(names))
+    read = [naming.read(f) for f in filenames]
+    names, on_purpose = [], 0
+    for name in read:
+        fixed = corrections.apply(name, edits)
+        if fixed is None:
+            on_purpose += 1        # dropped by hand: counted nowhere, on purpose
+            continue
+        names.append(fixed)
+    out = Gathering(seen=len(names), dropped=on_purpose)
 
     holding: Dict[str, Joint] = {}
     welds: Dict[Tuple[str, Optional[str], str], Weld] = defaultdict(
