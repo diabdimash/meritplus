@@ -248,7 +248,8 @@ def _has_number(parts) -> bool:
 
 
 def read(filename: str, practice: bool = True,
-         joint_depth: Optional[int] = None) -> Name:
+         joint_depth: Optional[int] = None,
+         type_depth: Optional[int] = None) -> Name:
     """
     Read one filename. Never raises: a name it cannot read comes back saying so.
 
@@ -287,6 +288,20 @@ def read(filename: str, practice: bool = True,
     tokens = _tokens(stem)
     marks = [_mark(t) for t in tokens]
     at = _anchor(marks)
+    if at < 0 and type_depth is not None:
+        # The name says nothing about what kind of scan this is, and somebody
+        # has said which folder level does. PROJECT/GW/AMS-001.scn is a girth
+        # weld on joint AMS-001, and only the folder can say the first half.
+        crumbs = [f for f in folders.split('/') if f]
+        if 0 <= type_depth < len(crumbs):
+            for token in _tokens(crumbs[type_depth]):
+                kind, glued = _mark(token)
+                if kind and kind != 'CAL':
+                    tokens = tokens + [token]
+                    marks = marks + [(kind, glued)]
+                    at = len(tokens) - 1
+                    break
+
     if at < 0:
         return bad('no scan type in the name (expected one of '
                    + ', '.join([*LINES, WELD]) + ')')

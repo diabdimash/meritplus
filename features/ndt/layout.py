@@ -110,6 +110,22 @@ class Survey:
     def deepest(self) -> int:
         return len(self.levels)
 
+    @property
+    def tickable(self) -> List[Level]:
+        """
+        The levels whose folders are worth offering one by one.
+
+        A level with two hundred folders is the joints, and nobody wants two
+        hundred tick boxes; a level with four is the days or the types, and
+        that is where a folder gets left out. So the long ones are not
+        offered, and the panel says how many were not.
+        """
+        return [lv for lv in self.levels if 0 < lv.count <= FEW]
+
+
+#: Levels with more folders than this are not offered one at a time.
+FEW = 24
+
 
 def survey(paths: Iterable[str]) -> Survey:
     """
@@ -137,22 +153,65 @@ def survey(paths: Iterable[str]) -> Survey:
     return out
 
 
+#: What a folder level can be. Only two of them change how a file is read,
+#: and the panel says so rather than implying that naming a level DAY does
+#: anything: a control that looks like it works and does not is worse than no
+#: control. The rest are there because saying what a level is makes the two
+#: that matter easier to pick out.
+ROLES = {
+    '': 'not used',
+    'joint': 'the joint',
+    'type': 'the scan type',
+    'day': 'the day',
+    'project': 'the project',
+}
+
+#: The roles that change how a file is read.
+READ_FROM = ('joint', 'type')
+
+
 @dataclass
 class Plan:
-    """Which part of the drop to read, and where the joint is named."""
+    """Which part of the drop to read, and what its folders mean."""
 
-    #: Top-level folders to leave out. Everything else is read.
+    #: Folder names to leave out, at any depth. A name rather than a path,
+    #: because a folder called CAL or OLD or REGATED FILES is the same folder
+    #: wherever in the tree it turns up, and asking somebody to tick it once
+    #: per branch is asking them to do the computer's job.
     skip: Set[str] = field(default_factory=set)
-    #: The depth whose folder names the joint, or None to work it out per file.
-    #: -1 means never read a folder for it: the filename or nothing.
+    #: depth -> what that level is. Only 'joint' and 'type' are read.
+    roles: Dict[int, str] = field(default_factory=dict)
+    #: Set directly to override the per-file guess without naming a level.
+    #: -1 means never read a folder for the joint: the filename or nothing.
     joint_depth: Optional[int] = None
 
     def __bool__(self) -> bool:
-        return bool(self.skip) or self.joint_depth is not None
+        return (bool(self.skip) or self.joint_depth is not None
+                or any(r in READ_FROM for r in self.roles.values()))
+
+    @property
+    def joint_at(self) -> Optional[int]:
+        """The level that names the joint, however it was said."""
+        if self.joint_depth is not None:
+            return self.joint_depth
+        return next((d for d, r in sorted(self.roles.items())
+                     if r == 'joint'), None)
+
+    @property
+    def type_at(self) -> Optional[int]:
+        """The level that names the scan type, for filenames that do not."""
+        return next((d for d, r in sorted(self.roles.items())
+                     if r == 'type'), None)
 
     def keeps(self, path: str) -> bool:
-        crumbs = folders(path)
-        return (crumbs[0] if crumbs else '') not in self.skip
+        """
+        Whether this path is read at all.
+
+        Any ignored folder anywhere in the path takes the file out, and it
+        happens before the tree is described, so a folder left out cannot
+        skew what the levels below it look like.
+        """
+        return not (self.skip & set(folders(path)))
 
 
 def keep(paths: Iterable[str], plan: Optional[Plan]) -> List[str]:

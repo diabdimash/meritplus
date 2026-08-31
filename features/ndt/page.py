@@ -73,6 +73,7 @@ def create_ndt_page():
     # and holding them would keep a page's worth of objects alive for nothing.
     state['gathering'] = None
     state['survey'] = None
+    state['shape'] = None
     state['matches'] = []
     state['asides'] = []
 
@@ -182,44 +183,67 @@ def _forget(state: dict):
 
 def _setup(state: dict):
     """
-    What was found in the drop, and which part of it is the campaign.
+    What was dropped, which folders to leave out, and what the levels mean.
 
-    Shown rather than asked. Describing a folder layout in the abstract is
-    hard and answering "which of these is the campaign" is easy, so this
-    counts what arrived and offers it: these are the folders at the top with
-    this many files under each, and this is the depth whose names look like
-    joints. Everything is a default that can be overruled, and nothing here
-    reads a filename.
+    In that order, and the order is the whole design. Folders are excluded
+    first and the structure is described second, over what is left, because a
+    REGATED FILES folder that is still in the drop changes what the levels
+    below it look like -- and the level that looks like the joints is the
+    thing being worked out.
+
+    Shown rather than asked, throughout. Describing a folder convention in the
+    abstract is hard; recognising "AMS-001, AMS-002 and 22 more" is easy.
     """
-    found = state.get('survey')
-    if found is None or not found.files:
+    shape, found = state.get('shape'), state.get('survey')
+    if shape is None or not shape.files:
         return
-    plan = state['plan']
-
     with ui.element('div').classes('panel w-full'):
         ui.label('3  WHAT TO SCAN').classes('panel-header')
         with ui.element('div').classes('panel-body'):
-            if len(found.roots) > 1:
-                _roots(state, found, plan)
-            _depth(state, found, plan)
+            section('FOLDERS TO IGNORE')
+            with group():
+                _ignore(state, shape)
+            section('WHAT THE LEVELS ARE')
+            with group():
+                _structure(state, found)
 
 
-def _roots(state: dict, found, plan):
+def _ignore(state: dict, shape):
     """
-    The folders at the top of the drop, with what is under each.
+    Every folder worth offering, by level, with what is under it.
 
-    Only drawn when there is more than one, because ticking the single folder
-    somebody just dropped is a question with one answer.
+    By name rather than by path: a folder called CAL or OLD is the same folder
+    wherever in the tree it turns up, so ticking it once takes it out
+    everywhere. Levels with more folders than a person would read are not
+    offered, and the panel says how many were left off.
     """
-    hint('More than one folder was dropped. Untick anything that is not part '
-         'of this campaign.')
-    with ui.element('div').style('display: flex; gap: 18px; flex-wrap: wrap;'):
-        for name, count in sorted(found.roots.items(),
-                                  key=lambda kv: -kv[1]):
-            shown = name or '(loose files)'
-            ui.checkbox(f'{shown}  ·  {count}',
-                        value=name not in plan.skip,
-                        on_change=lambda e, n=name: _skip(state, n, e.value))                 .props('dense')
+    plan = state['plan']
+    hint('Left out before the structure below is worked out, so a folder that '
+         'is not part of this campaign cannot change what the levels look '
+         'like. Ticking a name leaves it out wherever it appears.')
+
+    offered = shape.tickable
+    if not offered:
+        hint('Nothing to offer: every level has too many folders to list.')
+        return
+
+    for level in offered:
+        with ui.element('div').style('margin-bottom: 6px;'):
+            ui.label(f'Level {level.depth + 1}').classes('text-xs ndt-dim')
+            with ui.element('div').style(
+                    'display: flex; gap: 16px; flex-wrap: wrap;'):
+                for name in level.names:
+                    ui.checkbox(name or '(loose files)',
+                                value=name not in plan.skip,
+                                on_change=lambda e, n=name: _skip(
+                                    state, n, e.value))                         .props('dense')
+
+    hidden = [lv for lv in shape.levels if lv not in offered]
+    if hidden:
+        hint('Not offered: '
+             + ', '.join(f'level {lv.depth + 1} has {lv.count} folders'
+                         for lv in hidden)
+             + '. Too many to tick, and they are the joints.')
 
 
 def _skip(state: dict, name: str, wanted: bool):
@@ -230,35 +254,51 @@ def _skip(state: dict, name: str, wanted: bool):
     _rematch(state)
 
 
-def _depth(state: dict, found, plan):
+def _structure(state: dict, found):
     """
-    Which folder level names the joints, when the filenames do not.
+    What each level is, over what is left after the ignoring.
 
-    The levels are listed with what is actually in them, so the answer is a
-    recognition rather than a description. Auto is the nearest folder that
-    looks like a joint, which is what happens with no plan at all and is
-    right most of the time; the point of the list is the times it is not.
+    Only two of the answers change how a file is read: the level that names
+    the joint and the level that names the scan type. The others are labels,
+    and the panel says so -- a control that looks like it works and does not
+    is worse than no control at all.
     """
-    options = {'auto': 'Work it out per file'}
+    if found is None or not found.levels:
+        hint('Nothing left to describe.')
+        return
+    plan = state['plan']
+    guess = found.joint_depth
+
     for level in found.levels:
-        options[str(level.depth)] = (
-            f'Level {level.depth + 1}: {level.sample}')
-    options['-1'] = 'Never: the filename or nothing'
+        role = plan.roles.get(level.depth, '')
+        if not role and guess == level.depth:
+            role = ''                     # left as auto, but named below
+        with row(f'Level {level.depth + 1}'):
+            with ui.element('div').style(
+                    'display: flex; gap: 12px; align-items: center; '
+                    'flex-wrap: wrap; width: 100%;'):
+                ui.select(options=layout.ROLES, value=role,
+                          on_change=lambda e, d=level.depth: _role(
+                              state, d, e.value))                     .props('outlined dense options-dense hide-bottom-space')                     .style('min-width: 168px')
+                ui.label(f'{level.count} folder'
+                         f'{"" if level.count == 1 else "s"}: {level.sample}')                     .classes('text-xs ndt-dim')
+                if guess == level.depth and not plan.roles.get(level.depth):
+                    ui.label('looks like the joints')                         .classes('text-xs').style('color: #2f7d5f;')
 
-    value = ('auto' if plan.joint_depth is None else str(plan.joint_depth))
-    with row('Joint named on'):
-        ui.select(options=options, value=value,
-                  on_change=lambda e: _set_depth(state, e.value))             .props('outlined dense options-dense hide-bottom-space')             .classes('w-full')
-        guess = found.joint_depth
-        hint('Only used when a filename cannot say which joint it is. '
-             + (f'Level {guess + 1} looks like the joints: '
-                f'{found.levels[guess].count} folders, one per joint.'
-                if guess is not None else
-                'No level here looks like one folder per joint.'))
+    hint('Only "the joint" and "the scan type" change how a file is read, and '
+         'only when the filename cannot say. Everything else here is a label. '
+         'The filename always wins over a folder.')
 
 
-def _set_depth(state: dict, value):
-    state['plan'].joint_depth = None if value == 'auto' else int(value)
+def _role(state: dict, depth: int, value):
+    plan = state['plan']
+    if value:
+        plan.roles[depth] = value
+    else:
+        plan.roles.pop(depth, None)
+    # A level named as the joint replaces the per-file guess; unnaming it puts
+    # the guess back rather than leaving the last answer stuck.
+    plan.joint_depth = None
     _rematch(state)
 
 
@@ -281,7 +321,14 @@ def _rematch(state: dict):
         if names else 'Nothing dropped in yet')
 
     fixes, plan = state['edits'], state['plan']
-    state['survey'] = layout.survey(names) if names else None
+    # Twice, and the order is the point. Everything, so a folder that has
+    # been left out is still offered to put back; then only what is kept, so
+    # the levels describe the campaign rather than the campaign plus whatever
+    # was excluded from it. Surveying once over everything let an ignored
+    # folder change which level looked like the joints.
+    state['shape'] = layout.survey(names) if names else None
+    state['survey'] = (layout.survey(layout.keep(names, plan))
+                       if names else None)
     state['gathering'] = gather.gather(names, fixes, plan) if names else None
     state['matches'] = (
         match.merge(match.resolve(state['gathering'].joints,

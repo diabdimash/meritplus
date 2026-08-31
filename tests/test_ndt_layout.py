@@ -137,3 +137,87 @@ def test_a_plan_knows_whether_it_says_anything():
 def test_an_empty_drop_does_not_raise():
     found = layout.survey([])
     assert found.files == 0 and found.levels == [] and found.joint_depth is None
+
+
+# -- ignoring comes before describing --------------------------------------
+#
+# The order is the design. A folder that is not part of the campaign changes
+# what the levels below it look like, and the level that looks like the joints
+# is the thing being worked out, so it has to go first.
+
+def test_a_folder_is_ignored_wherever_it_appears():
+    """
+    By name, not by path. CAL or OLD is the same folder wherever in the tree
+    it turns up, and ticking it once per branch is the computer's job.
+    """
+    paths = ['A/DAY1/CAL/x.scn', 'A/DAY2/CAL/y.scn', 'A/DAY1/AMS-001/MW.scn']
+    kept = layout.keep(paths, layout.Plan(skip={'CAL'}))
+    assert kept == ['A/DAY1/AMS-001/MW.scn']
+
+
+def test_ignoring_first_changes_what_the_levels_look_like():
+    """
+    The point of doing it in that order. With the stray folder still in, level
+    2 holds a day and a REGATED FILES, and level 3 holds joints plus whatever
+    was under it; taken out first, the levels describe the campaign.
+    """
+    paths = campaign(joints=tuple(f'AMS-{n:03d}' for n in range(1, 30)))
+    paths += [f'PROJECT/REGATED-FILES/OLD-{n}.scn' for n in range(1, 40)]
+
+    muddled = layout.survey(paths)
+    assert 'REGATED-FILES' in muddled.levels[1].names
+
+    plan = layout.Plan(skip={'REGATED-FILES'})
+    clean = layout.survey(layout.keep(paths, plan))
+    assert clean.levels[1].names == ['DAY1']
+    assert clean.joint_depth == 2
+
+
+def test_the_long_levels_are_not_offered_one_by_one():
+    paths = campaign(joints=tuple(f'AMS-{n:03d}' for n in range(1, 40)))
+    found = layout.survey(paths)
+    offered = [lv.depth for lv in found.tickable]
+    assert 2 not in offered            # 39 joints, not tick boxes
+    assert 0 in offered and 1 in offered
+
+
+# -- saying what the levels are --------------------------------------------
+
+def test_a_level_can_be_named_as_the_joint():
+    plan = layout.Plan(roles={2: 'joint'})
+    assert plan.joint_at == 2
+    got = gather.gather(['PROJECT/DAY1/AMS-053/MW.scn'], plan=plan)
+    assert got.joints[0].id == 'AMS-053'
+
+
+def test_a_level_can_be_named_as_the_scan_type():
+    """
+    PROJECT/GW/RHI-AMS-001.scn is a girth weld, and only the folder says so.
+    """
+    plan = layout.Plan(roles={1: 'type'})
+    assert plan.type_at == 1
+    got = gather.gather(['PROJECT/GW/RHI-AMS-001.scn'], plan=plan)
+    assert got.joints[0].welds
+
+
+def test_the_filename_still_wins_over_a_named_type_level():
+    plan = layout.Plan(roles={1: 'type'})
+    got = gather.gather(['PROJECT/GW/RHI-AMS-002-KL.scn'], plan=plan)
+    assert 'KL' in got.joints[0].pieces and not got.joints[0].welds
+
+
+def test_roles_that_are_only_labels_change_nothing():
+    plain = gather.gather(['PROJECT/DAY1/AMS-053/MW.scn'])
+    labelled = gather.gather(['PROJECT/DAY1/AMS-053/MW.scn'],
+                             plan=layout.Plan(roles={0: 'project', 1: 'day'}))
+    assert plain.summary() == labelled.summary()
+
+
+def test_a_plan_of_labels_alone_is_not_a_plan():
+    assert not layout.Plan(roles={0: 'project', 1: 'day'})
+    assert layout.Plan(roles={2: 'joint'})
+    assert layout.Plan(roles={1: 'type'})
+
+
+def test_every_offered_role_is_one_the_code_knows():
+    assert set(layout.READ_FROM) <= set(layout.ROLES)

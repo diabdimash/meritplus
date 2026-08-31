@@ -275,8 +275,10 @@ def gather(filenames: Iterable[str], edits=None, plan=None) -> Gathering:
     # is named. Applied before anything is read, so a folder left out never
     # reaches the counts rather than being counted and then subtracted.
     wanted = layout.keep(filenames, plan)
-    depth = getattr(plan, 'joint_depth', None)
-    read = [naming.read(f, joint_depth=depth) for f in wanted]
+    joint_at = getattr(plan, 'joint_at', None)
+    type_at = getattr(plan, 'type_at', None)
+    read = [naming.read(f, joint_depth=joint_at, type_depth=type_at)
+            for f in wanted]
     names, on_purpose = [], 0
     for name in read:
         fixed = corrections.apply(name, edits)
