@@ -12,6 +12,22 @@ from types import SimpleNamespace
 import pytest
 
 from features.analytics import stages, workspace
+from features.analytics.workspace import (common as ws_common, controls as ws_controls, fleet as ws_fleet, frame as ws_frame, panels as ws_panels, rail as ws_rail, strip as ws_strip)
+
+
+def package_source() -> str:
+    """
+    Every line of the workspace package.
+
+    `inspect.getsource` on a package returns its __init__ and nothing else,
+    so a test asking "is this still written down anywhere" has to read the
+    modules rather than the package.
+    """
+    import pathlib as _p
+    here = _p.Path(__file__).parent.parent / 'features' / 'analytics' / 'workspace'
+    return '\n'.join(one.read_text(encoding='utf-8')
+                      for one in sorted(here.glob('*.py')))
+
 
 
 #: Class names Quasar and Tailwind already own. `sm` and `lg` are the ones
@@ -89,11 +105,11 @@ def test_an_inspection_is_asked_twice_late_and_soon():
     be neither, so each inspection is two segments.
     """
     from features.analytics import todo
-    assert workspace._job_key(owed(todo.MAJOR, -4)) == (
-        f'{todo.MAJOR}|{workspace.LATE}')
-    assert workspace._job_key(owed(todo.MAJOR, 30)) == (
-        f'{todo.MAJOR}|{workspace.SOON}')
-    assert workspace._job_words(f'{todo.MAJOR}|{workspace.SOON}') == (
+    assert ws_strip._job_key(owed(todo.MAJOR, -4)) == (
+        f'{todo.MAJOR}|{ws_strip.LATE}')
+    assert ws_strip._job_key(owed(todo.MAJOR, 30)) == (
+        f'{todo.MAJOR}|{ws_strip.SOON}')
+    assert ws_strip._job_words(f'{todo.MAJOR}|{ws_strip.SOON}') == (
         'Major inspection soon')
 
 
@@ -104,11 +120,11 @@ def test_a_certificate_is_split_too_because_expired_stops_the_joint():
     and wrong about the consequence.
     """
     from features.analytics import todo
-    assert workspace._job_key(owed(todo.RENEW, -9)) == (
-        f'{todo.RENEW}|{workspace.LATE}')
-    assert workspace._job_words(f'{todo.RENEW}|{workspace.LATE}') == (
+    assert ws_strip._job_key(owed(todo.RENEW, -9)) == (
+        f'{todo.RENEW}|{ws_strip.LATE}')
+    assert ws_strip._job_words(f'{todo.RENEW}|{ws_strip.LATE}') == (
         'Certificate expired')
-    assert workspace._job_words(f'{todo.RENEW}|{workspace.SOON}') == (
+    assert ws_strip._job_words(f'{todo.RENEW}|{ws_strip.SOON}') == (
         'Certificate expiring')
 
 
@@ -119,8 +135,8 @@ def test_the_two_kinds_with_no_deadline_are_not_split():
     either would draw a segment that is always nought.
     """
     from features.analytics import todo
-    assert workspace._job_key(owed(todo.ASSESS, -400)) == todo.ASSESS
-    assert workspace._job_key(owed(todo.FINISH, -20)) == todo.FINISH
+    assert ws_strip._job_key(owed(todo.ASSESS, -400)) == todo.ASSESS
+    assert ws_strip._job_key(owed(todo.FINISH, -20)) == todo.FINISH
 
 
 def test_a_joint_owing_two_jobs_is_counted_under_both():
@@ -130,9 +146,9 @@ def test_a_joint_owing_two_jobs_is_counted_under_both():
     """
     from features.analytics import todo
     items = [owed(todo.RENEW, -3), owed(todo.ANNUAL, -3)]
-    keys = {workspace._job_key(one) for one in items}
-    assert keys == {f'{todo.RENEW}|{workspace.LATE}',
-                    f'{todo.ANNUAL}|{workspace.LATE}'}
+    keys = {ws_strip._job_key(one) for one in items}
+    assert keys == {f'{todo.RENEW}|{ws_strip.LATE}',
+                    f'{todo.ANNUAL}|{ws_strip.LATE}'}
 
 
 def test_picking_a_job_keeps_exactly_the_joints_it_counted():
@@ -144,53 +160,53 @@ def test_picking_a_job_keeps_exactly_the_joints_it_counted():
     from features.analytics import todo
     now = datetime.now()
     mine, other = placed(), placed(number='LGS-002')
-    key = f'{todo.ANNUAL}|{workspace.LATE}'
+    key = f'{todo.ANNUAL}|{ws_strip.LATE}'
     state = {'ws_job': key, 'ws_jobs': {key: {mine.joint.riser_id}}}
-    kept = workspace._shown(state, [mine, other], now)
+    kept = ws_common._shown(state, [mine, other], now)
     assert [one.joint.joint_number for one in kept] == ['LGS-001']
 
 
 def test_settled_keeps_what_every_other_segment_throws_away():
     now = datetime.now()
     busy, quiet = placed(), placed(number='LGS-002')
-    state = {'ws_job': workspace.NOTHING,
+    state = {'ws_job': ws_common.NOTHING,
              'ws_jobs': {'anything': {busy.joint.riser_id}}}
-    kept = workspace._shown(state, [busy, quiet], now)
+    kept = ws_common._shown(state, [busy, quiet], now)
     assert [one.joint.joint_number for one in kept] == ['LGS-002']
 
 
 def test_every_kind_of_work_has_a_place_on_the_strip():
     from features.analytics import todo
-    order = workspace._job_order()
+    order = ws_strip._job_order()
     for kind in todo.KINDS:
-        assert (kind in order or f'{kind}|{workspace.LATE}' in order), kind
+        assert (kind in order or f'{kind}|{ws_strip.LATE}' in order), kind
 
 
 def test_a_merit_figure_keeps_only_the_joints_behind_it():
     now = datetime.now()
     wanted, other = placed(), placed(number='LGS-002')
     state = {'ws_only': {wanted.joint.riser_id}}
-    kept = workspace._shown(state, [wanted, other], now)
+    kept = ws_common._shown(state, [wanted, other], now)
     assert [one.joint.joint_number for one in kept] == ['LGS-001']
 
 
 def test_a_figure_of_nought_has_no_joints_to_open():
     """A button that looks live and does nothing is worse than a dead one."""
-    assert workspace._merit_joints(SimpleNamespace(rows=[])) == set()
-    assert workspace._merit_joints(None) == set()
+    assert ws_panels._merit_joints(SimpleNamespace(rows=[])) == set()
+    assert ws_panels._merit_joints(None) == set()
 
 
 def test_a_condition_filter_keeps_only_that_grade():
     now = datetime.now()
     every = [placed(condition=2), placed(condition=4)]
-    kept = workspace._shown({'ws_condition': 4}, every, now)
+    kept = ws_common._shown({'ws_condition': 4}, every, now)
     assert [one.joint.condition for one in kept] == [4]
 
 
 def test_the_overdue_column_is_the_only_month_that_looks_backwards():
     now = datetime.now()
     every = [placed(due_in=-5), placed(due_in=40)]
-    kept = workspace._shown({'ws_month': -1}, every, now)
+    kept = ws_common._shown({'ws_month': -1}, every, now)
     assert len(kept) == 1
     assert kept[0].joint.next_inspection < now
 
@@ -199,7 +215,7 @@ def test_due_within_counts_forward_only():
     """A joint already overdue is not 'due within 30 days'."""
     now = datetime.now()
     every = [placed(due_in=-5), placed(due_in=10), placed(due_in=90)]
-    kept = workspace._shown({'ws_within': 30}, every, now)
+    kept = ws_common._shown({'ws_within': 30}, every, now)
     assert [one.joint.joint_number for one in kept] == ['LGS-001']
     assert len(kept) == 1
 
@@ -208,15 +224,15 @@ def test_a_joint_with_no_due_date_survives_until_a_date_is_asked_about():
     now = datetime.now()
     one = placed()
     one.joint.next_inspection = None
-    assert workspace._shown({}, [one], now) == [one]
-    assert workspace._shown({'ws_within': 30}, [one], now) == []
-    assert workspace._shown({'ws_month': 0}, [one], now) == []
+    assert ws_common._shown({}, [one], now) == [one]
+    assert ws_common._shown({'ws_within': 30}, [one], now) == []
+    assert ws_common._shown({'ws_month': 0}, [one], now) == []
 
 
 def test_only_unfit_keeps_the_joints_that_cannot_go_back():
     now = datetime.now()
     every = [placed(fit=True), placed(fit=False)]
-    kept = workspace._shown({'ws_unfit': True}, every, now)
+    kept = ws_common._shown({'ws_unfit': True}, every, now)
     assert len(kept) == 1
     assert kept[0].joint.fit_to_return is False
 
@@ -225,32 +241,32 @@ def test_only_unfit_keeps_the_joints_that_cannot_go_back():
 
 def test_the_as_at_date_moves_with_the_slider():
     state = {'ws_days': 0}
-    workspace._slide(state, '-180')
+    ws_fleet._slide(state, '-180')
     assert state['ws_days'] == -180
-    workspace._slide(state, '0')
+    ws_fleet._slide(state, '0')
     assert state['ws_days'] == 0
 
 
 def test_the_slider_cannot_be_pushed_past_its_own_ends():
     state = {'ws_days': 0}
-    workspace._slide(state, '99999')
-    assert state['ws_days'] == workspace.ON
-    workspace._slide(state, '-99999')
-    assert state['ws_days'] == -workspace.BACK
+    ws_fleet._slide(state, '99999')
+    assert state['ws_days'] == ws_fleet.ON
+    ws_fleet._slide(state, '-99999')
+    assert state['ws_days'] == -ws_fleet.BACK
 
 
 def test_a_value_that_is_not_a_number_leaves_the_date_alone():
     state = {'ws_days': 42}
-    workspace._slide(state, 'not a number')
-    workspace._slide(state, None)
+    ws_fleet._slide(state, 'not a number')
+    ws_fleet._slide(state, None)
     assert state['ws_days'] == 42
 
 
 def test_the_month_index_counts_calendar_months_not_thirty_day_blocks():
     asof = datetime(2026, 1, 20)
-    assert workspace._month_index(datetime(2026, 1, 2), asof) == 0
-    assert workspace._month_index(datetime(2026, 2, 1), asof) == 1
-    assert workspace._month_index(datetime(2027, 1, 1), asof) == 12
+    assert ws_common._month_index(datetime(2026, 1, 2), asof) == 0
+    assert ws_common._month_index(datetime(2026, 2, 1), asof) == 1
+    assert ws_common._month_index(datetime(2027, 1, 1), asof) == 12
 
 
 # -- the page has to be usable before anything has been read ---------------
@@ -270,15 +286,15 @@ def test_the_rigs_picked_are_the_ones_the_page_will_read():
     right and read the wrong rigs.
     """
     state = {'sites': FakeSelect({'s-1': 'One', 's-2': 'Two'}, ['s-1'])}
-    assert workspace._chosen(state) == {'s-1'}
-    assert workspace._roster(state) == {'s-1': 'One', 's-2': 'Two'}
+    assert ws_common._chosen(state) == {'s-1'}
+    assert ws_common._roster(state) == {'s-1': 'One', 's-2': 'Two'}
 
 
 def test_unticking_a_rig_takes_it_off_the_page_at_once():
     rigs = [SimpleNamespace(site_id='s-1', name='One', joints=[]),
             SimpleNamespace(site_id='s-2', name='Two', joints=[])]
     state = {'rigs': rigs, 'sites': FakeSelect({}, ['s-1'])}
-    assert [r.name for r in workspace._rigs_shown(state)] == ['One']
+    assert [r.name for r in ws_common._rigs_shown(state)] == ['One']
 
 
 def test_clearing_every_rig_shows_none_rather_than_all():
@@ -288,10 +304,10 @@ def test_clearing_every_rig_shows_none_rather_than_all():
     was asked for.
     """
     rigs = [SimpleNamespace(site_id='s-1', name='One', joints=[])]
-    assert workspace._rigs_shown({'rigs': rigs,
+    assert ws_common._rigs_shown({'rigs': rigs,
                                   'sites': FakeSelect({}, [])}) == []
     # and with no picker in play at all, everything read is shown
-    assert workspace._rigs_shown({'rigs': rigs}) == rigs
+    assert ws_common._rigs_shown({'rigs': rigs}) == rigs
 
 
 def test_read_asks_the_page_rather_than_fetching_for_itself():
@@ -302,14 +318,14 @@ def test_read_asks_the_page_rather_than_fetching_for_itself():
     """
     called = []
     state = {'do_read': lambda: called.append(True), 'ws_rig_menu': True}
-    workspace._read_now(state)
+    ws_controls._read_now(state)
     assert called == [True]
     assert state['ws_rig_menu'] is False
 
 
 def test_read_does_nothing_worse_than_nothing_when_the_page_offers_no_way():
     state = {'ws_rig_menu': True}
-    workspace._read_now(state)          # must not raise
+    ws_controls._read_now(state)          # must not raise
     assert state['ws_rig_menu'] is False
 
 
@@ -341,7 +357,7 @@ def test_the_empty_dashboard_is_drawn_out_in_full():
     Drawn out and greyed, it reads as a dashboard waiting for its data.
     """
     import inspect
-    body = inspect.getsource(workspace._skeleton)
+    body = inspect.getsource(ws_frame._skeleton)
     for part in ('ws-strip', 'ws-filters', 'ws-main', 'ws-left', 'ws-rail'):
         assert part in body, f'the empty dashboard is missing its {part}'
     assert '_skeleton_when' in body
@@ -350,7 +366,7 @@ def test_the_empty_dashboard_is_drawn_out_in_full():
 
 def test_the_empty_dashboard_still_says_what_to_do():
     import inspect
-    assert 'Nothing read yet' in inspect.getsource(workspace._skeleton_fleet)
+    assert 'Nothing read yet' in inspect.getsource(ws_frame._skeleton_fleet)
 
 
 def test_the_placeholders_breathe_slowly():
@@ -369,18 +385,18 @@ def test_a_joint_is_called_what_merit_calls_it():
     """
     one = SimpleNamespace(label='PAR-100',
                           joint=SimpleNamespace(joint_number='100'))
-    assert workspace._name_of(one) == 'PAR-100'
+    assert ws_common._name_of(one) == 'PAR-100'
 
 
 def test_a_joint_with_no_label_falls_back_to_its_number():
     one = SimpleNamespace(label='', joint=SimpleNamespace(joint_number='17'))
-    assert workspace._name_of(one) == '17'
+    assert ws_common._name_of(one) == '17'
 
 
 def test_joint_numbers_sort_as_numbers_where_they_are_numbers():
     """As plain text: 1, 10, 100, 109, 11, 110 -- correct, and useless."""
     labels = ['PAR-100', 'PAR-9', 'PAR-10', '110', '11', '2']
-    assert sorted(labels, key=workspace._naturally) == [
+    assert sorted(labels, key=ws_common._naturally) == [
         '2', '11', '110', 'PAR-9', 'PAR-10', 'PAR-100']
 
 
@@ -390,7 +406,7 @@ def test_the_line_switch_is_drawn_once_by_the_flange_that_owns_it():
     put two on the rail, one above the other.
     """
     import inspect
-    body = inspect.getsource(workspace._picked_joint)
+    body = inspect.getsource(ws_rail._picked_joint)
     assert '_line_switch' not in body
     assert 'big_flange' in body
 
@@ -402,7 +418,7 @@ def test_picking_a_joint_fetches_what_the_drawing_needs():
     line was blank, which read as a broken picture rather than one arriving.
     """
     import inspect
-    body = inspect.getsource(workspace._wire)
+    body = inspect.getsource(ws_fleet._wire)
     assert 'learn_shape' in body
     assert 'fetch_assessment' in body
 
@@ -427,8 +443,8 @@ def test_the_horizon_is_asked_for_rather_than_assumed():
     assert questions.horizon(None) == questions.SOON
     assert questions.horizon(30) == timedelta(days=30)
     assert questions.horizon(timedelta(days=90)) == timedelta(days=90)
-    assert workspace._soon({}) == questions.SOON.days
-    assert workspace._soon({'ws_soon': 90}) == 90
+    assert ws_common._soon({}) == questions.SOON.days
+    assert ws_common._soon({'ws_soon': 90}) == 90
 
 
 def test_widening_the_horizon_moves_a_joint_from_valid_to_expiring():
@@ -448,9 +464,9 @@ def test_a_records_figure_is_not_compared_against_a_count_of_joints():
     joints those records sit on -- which is what clicking the row opens.
     """
     from features.analytics import merit
-    assert workspace.UNIT[merit.BY_KEY['assessments_new_draft'].source] == (
+    assert ws_panels.UNIT[merit.BY_KEY['assessments_new_draft'].source] == (
         'records')
-    assert workspace.UNIT[merit.BY_KEY['assessments_due'].source] == 'joints'
+    assert ws_panels.UNIT[merit.BY_KEY['assessments_due'].source] == 'joints'
 
 
 def test_the_rail_and_the_strip_call_a_job_by_the_same_name():
@@ -460,19 +476,19 @@ def test_the_rail_and_the_strip_call_a_job_by_the_same_name():
     """
     from features.analytics import todo
     item = owed(todo.RENEW, 5)
-    assert workspace._job_words(workspace._job_key(item)) == (
+    assert ws_strip._job_words(ws_strip._job_key(item)) == (
         'Certificate expiring')
     assert item.kind == todo.RENEW
 
 
 def test_the_horizon_field_refuses_a_number_that_empties_the_page():
     state = {'ws_soon': 60, 'redraw': lambda: None}
-    workspace._set_soon(state, '0')
-    assert state['ws_soon'] == workspace.SOON_MIN
-    workspace._set_soon(state, '9999')
-    assert state['ws_soon'] == workspace.SOON_MAX
-    workspace._set_soon(state, 'not a number')
-    assert state['ws_soon'] == workspace.SOON_MAX
+    ws_controls._set_soon(state, '0')
+    assert state['ws_soon'] == ws_controls.SOON_MIN
+    ws_controls._set_soon(state, '9999')
+    assert state['ws_soon'] == ws_controls.SOON_MAX
+    ws_controls._set_soon(state, 'not a number')
+    assert state['ws_soon'] == ws_controls.SOON_MAX
 
 
 def test_a_joint_that_cannot_go_back_is_overdue_whatever_its_date_says():
@@ -496,7 +512,7 @@ def test_a_joint_that_cannot_go_back_is_overdue_whatever_its_date_says():
     assert items, 'the inspection was not asked for at all'
     assert items[0].days > 0, 'the nominal date really is in the future'
     assert items[0].overdue is True
-    assert workspace._job_key(items[0]).endswith(workspace.LATE)
+    assert ws_strip._job_key(items[0]).endswith(ws_strip.LATE)
 
 
 def test_the_late_inspection_halves_add_up_to_the_stage_they_come_from():
@@ -524,7 +540,7 @@ def test_the_late_inspection_halves_add_up_to_the_stage_they_come_from():
                 if one.stage == stages.INSPECTION_DUE}
     late = {item.riser_id for item in todo.gather([rig], [], now)
             if item.kind in todo.INSPECTIONS
-            and workspace._job_key(item).endswith(workspace.LATE)}
+            and ws_strip._job_key(item).endswith(ws_strip.LATE)}
     assert late == at_stage
 
 
@@ -535,7 +551,7 @@ def test_the_rig_menu_is_put_back_after_the_redraw_a_tick_causes():
     caret all lived in the DOM that was thrown away, so picking a second rig
     off a filtered list meant typing the word again.
     """
-    js = workspace._WIRING
+    js = ws_common._WIRING
     assert 'rigWord' in js and 'rigScroll' in js
     assert 'function restoreRigs' in js
     for put_back in ('input.value = rigWord', 'list.scrollTop = rigScroll',
@@ -550,7 +566,7 @@ def test_the_menu_observer_watches_a_node_that_exists_in_the_head():
     it -- the search stopped filtering at all, which read as a worse version
     of the fault being fixed rather than as a typo one line up.
     """
-    js = workspace._WIRING
+    js = ws_common._WIRING
     assert 'observe(\n    document.documentElement' in js
     assert 'observe(document.body' not in js
 
@@ -563,20 +579,18 @@ def test_no_disclosure_arrow_depends_on_a_font_carrying_the_glyph():
     speck there.
     """
     import re
-    from features.analytics import workspace as ws
+    ws = ws_common
     drawing = ws._caret.__doc__ and '<svg' in ws._caret(False)
     assert drawing, 'the caret is not drawn'
     assert 'ws-caret' in ws._caret(True) and ' on' in ws._caret(True)
-    body = re.sub(r'\n\s*#.*', '', ws.CSS)
     for glyph in ('▾', '▴', '▼', '▲'):
-        assert glyph not in ws.CSS, glyph
+        assert glyph not in workspace.CSS, glyph
 
 
 def test_every_caret_is_the_same_one():
     """Three places draw a disclosure arrow. One definition, so they match."""
     from features.analytics import workspace as ws
-    import inspect
-    src = inspect.getsource(ws)
+    src = package_source()
     drawn = src.count('_caret(')
     assert drawn >= 4, 'a caret is being written out by hand somewhere'
 
@@ -590,9 +604,9 @@ def test_the_merit_panel_sends_merits_own_filters_not_three_local_chips():
     """
     from features.analytics import merit
     state = {'redraw': lambda: None}
-    assert workspace._asked(state) == merit.default_filters()
+    assert ws_controls._asked(state) == merit.default_filters()
 
-    workspace._set_filter(state, conditions=(5,))
+    ws_controls._set_filter(state, conditions=(5,))
     assert state['merit_filters'].conditions == (5,)
     assert merit.narrowed(state['merit_filters']) == ['conditions: 5']
 
@@ -607,24 +621,24 @@ def test_read_again_is_asked_for_only_when_the_question_has_moved():
     state = {'redraw': lambda: None, 'merit': {'a': 1},
              'read_filters': merit.default_filters()}
 
-    workspace._set_filter(state, conditions=(5,))
+    ws_controls._set_filter(state, conditions=(5,))
     assert state['ws_merit_dirty'], 'the figures no longer answer this'
 
-    workspace._all_defaults(state)
+    ws_controls._all_defaults(state)
     assert not state['ws_merit_dirty'], 'it asked for a read it did not need'
 
 
 def test_nothing_read_yet_is_not_out_of_date():
     state = {'redraw': lambda: None, 'merit': {}, 'read_filters': None}
-    workspace._set_filter(state, conditions=(5,))
+    ws_controls._set_filter(state, conditions=(5,))
     assert not state['ws_merit_dirty'], 'there are no figures to disagree with'
 
 
 def test_a_date_box_reporting_nothing_means_no_limit():
     state = {'redraw': lambda: None}
-    workspace._merit_date(state, ['cert_before', '2026-12-31'])
+    ws_controls._merit_date(state, ['cert_before', '2026-12-31'])
     assert state['merit_filters'].cert_before == datetime(2026, 12, 31)
-    workspace._merit_date(state, ['cert_before', ''])
+    ws_controls._merit_date(state, ['cert_before', ''])
     assert state['merit_filters'].cert_before is None
 
 
@@ -633,8 +647,8 @@ def test_a_date_box_ignores_what_it_cannot_read():
     state = {'redraw': lambda: None}
     for bad in (None, ['cert_before'], ['nonsense', '2026-01-01'],
                 ['cert_before', 'the third of never']):
-        workspace._merit_date(state, bad)
-    assert workspace._asked(state) == merit.default_filters()
+        ws_controls._merit_date(state, bad)
+    assert ws_controls._asked(state) == merit.default_filters()
 
 
 def test_going_back_to_merits_defaults_actually_goes_back():
@@ -645,11 +659,11 @@ def test_going_back_to_merits_defaults_actually_goes_back():
     """
     from features.analytics import merit
     state = {'redraw': lambda: None}
-    workspace._set_filter(state, conditions=(5,), states=(3,))
-    workspace._merit_date(state, ['submitted_after', '2026-01-01'])
+    ws_controls._set_filter(state, conditions=(5,), states=(3,))
+    ws_controls._merit_date(state, ['submitted_after', '2026-01-01'])
     assert merit.narrowed(state['merit_filters'])
 
-    workspace._all_defaults(state)
+    ws_controls._all_defaults(state)
     assert state['merit_filters'] == merit.default_filters()
     assert merit.narrowed(state['merit_filters']) == []
 
@@ -662,8 +676,8 @@ def test_resetting_the_view_does_not_reset_the_question_put_to_merit():
     """
     from features.analytics import merit
     state = {'redraw': lambda: None, 'ws_condition': 3, 'ws_unfit': True}
-    workspace._set_filter(state, conditions=(5,))
-    workspace._reset(state)
+    ws_controls._set_filter(state, conditions=(5,))
+    ws_controls._reset(state)
     assert state['ws_condition'] is None and not state['ws_unfit']
     assert state['merit_filters'].conditions == (5,)
 
@@ -678,8 +692,8 @@ def test_the_summary_counts_to_the_same_horizon_the_strip_splits_on():
     was using.
     """
     from features.analytics import questions
-    assert workspace._soon({}) == questions.SOON.days
-    assert workspace._soon({'ws_soon': 90}) == 90
+    assert ws_common._soon({}) == questions.SOON.days
+    assert ws_common._soon({'ws_soon': 90}) == 90
 
 
 def test_the_condition_the_summary_counts_from_is_a_control():
@@ -687,11 +701,11 @@ def test_the_condition_the_summary_counts_from_is_a_control():
     "Condition 4 or worse" answered one question out of five and left the
     other four to be read off the inventory.
     """
-    assert workspace._worst_shown({}) == 4
-    assert workspace._worst_shown({'ws_worst': 2}) == 2
+    assert ws_rail._worst_shown({}) == 4
+    assert ws_rail._worst_shown({'ws_worst': 2}) == 2
     for bad in ({'ws_worst': 0}, {'ws_worst': 9}, {'ws_worst': None},
                 {'ws_worst': 'three'}):
-        assert workspace._worst_shown(bad) == 4, bad
+        assert ws_rail._worst_shown(bad) == 4, bad
 
 
 def test_warming_the_figures_is_not_started_twice():
@@ -724,7 +738,7 @@ def test_condition_is_a_numeral_in_the_merit_panel_like_everywhere_else():
     two ways is how a reader ends up checking whether they mean the same.
     """
     import inspect
-    src = inspect.getsource(workspace._grade_chips)
+    src = inspect.getsource(ws_controls._grade_chips)
     assert '_grade_face(grade, on)' in src, 'not the page own grade face'
     assert '{grade}<' in src, 'the numeral is not what is drawn'
     # the words survive, as the tooltip
@@ -739,13 +753,13 @@ def test_only_four_and_five_are_filled_in():
     nothing wrong with it.
     """
     from features.analytics import palette
-    assert workspace.LOUD == (4, 5)
+    assert ws_common.LOUD == (4, 5)
     for grade in (0, 1, 2, 3):
-        face = workspace._grade_face(grade, False)
+        face = ws_common._grade_face(grade, False)
         assert 'background' not in face, grade
         assert palette.condition(grade) in face
     for grade in (4, 5):
-        face = workspace._grade_face(grade, False)
+        face = ws_common._grade_face(grade, False)
         assert face.startswith(f'background:{palette.condition(grade)}')
         assert 'color:#fff' in face
 
@@ -755,8 +769,8 @@ def test_a_picked_grade_reads_as_picked_and_not_as_worse():
     Selection owns the accent, which no measurement uses. A chosen 5 filled
     in its own red would be indistinguishable from an unchosen one.
     """
-    assert workspace._grade_face(5, True) == ''
-    assert workspace._grade_face(1, True) == ''
+    assert ws_common._grade_face(5, True) == ''
+    assert ws_common._grade_face(1, True) == ''
 
 
 def test_every_merit_filter_still_says_what_it_does_left_alone():
@@ -767,14 +781,14 @@ def test_every_merit_filter_still_says_what_it_does_left_alone():
     lines of grey prose apiece.
     """
     import inspect
-    src = inspect.getsource(workspace._merit_filters)
+    src = inspect.getsource(ws_controls._merit_filters)
     for field in ('Condition', 'Riser state', 'Inspection type',
                   'Records submitted after', 'Certificates expiring before',
                   'Current assessments'):
         assert f"'{field}'" in src, field
     assert src.count('_field(state,') == 6
     assert 'empty means every one' in src
-    field = inspect.getsource(workspace._field)
+    field = inspect.getsource(ws_controls._field)
     assert 'ui.tooltip(means)' in field
     # On the name, not on the whole field: Quasar anchors to the middle of
     # the target's bottom edge, and the field is 265px wide.
@@ -805,8 +819,8 @@ def test_the_timings_are_still_measured_when_the_panel_is_put_away():
     """
     import inspect
     from core.timing import Ledger
-    assert workspace.SHOW_TIMING is False
-    src = inspect.getsource(workspace)
+    assert ws_panels.SHOW_TIMING is False
+    src = package_source()
     assert 'def _timing(state: dict):' in src, 'the panel was deleted'
     assert 'SHOW_TIMING and state.get' in src
     # and the instrument itself is untouched
@@ -818,10 +832,10 @@ def test_the_key_names_a_line_without_saying_line():
     On a drawing where every label points at a line, the word is the one
     part of each name carrying no information.
     """
-    assert workspace._line_name('Choke Line') == 'Choke'
-    assert workspace._line_name('Kill Line') == 'Kill'
-    assert workspace._line_name('Hydraulic Line 1') == 'Hydraulic 1'
-    assert workspace._line_name('Mud Boost') == 'Mud Boost'
+    assert ws_panels._line_name('Choke Line') == 'Choke'
+    assert ws_panels._line_name('Kill Line') == 'Kill'
+    assert ws_panels._line_name('Hydraulic Line 1') == 'Hydraulic 1'
+    assert ws_panels._line_name('Mud Boost') == 'Mud Boost'
 
 
 def test_the_key_has_no_second_legend_of_letters():
@@ -831,7 +845,7 @@ def test_the_key_has_no_second_legend_of_letters():
     whole job is to explain the drawing once.
     """
     import inspect
-    src = inspect.getsource(workspace)
+    src = package_source()
     assert 'AUX_LETTER' not in src, 'the letters are back'
     assert 'ws-key-letter' not in src and 'ws-key-names' not in src
 
@@ -843,14 +857,14 @@ def test_no_line_name_runs_off_the_drawing():
     top when a baseline was nudged the wrong way. Each time it took looking
     at a screenshot to notice.
     """
-    for name, x, y, anchor in workspace.key_marks():
-        wide = len(name) * workspace.KEY_CHAR
+    for name, x, y, anchor in ws_panels.key_marks():
+        wide = len(name) * ws_common.KEY_CHAR
         left = (x if anchor == 'start'
                 else x - wide if anchor == 'end' else x - wide / 2)
         assert left >= 0, f'{name} runs off the left'
-        assert left + wide <= workspace.KEY_WIDE, f'{name} runs off the right'
-        assert y - workspace.KEY_CAP >= 0, f'{name} runs off the top'
-        assert y <= workspace.KEY_TALL, f'{name} runs off the bottom'
+        assert left + wide <= ws_panels.KEY_WIDE, f'{name} runs off the right'
+        assert y - ws_common.KEY_CAP >= 0, f'{name} runs off the top'
+        assert y <= ws_panels.KEY_TALL, f'{name} runs off the bottom'
 
 
 def test_a_name_beside_the_flange_grows_away_from_it():
@@ -858,7 +872,7 @@ def test_a_name_beside_the_flange_grows_away_from_it():
     Anchored the other way, a name on the right is drawn back across the
     drawing it is labelling.
     """
-    by_name = {name: anchor for name, _x, _y, anchor in workspace.key_marks()}
+    by_name = {name: anchor for name, _x, _y, anchor in ws_panels.key_marks()}
     assert by_name['Choke'] == 'start', 'the right-hand name grows inwards'
     assert by_name['Kill'] == 'end', 'the left-hand name grows inwards'
     assert by_name['Mud Boost'] == 'middle'
@@ -866,8 +880,8 @@ def test_a_name_beside_the_flange_grows_away_from_it():
 
 def test_every_line_on_the_drawing_is_named():
     from features.analytics.joint_icon import AUX_LINES
-    assert len(workspace.key_marks()) == len(AUX_LINES)
-    assert {name for name, *_ in workspace.key_marks()} == {
+    assert len(ws_panels.key_marks()) == len(AUX_LINES)
+    assert {name for name, *_ in ws_panels.key_marks()} == {
         'Choke', 'Kill', 'Mud Boost', 'Hydraulic 1', 'Hydraulic 2'}
 
 
@@ -889,7 +903,7 @@ def test_the_key_uses_no_em_dash():
     which is what a gap is for.
     """
     import inspect
-    src = inspect.getsource(workspace._key)
+    src = inspect.getsource(ws_panels._key)
     assert '—' not in src, 'an em dash is back in the key'
     assert 'ws-key-term' in src and 'ws-key-means-of' in src
 
@@ -901,7 +915,7 @@ def test_the_middle_number_is_named_as_the_whole_joint():
     not a reading of one part of it.
     """
     import inspect
-    src = inspect.getsource(workspace._key)
+    src = inspect.getsource(ws_panels._key)
     assert "the joint's overall condition" in src
     assert 'main tube' not in src
     assert 'Ring colour' in src, 'the ring is what carries the colour'
@@ -915,7 +929,7 @@ def test_the_key_is_one_row_of_four_columns():
     """
     import inspect
     assert 'auto minmax(150px, 0.9fr)' in workspace.CSS
-    src = inspect.getsource(workspace._key)
+    src = inspect.getsource(ws_panels._key)
     assert src.count("classes('ws-key-col") == 4, 'not four columns'
     assert "'What it shows'" in src
 
@@ -925,9 +939,9 @@ def test_a_name_sits_just_clear_of_the_flange():
     They were drawn at two and a half tubes from the middle and floated well
     off the drawing. The flange's own edge is at two.
     """
-    assert workspace.KEY_AWAY == 2.2
-    edge = workspace.KEY_SIZE / 2
-    away = workspace.KEY_TUBE * workspace.KEY_AWAY
+    assert ws_panels.KEY_AWAY == 2.2
+    edge = ws_panels.KEY_SIZE / 2
+    away = ws_panels.KEY_TUBE * ws_panels.KEY_AWAY
     assert away > edge, 'a name would be drawn over the flange'
     assert away - edge < 12, 'a name is floating away from what it names'
 
@@ -947,21 +961,21 @@ def test_untiking_a_rig_makes_merits_figures_out_of_date():
              'merit_filters': merit.default_filters(),
              'read_filters': merit.default_filters(),
              'read_sites': {'a', 'b', 'c'}}
-    assert not workspace._out_of_date(state)
+    assert not ws_controls._out_of_date(state)
 
-    workspace._pick_rigs(state, {'a'})
-    assert workspace._out_of_date(state), 'the figures are for three rigs'
+    ws_controls._pick_rigs(state, {'a'})
+    assert ws_controls._out_of_date(state), 'the figures are for three rigs'
     assert state['ws_merit_dirty']
 
-    workspace._pick_rigs(state, {'a', 'b', 'c'})
-    assert not workspace._out_of_date(state), 'putting them back is not stale'
+    ws_controls._pick_rigs(state, {'a', 'b', 'c'})
+    assert not ws_controls._out_of_date(state), 'putting them back is not stale'
 
 
 def test_figures_never_read_are_not_called_out_of_date():
     from features.analytics import merit
     state = {'merit': {}, 'read_sites': {'a'}, 'sites': None,
              'read_filters': merit.default_filters()}
-    assert not workspace._out_of_date(state)
+    assert not ws_controls._out_of_date(state)
 
 
 def test_the_soon_field_steps_one_day_at_a_time():
@@ -970,7 +984,7 @@ def test_the_soon_field_steps_one_day_at_a_time():
     56 and looked like they were counting in fours.
     """
     import inspect
-    src = inspect.getsource(workspace._horizon)
+    src = inspect.getsource(ws_controls._horizon)
     assert 'step="1"' in src
     assert 'step="5"' not in src
 
@@ -983,16 +997,16 @@ def test_a_joint_picked_any_way_asks_for_what_the_drawing_needs():
     them asked Merit anything.
     """
     import inspect
-    src = inspect.getsource(workspace._rail)
+    src = inspect.getsource(ws_rail._rail)
     assert '_learn_about(state, found.joint.riser_id)' in src, \
         'the rail draws a joint without asking about it'
 
 
 def test_it_does_not_ask_twice_for_the_same_joint():
     state = {'ws_learning': 'r-1'}
-    workspace._learn_about(state, 'r-1')          # already in flight
+    ws_rail._learn_about(state, 'r-1')          # already in flight
     state = {'proto_shapes': {'r-1': {}}, 'proto_assess': {'r-1': object()}}
-    workspace._learn_about(state, 'r-1')          # already held
+    ws_rail._learn_about(state, 'r-1')          # already held
     assert 'ws_learning' not in state
 
 
@@ -1007,17 +1021,17 @@ def test_the_status_band_says_which_inspection_is_due():
         return SimpleNamespace(
             stage=stage, joint=SimpleNamespace(due_kind=kind,
                                                inspection_type=kind.title()))
-    assert workspace._stage_words(one('major', stages.INSPECTION_DUE)) == (
+    assert ws_rail._stage_words(one('major', stages.INSPECTION_DUE)) == (
         todo.MAJOR)
-    assert workspace._stage_words(one('annual', stages.INSPECTION_DUE)) == (
+    assert ws_rail._stage_words(one('annual', stages.INSPECTION_DUE)) == (
         todo.ANNUAL)
-    assert workspace._stage_words(one('major', stages.INSPECTING)) == (
+    assert ws_rail._stage_words(one('major', stages.INSPECTING)) == (
         'Major inspection under way')
     # where the row does not say which, neither does this
-    assert workspace._stage_words(one('', stages.INSPECTION_DUE)) == (
+    assert ws_rail._stage_words(one('', stages.INSPECTION_DUE)) == (
         stages.WORDS[stages.INSPECTION_DUE])
     # and every other stage is left as it was
-    assert workspace._stage_words(one('', stages.CERTIFICATE_DUE)) == (
+    assert ws_rail._stage_words(one('', stages.CERTIFICATE_DUE)) == (
         stages.WORDS[stages.CERTIFICATE_DUE])
 
 
@@ -1029,7 +1043,7 @@ def test_merits_figures_follow_the_selection_without_a_read():
     """
     import inspect
     from features.analytics import page
-    assert 'do_refresh_merit' in inspect.getsource(workspace._refresh_merit)
+    assert 'do_refresh_merit' in inspect.getsource(ws_controls._refresh_merit)
     src = inspect.getsource(page._refresh_soon)
     assert 'merit.read' in src and 'questions.read_rigs' not in src
     assert page.SETTLE > 0, 'four unticks would be four requests'
@@ -1058,7 +1072,7 @@ def test_a_part_opens_the_newest_finished_record_of_its_kind():
         _rec(workflow.INSPECTIONS, 'r-1', 'DRAFT', 2),
         _rec(workflow.INSPECTIONS, 'r-2', 'CONFIRMED', 1),
     ]}
-    found = workspace._newest(state, 'r-1', workflow.INSPECTIONS)
+    found = ws_fleet._newest(state, 'r-1', workflow.INSPECTIONS)
     assert found.state == 'CONFIRMED'
     assert (datetime.now() - found.started).days == 40, 'not the newest one'
 
@@ -1066,14 +1080,14 @@ def test_a_part_opens_the_newest_finished_record_of_its_kind():
 def test_where_nothing_is_confirmed_the_draft_is_still_the_only_account():
     from features.analytics import workflow
     state = {'records': [_rec(workflow.INSPECTIONS, 'r-1', 'DRAFT', 3)]}
-    found = workspace._newest(state, 'r-1', workflow.INSPECTIONS)
+    found = ws_fleet._newest(state, 'r-1', workflow.INSPECTIONS)
     assert found is not None and found.state == 'DRAFT'
 
 
 def test_a_joint_with_no_record_of_that_kind_opens_nothing():
     from features.analytics import workflow
     state = {'records': [_rec(workflow.INSPECTIONS, 'r-1', 'CONFIRMED', 3)]}
-    assert workspace._newest(state, 'r-1', workflow.ASSESSMENTS) is None
+    assert ws_fleet._newest(state, 'r-1', workflow.ASSESSMENTS) is None
 
 
 def test_remaining_life_opens_the_assessment_and_a_grade_the_inspection():
@@ -1082,7 +1096,7 @@ def test_remaining_life_opens_the_assessment_and_a_grade_the_inspection():
     something an assessment decided and is not on an inspection at all.
     """
     import inspect
-    src = inspect.getsource(workspace._open_part)
+    src = inspect.getsource(ws_fleet._open_part)
     assert "== 'life'" in src
     assert 'workflow.ASSESSMENTS if life else workflow.INSPECTIONS' in src
     assert "part=str(part)" in src
@@ -1208,7 +1222,7 @@ def test_nothing_appears_above_the_drawing_while_a_joint_loads():
     the shimmer beside Length already said.
     """
     import inspect
-    src = inspect.getsource(workspace._picked_joint)
+    src = inspect.getsource(ws_rail._picked_joint)
     assert 'ws-picked-wait' not in src
     assert 'ws-picked-wait' not in workspace.CSS
     # the shimmer stays: it sits inside a row that is drawn either way
@@ -1256,8 +1270,8 @@ def test_every_column_can_be_sorted_by_what_it_holds():
     A column sorts by what it is, not by the characters it prints. Sorting
     on strings is how "111 d" ends up before "48 d over".
     """
-    assert set(workspace.COLUMNS) == {'j', 'r', 'c', 'w', 'd', 't', 'o'}
-    for key, (words, how) in workspace.COLUMNS.items():
+    assert set(ws_fleet.COLUMNS) == {'j', 'r', 'c', 'w', 'd', 't', 'o'}
+    for key, (words, how) in ws_fleet.COLUMNS.items():
         assert words and callable(how), key
 
 
@@ -1267,20 +1281,20 @@ def test_sorting_a_column_goes_up_then_down_then_back_to_no_sort():
     to remember which column the table started in.
     """
     state = {'redraw': lambda: None}
-    workspace._sort_click(state, 'd')
-    assert workspace._sort_by(state) == ('d', False)
-    workspace._sort_click(state, 'd')
-    assert workspace._sort_by(state) == ('d', True)
-    workspace._sort_click(state, 'd')
-    assert workspace._sort_by(state) == (None, False)
+    ws_fleet._sort_click(state, 'd')
+    assert ws_fleet._sort_by(state) == ('d', False)
+    ws_fleet._sort_click(state, 'd')
+    assert ws_fleet._sort_by(state) == ('d', True)
+    ws_fleet._sort_click(state, 'd')
+    assert ws_fleet._sort_by(state) == (None, False)
 
 
 def test_sorting_a_second_column_starts_that_one_from_the_top():
     state = {'redraw': lambda: None}
-    workspace._sort_click(state, 'd')
-    workspace._sort_click(state, 'd')          # now descending
-    workspace._sort_click(state, 'r')
-    assert workspace._sort_by(state) == ('r', False), 'it kept the old order'
+    ws_fleet._sort_click(state, 'd')
+    ws_fleet._sort_click(state, 'd')          # now descending
+    ws_fleet._sort_click(state, 'r')
+    assert ws_fleet._sort_by(state) == ('r', False), 'it kept the old order'
 
 
 def test_a_joint_with_no_date_sorts_last_rather_than_first():
@@ -1293,7 +1307,7 @@ def test_a_joint_with_no_date_sorts_last_rather_than_first():
     undated = placed(number='LGS-002')
     undated.joint.next_inspection = None
     state = {'ws_sort_col': 'd', 'ws_sort_dir': 'up'}
-    order = workspace._ordered(state, [undated, dated], now)
+    order = ws_fleet._ordered(state, [undated, dated], now)
     assert [one.joint.joint_number for one in order] == ['LGS-001', 'LGS-002']
 
 
@@ -1303,16 +1317,16 @@ def test_a_condition_sorts_by_its_grade_and_a_missing_one_sorts_last():
             placed(number='LGS-002', condition=1),
             placed(number='LGS-003', condition=None)]
     state = {'ws_sort_col': 'c', 'ws_sort_dir': 'up'}
-    order = workspace._ordered(state, rows, now)
+    order = ws_fleet._ordered(state, rows, now)
     assert [one.joint.condition for one in order] == [1, 4, None]
 
 
 def test_a_heading_is_a_button_so_a_keyboard_can_reach_it():
-    said = workspace._headings({'ws_sort_col': 'd', 'ws_sort_dir': 'up'})
+    said = ws_fleet._headings({'ws_sort_col': 'd', 'ws_sort_dir': 'up'})
     assert said.count('<button class="ws-sort"') == 7
     assert 'aria-label="Sort by Next due"' in said
     assert 'data-sort="d"' in said
-    assert workspace.ARROWS['up'] in said
+    assert ws_fleet.ARROWS['up'] in said
 
 
 def test_merit_counting_more_than_it_serves_is_not_shown_as_a_failure():
@@ -1323,7 +1337,7 @@ def test_merit_counting_more_than_it_serves_is_not_shown_as_a_failure():
     the read that really is short goes past unnoticed too.
     """
     import inspect
-    src = inspect.getsource(workspace._underserved)
+    src = inspect.getsource(ws_controls._underserved)
     assert "state.get('underserved')" in src
     assert 'ws-underserved' in src
     # and it is not the red bar
@@ -1346,8 +1360,8 @@ def test_the_paperwork_panel_is_put_away_not_deleted():
     file names -- has to be rebuilt. One flag brings it back.
     """
     import inspect
-    assert workspace.SHOW_PAPERWORK is False
-    src = inspect.getsource(workspace)
+    assert ws_panels.SHOW_PAPERWORK is False
+    src = package_source()
     assert 'def _paperwork_panel' in src, 'the panel was deleted'
     assert 'SHOW_PAPERWORK and state.get' in src
     from features.analytics import page
@@ -1360,13 +1374,13 @@ def test_export_sits_with_read_rather_than_in_the_filter_bar():
     what is already there.
     """
     import inspect
-    head = inspect.getsource(workspace._head)
+    head = inspect.getsource(ws_controls._head)
     assert '_export_button(state)' in head
-    bar = inspect.getsource(workspace._filters)
+    bar = inspect.getsource(ws_controls._filters)
     assert '_export_button' not in bar
 
 
 def test_export_is_not_offered_before_anything_is_read():
     calls = []
-    workspace._export_button({'do_export': lambda: calls.append(1)})
-    workspace._export_button({'rigs': [], 'do_export': lambda: None})
+    ws_controls._export_button({'do_export': lambda: calls.append(1)})
+    ws_controls._export_button({'rigs': [], 'do_export': lambda: None})
