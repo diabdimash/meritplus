@@ -171,13 +171,64 @@ READ_FROM = ('joint', 'type')
 
 
 @dataclass
+class Node:
+    """One folder in the drop, and everything under it."""
+
+    name: str
+    #: The path from the top of the drop. This is the identity: two folders
+    #: called 01022026 under two different projects are two folders, and
+    #: leaving one out must not leave out the other.
+    path: str
+    files: int = 0
+    kids: Dict[str, 'Node'] = field(default_factory=dict)
+
+    @property
+    def children(self) -> List['Node']:
+        """Sorted, because a folder list read twice should read the same."""
+        return [self.kids[k] for k in sorted(self.kids)]
+
+    @property
+    def leaf(self) -> bool:
+        return not self.kids
+
+    def walk(self):
+        """This node and every one under it."""
+        yield self
+        for kid in self.children:
+            yield from kid.walk()
+
+
+def tree(paths: Iterable[str]) -> Node:
+    """
+    The folders of a drop, nested, with a file count on each.
+
+    Files are counted against every folder above them, so the number on a
+    folder is what leaving it out would cost. Only folders are nodes: the
+    files themselves are the thing being counted, not the thing being chosen.
+    """
+    root = Node(name='', path='')
+    for path in paths:
+        root.files += 1
+        here = root
+        crumbs = folders(path)
+        for depth, name in enumerate(crumbs):
+            spot = '/'.join(crumbs[:depth + 1])
+            kid = here.kids.get(name)
+            if kid is None:
+                kid = here.kids[name] = Node(name=name, path=spot)
+            kid.files += 1
+            here = kid
+    return root
+
+
+@dataclass
 class Plan:
     """Which part of the drop to read, and what its folders mean."""
 
-    #: Folder names to leave out, at any depth. A name rather than a path,
-    #: because a folder called CAL or OLD or REGATED FILES is the same folder
-    #: wherever in the tree it turns up, and asking somebody to tick it once
-    #: per branch is asking them to do the computer's job.
+    #: Folder paths to leave out, each taking everything under it. A path and
+    #: not a name: two folders called 01022026 under two projects are two
+    #: different folders, and somebody clicking one of them in the tree means
+    #: that one.
     skip: Set[str] = field(default_factory=set)
     #: depth -> what that level is. Only 'joint' and 'type' are read.
     roles: Dict[int, str] = field(default_factory=dict)
@@ -207,11 +258,21 @@ class Plan:
         """
         Whether this path is read at all.
 
-        Any ignored folder anywhere in the path takes the file out, and it
-        happens before the tree is described, so a folder left out cannot
-        skew what the levels below it look like.
+        A file is out when any folder above it has been left out, so ignoring
+        a folder ignores its whole subtree. Done before the tree is described,
+        so a folder left out cannot skew what the levels below it look like.
         """
-        return not (self.skip & set(folders(path)))
+        if not self.skip:
+            return True
+        crumbs = folders(path)
+        return not any('/'.join(crumbs[:at + 1]) in self.skip
+                       for at in range(len(crumbs)))
+
+    def off(self, node: 'Node') -> bool:
+        """Whether this folder is left out, itself or by one above it."""
+        crumbs = [c for c in node.path.split('/') if c]
+        return any('/'.join(crumbs[:at + 1]) in self.skip
+                   for at in range(len(crumbs)))
 
 
 def keep(paths: Iterable[str], plan: Optional[Plan]) -> List[str]:

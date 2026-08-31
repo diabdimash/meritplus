@@ -74,6 +74,7 @@ def create_ndt_page():
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
+    state['tree'] = None
     state['matches'] = []
     state['asides'] = []
 
@@ -195,7 +196,7 @@ def _setup(state: dict):
     abstract is hard; recognising "AMS-001, AMS-002 and 22 more" is easy.
     """
     shape, found = state.get('shape'), state.get('survey')
-    if shape is None or not shape.files:
+    if shape is None or not shape.files or state.get('tree') is None:
         return
     with ui.element('div').classes('panel w-full'):
         ui.label('3  WHAT TO SCAN').classes('panel-header')
@@ -210,47 +211,43 @@ def _setup(state: dict):
 
 def _ignore(state: dict, shape):
     """
-    Every folder worth offering, by level, with what is under it.
+    The drop as a folder tree, with a button on each folder.
 
-    By name rather than by path: a folder called CAL or OLD is the same folder
-    wherever in the tree it turns up, so ticking it once takes it out
-    everywhere. Levels with more folders than a person would read are not
-    offered, and the panel says how many were left off.
+    Per folder and not per name, which is what was wanted and what is right:
+    two folders called 01022026 under two different projects are two folders,
+    and leaving one out must not leave out the other. Ignoring a folder takes
+    everything under it, and the number beside each says what that costs.
     """
-    plan = state['plan']
-    hint('Left out before the structure below is worked out, so a folder that '
-         'is not part of this campaign cannot change what the levels look '
-         'like. Ticking a name leaves it out wherever it appears.')
+    hint('Click ignore on any folder to leave it and everything under it out. '
+         'This happens before the structure below is worked out, so a folder '
+         'that is not part of this campaign cannot change what the levels '
+         'look like.')
+    report.tree_html(state['tree'], state['plan'])
+    skipped = state['plan'].skip
+    if skipped:
+        with ui.element('div').style('display: flex; gap: 10px; '
+                                     'align-items: baseline; margin-top: 6px;'):
+            hint(f'{len(skipped)} folder{"" if len(skipped) == 1 else "s"} '
+                 f'left out.')
+            ui.button('Use them all again',
+                      on_click=lambda: _use_all(state))                 .props('flat dense no-caps')
 
-    offered = shape.tickable
-    if not offered:
-        hint('Nothing to offer: every level has too many folders to list.')
+
+def _skip(state: dict, path):
+    """Toggle one folder, by the path the tree sent."""
+    spot = str(path or '')
+    if not spot:
         return
-
-    for level in offered:
-        with ui.element('div').style('margin-bottom: 6px;'):
-            ui.label(f'Level {level.depth + 1}').classes('text-xs ndt-dim')
-            with ui.element('div').style(
-                    'display: flex; gap: 16px; flex-wrap: wrap;'):
-                for name in level.names:
-                    ui.checkbox(name or '(loose files)',
-                                value=name not in plan.skip,
-                                on_change=lambda e, n=name: _skip(
-                                    state, n, e.value))                         .props('dense')
-
-    hidden = [lv for lv in shape.levels if lv not in offered]
-    if hidden:
-        hint('Not offered: '
-             + ', '.join(f'level {lv.depth + 1} has {lv.count} folders'
-                         for lv in hidden)
-             + '. Too many to tick, and they are the joints.')
-
-
-def _skip(state: dict, name: str, wanted: bool):
-    if wanted:
-        state['plan'].skip.discard(name)
+    skip = state['plan'].skip
+    if spot in skip:
+        skip.discard(spot)
     else:
-        state['plan'].skip.add(name)
+        skip.add(spot)
+    _rematch(state)
+
+
+def _use_all(state: dict):
+    state['plan'].skip.clear()
     _rematch(state)
 
 
@@ -327,6 +324,7 @@ def _rematch(state: dict):
     # was excluded from it. Surveying once over everything let an ignored
     # folder change which level looked like the joints.
     state['shape'] = layout.survey(names) if names else None
+    state['tree'] = layout.tree(names) if names else None
     state['survey'] = (layout.survey(layout.keep(names, plan))
                        if names else None)
     state['gathering'] = gather.gather(names, fixes, plan) if names else None
@@ -605,6 +603,8 @@ def _fix_wiring(state: dict):
     ui.add_head_html(report.WIRING)
     ui.on('ndt_fix',
           lambda event: _open_fix(state, getattr(event, 'args', None)))
+    ui.on('ndt_skip',
+          lambda event: _skip(state, getattr(event, 'args', None)))
 
 
 def _open_fix(state: dict, at):

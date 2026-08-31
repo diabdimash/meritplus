@@ -58,6 +58,44 @@ CSS = """
 .ndt-pill.part { background: #9c6329; border-color: #9c6329; color: #fff; }
 .ndt-act { font-size: .72rem; color: var(--accent, #2c5f8a); cursor: pointer;
            text-decoration: underline; }
+
+/* The folder tree. Markup with one delegated handler, and opening a folder is
+   a <details> the browser handles by itself: a tree that asked the server on
+   every expand would be a round trip to look at a folder. */
+.ndt-tree, .ndt-tree ul { list-style: none; margin: 0; padding: 0; }
+.ndt-tree ul { margin-left: 15px; border-left: 1px solid var(--border); }
+.ndt-tree li { margin: 0; }
+.ndt-tree summary, .ndt-row-leaf {
+  display: flex; align-items: center; gap: 8px; padding: 2px 6px;
+  border-radius: 4px; font-size: .78rem; cursor: default;
+}
+.ndt-tree summary { cursor: pointer; }
+.ndt-tree summary:hover, .ndt-row-leaf:hover { background: var(--surface-sunken); }
+.ndt-tree summary::-webkit-details-marker { display: none; }
+.ndt-tree summary::before {
+  content: 'B8'; font-size: .7em; width: 9px; flex: none;
+  color: var(--text-faint); transition: transform .12s ease;
+}
+.ndt-tree details[open] > summary::before { transform: rotate(90deg); }
+.ndt-row-leaf { padding-left: 21px; }
+.ndt-fname { font-weight: 500; }
+.ndt-fcount {
+  font-size: .7rem; color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+/* A folder left out, and everything under it. Struck through rather than
+   hidden: a folder you cannot see is one you cannot put back. */
+.ndt-off > summary > .ndt-fname, .ndt-off > summary > .ndt-fcount,
+.ndt-row-leaf.ndt-off > .ndt-fname, .ndt-row-leaf.ndt-off > .ndt-fcount {
+  text-decoration: line-through; opacity: .45;
+}
+.ndt-skip {
+  font: inherit; font-size: .7rem; background: none; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 8px;
+  color: var(--text-muted);
+}
+.ndt-skip:hover { border-color: var(--text-faint); }
+.ndt-skip.on { border-color: #b4232a; color: #b4232a; }
+.ndt-treebox { max-height: 380px; overflow: auto; padding: 4px 0; }
 </style>
 """
 
@@ -275,8 +313,67 @@ WIRING = """
   window.__ndtFix = true;
   document.addEventListener('click', function (e) {
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
-    if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); }
+    if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
+
+    var skip = e.target.closest && e.target.closest('[data-ndt-skip]');
+    if (skip) {
+      /* Inside a <summary>, so without this the folder opens or closes as
+         well as being ignored, which is two things for one click. */
+      e.preventDefault();
+      e.stopPropagation();
+      emitEvent('ndt_skip', skip.dataset.ndtSkip);
+    }
   });
 })();
 </script>
 """
+
+
+#: Folders at or below this depth start closed. One level open is enough to
+#: see the shape of a drop; a campaign opened to its joints is nine hundred
+#: rows on screen before anybody has asked for one.
+OPEN_TO = 1
+
+
+def tree_html(root, plan) -> None:
+    """
+    The folders of the drop, clickable, with what leaving one out would cost.
+
+    Markup and one delegated handler, not a widget per folder. A campaign is
+    nine hundred folders and this page has already been broken once by
+    building a Quasar control for each of several hundred things.
+
+    Opening and closing is a <details>, which the browser does by itself. A
+    tree that asked the server on every expand would be a round trip to look
+    inside a folder, and it would lose its open folders on every redraw.
+    """
+    if not root.children:
+        ui.label('Everything was dropped loose, with no folders.')             .classes('ndt-dim text-sm')
+        return
+    ui.html('<div class="ndt-treebox"><ul class="ndt-tree">'
+            + ''.join(_branch(kid, plan, 0) for kid in root.children)
+            + '</ul></div>')
+
+
+def _branch(node, plan, depth: int) -> str:
+    off = plan.off(node)
+    #: Only the folder actually clicked carries the button. One inside an
+    #: ignored folder is already out, and offering to put it back on its own
+    #: would be offering something that cannot happen.
+    itself = node.path in plan.skip
+    button = ''
+    if not off or itself:
+        button = (f'<button class="ndt-skip{" on" if itself else ""}" '
+                  f'type="button" data-ndt-skip="{_esc(node.path)}">'
+                  f'{"use it" if itself else "ignore"}</button>')
+    label = (f'<span class="ndt-fname">{_esc(node.name)}</span>'
+             f'<span class="ndt-fcount">{node.files}</span>{button}')
+
+    if node.leaf:
+        return (f'<li><div class="ndt-row-leaf{" ndt-off" if off else ""}">'
+                f'{label}</div></li>')
+    return (f'<li><details{" open" if depth < OPEN_TO else ""}'
+            f'{" class=ndt-off" if off else ""}>'
+            f'<summary>{label}</summary><ul>'
+            + ''.join(_branch(kid, plan, depth + 1) for kid in node.children)
+            + '</ul></details></li>')

@@ -145,14 +145,28 @@ def test_an_empty_drop_does_not_raise():
 # what the levels below it look like, and the level that looks like the joints
 # is the thing being worked out, so it has to go first.
 
-def test_a_folder_is_ignored_wherever_it_appears():
+def test_a_folder_is_ignored_by_path_not_by_name():
     """
-    By name, not by path. CAL or OLD is the same folder wherever in the tree
-    it turns up, and ticking it once per branch is the computer's job.
+    Two folders called 01022026 under two projects are two folders. Ignoring
+    by name would take out both, which is not what clicking one of them in a
+    tree means.
     """
-    paths = ['A/DAY1/CAL/x.scn', 'A/DAY2/CAL/y.scn', 'A/DAY1/AMS-001/MW.scn']
-    kept = layout.keep(paths, layout.Plan(skip={'CAL'}))
-    assert kept == ['A/DAY1/AMS-001/MW.scn']
+    paths = ['A/01022026/AMS-001/MW.scn', 'B/01022026/AMS-002/MW.scn']
+    kept = layout.keep(paths, layout.Plan(skip={'A/01022026'}))
+    assert kept == ['B/01022026/AMS-002/MW.scn']
+
+
+def test_ignoring_a_folder_takes_everything_under_it():
+    paths = ['A/D1/J1/MW.scn', 'A/D1/J2/MW.scn', 'A/D2/J1/MW.scn']
+    kept = layout.keep(paths, layout.Plan(skip={'A/D1'}))
+    assert kept == ['A/D2/J1/MW.scn']
+
+
+def test_the_same_name_in_two_places_is_two_clicks():
+    """The cost of per-path, said out loud rather than worked around."""
+    paths = ['A/CAL/x.scn', 'B/CAL/y.scn', 'A/J1/MW.scn']
+    assert len(layout.keep(paths, layout.Plan(skip={'A/CAL'}))) == 2
+    assert len(layout.keep(paths, layout.Plan(skip={'A/CAL', 'B/CAL'}))) == 1
 
 
 def test_ignoring_first_changes_what_the_levels_look_like():
@@ -167,7 +181,7 @@ def test_ignoring_first_changes_what_the_levels_look_like():
     muddled = layout.survey(paths)
     assert 'REGATED-FILES' in muddled.levels[1].names
 
-    plan = layout.Plan(skip={'REGATED-FILES'})
+    plan = layout.Plan(skip={'PROJECT/REGATED-FILES'})
     clean = layout.survey(layout.keep(paths, plan))
     assert clean.levels[1].names == ['DAY1']
     assert clean.joint_depth == 2
@@ -221,3 +235,54 @@ def test_a_plan_of_labels_alone_is_not_a_plan():
 
 def test_every_offered_role_is_one_the_code_knows():
     assert set(layout.READ_FROM) <= set(layout.ROLES)
+
+
+# -- the tree the panel is drawn from --------------------------------------
+
+def test_the_tree_nests_the_folders():
+    paths = ['A/D1/J1/MW.scn', 'A/D1/J2/MW.scn', 'A/D2/J1/MW.scn', 'B/D1/J9/MW.scn']
+    root = layout.tree(paths)
+    assert [k.name for k in root.children] == ['A', 'B']
+    a = root.kids['A']
+    assert [k.name for k in a.children] == ['D1', 'D2']
+    assert [k.name for k in a.kids['D1'].children] == ['J1', 'J2']
+
+
+def test_every_folder_carries_what_leaving_it_out_would_cost():
+    paths = ['A/D1/J1/MW.scn', 'A/D1/J2/MW.scn', 'A/D2/J1/MW.scn']
+    root = layout.tree(paths)
+    assert root.files == 3
+    assert root.kids['A'].files == 3
+    assert root.kids['A'].kids['D1'].files == 2
+    assert root.kids['A'].kids['D2'].files == 1
+
+
+def test_a_folders_path_is_its_identity():
+    root = layout.tree(['A/01022026/x.scn', 'B/01022026/y.scn'])
+    assert root.kids['A'].kids['01022026'].path == 'A/01022026'
+    assert root.kids['B'].kids['01022026'].path == 'B/01022026'
+
+
+def test_a_folder_knows_when_something_above_it_is_ignored():
+    root = layout.tree(['A/D1/J1/MW.scn'])
+    plan = layout.Plan(skip={'A/D1'})
+    deep = root.kids['A'].kids['D1'].kids['J1']
+    assert plan.off(deep)                       # by its parent
+    assert plan.off(root.kids['A'].kids['D1'])  # itself
+    assert not plan.off(root.kids['A'])
+
+
+def test_walking_the_tree_reaches_every_folder():
+    root = layout.tree(['A/D1/J1/MW.scn', 'A/D2/J2/MW.scn'])
+    paths = {n.path for n in root.walk() if n.path}
+    assert paths == {'A', 'A/D1', 'A/D1/J1', 'A/D2', 'A/D2/J2'}
+
+
+def test_an_empty_drop_makes_an_empty_tree():
+    root = layout.tree([])
+    assert root.children == [] and root.files == 0
+
+
+def test_loose_files_add_no_folders():
+    root = layout.tree(['MW.scn', 'BR.scn'])
+    assert root.files == 2 and root.children == []
