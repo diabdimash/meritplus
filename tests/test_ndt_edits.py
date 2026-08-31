@@ -183,3 +183,28 @@ def test_its_files_are_shown_rather_than_lost():
 def test_disowning_is_counted_as_a_correction():
     fix = ed.Edits(not_a_joint={'X'})
     assert bool(fix) and fix.count == 1
+
+
+# -- surviving a reload ---------------------------------------------------
+
+def test_a_session_can_hold_the_work_across_a_page_being_rebuilt():
+    """
+    A NiceGUI page's state lives in the closure that built it, so a reconnect
+    builds a new one. Eight hundred filenames and an afternoon of corrections
+    are not something to lose to one dropped socket.
+    """
+    from core.session import UserSession
+    held = UserSession('a-browser')
+    held.notes['ndt'] = {'filenames': ['TO-DDS3-005-MW.scn'],
+                         'edits': ed.Edits(kept={'x.scn'})}
+
+    # what create_ndt_page does on the way back in
+    again = held.notes.get('ndt')
+    assert again['filenames'] == ['TO-DDS3-005-MW.scn']
+    assert again['edits'].kept == {'x.scn'}
+
+
+def test_notes_start_empty_and_are_per_session():
+    from core.session import UserSession
+    assert UserSession('one').notes == {}
+    assert UserSession('one').notes is not UserSession('two').notes

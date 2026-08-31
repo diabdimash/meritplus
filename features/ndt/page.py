@@ -51,20 +51,31 @@ def create_ndt_page():
     app_shell('NDT File Loader',
               'Scans sorted onto the joints they belong to, and filed')
 
-    state = {
-        'filenames': [],     # every name dropped in, in the order it arrived
-        'risers': [],        # the chosen rig's roster, from Merit
-        'gathering': None,   # gather.Gathering
-        'matches': [],       # match.Match
-        'edits': corrections.Edits(),
-        'again': 0,          # duplicates ignored on the last drop
-        'view': 'lines',     # which table is showing
-        'hide_done': False,
-        'owner': session.current().id,
-    }
+    # The work is held on the browser's session rather than in this closure,
+    # so a reconnect finds it again. A NiceGUI page that loses its socket is
+    # rebuilt from scratch, and eight hundred filenames and an afternoon of
+    # corrections are not something to lose to one dropped connection.
+    mine = session.current()
+    state = mine.notes.get('ndt')
+    if state is None:
+        state = mine.notes['ndt'] = {
+            'filenames': [],  # every path dropped in, in the order it arrived
+            'risers': [],     # the chosen rig's roster, from Merit
+            'edits': corrections.Edits(),
+            'again': 0,       # duplicates ignored on the last drop
+            'view': 'lines',  # which table is showing
+            'hide_done': False,
+            'owner': mine.id,
+        }
+    # Never carried across: these are rebuilt from the filenames every draw,
+    # and holding them would keep a page's worth of objects alive for nothing.
+    state['gathering'] = None
+    state['matches'] = []
+    state['asides'] = []
 
     ui.add_head_html(report.CSS)
     dropzone.wire(lambda names: _take(state, names))
+    _fix_wiring(state)
 
     with ui.column().classes('w-full gap-4 page-width'):
         with ui.element('div').classes('panel w-full'):
@@ -79,7 +90,8 @@ def create_ndt_page():
 
         state['answer'] = ui.element('div').classes('w-full')
 
-    _draw(state)
+    # Whatever was read before the reload is still here; put it back on screen.
+    _rematch(state) if state['filenames'] else _draw(state)
 
 
 # ------------------------------------------------------------------ the rig
@@ -211,6 +223,7 @@ def _draw(state: dict):
     if holder is None:
         return
     holder.clear()
+    state['asides'] = []
     with holder:
         found = state['gathering']
         if not found or not found.seen:
@@ -313,22 +326,52 @@ def _unplaced(state: dict, found: gather.Gathering):
 
 
 def _unplaced_row(state: dict, placed):
+    """
+    One unplaced joint, with the choice behind a button rather than on it.
+
+    A select of every joint on the rig is four hundred options. Drawn once per
+    unplaced joint that is thousands of options in a single update, which is
+    the same way the set-aside list used to break the page.
+    """
     joint = placed.joint
-    fixes = state['edits']
+    chosen = state['edits'].riser.get(joint.id)
     with ui.element('div').style(
-            'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; '
+            'display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; '
             'padding: 6px 0; border-bottom: 1px solid var(--border);'):
         ui.label(joint.id).classes('font-medium').style('min-width: 210px')
         ui.label(f'{joint.files} file{"" if joint.files == 1 else "s"}')             .classes('text-xs ndt-dim').style('min-width: 60px')
         ui.label(placed.how).classes('text-xs ndt-dim').style('min-width: 230px')
-
-        ui.select(options=_riser_choices(state), label='is really',
-                  value=fixes.riser.get(joint.id), with_input=True,
-                  on_change=lambda e, j=joint.id: _put(
-                      state, fixes.riser, j, e.value))             .props('outlined dense options-dense hide-bottom-space use-input')             .style('min-width: 200px')
-
+        if chosen:
+            ui.label(_riser_choices(state).get(chosen, chosen))                 .classes('text-xs')
+        ui.button('Which joint is it?',
+                  on_click=lambda j=joint.id: _choose_riser(state, j))             .props('flat dense no-caps')
         ui.button('Not a joint',
                   on_click=lambda j=joint.id: _disown(state, j))             .props('flat dense no-caps')
+
+
+def _choose_riser(state: dict, joint_id: str):
+    """The rig's joints, in one select, in one dialog, for one joint."""
+    fixes = state['edits']
+    with ui.dialog() as dialog, ui.card().style('min-width: 460px'):
+        ui.label(f'Which joint is {joint_id}?').classes('font-medium')
+        hint('Every joint on the rig. Choosing one files this pile against it.')
+        pick = ui.select(options=_riser_choices(state), with_input=True,
+                         value=fixes.riser.get(joint_id), label='joint')             .props('outlined dense options-dense use-input').classes('w-full')
+
+        def keep():
+            if pick.value:
+                fixes.riser[joint_id] = pick.value
+            else:
+                fixes.riser.pop(joint_id, None)
+            dialog.close()
+            _rematch(state)
+
+        with ui.row().classes('w-full justify-end'):
+            ui.button('Clear', on_click=lambda: (fixes.riser.pop(joint_id, None),
+                                                 dialog.close(),
+                                                 _rematch(state)))                 .props('flat dense no-caps')
+            ui.button('Use this joint', on_click=keep).props('dense no-caps')
+    dialog.open()
 
 
 def _riser_choices(state: dict) -> Dict[str, str]:
@@ -390,54 +433,93 @@ def _aside_panel(state: dict, heading: str, items, why: str):
     """
     The files that count towards nothing, and the means to change that.
 
-    Each row carries the two things needed to rescue a file: which joint it
-    belongs to and which tube it is. Both are needed, and a half-answer is
-    shown as a half-answer rather than counted as something it is not.
+    A list, not a form. This drew a row of widgets per file with two selects of
+    every joint on each, which at seventy-eight files was a hundred and fifty
+    widgets in one update: enough to stall the renderer, time out the socket
+    and have NiceGUI reload the page, taking the campaign with it. The list is
+    markup now and the controls live in one dialog.
     """
+    # One flat list across every panel, so the index a button carries means the
+    # same thing wherever it was drawn.
+    held = state.setdefault('asides', [])
+    offset = len(held)
+    held.extend(items)
+
     with ui.element('div').classes('panel w-full'):
         ui.label(f'{heading} ({len(items)})').classes('panel-header')
         with ui.element('div').classes('panel-body'):
             hint(why)
-            for item in items:
-                _rescue_row(state, item)
+            report.aside_table(list(items), state['edits'], offset)
 
 
-def _rescue_row(state: dict, item: gather.Aside):
+def _fix_wiring(state: dict):
+    """One handler for every put-it-right button, and one dialog behind it."""
+    ui.add_head_html(report.WIRING)
+    ui.on('ndt_fix',
+          lambda event: _open_fix(state, getattr(event, 'args', None)))
+
+
+def _open_fix(state: dict, at):
+    """
+    Open the dialog on the file that button belongs to.
+
+    Guarded rather than trusted: the button was drawn against a list that a
+    redraw may have replaced, so a stale click has to do nothing instead of
+    correcting whichever file now holds that place.
+    """
+    held = state.get('asides') or []
+    try:
+        item = held[int(at)]
+    except (TypeError, ValueError, IndexError):
+        return
+    state['fixing'] = item
+    _show_fix(state)
+
+
+def _show_fix(state: dict):
+    item = state.get('fixing')
+    if item is None:
+        return
     fixes = state['edits']
-    with ui.element('div').style(
-            'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; '
-            'padding: 6px 0; border-bottom: 1px solid var(--border);'):
-        with ui.element('div').style('min-width: 290px'):
-            ui.label(item.shown).classes('ndt-file')
-            if item.folder:
-                ui.label(item.folder).classes('text-xs ndt-dim')
-        ui.label(item.why).classes('text-xs ndt-dim').style('min-width: 180px')
+    with ui.dialog() as dialog, ui.card().style('min-width: 460px'):
+        ui.label(item.shown).classes('ndt-file')
+        if item.folder:
+            ui.label(item.folder).classes('text-xs ndt-dim')
+        ui.label(item.why).classes('text-xs ndt-dim')
 
-        ui.select(options=_joint_choices(state), label='joint',
-                  value=fixes.joint.get(item.filename), with_input=True,
-                  on_change=lambda e, f=item.filename: _put(
-                      state, fixes.joint, f, e.value)) \
-            .props('outlined dense options-dense hide-bottom-space use-input') \
-            .style('min-width: 170px')
+        joint = ui.select(options=_joint_choices(state), label='joint',
+                          value=fixes.joint.get(item.filename), with_input=True)             .props('outlined dense options-dense use-input')             .classes('w-full')
+        line = ui.select(options=_type_choices(), label='line',
+                         value=fixes.what.get(item.filename))             .props('outlined dense options-dense').classes('w-full')
 
-        ui.select(options=_type_choices(), label='line',
-                  value=fixes.what.get(item.filename),
-                  on_change=lambda e, f=item.filename: _put(
-                      state, fixes.what, f, e.value)) \
-            .props('outlined dense options-dense hide-bottom-space') \
-            .style('min-width: 132px')
+        def keep():
+            if joint.value:
+                fixes.joint[item.filename] = joint.value
+            if line.value:
+                fixes.what[item.filename] = line.value
+            if not joint.value and not line.value:
+                fixes.kept.add(item.filename)
+            fixes.dropped.discard(item.filename)
+            dialog.close()
+            _rematch(state)
 
-        if item.why != 'calibration run':
-            ui.button('Read it anyway',
-                      on_click=lambda f=item.filename: _keep(state, f)) \
-                .props('flat dense no-caps')
-        ui.button('Leave it out',
-                  on_click=lambda f=item.filename: _drop(state, f)) \
-            .props('flat dense no-caps')
-        if fixes.touched(item.filename):
-            ui.button('Undo',
-                      on_click=lambda f=item.filename: _undo(state, f)) \
-                .props('flat dense no-caps')
+        def leave_out():
+            fixes.dropped.add(item.filename)
+            fixes.kept.discard(item.filename)
+            dialog.close()
+            _rematch(state)
+
+        def undo():
+            fixes.clear(item.filename)
+            dialog.close()
+            _rematch(state)
+
+        with ui.row().classes('w-full justify-end'):
+            if fixes.touched(item.filename):
+                ui.button('Undo', on_click=undo).props('flat dense no-caps')
+            ui.button('Leave it out', on_click=leave_out)                 .props('flat dense no-caps')
+            ui.button('Read it anyway', on_click=keep).props('dense no-caps')
+    dialog.open()
 
 
 def _joint_choices(state: dict) -> Dict[str, str]:

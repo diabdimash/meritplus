@@ -221,3 +221,62 @@ def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:
     out['calibrations'] = len(found.calibrations)
     out['review'] = len(found.review)
     return out
+
+
+def aside_table(items: List[gather.Aside], edits, offset: int = 0) -> None:
+    """
+    The files that count towards nothing, as markup with one handler.
+
+    This was a row of NiceGUI elements per file, each carrying two selects of
+    every joint in the campaign. At sixty joints and seventy-eight set-aside
+    files that is a hundred and fifty widgets and five thousand options in one
+    update: the renderer stalls, the socket times out, NiceGUI reloads the page
+    to recover, and the campaign somebody just dropped is gone. It appeared and
+    then disappeared, which is exactly what it looked like.
+
+    So the list is markup, which costs one element however long it is, and the
+    controls for correcting a file live in a single dialog that is opened for
+    one file at a time. Two selects exist on this page instead of a hundred and
+    fifty.
+    """
+    rows = []
+    for at, item in enumerate(items):
+        plain = item.filename.replace(chr(92), '/')
+        state = ''
+        if edits.touched(item.filename):
+            state = ('<span class="ndt-pill on">put right</span>'
+                     if item.filename not in edits.dropped else
+                     '<span class="ndt-pill">left out</span>')
+        rows.append(
+            f'<tr>'
+            f'<td><span class="ndt-file" title="{_esc(plain)}">'
+            f'{_esc(item.shown)}</span>'
+            + (f'<div class="ndt-dim">{_esc(item.folder)}</div>'
+               if item.folder else '')
+            + f'</td>'
+            f'<td class="ndt-dim">{_esc(item.why)}</td>'
+            f'<td>{state}</td>'
+            f'<td><button class="ndt-act" type="button" '
+            f'data-ndt-fix="{at + offset}">put it right</button></td>'
+            f'</tr>')
+    ui.html(
+        '<div class="ndt-scroll"><table class="ndt-table">'
+        '<thead><tr><th>File</th><th>Why</th><th></th><th></th></tr></thead>'
+        '<tbody>' + ''.join(rows) + '</tbody></table></div>')
+
+
+#: One delegated handler for every "put it right" button on the page. The
+#: index is into the list the panel was drawn from, which is safe because a
+#: click can only arrive against the markup that is currently on screen.
+WIRING = """
+<script>
+(function () {
+  if (window.__ndtFix) { return; }
+  window.__ndtFix = true;
+  document.addEventListener('click', function (e) {
+    var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
+    if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); }
+  });
+})();
+</script>
+"""
