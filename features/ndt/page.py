@@ -27,20 +27,14 @@ draws the answer and takes the instructions.
 import asyncio
 from typing import List
 
-from nicegui import events, ui
+from nicegui import ui
 
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import gather, match, naming
+from features.ndt import dropzone, gather, match
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, require_sign_in
-
-#: What a scanner writes and what its export is. Anything else dropped in is
-#: listed rather than refused: a folder always has a stray PDF in it, and being
-#: told is better than being silently ignored.
-ACCEPTED = '.scn,.csv'
-
 
 def create_ndt_page():
     """Compose the page."""
@@ -55,9 +49,12 @@ def create_ndt_page():
         'risers': [],        # the chosen rig's roster, from Merit
         'gathering': None,   # gather.Gathering
         'matches': [],       # match.Match
+        'again': 0,
         'busy': False,
         'owner': session.current().id,
     }
+
+    dropzone.wire(lambda names: _take(state, names))
 
     with ui.column().classes('w-full gap-4 page-width'):
         with ui.element('div').classes('panel w-full'):
@@ -116,27 +113,36 @@ async def _load_roster(state: dict, site_id: str):
 # ---------------------------------------------------------------- the files
 
 def _file_fields(state: dict):
-    def receive(event: events.UploadEventArguments):
-        # Only the name is read. Nothing here needs the contents -- the whole
-        # design is that the filename is the record -- so the bytes are not
-        # held, and a campaign of six hundred files costs six hundred strings.
-        state['filenames'].append(event.name)
-        _rematch(state)
+    """
+    The drop target, and what has been dropped on it so far.
 
-    with ui.element('div').classes('drop-zone w-full'):
-        ui.upload(on_upload=receive, auto_upload=True, multiple=True,
-                  label='Drop the campaign folder here, or browse') \
-            .props(f'accept="{ACCEPTED}" flat bordered hide-upload-btn') \
-            .classes('w-full')
-    hint('Folders and their subfolders can be dropped whole. Where a file sits '
-         'is ignored on purpose. The same joint\'s scans are routinely spread '
-         'across three folders, so the name is what is read.')
-
+    No upload widget. Nothing here needs a byte of a .scn file, so asking the
+    browser for the names and stopping there is both the honest thing and the
+    fast one. It is also the only thing that works: a file input cannot take a
+    folder, which is why dropping one on the old uploader did nothing at all.
+    """
+    dropzone.draw()
     with ui.element('div').classes('w-full').style(
-            'display: flex; align-items: baseline; gap: 12px;'):
+            'display: flex; align-items: baseline; gap: 12px; '
+            'margin-top: 10px;'):
         state['file_note'] = hint('Nothing dropped in yet')
-        ui.button('Start again', on_click=lambda: _forget(state)) \
-            .props('flat dense no-caps')
+        ui.button('Start again', on_click=lambda: _forget(state))             .props('flat dense no-caps')
+
+
+def _take(state: dict, names: List[str]) -> None:
+    """
+    Add what was just dropped to what is already there.
+
+    A campaign often arrives in several drops, so they accumulate. The same
+    filename twice is the same evidence twice, and counting it twice would put
+    a second scan against a tube that only had one, so duplicates are dropped
+    and said out loud rather than silently.
+    """
+    already = set(state['filenames'])
+    fresh = [n for n in names if n not in already]
+    state['again'] = len(names) - len(fresh)
+    state['filenames'].extend(fresh)
+    _rematch(state)
 
 
 def _forget(state: dict):
@@ -149,8 +155,10 @@ def _forget(state: dict):
 def _rematch(state: dict):
     """Re-read the pile and re-place it. Cheap: it is all strings."""
     names = state['filenames']
+    again = state.get('again') or 0
     state['file_note'].text = (
-        f'{len(names)} file{"" if len(names) == 1 else "s"} dropped in'
+        f'{len(names)} file{"" if len(names) == 1 else "s"} read'
+        + (f', {again} already seen and ignored' if again else '')
         if names else 'Nothing dropped in yet')
 
     state['gathering'] = gather.gather(names) if names else None
