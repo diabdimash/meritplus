@@ -345,6 +345,7 @@ def _head(state: dict, placed):
             _html('<h1 class="ws-title">Work owed across the fleet</h1>')
         with ui.element('div').classes('ws-head-right'):
             _rig_picker(state)
+            _export_button(state)
             _html('<button class="ws-btn go" type="button">Read</button>').on(
                 'click', lambda: _read_now(state))
 
@@ -1065,7 +1066,6 @@ def _filters(state: dict, shown):
             _horizon(state)
         with ui.element('div').classes('ws-filter-right'):
             _unfit_toggle(state)
-            _export_button(state)
             if _any_filter(state):
                 _html('<button class="ws-reset" type="button">reset'
                         '</button>').on('click', lambda: _reset(state))
@@ -1128,11 +1128,17 @@ def _condition_chip(state: dict, grade: int, count: int):
 
 
 def _export_button(state: dict):
-    """Everything on screen, filters and all, as a workbook."""
+    """
+    Everything on screen, filters and all, as a workbook.
+
+    Beside Read rather than down in the filter bar: both are things done to
+    the whole fleet at once, and the filter row is for narrowing what is
+    already there.
+    """
     send = state.get('do_export')
-    if send is None:
+    if send is None or not state.get('rigs'):
         return
-    button = _html('<button class="ws-link quiet" type="button">export'
+    button = _html('<button class="ws-btn quiet" type="button">Export'
                    '</button>')
     button.tooltip('Everything on screen, filters and all, as a workbook')
     button.on('click', send)
@@ -1184,7 +1190,7 @@ def _disclosures(state: dict, placed):
         with ui.element('div').classes('ws-disc-row'):
             _disc(state, 'ws_inventory', 'Inventory by condition')
             _numbers_disc(state)
-            if state.get('draw_paperwork'):
+            if SHOW_PAPERWORK and state.get('draw_paperwork'):
                 _disc(state, 'ws_papers', 'Paperwork')
             _disc(state, 'ws_key', 'What the joints show')
             if SHOW_TIMING and state.get('timing') is not None:
@@ -1194,7 +1200,8 @@ def _disclosures(state: dict, placed):
             _numbers(state)
         if state.get('ws_inventory'):
             _matrix(state, placed)
-        if state.get('ws_papers') and state.get('draw_paperwork'):
+        if (SHOW_PAPERWORK and state.get('ws_papers')
+                and state.get('draw_paperwork')):
             _paperwork_panel(state)
         if state.get('ws_key'):
             _key(state)
@@ -2431,6 +2438,15 @@ def _condition_row(state: dict, worst: int, count: int):
         ui.label(str(count)).classes('ws-summary-v')
 
 
+#: Whether the paperwork panel is offered on the page.
+#:
+#: Off while it is redrawn. It carries the old page's furniture and does not
+#: match the card around it, and the gaps report that gave it its point --
+#: which joints nothing on file names -- has to be rebuilt. Set this true to
+#: have it back; nothing else has to change.
+SHOW_PAPERWORK = False
+
+
 #: Whether the timings are offered on the page.
 #:
 #: Off. The measuring itself stays on -- it costs a clock read per request
@@ -3476,6 +3492,10 @@ CSS = '''
   flex: none;
 }
 .ws-btn.tight { padding: 4px 12px; font-size: .74rem; }
+.ws-btn.quiet {
+  background: #fff; color: var(--muted); border: 1px solid var(--line);
+}
+.ws-btn.quiet:hover { border-color: var(--edge); color: var(--ink); }
 
 /* A short read. The only fault on this page that makes the numbers look
    better than they are, so it is the only one drawn in the alarm colour. */

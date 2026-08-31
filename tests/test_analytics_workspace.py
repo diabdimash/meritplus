@@ -1337,3 +1337,36 @@ def test_the_two_kinds_of_short_read_are_drawn_apart():
     import inspect
     src = inspect.getsource(workspace.draw)
     assert '_troubles(state)' in src and '_underserved(state)' in src
+
+
+def test_the_paperwork_panel_is_put_away_not_deleted():
+    """
+    It carries the old page's furniture and does not match the card around
+    it, and the gaps report that gave it its point -- which joints nothing on
+    file names -- has to be rebuilt. One flag brings it back.
+    """
+    import inspect
+    assert workspace.SHOW_PAPERWORK is False
+    src = inspect.getsource(workspace)
+    assert 'def _paperwork_panel' in src, 'the panel was deleted'
+    assert 'SHOW_PAPERWORK and state.get' in src
+    from features.analytics import page
+    assert 'draw_paperwork' in inspect.getsource(page)
+
+
+def test_export_sits_with_read_rather_than_in_the_filter_bar():
+    """
+    Both are done to the whole fleet at once. The filter row is for narrowing
+    what is already there.
+    """
+    import inspect
+    head = inspect.getsource(workspace._head)
+    assert '_export_button(state)' in head
+    bar = inspect.getsource(workspace._filters)
+    assert '_export_button' not in bar
+
+
+def test_export_is_not_offered_before_anything_is_read():
+    calls = []
+    workspace._export_button({'do_export': lambda: calls.append(1)})
+    workspace._export_button({'rigs': [], 'do_export': lambda: None})
