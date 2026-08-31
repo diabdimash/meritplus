@@ -42,7 +42,6 @@ ACCENT = '#8a4a5f'
 #: columns side by side: at 1180 they came out about forty pixels each, the
 #: pips wrapped three deep, and everything else read as oversized in a frame
 #: too small for it.
-PAGE_WIDTH = 1320
 
 #: Three views, because there are three questions. There were five, and two
 #: of them drew the same facts a second time: the certificate split appeared in
@@ -79,8 +78,7 @@ def create_analytics_page():
         return
 
     app_shell('Analytics Dashboard',
-              'What needs doing, and how the fleet is standing',
-              width=PAGE_WIDTH)
+              'What needs doing, and how the fleet is standing')
 
     state = {
         'rigs': [],        # questions.RigStanding, once read
@@ -96,8 +94,7 @@ def create_analytics_page():
 
     state['redraw'] = lambda: _draw(state)
 
-    with ui.column().classes('w-full gap-4') \
-            .style(f'max-width: {PAGE_WIDTH}px; margin: 0 auto;'):
+    with ui.column().classes('w-full gap-4 page-width'):
         # The workspace carries its own rig picker and Read button inside
         # its card, so the page's own would be a second set of the same
         # controls above it. They are still built, out of sight: `_read`

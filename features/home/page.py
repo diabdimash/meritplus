@@ -27,7 +27,7 @@ def create_home_page():
     # A responsive grid rather than a fixed three columns: cards keep a readable
     # width and a wide screen gains a column instead of stretching three cards
     # across it, which left most of the space doing nothing.
-    with ui.element('div').classes('tool-grid'):
+    with ui.element('div').classes('tool-grid page-width'):
         for feature in registry.FEATURES:
             _tool_card(feature)
 

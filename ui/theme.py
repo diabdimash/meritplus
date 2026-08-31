@@ -60,6 +60,18 @@ CSS = """
 
     --sidebar-width:  248px;
     --radius:         6px;
+
+    /* Every page's body is this wide, and so is the heading above it. One
+       number because four were four: 1080 on disposition, 1180 on databook,
+       1320 on analytics, 1360 on COS, none of them written down as a reason
+       and none of them shared with the heading, so on a wide screen the title
+       sat as much as 204px left of the card it named.
+
+       1320 rather than an average. The analytics rack and its 300px rail are
+       the only content here that cannot be narrowed, so they set it; the form
+       pages take the extra without stretching because a field caps itself at
+       400px (see .form-row below). */
+    --page-width:    1320px;
 }
 
 body, .q-page, .nicegui-content {
@@ -94,6 +106,24 @@ body, .q-page, .nicegui-content {
     margin-right: auto;
     padding: 26px 32px;
     width: 100%;
+}
+
+/* The padding is a margin on a laptop and a sixth of the screen on a phone. */
+@media (max-width: 900px) {
+    .nicegui-content { padding: 20px 18px; }
+}
+@media (max-width: 600px) {
+    .nicegui-content { padding: 16px 12px; }
+}
+
+/* Applied to a page's body and to the heading above it, so the two are the
+   same block and cannot come apart. A page that needs its own width overrides
+   --page-width on itself rather than styling a second container. */
+.page-width {
+    width: 100%;
+    max-width: var(--page-width);
+    margin-left: auto;
+    margin-right: auto;
 }
 
 /* Cards keep a readable width and the row grows a column instead. Three fat

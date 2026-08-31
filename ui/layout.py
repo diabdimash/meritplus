@@ -33,20 +33,19 @@ from ui import theme
 # use -- a cycle that stays hidden until something imports a page directly.
 
 
-def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None,
-              width: Optional[int] = None):
+def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None):
     """
     Draw the sidebar, and the page heading if one is given.
 
     `current` marks the active navigation entry, defaulting to the browser's
     path so a page rarely passes it.
 
-    `width` is the page's own content width, for a page that caps and centres
-    its body. Without it the heading is laid out against the full content area
-    while the body is centred inside it, so on any screen wider than the cap
-    the two stop lining up and the title floats left of the card it names.
-    A page that passes the same number it styles its column with gets a
-    heading over the body rather than beside it.
+    The heading is laid out in `.page-width`, the same block a page wraps its
+    body in. It used to be laid out against the full content area while every
+    page centred its body inside it, so on a wide screen the title floated
+    left of the card it named -- 204px of it on disposition. Sharing the class
+    rather than passing a number is what stops that happening again: there is
+    no second place to write a width and get it wrong.
     """
     theme.apply()
 
@@ -72,11 +71,7 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
         # a card, which is the wrong place for it and has since gone. A label
         # renders a div, so every page had a title that reads as a title and
         # announces as nothing.
-        column = ui.column().classes('gap-0 mb-6 w-full')
-        if width:
-            column.style(f'max-width: {width}px; margin-left: auto; '
-                         f'margin-right: auto;')
-        with column:
+        with ui.column().classes('gap-0 mb-6 w-full page-width'):
             ui.html(f'<h1 class="page-title">{html.escape(title)}</h1>')
             if subtitle:
                 ui.label(subtitle).classes('page-subtitle')

@@ -120,9 +120,6 @@ FILING_KEYS = {'issued_by': 'cos_issued_by',
 #: was that the cell was not empty.
 DATE_COLUMNS = ('IssueDate', 'NextInspectDate')
 
-MAX_WIDTH = 1360
-
-
 def create_cos_page():
     """Compose the page."""
     if not require_sign_in():
@@ -142,8 +139,7 @@ def create_cos_page():
         'owner': session.current().id,
     }
 
-    with ui.column().classes('w-full gap-4') \
-            .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
+    with ui.column().classes('w-full gap-4 page-width'):
         panels = _build(state)
 
     # Held so an upload handler, which has no reference to them, can ask for a
