@@ -54,4 +54,39 @@ def test_the_width_is_defined_once():
     css = pathlib.Path('ui/theme.py').read_text(encoding='utf-8')
     assert '--page-width:' in css
     assert css.count('--page-width:') == 1
-    assert 'max-width: var(--page-width)' in css
+    assert 'max(var(--page-width)' in css
+
+
+def test_the_width_is_a_floor_and_not_a_flat_cap():
+    """
+    A flat cap is the thing making the margin on a large monitor: 1320px of
+    content in 1608px of room is 144px of nothing down each side, and it grows
+    with the screen. Above the floor the block takes a share of the room.
+    """
+    css = pathlib.Path('ui/theme.py').read_text(encoding='utf-8')
+    rule = css[css.index('.page-width {'):]
+    rule = rule[:rule.index('}')]
+    assert 'max(' in rule and '%' in rule, rule
+
+
+def test_no_stylesheet_caps_a_card_at_a_page_width():
+    """
+    The page owns the width; a card fills what it is given.
+
+    .ws-card held max-width: 1320px and centred itself, so when --page-width
+    became a floor and the column grew past it the card went on drawing at
+    1320 inside it -- and a measurement of the column said the change had
+    worked while the screenshot showed it had not.
+    """
+    sheets = [pathlib.Path('ui/theme.py'),
+              *pathlib.Path('features').rglob('style.py')]
+    guilty = []
+    for sheet in sheets:
+        css = re.sub(r'/\*.*?\*/', '', sheet.read_text(encoding='utf-8'), flags=re.S)
+        # Not preceded by "(": that is @media (max-width: ...), which is a
+        # breakpoint rather than a cap, and is exactly how a page should
+        # respond to a narrow screen.
+        for hit in re.finditer(r'(?<!\()max-width:\s*(\d{4})px', css):
+            if int(hit.group(1)) < 2200:          # .nicegui-content's own guard
+                guilty.append(f'{sheet}: {hit.group(0)}')
+    assert not guilty, f"page-sized caps outside .page-width: {guilty}"

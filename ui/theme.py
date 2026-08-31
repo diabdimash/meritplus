@@ -70,7 +70,9 @@ CSS = """
        1320 rather than an average. The analytics rack and its 300px rail are
        the only content here that cannot be narrowed, so they set it; the form
        pages take the extra without stretching because a field caps itself at
-       400px (see .form-row below). */
+       400px (see .form-row below). It is the width below which a page will
+       not be squeezed -- see .page-width, which grows past it on a screen
+       with the room. */
     --page-width:    1320px;
 }
 
@@ -118,10 +120,17 @@ body, .q-page, .nicegui-content {
 
 /* Applied to a page's body and to the heading above it, so the two are the
    same block and cannot come apart. A page that needs its own width overrides
-   --page-width on itself rather than styling a second container. */
+   --page-width on itself rather than styling a second container.
+
+   --page-width is a floor, not a ceiling. As a flat cap it was the thing
+   making the margin on a large monitor rather than the content: 1320px inside
+   1608px of room at 1920 is 144px of nothing down each side, and it got worse
+   the wider the screen. Above the floor the block takes a share of whatever
+   room there is, so a bigger monitor is used instead of framed. The ultrawide
+   guard is .nicegui-content's own max-width above, not this. */
 .page-width {
     width: 100%;
-    max-width: var(--page-width);
+    max-width: max(var(--page-width), 92%);
     margin-left: auto;
     margin-right: auto;
 }

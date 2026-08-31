@@ -21,8 +21,11 @@ CSS = '''
    three scrollbars -- one for the page, one for the fleet and one for the
    rail -- and no way to see the bottom of one without losing the top of
    another. */
-  display: flex; flex-direction: column; width: 100%; max-width: 1320px;
-  margin: 0 auto; box-sizing: border-box;
+  /* No width of its own. It held max-width: 1320px and centred itself, which
+     is the page's business and was a second copy of a number the page already
+     had -- so when --page-width became a floor and the column grew, the card
+     went on drawing at 1320 inside it. It fills what it is given. */
+  display: flex; flex-direction: column; width: 100%; box-sizing: border-box;
   background: #fff; border: 1px solid var(--edge); border-radius: 10px;
   box-shadow: 0 14px 38px rgba(22,24,29,.13), 0 2px 6px rgba(22,24,29,.05);
   overflow: hidden;
