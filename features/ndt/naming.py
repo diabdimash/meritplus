@@ -129,12 +129,58 @@ def _tokens(stem: str) -> list:
     return [piece for piece in re.split(r'[-_\s]+', stem.upper()) if piece]
 
 
+#: Zero typed for the letter O. Real, and not rare: B0X and CAL0UT both turn
+#: up, because the number pad is where the hand already is.
+_AS_LETTER = str.maketrans('0', 'O')
+
+#: A marker with its scan number written against it rather than beside it:
+#: MID2, GW3, MW2. The inspector meant two tokens and typed one.
+_GLUED = re.compile(r'^(.+?)(\d+)$')
+
+
+def _readings(token: str):
+    """
+    The ways one token might be read, likeliest first.
+
+    Four, and each is a mistake seen in a real campaign: as written; with a
+    zero read as the letter O; with a scan number typed against it instead of
+    beside it; and with both at once, which is how B0X2 happens.
+    """
+    yield token, None
+    letters = token.translate(_AS_LETTER)
+    if letters != token:
+        yield letters, None
+    glued = _GLUED.match(token)
+    if glued:
+        base, digits = glued.group(1), glued.group(2)
+        yield base, 'S' + digits
+        as_letters = base.translate(_AS_LETTER)
+        if as_letters != base:
+            yield as_letters, 'S' + digits
+
+
+def _mark(token: str):
+    """
+    What this token says about the file, if anything.
+
+    Returns (kind, scan) where kind is a line, the weld, a place or 'CAL', and
+    scan is set only when the number was typed against the marker. (None, None)
+    for a token that says nothing, which is most of them.
+    """
+    for probe, scan in _readings(token):
+        if probe.startswith('CAL'):
+            return 'CAL', scan
+        if probe in LINES or probe == WELD or probe in PLACES:
+            return probe, scan
+    return None, None
+
+
 def _is_calibration(token: str) -> bool:
-    """CAL, CALOUT, CAL5, CALIN -- all of them, one rule."""
-    return token.startswith('CAL')
+    """CAL, CALOUT, CAL5, CALIN, CAL0UT -- all of them, one rule."""
+    return _mark(token)[0] == 'CAL'
 
 
-def _anchor(tokens: list) -> int:
+def _anchor(marks: list) -> int:
     """
     Where the joint id stops: the first token that says what the file is.
 
@@ -143,9 +189,8 @@ def _anchor(tokens: list) -> int:
     inventing a joint that does not exist and that no other file shares. Read
     from the left, BOX ends the joint and the rest describes the scan.
     """
-    for at, token in enumerate(tokens):
-        if token in LINES or token == WELD or token in PLACES \
-                or _is_calibration(token):
+    for at, (kind, _scan) in enumerate(marks):
+        if kind is not None:
             return at
     return -1
 
@@ -182,7 +227,8 @@ def read(filename: str, practice: bool = True) -> Name:
                 return bad(f'practice file: the name contains {word}')
 
     tokens = _tokens(stem)
-    at = _anchor(tokens)
+    marks = [_mark(t) for t in tokens]
+    at = _anchor(marks)
     if at < 0:
         return bad('no scan type in the name (expected one of '
                    + ', '.join([*LINES, WELD]) + ')')
@@ -204,11 +250,16 @@ def read(filename: str, practice: bool = True) -> Name:
         return bad(f'joint id is only {len(joint_parts)} part(s) before '
                    f'{rest[0]}; expected client, rig and number')
 
-    what = next((t for t in rest if t in LINES or t == WELD), '')
-    where = next((t for t in rest if t in PLACES), None)
-    scan = next((t for t in rest if SCAN.match(t)), ahead[0] if ahead
-                else FIRST_SCAN)
-    calibration = any(_is_calibration(t) for t in rest)
+    said = marks[at:]
+    kinds = [kind for kind, _ in said]
+    what = next((k for k in kinds if k in LINES or k == WELD), '')
+    where = next((k for k in kinds if k in PLACES), None)
+    # A scan number written against its marker -- MID2 -- counts the same as
+    # one written beside it, and is taken first because it is unambiguous.
+    glued = next((sc for _, sc in said if sc), None)
+    scan = glued or next((t for t in rest if SCAN.match(t)),
+                         ahead[0] if ahead else FIRST_SCAN)
+    calibration = 'CAL' in kinds
 
     if not what:
         # Reached by a name anchored on a place or a calibration token with no

@@ -77,7 +77,15 @@ class Weld:
 
     @property
     def complete(self) -> bool:
-        return bool(self.scan and self.data)
+        """
+        The scan alone. A weld has no data export and never did.
+
+        Unlike a wall thickness reading, which is a table of numbers and needs
+        its .csv to be read at all, a girth weld scan is the record. Requiring
+        an export here reported every weld in every campaign as half missing,
+        which is the kind of false alarm that gets a tool ignored.
+        """
+        return bool(self.scan)
 
     @property
     def component(self) -> Optional[str]:
@@ -294,7 +302,31 @@ def gather(filenames: Iterable[str], edits=None) -> Gathering:
                                                     scan_no=name.scan)
         _put(piece, name)
 
+    disowned = set(getattr(edits, 'not_a_joint', None) or ())
+    if disowned:
+        # Its files are not thrown away, they are handed to the review list
+        # with the reason. Somebody said this was not a joint, not that its
+        # files did not exist, and the accounting has to keep agreeing.
+        for key in list(holding):
+            if key not in disowned:
+                continue
+            joint = holding.pop(key)
+            for name in _filenames(joint):
+                out.review.append(
+                    Aside(name, f'{key} is not a joint', key))
+
     out.joints = sorted(holding.values(), key=lambda j: j.id)
+    return out
+
+
+def _filenames(joint: Joint) -> List[str]:
+    """Every file a joint is holding, for handing them somewhere else."""
+    out = []
+    for piece in joint.pieces.values():
+        out.extend(f for f in (piece.scan, piece.data) if f)
+        out.extend(piece.spares)
+    for weld in joint.welds:
+        out.extend(f for f in (weld.scan, weld.data) if f)
     return out
 
 

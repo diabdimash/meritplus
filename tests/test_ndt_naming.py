@@ -166,3 +166,46 @@ def test_a_rig_misspelling_is_not_guessed_at():
 
 def test_the_number_is_separable_from_the_rig():
     assert naming.number_of('TO-DDS3-OO5') == ('TO-DDS3', '005')
+
+
+# -- a zero typed for the letter O, in a word ------------------------------
+#
+# Found in a real campaign: RHI-DODI-53731-B0X-GW.scn. B0X is B, zero, X. The
+# number pad is where the hand already is. Unread, BOX never anchored the name
+# and the zero ended up inside the joint id, so the file described a joint
+# called B0X that no rig has.
+
+def test_a_zero_typed_for_a_letter_still_reads_as_the_place():
+    got = naming.read('RHI-DODI-53731-B0X-GW.scn')
+    assert got.understood
+    assert got.joint == 'RHI-DODI-53731'
+    assert got.where == 'BOX' and got.component == 'box'
+
+
+def test_a_scan_number_glued_to_its_marker():
+    """RHI-DODI-48128-MID2-GW.scn: the inspector meant MID and S2."""
+    got = naming.read('RHI-DODI-48128-MID2-GW.scn')
+    assert got.joint == 'RHI-DODI-48128'
+    assert got.where == 'MID' and got.scan == 'S2'
+
+
+def test_both_mistakes_at_once():
+    got = naming.read('RHI-DODI-53731-B0X2-GW.scn')
+    assert got.joint == 'RHI-DODI-53731'
+    assert got.where == 'BOX' and got.scan == 'S2'
+
+
+def test_a_glued_scan_on_a_line_too():
+    got = naming.read('TO-DDS3-005-MW2.scn')
+    assert got.joint == 'TO-DDS3-005'
+    assert got.what == 'MW' and got.scan == 'S2'
+
+
+def test_calibration_survives_the_same_typo():
+    assert naming.read('TO-DDS3-005-CAL0UT-MW.scn').calibration
+
+
+def test_a_joint_number_is_not_mistaken_for_a_marker():
+    """48128 must not be read as 4812 with a scan number 8 glued on."""
+    got = naming.read('RHI-DODI-48128-GW.scn')
+    assert got.joint == 'RHI-DODI-48128' and got.scan == 'S1'

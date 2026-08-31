@@ -46,6 +46,18 @@ def _digits(text) -> str:
     return found.lstrip('0') or ('0' if found else '')
 
 
+def _numberish(text) -> bool:
+    """
+    Whether this is a joint number at all, rather than a word with a digit in.
+
+    Asked of the file's side only, and it is the difference between a helpful
+    match and a wrong one. MID2 reduced to digits is 2, which matched a joint
+    whose serial ended 0002 and filed a scan against a joint it had nothing to
+    do with. A number with punctuation in it is still a number; a word is not.
+    """
+    return bool(re.fullmatch(r'[0-9][0-9\-_ ]*', str(text or '').strip()))
+
+
 @dataclass
 class Riser:
     """One joint on the rig, as Merit holds it."""
@@ -145,11 +157,14 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
         if want is not None:
             out.append(Match(joint=joint, riser=want, how='chosen by hand'))
             continue
-        tries = (
-            (loose(joint.number), 'joint number'),
-            (_digits(joint.number), 'joint number, leading zeros aside'),
-            (loose(joint.id), 'serial number'),
-        )
+        # The digits-only try is offered only for something that is already a
+        # number. It is what lets 005 find joint 5, and what must never be let
+        # near MID2: stripping its letters leaves 2, and 2 is somebody's joint.
+        tries = [(loose(joint.number), 'joint number')]
+        if _numberish(joint.number):
+            tries.append((_digits(joint.number),
+                          'joint number, leading zeros aside'))
+        tries.append((loose(joint.id), 'serial number'))
         placed = None
         for key, how in tries:
             found = by.get(key) or []

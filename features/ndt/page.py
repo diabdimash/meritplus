@@ -217,6 +217,7 @@ def _draw(state: dict):
             return
         _headline(state, found)
         _tables(state, found)
+        _unplaced(state, found)
         if found.calibrations:
             _aside_panel(state, 'Calibration runs', found.calibrations,
                          'Kept because they were in the folder. A calibration '
@@ -285,6 +286,67 @@ def _figure(number: str, label: str, note: str = ''):
         ui.label(label).classes('text-xs').style('color: var(--text-muted);')
         if note:
             ui.label(note).classes('text-xs ndt-dim')
+
+
+def _unplaced(state: dict, found: gather.Gathering):
+    """
+    The joints nothing on the rig answers to, and what to do about them.
+
+    Two different things end up here and the difference matters. Some are real
+    joints the roster does not have, and want a joint chosen for them. Some are
+    not joints at all, invented by a name read wrongly, and want disowning.
+    Only somebody who knows the campaign can tell which, so both are offered
+    and neither is guessed.
+    """
+    lost = [m for m in _shown(state)
+            if not getattr(m, 'placed', False)] if state['matches'] else []
+    if not lost:
+        return
+    with ui.element('div').classes('panel w-full'):
+        ui.label(f'Not on this rig ({len(lost)})').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            hint('Either a joint the roster does not have, which wants a joint '
+                 'chosen for it, or not a joint at all. A name read wrongly '
+                 'can invent one.')
+            for placed in lost:
+                _unplaced_row(state, placed)
+
+
+def _unplaced_row(state: dict, placed):
+    joint = placed.joint
+    fixes = state['edits']
+    with ui.element('div').style(
+            'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; '
+            'padding: 6px 0; border-bottom: 1px solid var(--border);'):
+        ui.label(joint.id).classes('font-medium').style('min-width: 210px')
+        ui.label(f'{joint.files} file{"" if joint.files == 1 else "s"}')             .classes('text-xs ndt-dim').style('min-width: 60px')
+        ui.label(placed.how).classes('text-xs ndt-dim').style('min-width: 230px')
+
+        ui.select(options=_riser_choices(state), label='is really',
+                  value=fixes.riser.get(joint.id), with_input=True,
+                  on_change=lambda e, j=joint.id: _put(
+                      state, fixes.riser, j, e.value))             .props('outlined dense options-dense hide-bottom-space use-input')             .style('min-width: 200px')
+
+        ui.button('Not a joint',
+                  on_click=lambda j=joint.id: _disown(state, j))             .props('flat dense no-caps')
+
+
+def _riser_choices(state: dict) -> Dict[str, str]:
+    """Every joint on the rig, by the number a person would look for."""
+    out = {}
+    for row in state['risers']:
+        rid = str(row.get('id') or '')
+        if not rid:
+            continue
+        number = str(row.get('jointNumber') or '').strip()
+        serial = str(row.get('serialNumber') or '').strip()
+        out[rid] = f'{number} - {serial}' if number else serial or rid
+    return out
+
+
+def _disown(state: dict, joint_id: str):
+    state['edits'].not_a_joint.add(joint_id)
+    _rematch(state)
 
 
 def _tables(state: dict, found: gather.Gathering):

@@ -151,3 +151,35 @@ def test_a_person_can_place_a_joint_the_roster_missed():
     assert not match.resolve(got.joints, rig)[0].placed
     settled = match.resolve(got.joints, rig, ed.Edits(riser={'TO-DDS3-999': 'r-9'}))
     assert settled[0].placed and settled[0].riser.id == 'r-9'
+
+
+# -- saying a thing is not a joint ----------------------------------------
+
+def test_a_joint_that_is_not_a_joint_can_be_disowned():
+    """
+    A name read wrongly can invent one. B0X was read as a joint number until a
+    zero typed for a letter O was understood, and somebody looking at the page
+    could see it was not a joint long before anybody could see why.
+    """
+    files = four('TO-DDS3-005') + ['TO-DDS3-999-B0Z-MW.scn']
+    got = gather.gather(files)
+    assert len(got.joints) == 2
+
+    fix = ed.Edits(not_a_joint={'TO-DDS3-999-B0Z'})
+    after = gather.gather(files, fix)
+    assert [j.id for j in after.joints] == ['TO-DDS3-005']
+
+
+def test_its_files_are_shown_rather_than_lost():
+    files = four('TO-DDS3-005') + ['TO-DDS3-999-B0Z-MW.scn']
+    fix = ed.Edits(not_a_joint={'TO-DDS3-999-B0Z'})
+    after = gather.gather(files, fix)
+    assert len(after.review) == 1
+    assert 'is not a joint' in after.review[0].why
+    ok, out = after.accounted
+    assert ok, f'{out} out of {after.seen}'
+
+
+def test_disowning_is_counted_as_a_correction():
+    fix = ed.Edits(not_a_joint={'X'})
+    assert bool(fix) and fix.count == 1

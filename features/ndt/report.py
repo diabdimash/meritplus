@@ -120,41 +120,58 @@ def joints_table(matches: List, found: gather.Gathering,
         '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
 
 
+def _on_merit(placed) -> str:
+    """Which joint on the rig this is, or why it could not be said."""
+    if getattr(placed, 'placed', False):
+        return f'<div class="ndt-dim">joint {_esc(placed.riser.number)}</div>'
+    return f'<div class="ndt-gone">{_esc(placed.how)}</div>'
+
+
 def _joint_cell(placed, joint: gather.Joint) -> str:
     """The joint's identity, written once and spanning its four rows."""
-    on_merit = (f'<div class="ndt-dim">joint {_esc(placed.riser.number)}</div>'
-                if placed.placed else
-                f'<div class="ndt-gone">{_esc(placed.how)}</div>')
     typed = ('<div class="ndt-dim">typed '
              + _esc(', '.join(sorted(joint.spellings))) + '</div>'
              if len(joint.spellings) > 1 else '')
     return (f'<td class="ndt-joint" rowspan="4">{_esc(joint.id)}'
-            f'{on_merit}{typed}</td>')
+            f'{_on_merit(placed)}{typed}</td>')
 
 
 def welds_table(matches: List) -> None:
     """
-    The girth welds, on their own.
+    The girth welds, on their own and grouped by joint.
 
     Apart from the lines because their number is not fixed: a joint may have
     one weld or six, and how many it ought to have is not knowable from a
     filename. Mixed into the table above they would either stretch every joint
     to the length of the worst one or be truncated, and both hide something.
+
+    Grouped by joint because ungrouped it was a list of six hundred filenames
+    in filename order, which is the same information the folder already had.
+    The joint is written once and spans its welds, so the question "what has
+    this joint got" is answered by looking at one block.
     """
     rows = []
     for placed in matches:
-        for weld in placed.joint.welds:
+        welds = sorted(placed.joint.welds,
+                       key=lambda w: (_PLACE_ORDER.get(w.where or '', 9),
+                                      w.scan_no))
+        if not welds:
+            continue
+        for at, weld in enumerate(welds):
+            spot = (f'<td class="ndt-joint" rowspan="{len(welds)}">'
+                    f'{_esc(placed.joint.id)}{_on_merit(placed)}</td>'
+                    if at == 0 else '')
             state = ('<span class="ndt-pill on">have</span>' if weld.complete
-                     else '<span class="ndt-pill part">part</span>')
+                     else '<span class="ndt-pill off">no scan</span>')
+            first = ' ndt-first' if at == 0 else ''
             rows.append(
-                f'<tr>'
-                f'<td class="ndt-joint">{_esc(placed.joint.id)}</td>'
+                f'<tr class="ndt-row{first}">'
+                f'{spot}'
                 f'<td>{_esc(weld.part)}</td>'
                 f'<td class="ndt-dim">{_esc(weld.component or "unplaced")}</td>'
                 f'<td class="ndt-num ndt-dim">{_esc(weld.scan_no)}</td>'
                 f'<td>{state}</td>'
                 f'<td>{_cell(weld.scan)}</td>'
-                f'<td>{_cell(weld.data)}</td>'
                 f'</tr>')
     if not rows:
         ui.label('No girth welds in this campaign.').classes('ndt-dim text-sm')
@@ -162,8 +179,12 @@ def welds_table(matches: List) -> None:
     ui.html(
         '<div class="ndt-scroll"><table class="ndt-table">'
         '<thead><tr><th>Joint</th><th>Weld</th><th>Component</th>'
-        '<th>Scan</th><th></th><th>Scan file</th><th>Data export</th>'
+        '<th>Scan</th><th></th><th>Scan file</th>'
         '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+
+
+#: Along the joint, box to pin, rather than alphabetically.
+_PLACE_ORDER = {'BOX': 0, 'MID': 1, 'PIN': 2}
 
 
 def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:

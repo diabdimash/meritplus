@@ -45,16 +45,21 @@ class Edits:
     #: gathered joint id -> the Merit riser somebody picked for it, for the
     #: joints where the roster offered more than one or offered none.
     riser: Dict[str, str] = field(default_factory=dict)
+    #: Gathered joints that are not joints at all. A name read wrongly can
+    #: invent one -- B0X was read as a joint number until a zero typed for a
+    #: letter O was understood -- and somebody who can see that should be able
+    #: to say so without hunting down each of its files.
+    not_a_joint: Set[str] = field(default_factory=set)
 
     def __bool__(self) -> bool:
-        return bool(self.joint or self.what or self.where
-                    or self.dropped or self.kept or self.riser)
+        return bool(self.joint or self.what or self.where or self.dropped
+                    or self.kept or self.riser or self.not_a_joint)
 
     @property
     def count(self) -> int:
         touched = (set(self.joint) | set(self.what) | set(self.where)
                    | self.dropped | self.kept)
-        return len(touched) + len(self.riser)
+        return len(touched) + len(self.riser) + len(self.not_a_joint)
 
     def clear(self, filename: str) -> None:
         """Undo every correction against one file."""
