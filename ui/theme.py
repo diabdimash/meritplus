@@ -167,7 +167,8 @@ body, .q-page, .nicegui-content {
 
 /* Page furniture -------------------------------------------------------- */
 
-.page-title    { font-size: 1.35rem; font-weight: 620; letter-spacing: -0.01em; }
+.page-title    { font-size: 1.35rem; font-weight: 620; letter-spacing: -0.01em;
+                 margin: 0; line-height: 1.25; }
 .page-subtitle { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
 
 .panel {

@@ -30,10 +30,16 @@ SOON_MIN, SOON_MAX = 1, 365
 
 
 def _head(state: dict, placed):
+    """
+    What is read, and the buttons that read and export it. Not a heading.
+
+    It carried one until the page had three of them: the shell's own title,
+    an eyebrow repeating its first word, and an h1 rephrasing its subtitle.
+    The shell names the page, because that is the name in the sidebar and
+    every other module puts it there; this names nothing and holds the
+    controls, directly above the line that says what they returned.
+    """
     with ui.element('div').classes('ws-head'):
-        with ui.element('div'):
-            ui.label('Analytics').classes('ws-eyebrow')
-            _html('<h1 class="ws-title">Work owed across the fleet</h1>')
         with ui.element('div').classes('ws-head-right'):
             _rig_picker(state)
             _export_button(state)

@@ -58,10 +58,6 @@ CSS = '''
   gap: 24px; flex-wrap: wrap; padding: 15px 30px 14px;
   border-bottom: 1px solid var(--line);
 }
-.ws-title {
-  font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em;
-  line-height: 1.2; margin: 6px 0 0;
-}
 .ws-head-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Placeholders, breathing slowly. Slow on purpose: a fast pulse reads as
    something going wrong, and nothing is. */
@@ -426,7 +422,6 @@ CSS = '''
   .ws-trouble-acts { margin-left: 0; }
 }
 @media (max-width: 640px) {
-  .ws-title { font-size: 1.25rem; }
   .ws-filter-right { margin-left: 0; }
   .ws-merit-grid { grid-template-columns: minmax(0, 1fr); }
 }

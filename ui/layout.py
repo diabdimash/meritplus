@@ -18,6 +18,7 @@ Navigation comes from features/registry.py, so a new tool appears in the sidebar
 by being declared, exactly as it already appears on the overview.
 """
 
+import html
 from contextlib import contextmanager
 from typing import Optional
 
@@ -58,8 +59,13 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
         _profile()
 
     if title:
+        # An <h1>, not a styled div. This is the page's heading and until now
+        # nothing said so: the only real one on the analytics page lived inside
+        # a card, which is the wrong place for it and has since gone. A label
+        # renders a div, so every page had a title that reads as a title and
+        # announces as nothing.
         with ui.column().classes('gap-0 mb-6 w-full'):
-            ui.label(title).classes('page-title')
+            ui.html(f'<h1 class="page-title">{html.escape(title)}</h1>')
             if subtitle:
                 ui.label(subtitle).classes('page-subtitle')
 
