@@ -3,14 +3,20 @@ API Client for Merit system
 Handles all API interactions with proper error handling and retries
 """
 
+import contextvars
 import requests
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from core.logger import logger
 from core.auth import AuthManager
+from core.timing import Ledger
 from config.settings import settings
 from domain.serials import same_serial
 
@@ -21,9 +27,126 @@ ATTACHMENT_CERTIFICATE = '1'
 ATTACHMENT_DATA_BOOK = '4'
 
 
+def _weigh(response) -> int:
+    """
+    How big a response was, without reading it twice.
+
+    Content-Length where the server sends one, the body's own length where it
+    does not. Never an exception: a size is a nice-to-have and must not be
+    the reason a read fails.
+    """
+    try:
+        said = (response.headers or {}).get('Content-Length')
+        if said is not None:
+            return int(said)
+        return len(response.content or b'')
+    except Exception:
+        return 0
+
+
 def _stamp(moment: Optional[datetime]) -> Optional[int]:
     """A date as Merit takes it, or nothing. Merit accepts null for no expiry."""
     return int(moment.timestamp()) if moment else None
+
+
+def _with_page(payload: Dict, page: int, count: int) -> Dict:
+    """The same payload, asking for one particular page of it."""
+    asked = dict(payload)
+    data = dict(asked.get('data') or {})
+    data['page'] = page
+    data['count'] = count
+    asked['data'] = data
+    return asked
+
+
+#: Rows per page. Merit's own dashboard asks for a hundred at a time; this is
+#: larger because this reads a fleet rather than a screen, and small enough
+#: that a page is not a payload nobody can hold.
+PAGE = 500
+
+#: How many requests are in the air at once.
+#:
+#: Enough to turn nine seconds of waiting into two; few enough that this is
+#: not the thing that takes somebody's API down. Merit is being asked the
+#: same questions either way -- the change is only that this stops waiting
+#: for each answer before asking the next.
+AT_ONCE = 6
+
+
+def all_at_once(jobs, workers: int = AT_ONCE) -> List:
+    """
+    Run several independent waits at once, answers in the order asked.
+
+    For work that is per rig however it is asked: `searchLibrary` cannot take
+    more than one site without losing which rig a document is on, and
+    `searchStatusDashboard` charges about 184ms a rig inside a single call.
+    Both are the same shape -- a queue of independent waits -- and waiting on
+    them one after another is the whole cost.
+
+    A single job is run here rather than in a pool, so nothing pays for a
+    thread it does not need and a one-rig read behaves exactly as before.
+    """
+    jobs = list(jobs)
+    if len(jobs) < 2:
+        return [job() for job in jobs]
+    # Each job carries a copy of the caller's context. A plain submit does
+    # not -- unlike asyncio.to_thread -- and the timings depend on it: the
+    # span a request happened inside is held in a context variable, so
+    # without this every pooled call came back belonging to nothing.
+    # A copy each, because one Context cannot be entered twice at once.
+    with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
+        sent = [pool.submit(contextvars.copy_context().run, job)
+                for job in jobs]
+        return [one.result() for one in sent]
+
+
+#: Rigs per status-dashboard request. Merit charges roughly 184ms a rig
+#: and does it all inside one call, so the only way to shorten it is to ask
+#: for fewer rigs at a time and ask several times at once. Nine keeps a
+#: fifty-two rig fleet to six requests, which is one round of the pool.
+PER_DASHBOARD = 9
+
+#: The most rows worth asking for in a single page, when paging has gone
+#: wrong and the whole set has to be fetched at once. Above this the cure
+#: would be worse than the fault.
+ONE_PAGE = 25_000
+
+#: A page count nothing legitimate reaches. Merit reporting a total it will
+#: not serve would otherwise be an endless loop against somebody's API.
+PAGE_CAP = 60
+
+
+@dataclass
+class Reading:
+    """
+    Every row of a search, and whether that is provably every row.
+
+    `complete` is the point of this class. A list of rows cannot say whether
+    it is the whole answer or the first page of one, and every caller that
+    took a list and counted it was quietly reporting a page as a fleet. Merit
+    sends a total beside every search; this is that total, checked.
+    """
+    rows: List[Dict] = field(default_factory=list)
+    #: What Merit said matched. None means Merit did not say, which is not
+    #: the same as nought and not the same as complete.
+    total: Optional[int] = None
+    #: Every row Merit said there was, in hand.
+    complete: bool = False
+    #: Why not, when not. Empty when complete.
+    trouble: str = ''
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    @property
+    def short_by(self) -> int:
+        """How many rows Merit counted and did not hand over."""
+        if self.total is None:
+            return 0
+        return max(0, self.total - len(self.rows))
 
 
 class MeritAPIClient:
@@ -36,6 +159,30 @@ class MeritAPIClient:
         self._rosters: Dict[str, List[Dict]] = {}
         #: The total Merit reported beside the last search, where it reports one.
         self._last_total: Optional[int] = None
+        #: The last paged read, and whether it was provably whole. Kept so a
+        #: caller can ask "was that everything?" after the fact, which a bare
+        #: list of rows can never answer.
+        self._last_reading: Optional[Reading] = None
+        #: One HTTP session per thread. `requests.Session` is not promised
+        #: to be thread-safe, and reads now fan out across a pool. Nothing is
+        #: lost by giving each thread its own: every request already carries
+        #: its headers and cookies explicitly, so the session is only a
+        #: connection pool and a cookie jar this code never reads.
+        self._local = threading.local()
+        #: What is being asked right now lives on `_local`, one per thread.
+        #: Held on the client it leaked between threads the moment reads
+        #: fanned out: six dashboard chunks and fifty-two library calls all
+        #: came back labelled searchStatusDashboard, so the one instrument
+        #: that says where the time goes was pointing at the wrong endpoint.
+        #: Where this client's time went. Always on: it costs a clock read
+        #: per request, and a measurement nobody has to remember to switch on
+        #: is the only kind that is there when something is slow.
+        self.timing = Ledger()
+        #: Every read this client has made that could not be shown to be
+        #: whole. Collected rather than only logged: a shortfall makes every
+        #: figure derived from it too low, and a number that is too low reads
+        #: as good news. The page says so; the log is read by nobody.
+        self.shortfalls: List[str] = []
     
     def search_inspections(self, site_ids: List[str], count: int = 300) -> Optional[Dict]:
         """
@@ -106,6 +253,36 @@ class MeritAPIClient:
             logger.error(f"Error getting inspection detail: {str(e)}")
             return None
     
+    def get_assessment(self, assessment_id: str) -> Optional[Dict]:
+        """
+        One assessment in full, by id.
+
+        The riser row carries only the soonest next inspection date and which
+        kind it is. Everything else an assessment decided -- the next major and
+        next annual on their own clocks, the remaining life of each component,
+        and the condition it left the riser in -- lives here and nowhere else.
+
+        So this is asked for one riser at a time, when somebody opens it. Asked
+        for a fleet it would be one request per joint, which is hundreds; asked
+        for the joint in front of you it is one.
+
+        Shaped like getInspection above, which is the house pattern for
+        fetching a single record.
+        """
+        try:
+            url = (f"{self.base_url}/getAssessment?id={assessment_id}"
+                   f"&_={int(time.time() * 1000)}")
+            response = self._make_request('GET', url)
+            if response and response.status_code == 200:
+                return response.json()
+            logger.error(
+                f"Failed to get assessment {assessment_id}: "
+                f"{response.status_code if response else 'no response'}")
+            return None
+        except Exception as exc:
+            logger.error(f"Error getting assessment detail: {exc}")
+            return None
+
     def get_riser_info(self, riser_id: str) -> Optional[Dict]:
         """
         Get riser information including buoyancy data
@@ -132,6 +309,55 @@ class MeritAPIClient:
             logger.error(f"Error getting riser info: {str(e)}")
             return None
     
+    def fetch_file(self, file_id: str) -> Optional[bytes]:
+        """
+        One attachment as bytes, for showing rather than saving.
+
+        `download_file` below writes to disk, which is what the disposition
+        report needs. A page that wants to put a photograph on screen needs
+        the bytes and nothing on disk, so it asks here instead of writing a
+        temporary file and reading it straight back.
+        """
+        try:
+            url = f"{self.base_url}/getInspectionFiles/{file_id}"
+            # Asked once. Merit answers 500 for a file it will not serve, so
+            # retrying is three requests and several seconds of backoff to be
+            # told the same thing again, once per photograph on the page.
+            response = self._make_request('GET', url, retries=1)
+            if response and response.status_code == 200:
+                return response.content
+            logger.error(
+                f"Failed to fetch file {file_id}: "
+                f"{response.status_code if response else 'no response'}")
+            return None
+        except Exception as exc:
+            logger.error(f"Error fetching file: {exc}")
+            return None
+
+    def fetch_file_thumb(self, file_id: str) -> Optional[bytes]:
+        """
+        Merit's own thumbnail for one attachment.
+
+        Merit's inspection page fetches these from `getInspectionFileThumb`,
+        and they are what a strip of eighty-eight pixel squares should show:
+        a full photograph off `getInspectionFiles` runs to five megabytes.
+
+        Asked once, like `fetch_file`, because a 500 here means Merit has no
+        thumbnail under that name rather than that Merit is busy.
+        """
+        try:
+            url = f"{self.base_url}/getInspectionFileThumb/{file_id}"
+            response = self._make_request('GET', url, retries=1)
+            if response and response.status_code == 200:
+                return response.content
+            logger.info(
+                f"No thumbnail at {file_id}: "
+                f"{response.status_code if response else 'no response'}")
+            return None
+        except Exception as exc:
+            logger.error(f"Error fetching thumbnail: {exc}")
+            return None
+
     def download_file(self, file_id: str, output_path: str) -> bool:
         """
         Download an inspection file
@@ -176,42 +402,76 @@ class MeritAPIClient:
         headers = kwargs.pop('headers', self.auth.get_session_headers())
         cookies = kwargs.pop('cookies', self.auth.cookies)
         timeout = kwargs.pop('timeout', settings.REQUEST_TIMEOUT)
-        
-        for attempt in range(settings.MAX_RETRIES):
+        # Most calls should retry a 500: Merit is briefly busy and the second
+        # ask works. A few know that a 500 is Merit's answer rather than its
+        # weather, and those say so instead of asking three times.
+        tries = kwargs.pop('retries', None) or settings.MAX_RETRIES
+
+        what = (getattr(self._local, 'asking', None)
+                or url.rsplit('/', 1)[-1].split('?')[0] or url)
+        page = int(((kwargs.get('json') or {}).get('data') or {}).get('page')
+                   or 1) if isinstance(kwargs.get('json'), dict) else 1
+
+        for attempt in range(tries):
             try:
-                response = self.auth.session.request(
-                    method=method,
-                    url=url,
-                    headers=headers,
-                    cookies=cookies,
-                    timeout=timeout,
-                    **kwargs
-                )
-                
+                # Timed around the request only. Retries are timed with it,
+                # on purpose: three attempts at a sick endpoint really did
+                # cost that, and averaging it away would hide the reason a
+                # read was slow.
+                with self.timing.measure(what, page) as call:
+                    response = self._session().request(
+                        method=method,
+                        url=url,
+                        headers=headers,
+                        cookies=cookies,
+                        timeout=timeout,
+                        **kwargs
+                    )
+                    call.ok = response.status_code < 400
+                    call.size = _weigh(response)
+
                 # Success
                 if response.status_code < 500:
                     return response
                 
                 # Server error - retry
-                logger.warning(f"Server error {response.status_code}, attempt {attempt + 1}/{settings.MAX_RETRIES}")
+                logger.warning(f"Server error {response.status_code}, attempt {attempt + 1}/{tries}")
                 
             except requests.exceptions.Timeout:
-                logger.warning(f"Request timeout, attempt {attempt + 1}/{settings.MAX_RETRIES}")
+                logger.warning(f"Request timeout, attempt {attempt + 1}/{tries}")
             except requests.exceptions.RequestException as e:
-                logger.warning(f"Request error: {str(e)}, attempt {attempt + 1}/{settings.MAX_RETRIES}")
+                logger.warning(f"Request error: {str(e)}, attempt {attempt + 1}/{tries}")
             
             # Wait before retry (exponential backoff)
-            if attempt < settings.MAX_RETRIES - 1:
+            if attempt < tries - 1:
                 time.sleep(2 ** attempt)
-        
-        logger.error(f"Failed after {settings.MAX_RETRIES} attempts")
+
+        logger.error(f"Failed after {tries} attempts: {url}")
         return None
     
-    def search_risers(self, site_ids: List[str], count: int = 500,
+    @property
+    def last_reading(self) -> Optional[Reading]:
+        """The last paged search, with its own account of completeness."""
+        return self._last_reading
+
+    @property
+    def last_total(self) -> Optional[int]:
+        """
+        What Merit said the last search matched, or None if it did not say.
+
+        None rather than the number of rows returned: those are different
+        facts, and a caller counting rows when Merit sent a total would report
+        a page as if it were the whole thing.
+        """
+        return self._last_total
+
+    def search_risers(self, site_ids: List[str], count: int = 2000,
                       *, expired: bool = False, overdue: bool = False,
                       assessment_due: bool = False, valid: bool = False,
                       cert_before: Optional[datetime] = None,
-                      inspection_before: Optional[datetime] = None) -> List[Dict]:
+                      inspection_before: Optional[datetime] = None,
+                      state: Optional[List[str]] = None,
+                      now: Optional[datetime] = None) -> List[Dict]:
         """
         Risers on the given sites, narrowed by Merit's own filters.
 
@@ -225,59 +485,39 @@ class MeritAPIClient:
         out here would be hundreds of requests and would give mine, which could
         differ from what the customer sees in Merit itself.
 
-        `state` asks for every lifecycle state bar scrapped, because a joint can
-        hold a valid certificate while preserved or in repair.
+        `state` asks for every lifecycle state bar scrapped and not-in-program,
+        because a joint can hold a valid certificate while preserved or in
+        repair. That is Merit's own default and can be narrowed by the caller.
+
+        `now` is the moment the filters are measured against. Merit sends it on
+        every one of these and it is what makes `overdue` mean anything; a
+        caller wanting Merit's overdue must also set `inspection_before` to the
+        same moment, which is how Merit asks itself.
         """
-        try:
-            payload = {
-                "data": {
-                    "term": "",
-                    "count": count,
-                    "page": 1,
-                    "sortDir": "asc",
-                    "sortCol": "jointnumber",
-                    "filters": {
-                        "status": [],
-                        "state": ["3", "1", "2", "0"],
-                        "certBefore": _stamp(cert_before),
-                        "inspectionBefore": _stamp(inspection_before),
-                        "siteids": list(site_ids),
-                        "assessmentDue": bool(assessment_due),
-                        "overdue": bool(overdue),
-                        "valid": bool(valid),
-                        "expired": bool(expired),
-                        "now": int(time.time()),
-                    }
+        payload = {
+            "data": {
+                "term": "",
+                "count": count,
+                "page": 1,
+                "sortDir": "asc",
+                "sortCol": "jointnumber",
+                "filters": {
+                    "status": [],
+                    "state": (["3", "1", "2", "0"] if state is None
+                              else [str(one) for one in state]),
+                    "certBefore": _stamp(cert_before),
+                    "inspectionBefore": _stamp(inspection_before),
+                    "siteids": list(site_ids),
+                    "assessmentDue": bool(assessment_due),
+                    "overdue": bool(overdue),
+                    "valid": bool(valid),
+                    "expired": bool(expired),
+                    "now": int((now or datetime.now()).timestamp()),
                 }
             }
-            response = self._make_request(
-                'POST', f"{self.base_url}/searchRisers", json=payload)
-
-            if not response or response.status_code != 200:
-                logger.error("Failed to search risers: "
-                             f"{response.status_code if response else 'no response'}")
-                return []
-
-            data = response.json()
-            body = data.get('data') or {}
-            risers = body.get('risers', []) if data.get('success') else []
-
-            # Merit may report a total beside the page it returned. Recorded
-            # when it does, so a count can be had without carrying every row
-            # back; the key is looked for rather than assumed, because no
-            # captured response in tests/fixtures shows this endpoint.
-            self._last_total = next(
-                (body[key] for key in ('total', 'totalCount', 'recordsTotal',
-                                       'count')
-                 if isinstance(body.get(key), int)), None)
-
-            logger.info(f"Found {len(risers)} risers on {len(site_ids)} site(s)")
-            return risers
-
-        except Exception as e:
-            logger.error(f"Error searching risers: {e}")
-            self._last_total = None
-            return []
+        }
+        return self._kept(self._pages('searchRisers', payload, 'risers',
+                                      len(site_ids), count))
 
     def count_risers(self, site_ids: List[str], **filters) -> int:
         """
@@ -487,8 +727,32 @@ class MeritAPIClient:
                             "sortDir": "desc", "sortCol": "assesseddate",
                             "filters": {"status": [], "siteids": list(site_ids),
                                         **filters}}}
-        return self._search('searchAssessments', payload, 'assessments',
-                            len(site_ids))
+        return self._kept(self._pages('searchAssessments', payload, 'assessments',
+                                      len(site_ids), count))
+
+    def inspection_rows(self, site_ids: List[str], count: int = 2000,
+                        **filters) -> List[Dict]:
+        """
+        Inspections on the given sites, as rows.
+
+        Each carries the riser it is about, the workflow status, the type
+        (Major, Annual, Ad Hoc), who created it and who confirmed it -- the two
+        people in the inspection workflow. There is no inspection date on the
+        row, only dateCreated, so anything about how long something has sat can
+        only be measured from when the record was made.
+
+        `search_inspections` above returns Merit's whole envelope and is what
+        the disposition report uses; this returns the rows and is what counts
+        them. Both are kept because changing the first would change a report
+        that works.
+        """
+        payload = {"data": {"term": "", "count": count, "page": 1,
+                            "sortDir": "desc", "sortCol": "datecreated",
+                            "filters": {"status": [], "type": [],
+                                        "submittedAfter": None,
+                                        "siteids": list(site_ids), **filters}}}
+        return self._kept(self._pages('searchInspections', payload, 'inspections',
+                                      len(site_ids), count))
 
     def search_library(self, site_ids: List[str], document_types=None,
                        count: int = 2000, **filters) -> List[Dict]:
@@ -507,8 +771,220 @@ class MeritAPIClient:
                             "filters": {"documentTypes": chosen,
                                         "siteids": list(site_ids),
                                         **filters}}}
-        return self._search('searchLibrary', payload, 'libraryDocuments',
-                            len(site_ids))
+        return self._kept(self._pages('searchLibrary', payload, 'libraryDocuments',
+                                      len(site_ids), count))
+
+    def _session(self) -> requests.Session:
+        """This thread's HTTP session, made on first use."""
+        held = getattr(self._local, 'session', None)
+        if held is None:
+            # The main thread keeps the auth's own session, so a read that
+            # never fans out behaves exactly as it did.
+            held = (self.auth.session
+                    if threading.current_thread() is threading.main_thread()
+                    else requests.Session())
+            self._local.session = held
+        return held
+
+    def spread(self, jobs, workers: int = AT_ONCE) -> List:
+        """This client's requests, run at once. See `all_at_once`."""
+        return all_at_once(jobs, workers)
+
+    @contextmanager
+    def asking(self, what: str):
+        """
+        Name what the next requests are for, so the report can say.
+
+        Restores rather than clears: an ask inside an ask should not leave
+        the outer one anonymous.
+        """
+        before = getattr(self._local, 'asking', None)
+        self._local.asking = what
+        try:
+            yield
+        finally:
+            self._local.asking = before
+
+    def _kept(self, reading: Reading) -> List[Dict]:
+        """
+        The rows, with any shortfall remembered rather than dropped.
+
+        Returning a bare list is what let a page of a fleet be counted as the
+        fleet. The list still comes back, because every caller wants rows --
+        but the fact that it might be short now outlives the call.
+        """
+        self._last_reading = reading
+        if not reading.complete and reading.trouble:
+            logger.warning(reading.trouble)
+            if reading.trouble not in self.shortfalls:
+                self.shortfalls.append(reading.trouble)
+        return reading.rows
+
+    def status_dashboard(self, site_ids: List[str]) -> Dict:
+        """
+        Merit's own status dashboard: every headline figure in one request.
+
+        This is where Merit's screens get their numbers, and it answers for
+        every chosen site at once. Six filtered searches were being made to
+        arrive at the same six figures, and on a real fleet they cost 4.8
+        seconds of a 5.7 second read -- one of them 3.98 seconds on its own,
+        for fifty-nine rows.
+
+        What it does not carry is the rows behind each figure, so a figure
+        somebody clicks still has to be searched for. That is one request
+        when it is wanted, rather than six every time it is not.
+
+        Returns the raw answer. Reading it is `merit.from_dashboard`, which
+        is where the field names live.
+        """
+        sites = [str(one) for one in site_ids if one]
+        if not sites:
+            return {}
+
+        # Merit charges about 184ms a rig for this and does the whole lot in
+        # one blocking call: three rigs took 665ms, fifty-two took 9.56s. It
+        # answers any set of sites with one aggregated entry, so the set can
+        # be cut up and the pieces asked for at once, then added back
+        # together -- which is what `merit.from_dashboard` already does with
+        # however many entries it is given.
+        lots = [sites[at:at + PER_DASHBOARD]
+                for at in range(0, len(sites), PER_DASHBOARD)]
+        answers = self.spread([lambda part=part: self._dashboard(part)
+                               for part in lots])
+
+        found = []
+        for one in answers:
+            if one is None:
+                # One piece missing makes every figure too low, and a figure
+                # that is too low reads as good news. Better to have none.
+                logger.error('searchStatusDashboard did not answer for every '
+                             'rig; its figures are not usable.')
+                return {}
+            found.extend(one)
+        return {'sites': found}
+
+    def _dashboard(self, site_ids: List[str]) -> Optional[List[Dict]]:
+        """One dashboard request. None if it could not be had."""
+        payload = {"data": {"filters": {"status": [],
+                                        "siteids": list(site_ids)}}}
+        with self.asking('searchStatusDashboard'):
+            response = self._make_request(
+                'POST', f"{self.base_url}/searchStatusDashboard", json=payload)
+        if not response or response.status_code != 200:
+            logger.error("searchStatusDashboard failed: "
+                         f"{response.status_code if response else 'no response'}")
+            return None
+        try:
+            body = response.json() or {}
+        except ValueError as exc:
+            logger.error(f"searchStatusDashboard sent no JSON: {exc}")
+            return None
+        if not body.get('success', True):
+            logger.error('searchStatusDashboard reported failure')
+            return None
+        found = (body.get('data') or {}).get('sitesWithStatusInfo') or []
+        self.timing.note_rows(len(found))
+        return found
+
+    def _pages(self, endpoint: str, payload: Dict, holds: str,
+               sites: int, count: int) -> Reading:
+        """
+        Every page of a search, not just the first.
+
+        Merit pages. Its own dashboard asks for a hundred rows at a time and
+        walks through them; this asked for one large page and took whatever
+        came back, so anything past that page was missing and nothing said
+        so. A rig with more records than the count was silently short, and
+        short reads make the page quieter rather than louder -- every figure
+        derived from them comes out too low and looks like good news.
+
+        The loop stops on Merit's own total, so "complete" is checked rather
+        than assumed. Where Merit sends no total there is nothing to check
+        against and the reading says so rather than claiming to be whole.
+        """
+        rows, total, seen, twice, stopped = self._walk(
+            endpoint, payload, holds, sites, count)
+
+        if total is not None and len(rows) >= total:
+            return Reading(rows, total, True)
+        if total is None:
+            # Nothing to page towards. One page is all that can be had, and
+            # it is not called complete.
+            return Reading(rows, None, False,
+                           f'{endpoint} sent no total, so this cannot be '
+                           f'checked for completeness')
+
+        # Rows that arrived twice mean rows that never arrived at all: the
+        # page boundary moved under us, which is what happens when the sort
+        # column has ties -- searchInspections sorts by dateCreated, and
+        # records made in the same batch share one. A single page has no
+        # boundary to move, so the whole set is asked for at once.
+        if twice and total <= ONE_PAGE:
+            logger.warning(
+                f'{endpoint} sent {twice} rows twice across pages; asking '
+                f'for all {total} in one page instead.')
+            whole = self._search(endpoint, _with_page(payload, 1, total),
+                                 holds, sites)
+            if len(whole) >= total:
+                return Reading(list(whole), total, True)
+            # No better. Keep whichever attempt saw more of the fleet.
+            if len(whole) > len(rows):
+                rows = list(whole)
+
+        # Both facts where both are true. A server ignoring `page` repeats
+        # rows and has nothing past page one, and saying only one of those
+        # sends the next person looking in the wrong place.
+        said = [f'{endpoint} gave {len(rows)} of {total} rows']
+        if stopped:
+            said.append(stopped)
+        if twice:
+            said.append(f'{twice} rows arrived twice, so that many never '
+                        f'arrived at all')
+        return Reading(rows, total, False, ' · '.join(said))
+
+    def _walk(self, endpoint: str, payload: Dict, holds: str, sites: int,
+              count: int):
+        """
+        Page through one search, keeping each row once.
+
+        Returns what was gathered and why it stopped, so the caller can say
+        which of several different things went wrong rather than reporting
+        every one of them as "stopped at the page cap".
+        """
+        rows: List[Dict] = []
+        total: Optional[int] = None
+        seen: set = set()
+        twice = 0
+        page = 1
+
+        while page <= PAGE_CAP:
+            found = self._search(endpoint, _with_page(payload, page, count),
+                                 holds, sites)
+            total = self._last_total
+
+            fresh = []
+            for row in found:
+                mark = str(row.get('id') or '') if isinstance(row, dict) else ''
+                if mark and mark in seen:
+                    twice += 1
+                    continue
+                if mark:
+                    seen.add(mark)
+                fresh.append(row)
+            rows.extend(fresh)
+
+            if not found:
+                return rows, total, seen, twice, 'Merit ran out of rows first'
+            if total is None or len(rows) >= total:
+                return rows, total, seen, twice, ''
+            if not fresh:
+                # Every row on this page had been seen. Asking again gets the
+                # same page, however many times it is asked.
+                return (rows, total, seen, twice,
+                        'a page repeated in full, so there is no way past it')
+            page += 1
+
+        return rows, total, seen, twice, f'it reached the {PAGE_CAP} page limit'
 
     def _search(self, endpoint: str, payload: Dict, holds: str,
                 sites: int) -> List[Dict]:
@@ -529,9 +1005,23 @@ class MeritAPIClient:
                 return []
 
             body = response.json() or {}
+            # Merit does not answer these the same way twice. searchAssessments
+            # and searchLibrary put the list at the top; searchInspections
+            # wraps it in "data" beside a "success" flag. Both are looked for
+            # rather than one being assumed, because assuming gives an empty
+            # list and an empty list looks like a rig with nothing on it.
+            if holds not in body and isinstance(body.get('data'), dict):
+                body = body['data']
             found = body.get(holds) or []
-            self._last_total = (body.get('total')
-                                if isinstance(body.get('total'), int) else None)
+            # Merit does not name its total the same way on every endpoint,
+            # and the searchRisers one is not in any captured fixture, so
+            # each spelling is looked for rather than one being assumed. A
+            # total that is not found is None, never len(found): those are
+            # different facts, and confusing them reports a page as a fleet.
+            self._last_total = next(
+                (body[key] for key in ('total', 'totalCount', 'recordsTotal')
+                 if isinstance(body.get(key), int)), None)
+            self.timing.note_rows(len(found))
             logger.info(f"{endpoint}: {len(found)} of "
                         f"{self._last_total if self._last_total is not None else len(found)}"
                         f" on {sites} site(s)")
