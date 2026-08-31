@@ -690,8 +690,23 @@ def apply():
               positive='#1f6b4d', negative='#a32b23', warning='#8a6100',
               accent=PRIMARY, dark='#1a1d21')
     ui.add_head_html(f'<style>{CSS}</style>')
+    # The stylesheet has always asked for Inter and the page has always
+    # preconnected to Google's font host -- and never asked it for anything,
+    # so every page in this app has been drawn in the Segoe UI fallback. The
+    # link below is the request that was missing.
+    #
+    # IBM Plex Mono is here for measured readings. A column of 6.006, 6.009
+    # and 6.010 differs in the third decimal, and in a proportional face the
+    # digits do not line up to be compared.
+    #
+    # Both degrade to the fallbacks in the stack if this host cannot be
+    # reached, which is the behaviour wanted on a rig with no line out.
     ui.add_head_html(
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
+        '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2'
+        '?family=Inter:wght@400..700'
+        '&family=IBM+Plex+Mono:wght@400;500&display=swap">'
     )
 
 

@@ -487,7 +487,7 @@ def _status_cell(entry: dict):
     elif status == 'filing':
         ui.spinner(size='sm')
     else:
-        ui.label('Ready' if entry['match'].state == 'matched' else '—') \
+        ui.label('Ready' if entry['match'].state == 'matched' else '-') \
             .style('font-size: 0.75rem; color: var(--text-faint);')
 
 

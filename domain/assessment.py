@@ -168,13 +168,32 @@ class Assessment:
     riser_state: Optional[int] = None
     present_riser_status: Optional[int] = None
     aux_lines_status: Optional[int] = None
+    #: Merit grades the joint in three groups as well as part by part. These
+    #: were parsed away and never read, so an assessment that said the wall
+    #: was a 4 showed nothing about the wall anywhere.
+    wall_status: Optional[int] = None
+    welds_status: Optional[int] = None
+    #: Wall thickness, when it was measured. Merit sends the pair as null on
+    #: an assessment that did not scan it, and a reader cannot tell a wall
+    #: that was not scanned from one nobody mentioned unless it is said.
+    thickness_condition: Optional[int] = None
+    thickness_life: Optional[float] = None
     zone_assessed_against: Optional[int] = None
     next_inspection_type: Optional[int] = None
 
     last_annual_inspection: Optional[datetime] = None
     last_major_inspection: Optional[datetime] = None
+    last_ck_inspection: Optional[datetime] = None
+    #: The soonest of the ones below, which is what the riser row carries.
     next_inspection: Optional[datetime] = None
     next_major_inspection: Optional[datetime] = None
+    #: The annual. Merit calls it "standard" here and "Annual" everywhere
+    #: else; reading `next_inspection` as the annual is wrong whenever the
+    #: major is the sooner of the two, which is exactly when it matters.
+    next_standard_inspection: Optional[datetime] = None
+    next_ck_inspection: Optional[datetime] = None
+    #: The major date before any deferral was applied.
+    non_deferred_major_inspection: Optional[datetime] = None
     current_expiry: Optional[datetime] = None
     new_expiry: Optional[datetime] = None
 
@@ -195,7 +214,17 @@ class Assessment:
         history and its inspections. The embedded inspections carry no riser of
         their own -- it sits at the top level -- so they are parsed as-is and
         the riser is attached here.
+
+        Merit wraps this two different ways for the same endpoint: sometimes
+        bare, sometimes as ``{"data": {...}, "success": true}``. Reading only
+        the bare shape did not fail -- it parsed the envelope as the assessment
+        and returned every field empty, which looked like a joint with no data
+        rather than like a bug. `Inspection.from_merit` has always unwrapped
+        both; this did not, and that one missing line emptied the condition per
+        line, the remaining life, the riser, and the buoyancy with it.
         """
+        if isinstance(source.get('data'), dict):
+            source = source['data']
         body = source.get('assessment') if isinstance(source.get('assessment'), dict) else source
 
         return cls(
@@ -214,13 +243,22 @@ class Assessment:
             riser_state=_int(body.get('riserState')),
             present_riser_status=_int(body.get('presentRiserStatus')),
             aux_lines_status=_int(body.get('auxLinesStatus')),
+            wall_status=_int(body.get('wallStatus')),
+            thickness_condition=_int(body.get('thicknessCondition')),
+            thickness_life=_number(body.get('thicknessLife')),
+            welds_status=_int(body.get('weldsStatus')),
             zone_assessed_against=_int(body.get('zoneAssessedAgainst')),
             next_inspection_type=_int(body.get('nextInspectionType')),
 
             last_annual_inspection=_epoch(body.get('lastAnnualInspectionDate')),
             last_major_inspection=_epoch(body.get('lastMajorInspectionDate')),
+            last_ck_inspection=_epoch(body.get('lastCKInspectionDate')),
             next_inspection=_epoch(body.get('nextInspectionDate')),
             next_major_inspection=_epoch(body.get('nextMajorInspectionDate')),
+            next_standard_inspection=_epoch(body.get('nextStandardInspectionDate')),
+            next_ck_inspection=_epoch(body.get('nextCKInspectionDate')),
+            non_deferred_major_inspection=_epoch(
+                body.get('nonDeferredMajorInspectionDate')),
             current_expiry=_epoch(body.get('currentExpiry')),
             new_expiry=_epoch(body.get('newExpiry')),
 
@@ -270,6 +308,25 @@ class Assessment:
     def present_riser_status_name(self) -> str:
         """NONE..SEVERE -- the riser's condition as this assessment judged it."""
         return catalog.riser_status_name(self.present_riser_status)
+
+    @property
+    def scanned_wall(self) -> bool:
+        """Whether this assessment carries a wall thickness at all."""
+        return (self.thickness_condition is not None
+                or self.thickness_life is not None)
+
+    @property
+    def group_statuses(self):
+        """
+        The three groups Merit grades as wholes, and what each came out at.
+
+        Only the ones it actually graded: a group left empty is not a nought.
+        """
+        return [(name, grade) for name, grade in
+                (('Wall', self.wall_status),
+                 ('Welds', self.welds_status),
+                 ('Aux lines', self.aux_lines_status))
+                if grade is not None]
 
     @property
     def aux_lines_status_name(self) -> str:
