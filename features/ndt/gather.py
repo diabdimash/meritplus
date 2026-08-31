@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from features.ndt import edits as corrections
+from features.ndt import layout
 from features.ndt import naming
 
 #: The four tubes every joint owes. Ordered as an inspector reads them.
@@ -256,7 +257,7 @@ def _key(name: naming.Name) -> str:
     return naming.tidy(name.joint)
 
 
-def gather(filenames: Iterable[str], edits=None) -> Gathering:
+def gather(filenames: Iterable[str], edits=None, plan=None) -> Gathering:
     """
     Read every filename and lay the pile out as joints.
 
@@ -270,7 +271,12 @@ def gather(filenames: Iterable[str], edits=None) -> Gathering:
     hour ago still applies, and undoing one costs nothing because nothing was
     overwritten to make it.
     """
-    read = [naming.read(f) for f in filenames]
+    # The plan says which part of the drop is the campaign and where the joint
+    # is named. Applied before anything is read, so a folder left out never
+    # reaches the counts rather than being counted and then subtracted.
+    wanted = layout.keep(filenames, plan)
+    depth = getattr(plan, 'joint_depth', None)
+    read = [naming.read(f, joint_depth=depth) for f in wanted]
     names, on_purpose = [], 0
     for name in read:
         fixed = corrections.apply(name, edits)

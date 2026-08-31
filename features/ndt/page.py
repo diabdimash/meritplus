@@ -37,7 +37,8 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import dropzone, gather, match, naming, report
+from features.ndt import (dropzone, gather, layout, match, naming,
+                          report)
 from features.ndt import edits as corrections
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, require_sign_in
@@ -62,6 +63,7 @@ def create_ndt_page():
             'filenames': [],  # every path dropped in, in the order it arrived
             'risers': [],     # the chosen rig's roster, from Merit
             'edits': corrections.Edits(),
+            'plan': layout.Plan(),
             'again': 0,       # duplicates ignored on the last drop
             'view': 'lines',  # which table is showing
             'hide_done': False,
@@ -70,6 +72,7 @@ def create_ndt_page():
     # Never carried across: these are rebuilt from the filenames every draw,
     # and holding them would keep a page's worth of objects alive for nothing.
     state['gathering'] = None
+    state['survey'] = None
     state['matches'] = []
     state['asides'] = []
 
@@ -88,6 +91,7 @@ def create_ndt_page():
                 with group():
                     _file_fields(state)
 
+        state['setup'] = ui.element('div').classes('w-full')
         state['answer'] = ui.element('div').classes('w-full')
 
     # Whatever was read before the reload is still here; put it back on screen.
@@ -174,6 +178,90 @@ def _forget(state: dict):
     _rematch(state)
 
 
+# ------------------------------------------------------------ what to scan
+
+def _setup(state: dict):
+    """
+    What was found in the drop, and which part of it is the campaign.
+
+    Shown rather than asked. Describing a folder layout in the abstract is
+    hard and answering "which of these is the campaign" is easy, so this
+    counts what arrived and offers it: these are the folders at the top with
+    this many files under each, and this is the depth whose names look like
+    joints. Everything is a default that can be overruled, and nothing here
+    reads a filename.
+    """
+    found = state.get('survey')
+    if found is None or not found.files:
+        return
+    plan = state['plan']
+
+    with ui.element('div').classes('panel w-full'):
+        ui.label('3  WHAT TO SCAN').classes('panel-header')
+        with ui.element('div').classes('panel-body'):
+            if len(found.roots) > 1:
+                _roots(state, found, plan)
+            _depth(state, found, plan)
+
+
+def _roots(state: dict, found, plan):
+    """
+    The folders at the top of the drop, with what is under each.
+
+    Only drawn when there is more than one, because ticking the single folder
+    somebody just dropped is a question with one answer.
+    """
+    hint('More than one folder was dropped. Untick anything that is not part '
+         'of this campaign.')
+    with ui.element('div').style('display: flex; gap: 18px; flex-wrap: wrap;'):
+        for name, count in sorted(found.roots.items(),
+                                  key=lambda kv: -kv[1]):
+            shown = name or '(loose files)'
+            ui.checkbox(f'{shown}  ·  {count}',
+                        value=name not in plan.skip,
+                        on_change=lambda e, n=name: _skip(state, n, e.value))                 .props('dense')
+
+
+def _skip(state: dict, name: str, wanted: bool):
+    if wanted:
+        state['plan'].skip.discard(name)
+    else:
+        state['plan'].skip.add(name)
+    _rematch(state)
+
+
+def _depth(state: dict, found, plan):
+    """
+    Which folder level names the joints, when the filenames do not.
+
+    The levels are listed with what is actually in them, so the answer is a
+    recognition rather than a description. Auto is the nearest folder that
+    looks like a joint, which is what happens with no plan at all and is
+    right most of the time; the point of the list is the times it is not.
+    """
+    options = {'auto': 'Work it out per file'}
+    for level in found.levels:
+        options[str(level.depth)] = (
+            f'Level {level.depth + 1}: {level.sample}')
+    options['-1'] = 'Never: the filename or nothing'
+
+    value = ('auto' if plan.joint_depth is None else str(plan.joint_depth))
+    with row('Joint named on'):
+        ui.select(options=options, value=value,
+                  on_change=lambda e: _set_depth(state, e.value))             .props('outlined dense options-dense hide-bottom-space')             .classes('w-full')
+        guess = found.joint_depth
+        hint('Only used when a filename cannot say which joint it is. '
+             + (f'Level {guess + 1} looks like the joints: '
+                f'{found.levels[guess].count} folders, one per joint.'
+                if guess is not None else
+                'No level here looks like one folder per joint.'))
+
+
+def _set_depth(state: dict, value):
+    state['plan'].joint_depth = None if value == 'auto' else int(value)
+    _rematch(state)
+
+
 # ----------------------------------------------------------------- the work
 
 def _rematch(state: dict):
@@ -192,8 +280,9 @@ def _rematch(state: dict):
         + (f', {again} already seen and ignored' if again else '')
         if names else 'Nothing dropped in yet')
 
-    fixes = state['edits']
-    state['gathering'] = gather.gather(names, fixes) if names else None
+    fixes, plan = state['edits'], state['plan']
+    state['survey'] = layout.survey(names) if names else None
+    state['gathering'] = gather.gather(names, fixes, plan) if names else None
     state['matches'] = (
         match.merge(match.resolve(state['gathering'].joints,
                                   state['risers'], fixes))
@@ -219,6 +308,12 @@ def _shown(state: dict) -> List:
 
 
 def _draw(state: dict):
+    setup = state.get('setup')
+    if setup is not None:
+        setup.clear()
+        with setup:
+            _setup(state)
+
     holder = state.get('answer')
     if holder is None:
         return
@@ -268,7 +363,13 @@ def _headline(state: dict, found: gather.Gathering):
                             f'{owed} owed' if owed else 'all in')
                 _figure(str(tally['welds']), 'girth welds')
 
+            # Say what was not scanned as well as what was. Otherwise the
+            # page reads 451 files read and 450 of 450 accounted for, and the
+            # one that is missing is unexplained -- which is exactly the kind
+            # of small unexplained gap this whole panel exists to avoid.
+            skipped = len(state['filenames']) - found.seen
             note = (f'{out} of {found.seen} files accounted for'
+                    + (f', {skipped} in folders you left out' if skipped else '')
                     + (f', {found.dropped} left out by hand'
                        if found.dropped else '') + '.')
             if ok:

@@ -204,7 +204,7 @@ def _anchor(marks: list) -> int:
     return -1
 
 
-def _joint_folder(folders: str) -> str:
+def _joint_folder(folders: str, depth: Optional[int] = None) -> str:
     """
     The nearest folder that looks like it names a joint, or nothing.
 
@@ -218,7 +218,15 @@ def _joint_folder(folders: str) -> str:
     and the roster will refuse it anyway if it is wrong. A joint invented from
     a folder called DAY1 comes back as no joint numbered DAY1 on this rig.
     """
-    for folder in reversed([f for f in folders.split('/') if f]):
+    crumbs = [f for f in folders.split('/') if f]
+    if depth is not None:
+        # Told which level, so no guessing: that folder or nothing. -1 is
+        # somebody saying the folders never name a joint here.
+        if depth < 0 or depth >= len(crumbs):
+            return ''
+        return crumbs[depth]
+
+    for folder in reversed(crumbs):
         tokens = _tokens(folder)
         if not tokens:
             continue
@@ -239,7 +247,8 @@ def _has_number(parts) -> bool:
     return any(ch.isdigit() for part in parts for ch in part)
 
 
-def read(filename: str, practice: bool = True) -> Name:
+def read(filename: str, practice: bool = True,
+         joint_depth: Optional[int] = None) -> Name:
     """
     Read one filename. Never raises: a name it cannot read comes back saying so.
 
@@ -251,6 +260,11 @@ def read(filename: str, practice: bool = True) -> Name:
     `practice` off reads the name as if TEST and ELEM were ordinary words. It
     is how somebody overrules the substring rule for a joint whose real name
     contains one, which is the cost that rule was always going to have.
+
+    `joint_depth` names the folder level that carries the joint id, for when
+    somebody has looked at the drop and knows. Without it the nearest folder
+    that looks like a joint is used, which is a guess; with it there is no
+    guess. -1 means never read a folder at all.
     """
     folders, _, leaf = filename.replace(chr(92), '/').rpartition('/')
     dot = leaf.rfind('.')
@@ -297,7 +311,7 @@ def read(filename: str, practice: bool = True) -> Name:
         # says which tube; only the joint id is taken from the path, and only
         # when the filename could not supply one, so a file that landed in the
         # wrong folder is still read by its own name.
-        from_folder = _joint_folder(folders)
+        from_folder = _joint_folder(folders, joint_depth)
         if from_folder:
             with_folder = _tokens(from_folder) + joint_parts
             if _has_number(with_folder):
