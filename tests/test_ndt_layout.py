@@ -286,3 +286,80 @@ def test_an_empty_drop_makes_an_empty_tree():
 def test_loose_files_add_no_folders():
     root = layout.tree(['MW.scn', 'BR.scn'])
     assert root.files == 2 and root.children == []
+
+
+# -- saying how the joints are labelled ------------------------------------
+#
+# The one setting that fixes a whole campaign at once. Every other control is
+# a rule about where to look; this says what to look for, and given it the
+# rest stops mattering.
+
+def test_a_shape_finds_the_label_anywhere_in_the_path():
+    from features.ndt import naming
+    shape = naming.as_shape('AMS-###')
+    for path, want in [
+            ('AMS-008/AMS-008-MW.scn', 'AMS-008'),
+            ('AMS-008/MW.scn', 'AMS-008'),                  # only the folder
+            ('WHATEVER/01022026-AMS-053-BOX-GW.scn', 'AMS-053'),
+            ('DAY1/AMS-024-SCAN2-MW.scn', 'AMS-024')]:
+        assert naming.read(path, shape=shape).joint == want, path
+
+
+def test_a_shape_makes_one_setting_cover_an_inconsistent_campaign():
+    """
+    A date in front of some, the joint on a folder for others, a scan number
+    in the middle of the rest. One shape reads all of them the same way.
+    """
+    files = ['01022026-AMS-008-MW.scn', 'AMS-008/MW.CSV',
+             'DAY2/AMS-008-SCN2-BR.scn', 'AMS-008-BR.CSV']
+    got = gather.gather(files, plan=layout.Plan(joint_shape='AMS-###'))
+    assert [j.id for j in got.joints] == ['AMS-008']
+    ok, out = got.accounted
+    assert ok and out == 4
+
+
+def test_a_file_with_no_such_label_is_set_aside_not_guessed_at():
+    got = gather.gather(['RHI-DODI-53731-MW.scn'],
+                        plan=layout.Plan(joint_shape='AMS-###'))
+    assert not got.joints and got.review
+    assert 'joint label' in got.review[0].why
+
+
+def test_the_shapes_are_counted_out_of_the_drop():
+    paths = [f'AMS-{n:03d}/AMS-{n:03d}-MW.scn' for n in range(1, 20)]
+    found = dict(layout.shapes(paths))
+    assert 'AMS-###' in found
+
+
+def test_a_rare_shape_is_not_offered():
+    paths = [f'AMS-{n:03d}-MW.scn' for n in range(1, 20)] + ['ODD-7-MW.scn']
+    assert 'ODD-#' not in dict(layout.shapes(paths))
+
+
+def test_how_many_files_a_shape_would_find_can_be_counted():
+    paths = ['AMS-008-MW.scn', 'AMS-009-MW.scn', 'RHI-DODI-53731-MW.scn']
+    assert layout.matching(paths, 'AMS-###') == 2
+
+
+def test_the_star_wildcard_widens_it():
+    paths = ['AMS-008-MW.scn', 'AMA-026-MW.scn']
+    assert layout.matching(paths, 'AMS-###') == 1
+    assert layout.matching(paths, 'AM*-###') == 2
+
+
+def test_a_shape_will_not_match_half_a_number():
+    """AMS-### must not find AMS-008 inside AMS-0081."""
+    from features.ndt import naming
+    shape = naming.as_shape('AMS-###')
+    assert naming.find_shape('AMS-0081-MW', shape) == 'AMS-0081'
+
+
+def test_a_nonsense_shape_does_not_raise():
+    from features.ndt import naming
+    assert naming.as_shape('') is None
+    assert layout.matching(['AMS-008-MW.scn'], '') == 0
+
+
+def test_a_shape_counts_as_a_plan():
+    assert layout.Plan(joint_shape='AMS-###')
+    assert not layout.Plan(joint_shape='')

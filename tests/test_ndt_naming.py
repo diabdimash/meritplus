@@ -116,9 +116,37 @@ def test_no_type_at_all():
     assert not got.understood and 'no scan type' in got.trouble
 
 
-def test_too_few_parts_before_the_type():
+def test_a_short_joint_id_is_believed_now():
+    """
+    It was not: three pieces were required, inherited from a script with no
+    roster to check against. A campaign naming its files AMS-008-MW.scn has
+    two, and rejecting those made the reader fall back to the folder and
+    produce AMS-008-AMS-008. Merit's roster is the check now.
+    """
+    got = naming.read('AMS-008-MW.scn')
+    assert got.understood and got.joint == 'AMS-008' and got.what == 'MW'
+
+
+def test_even_one_piece_is_believed():
     got = naming.read('DDS3-MW.scn')
-    assert not got.understood and 'joint id is only' in got.trouble
+    assert got.understood and got.joint == 'DDS3'
+
+
+def test_a_scan_number_is_lifted_out_of_a_short_id_too():
+    """
+    The minimum used to block this: taking SCN2 out of AMS-008-SCN2 would have
+    left two pieces, so it was left in and the joint was split in half, one
+    half holding the scan and the other its export.
+    """
+    got = naming.read('AMS-008-SCN2-CK.scn')
+    assert got.joint == 'AMS-008' and got.what == 'CK' and got.scan == 'SCN2'
+    assert naming.read('AMS-024-SCAN2-MW.scn').joint == 'AMS-024'
+    assert naming.read('AMA-026-SN2-MW.scn').joint == 'AMA-026'
+
+
+def test_a_name_with_no_joint_at_all_still_fails():
+    got = naming.read('MW.scn')
+    assert not got.understood
 
 
 def test_a_file_that_is_neither_a_scan_nor_an_export():
@@ -233,10 +261,14 @@ def test_the_joint_folder_is_found_however_deep():
     assert got.joint == 'RHI-DODI-53731'
 
 
-def test_the_folder_and_the_name_can_share_the_joint():
-    """RHI-DODI on the folder, the number in the name."""
+def test_the_name_alone_is_enough_when_it_has_anything_at_all():
+    """
+    This used to borrow RHI-DODI from the folder, because 53731 on its own
+    was too short to believe. It is not too short any more, and the filename
+    winning is the rule everywhere else in here.
+    """
     got = naming.read('PROJECT/RHI-DODI/53731-MW.scn')
-    assert got.joint == 'RHI-DODI-53731'
+    assert got.joint == '53731' and got.from_folder == ''
 
 
 def test_a_type_folder_is_not_a_joint():

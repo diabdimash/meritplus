@@ -201,12 +201,76 @@ def _setup(state: dict):
     with ui.element('div').classes('panel w-full'):
         ui.label('3  WHAT TO SCAN').classes('panel-header')
         with ui.element('div').classes('panel-body'):
+            section('HOW JOINTS ARE LABELLED')
+            with group():
+                _shape(state)
             section('FOLDERS TO IGNORE')
             with group():
                 _ignore(state, shape)
             section('WHAT THE LEVELS ARE')
             with group():
                 _structure(state, found)
+
+
+def _shape(state: dict):
+    """
+    How the joints are labelled, which is the one setting that fixes a whole
+    campaign at once.
+
+    Everything else on this page is a rule about where to look. This is the
+    answer to what to look for, and given it the rest stops mattering: the
+    path is searched for the label and nothing else about the name is
+    consulted, so a campaign that puts a date in front of some files, the
+    joint on a folder for others and a scan number in the middle of the rest
+    is read the same way throughout.
+
+    The shapes are counted out of the drop and offered with their evidence,
+    because a person who knows the campaign can recognise the right one much
+    faster than they can describe it.
+    """
+    plan = state['plan']
+    names = state['filenames']
+
+    with row('Label looks like'):
+        state['shape_field'] = ui.input(
+            value=plan.joint_shape, placeholder='AMS-###',
+            on_change=lambda e: _set_shape(state, e.value))             .props('outlined dense hide-bottom-space').classes('w-full')
+        hint('# is a run of digits, * is any run of letters or digits, and '
+             'everything else is literal. Leave it empty to work each name '
+             'out on its own, which is what happens now.')
+
+    found = layout.shapes(names)
+    if found:
+        with ui.element('div').style(
+                'display: flex; gap: 8px; align-items: center; '
+                'flex-wrap: wrap; margin-top: 4px;'):
+            ui.label('Found in these files:').classes('text-xs ndt-dim')
+            for shape, _times in found:
+                hits = layout.matching(names, shape)
+                ui.button(f'{shape}  ({hits})',
+                          on_click=lambda s=shape: _use_shape(state, s))                     .props('flat dense no-caps').classes('text-xs')
+
+    if plan.joint_shape:
+        hits = layout.matching(names, plan.joint_shape)
+        missed = len(names) - hits
+        (hint(f'{hits} of {len(names)} files carry a label like that.')
+         if not missed else
+         ui.label(f'{hits} of {len(names)} files carry a label like that. '
+                  f'The other {missed} are set aside, where they can be read.')
+         .classes('text-xs').style('color: #9c6329;'))
+
+
+def _set_shape(state: dict, value):
+    state['plan'].joint_shape = str(value or '').strip()
+    _rematch(state)
+
+
+def _use_shape(state: dict, shape: str):
+    state['plan'].joint_shape = shape
+    field = state.get('shape_field')
+    if field is not None:
+        field.value = shape
+    _rematch(state)
 
 
 def _ignore(state: dict, shape):

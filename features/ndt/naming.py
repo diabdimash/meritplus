@@ -68,8 +68,19 @@ PRACTICE = ('TEST', 'ELEM')
 #: What a scanner writes and what its export is.
 KINDS = {'.scn': 'scan', '.csv': 'data'}
 
-#: A joint id is at least client, rig and number.
-LEAST_JOINT_PARTS = 3
+#: How few pieces a joint id may have. One.
+#:
+#: It was three, inherited from a script that had no roster to check against
+#: and so had to be strict about what it would believe. That strictness became
+#: the bug: a campaign naming its files AMS-008-MW.scn has a two-piece id, and
+#: rejecting it made the reader fall back to the folder and produce
+#: AMS-008-AMS-008, and refuse to lift SCN2 out of AMS-008-SCN2 because doing
+#: so would leave two pieces. Both of those were the minimum defending itself.
+#:
+#: Merit's roster is the check now. A joint id that means nothing matches
+#: nothing and is shown as unplaced, which is a better answer than a file that
+#: was never read.
+LEAST_JOINT_PARTS = 1
 
 
 @dataclass(frozen=True)
@@ -204,6 +215,46 @@ def _anchor(marks: list) -> int:
     return -1
 
 
+#: A joint label written as a shape rather than a regex: AMS-### matches
+#: AMS-008. Two wildcards, because two is what the shapes actually need and a
+#: person should be able to type one without looking anything up.
+#:
+#:   #   a run of digits
+#:   *   a run of letters or digits
+#:
+#: Everything else is literal and case is ignored. Offered instead of a regex
+#: because the people who know how a campaign labels its joints are not the
+#: people who want to escape a dash.
+SHAPE = {'#': r'\d+', '*': r'[A-Z0-9]+'}
+
+
+def as_shape(text: str):
+    """
+    A joint label shape, compiled. None when there is nothing to compile.
+
+    Anchored at a boundary at both ends so AMS-### matches AMS-008 in
+    AMS-008-MW but not the 08 inside AMS-0081.
+    """
+    text = str(text or '').strip().upper()
+    if not text:
+        return None
+    out = []
+    for ch in text:
+        out.append(SHAPE.get(ch) or re.escape(ch))
+    try:
+        return re.compile(r'(?<![A-Z0-9])(' + ''.join(out) + r')(?![A-Z0-9])')
+    except re.error:
+        return None
+
+
+def find_shape(text: str, shape) -> str:
+    """The first thing in this text that looks like a joint label."""
+    if shape is None:
+        return ''
+    found = shape.search(str(text or '').upper())
+    return found.group(1) if found else ''
+
+
 def _joint_folder(folders: str, depth: Optional[int] = None) -> str:
     """
     The nearest folder that looks like it names a joint, or nothing.
@@ -249,7 +300,8 @@ def _has_number(parts) -> bool:
 
 def read(filename: str, practice: bool = True,
          joint_depth: Optional[int] = None,
-         type_depth: Optional[int] = None) -> Name:
+         type_depth: Optional[int] = None,
+         shape=None) -> Name:
     """
     Read one filename. Never raises: a name it cannot read comes back saying so.
 
@@ -320,7 +372,18 @@ def read(filename: str, practice: bool = True,
         ahead = []
 
     from_folder = ''
-    if len(joint_parts) < LEAST_JOINT_PARTS and folders:
+
+    # A shape somebody typed beats every rule below it. It is the answer to
+    # "how are the joints labelled here", and once that is known the rest of
+    # the name is decoration: the whole path is searched, so a joint written
+    # on the folder and a joint written in the name are found the same way,
+    # and the pieces-and-prefixes reasoning is not consulted at all.
+    if shape is not None:
+        told = find_shape(filename, shape)
+        if not told:
+            return bad('nothing in the path looks like the joint label given')
+        joint_parts = _tokens(told)
+    elif len(joint_parts) < LEAST_JOINT_PARTS and folders:
         # A campaign laid out one folder per joint names its files MW.scn, and
         # writes the joint on the folder instead. The filename is still what
         # says which tube; only the joint id is taken from the path, and only

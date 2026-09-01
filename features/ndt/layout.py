@@ -235,10 +235,21 @@ class Plan:
     #: Set directly to override the per-file guess without naming a level.
     #: -1 means never read a folder for the joint: the filename or nothing.
     joint_depth: Optional[int] = None
+    #: How the joints are labelled, as a shape: AMS-### for AMS-008. When set
+    #: it is the whole answer -- the path is searched for it and nothing else
+    #: about the name is consulted -- which is what makes one setting cover a
+    #: campaign that is inconsistent in every other way.
+    joint_shape: str = ''
 
     def __bool__(self) -> bool:
         return (bool(self.skip) or self.joint_depth is not None
+                or bool(self.joint_shape)
                 or any(r in READ_FROM for r in self.roles.values()))
+
+    @property
+    def shape(self):
+        """The label shape compiled, or None when none was given."""
+        return naming.as_shape(self.joint_shape)
 
     @property
     def joint_at(self) -> Optional[int]:
@@ -280,3 +291,51 @@ def keep(paths: Iterable[str], plan: Optional[Plan]) -> List[str]:
     if plan is None:
         return list(paths)
     return [p for p in paths if plan.keeps(p)]
+
+
+#: How many of a shape must turn up before it is worth offering.
+WORTH_OFFERING = 3
+
+
+def shapes(paths: Iterable[str], top: int = 6) -> List[tuple]:
+    """
+    The joint-label shapes that actually occur, commonest first.
+
+    A joint label is nearly always a word and a number written together --
+    AMS-008, RHI-53731, LGS-0042 -- so every adjacent (letters, digits) pair
+    in every path is abstracted to its shape and counted. What comes back is
+    ('AMS-###', 1804): a thing to offer, with the evidence for offering it.
+
+    Suggested rather than imposed. The count is the argument, and somebody who
+    knows the campaign can see at a glance whether it is the right one.
+    """
+    seen: Dict[str, int] = {}
+
+    def note(shape: str):
+        seen[shape] = seen.get(shape, 0) + 1
+
+    for path in paths:
+        for chunk in parts(path):
+            stem = chunk.rsplit('.', 1)[0] if '.' in chunk else chunk
+            tokens = naming._tokens(stem)
+            for at, token in enumerate(tokens):
+                if not token.isdigit():
+                    continue
+                digits = '#' * len(token)
+                before = tokens[at - 1] if at else ''
+                if before.isalpha() and naming._mark(before)[0] is None:
+                    note(f'{before}-{digits}')
+                else:
+                    note(digits)
+
+    good = [(shape, n) for shape, n in seen.items() if n >= WORTH_OFFERING]
+    good.sort(key=lambda kv: (-kv[1], kv[0]))
+    return good[:top]
+
+
+def matching(paths: Iterable[str], shape: str) -> int:
+    """How many of these paths a shape finds a joint label in."""
+    made = naming.as_shape(shape)
+    if made is None:
+        return 0
+    return sum(1 for p in paths if naming.find_shape(p, made))

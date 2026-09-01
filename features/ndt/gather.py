@@ -277,8 +277,9 @@ def gather(filenames: Iterable[str], edits=None, plan=None) -> Gathering:
     wanted = layout.keep(filenames, plan)
     joint_at = getattr(plan, 'joint_at', None)
     type_at = getattr(plan, 'type_at', None)
-    read = [naming.read(f, joint_depth=joint_at, type_depth=type_at)
-            for f in wanted]
+    shape = getattr(plan, 'shape', None)
+    read = [naming.read(f, joint_depth=joint_at, type_depth=type_at,
+                        shape=shape) for f in wanted]
     names, on_purpose = [], 0
     for name in read:
         fixed = corrections.apply(name, edits)
