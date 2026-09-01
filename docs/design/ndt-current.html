@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NDT File Loader - current design</title>
+<style>
+:root {
+    --surface:        #ffffff;
+    --surface-sunken: #f6f7f9;
+    --surface-raised: #ffffff;
+    --border:         #e3e6ea;
+    --border-strong:  #cfd4da;
+
+    --text:           #1a1d21;
+    --text-muted:     #5f6b7a;
+    --text-faint:     #8b95a1;
+
+    --accent:         #1f3a5f;
+    --accent-soft:    #eef2f7;
+
+    --positive:       #1f6b4d;
+    --caution:        #8a6100;
+    --critical:       #a32b23;
+
+    --sidebar-width:  248px;
+    --radius:         6px;
+
+    /* Every page's body is this wide, and so is the heading above it. One
+       number because four were four: 1080 on disposition, 1180 on databook,
+       1320 on analytics, 1360 on COS, none of them written down as a reason
+       and none of them shared with the heading, so on a wide screen the title
+       sat as much as 204px left of the card it named.
+
+       1320 rather than an average. The analytics rack and its 300px rail are
+       the only content here that cannot be narrowed, so they set it; the form
+       pages take the extra without stretching because a field caps itself at
+       400px (see .form-row below). It is the width below which a page will
+       not be squeezed -- see .page-width, which grows past it on a screen
+       with the room. */
+    --page-width:    1320px;
+}
+
+body, .q-page, .nicegui-content {
+    background: var(--surface-sunken);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "tnum" 1;
+}
+
+/* Layout ---------------------------------------------------------------- */
+
+.app-sidebar {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    /* The drawer's own column styling leaves children shrink to fit, which
+       made every divider stop partway across the sidebar. */
+    align-items: stretch;
+}
+.app-sidebar > * { width: 100%; flex-shrink: 0; }
+.app-sidebar > .app-nav { flex: 1 1 auto; }
+
+/* Generous but not unbounded: wide enough that a large monitor is used rather
+   than framed in empty margin, capped so a line of body text never runs the
+   full width of an ultrawide. The auto margins centre what is left over; on a
+   tool page the page container already reserves the sidebar's width, so this
+   centres within the remainder. */
+.nicegui-content {
+    max-width: 2200px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 26px 32px;
+    width: 100%;
+}
+
+/* The padding is a margin on a laptop and a sixth of the screen on a phone. */
+@media (max-width: 900px) {
+    .nicegui-content { padding: 20px 18px; }
+}
+@media (max-width: 600px) {
+    .nicegui-content { padding: 16px 12px; }
+}
+
+/* Applied to a page's body and to the heading above it, so the two are the
+   same block and cannot come apart. A page that needs its own width overrides
+   --page-width on itself rather than styling a second container.
+
+   --page-width is a floor, not a ceiling. As a flat cap it was the thing
+   making the margin on a large monitor rather than the content: 1320px inside
+   1608px of room at 1920 is 144px of nothing down each side, and it got worse
+   the wider the screen. Above the floor the block takes a share of whatever
+   room there is, so a bigger monitor is used instead of framed. The ultrawide
+   guard is .nicegui-content's own max-width above, not this. */
+.page-width {
+    width: 100%;
+    max-width: max(var(--page-width), 84%);
+    margin-left: auto;
+    margin-right: auto;
+}
+
+/* Cards keep a readable width and the row grows a column instead. Three fat
+   cards on a wide screen left most of the space doing nothing. */
+.tool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 16px;
+    align-items: stretch;
+    width: 100%;
+}
+
+.app-brand {
+    padding: 20px 18px;
+    border-bottom: 1px solid var(--border);
+}
+.app-brand-name {
+    font-size: 0.95rem;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    color: var(--text);
+}
+.app-nav          { padding: 12px 12px; flex: 1; overflow-y: auto; }
+.app-nav-label {
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    padding: 10px 8px 6px;
+}
+.app-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    color: var(--text-muted);
+    font-size: 0.875rem;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+    user-select: none;
+}
+.app-nav-item:hover     { background: var(--surface-sunken); color: var(--text); }
+.app-nav-item.active    { background: var(--accent-soft); color: var(--accent); font-weight: 560; }
+.app-nav-item.disabled  { color: var(--text-faint); cursor: default; }
+.app-nav-item.disabled:hover { background: transparent; color: var(--text-faint); }
+
+/* Profile --------------------------------------------------------------- */
+
+.app-profile {
+    border-top: 1px solid var(--border);
+    padding: 14px 16px;
+    margin-top: auto;
+}
+.app-avatar {
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.75rem; font-weight: 600;
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+}
+.app-profile-name {
+    font-size: 0.82rem; font-weight: 550; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.app-profile-meta { font-size: 0.72rem; color: var(--text-faint); }
+
+/* Page furniture -------------------------------------------------------- */
+
+.page-title    { font-size: 1.35rem; font-weight: 620; letter-spacing: -0.01em;
+                 margin: 0; line-height: 1.25; }
+.page-subtitle { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
+
+.panel {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+.panel-header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.panel-body { padding: 18px; }
+
+/* Forms ----------------------------------------------------------------- */
+
+/* A settings sheet rather than a stack of full width boxes. The label has its
+   own column, so the control needs no floating label of its own and can be
+   short: a form of eight settings then reads in one glance instead of
+   scrolling. */
+.form-row {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    align-items: start;
+    gap: 14px;
+    padding: 9px 0;
+}
+/* A box the height of one control, with the text centred in it, so the label
+   sits on the control's midline rather than on the midline of the control plus
+   whatever hint is underneath it. Padding cannot do this: the padding counts
+   towards the label's own height and moves its centre with it. */
+.form-label {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    line-height: 1.25;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+}
+.form-hint {
+    font-size: 0.72rem;
+    color: var(--text-faint);
+    line-height: 1.4;
+    margin-top: 5px;
+}
+/* A setting written as a sentence, with its control inline: "show notes for
+   damage graded [3] and worse" needs no separate label to explain it. */
+.form-sentence { font-size: 0.84rem; color: var(--text); }
+/* Every band is ruled off from what precedes it, and the first one in a card
+   is not. Written this way round rather than as `.form-group + .form-group`
+   because that needs the bands to be adjacent siblings, and a band wrapped in
+   a div that shows or hides it is not one: the rule silently stopped applying
+   and the sections ran into each other. */
+.form-group {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+}
+.form-card > .form-group:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+}
+
+/* Quasar's "dense" field is still 40px tall, which only spread these forms
+   down the page. Shortening the control is not enough on its own: the box
+   holding the value keeps its own 40px and its own padding, so the selected
+   text sat four pixels below the middle of every field on the page. */
+/* Everything except a field Quasar marks auto-height. That mark means the
+   field wraps its own contents onto as many lines as it needs -- a multi select
+   with chips puts the chips on one line and its type ahead box on the next --
+   and pinning a height either squashes both or forces the whole field taller.
+   Neither is worth having for a field that already looked right. */
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__control,
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__marginal {
+    height: 32px;
+    min-height: 32px;
+}
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__control-container {
+    padding-top: 0;
+}
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__native,
+.form-row .q-field--dense:not(.q-field--auto-height) .q-field__input {
+    font-size: 0.84rem;
+    min-height: 32px;
+    height: 32px;
+    padding: 0;
+}
+.form-row .q-field--dense.q-field--auto-height .q-field__native { font-size: 0.84rem; }
+.form-row .q-chip { margin: 0; font-size: 0.76rem; }
+
+/* Checkboxes are sized by the font on their inner box, and Quasar's default
+   left one standing a head taller than every other control in the form. */
+.q-checkbox--dense .q-checkbox__inner { font-size: 28px; }
+
+/* A band of options, one or several of which are on. Both the grades and the
+   inspection types use it, so a picker looks like a picker wherever it appears
+   rather than like whatever Quasar renders for that particular widget. */
+.pick-group {
+    display: inline-flex;
+    align-items: stretch;
+    min-height: 32px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+}
+.pick {
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+}
+.pick + .pick        { border-left: 1px solid var(--border); }
+.pick:hover          { background: var(--surface-sunken); color: var(--text); }
+.pick.on             { background: var(--accent); color: #ffffff; }
+.pick.on:hover       { background: var(--accent); color: #ffffff; }
+
+/* Choice cards: what each option does, before you pick it ---------------- */
+
+.choice-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+    width: 100%;
+}
+.choice {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.12s, background 0.12s;
+}
+.choice:hover                 { border-color: var(--border-strong); }
+.choice.selected              { border-color: var(--accent); background: var(--accent-soft); }
+.choice-name                  { font-size: 0.9rem; font-weight: 620; color: var(--text); }
+.choice.selected .choice-name { color: var(--accent); }
+.choice-note                  { font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
+
+.section-label {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    margin-bottom: 14px;
+}
+
+/* The two short halves of the form sit side by side on a wide screen, so the
+   card is wide and shallow rather than narrow and tall. */
+.setup-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: 8px 36px;
+    width: 100%;
+}
+/* A control does not get better by being wider. Without this the site picker
+   and the date fields stretched to fill a half of the card, which is what made
+   a large screen look empty rather than roomy. */
+.form-row > :last-child { max-width: 400px; }
+
+/* Upload ----------------------------------------------------------------- */
+
+/* Quasar's uploader is a card with its own colours, its own shadow and no
+   height of its own, so dropping a file into one sitting in a form column made
+   its file list grow up over the control above it. Bounded, flattened, and
+   given the page's own palette. */
+/* Sized like the fields around it. The height cap and the hidden overflow
+   are the whole fix: without them the file list has no height of its own and
+   grows up over the control above. */
+.drop-zone { padding: 0; }
+.drop-zone .q-uploader {
+    width: 100%;
+    max-width: none;
+    height: 32px;
+    max-height: 32px;
+    overflow: hidden;
+    box-shadow: none;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-sunken);
+}
+.drop-zone .q-uploader__header {
+    background: transparent;
+    color: var(--text-muted);
+    min-height: 32px;
+    height: 32px;
+    padding: 0 4px 0 10px;
+}
+.drop-zone .q-uploader__header-content { padding: 0; min-height: 34px; }
+.drop-zone .q-uploader__header .q-btn { color: var(--text-faint); }
+.drop-zone .q-uploader__title {
+    font-size: 0.78rem; font-weight: 400; line-height: 1.2;
+}
+.drop-zone .q-uploader__subtitle { display: none; }
+/* The file list is what had no height of its own. There is nothing in it the
+   hint underneath does not already say, and better: it says how many joints
+   were read, not how many bytes arrived. */
+.drop-zone .q-uploader__list { display: none; }
+.drop-zone .q-uploader__title + div { display: none; }
+
+/* Number fields carry spinners that add width and invite a click nobody wants
+   on a year or a revision. */
+.form-row input[type=number]::-webkit-outer-spin-button,
+.form-row input[type=number]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+.form-row input[type=number] { -moz-appearance: textfield; }
+
+.number-preview {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 1px;
+    padding: 3px 9px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface-sunken);
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 0.74rem;
+    letter-spacing: 0.01em;
+    max-width: 100%;
+    overflow: hidden;
+}
+.number-preview .np-set { color: var(--accent); font-weight: 600; }
+.number-preview .np-var { color: var(--text-faint); font-style: italic; }
+
+/* Running ---------------------------------------------------------------- */
+
+/* The whole footer while something runs. A twenty pixel spinner beside a
+   sentence is missable, and a missed one gets the page reloaded, which throws
+   the sheet away. */
+.busy {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    width: 100%;
+    padding: 13px 16px;
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    border: 1px solid #c7d5e5;
+    position: relative;
+    overflow: hidden;
+}
+.busy-text  { font-size: 0.88rem; font-weight: 560; color: var(--accent); }
+.busy-since { font-size: 0.74rem; color: var(--text-muted); margin-left: auto; }
+.busy::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 30%;
+    background: var(--accent);
+    border-radius: 2px;
+    animation: busy-sweep 1.25s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes busy-sweep {
+    0%   { transform: translateX(-110%); }
+    100% { transform: translateX(440%); }
+}
+.busy-dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent);
+    animation: busy-pulse 1.1s ease-in-out infinite;
+    flex-shrink: 0;
+}
+@keyframes busy-pulse {
+    0%, 100% { opacity: 1;   transform: scale(1); }
+    50%      { opacity: 0.3; transform: scale(0.65); }
+}
+
+/* Codes ------------------------------------------------------------------ */
+
+/* One track list for the heading, the entries and the row that adds to them,
+   so all three line up down the dialog. */
+.code-head, .code-row, .code-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 150px 84px 30px;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+}
+.code-head {
+    padding: 0 0 5px;
+    border-bottom: 1px solid var(--border);
+}
+.code-head > * {
+    font-size: 0.65rem;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.code-row {
+    min-height: 38px;
+    border-bottom: 1px solid var(--border);
+}
+.code-row:hover { background: var(--surface-sunken); }
+.code-add       { padding: 10px 0 2px; }
+
+.code-name  { font-size: 0.82rem; overflow: hidden; text-overflow: ellipsis;
+              white-space: nowrap; }
+.code-empty { font-size: 0.78rem; color: var(--text-faint); padding: 12px 0; }
+
+/* Editable where it sits, and quiet until pointed at, like a sheet cell.
+
+   Thirty pixels with ten either side, not twenty six with six. The text was
+   landing against the left edge of the box the moment the box appeared, which
+   is what an ordinary field spends twelve pixels of padding avoiding. */
+.code-cell .q-field__control {
+    height: 30px;
+    min-height: 30px;
+    border-radius: 4px;
+    background: transparent;
+    transition: background 0.1s, box-shadow 0.1s;
+}
+.code-cell .q-field__control:before,
+.code-cell .q-field__control:after { display: none; }
+.code-cell .q-field__control-container { padding-top: 0; }
+/* The line height as well as the height. Quasar lays the text out on a 28px
+   line, and shrinking the box without shrinking the line leaves the glyphs
+   sitting below the middle of a field that measures as centred. */
+/* The inset goes on the input, not on the control around it. Quasar's own
+   borderless rule sets the control's padding and beats this one on that
+   property alone, so the text landed against the left edge of the box while
+   every height set here applied. */
+.code-cell .q-field__native {
+    font-size: 0.8rem;
+    padding: 0 10px;
+    height: 30px;
+    min-height: 30px;
+    line-height: 30px;
+}
+.code-cell:hover .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.code-cell.q-field--focused .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+.code-strong .q-field__native {
+    font-weight: 650;
+    color: var(--accent);
+    font-family: ui-monospace, Consolas, monospace;
+}
+
+/* Sheets ----------------------------------------------------------------- */
+
+/* Every row is its own grid over the same track list, so the columns line up
+   across rows while each row keeps a box of its own to tint and to hover. The
+   track list is proportional, so the table fills the panel at any width instead
+   of ending in a band of nothing. */
+.sheet-head, .sheet-row {
+    display: grid;
+    grid-template-columns: var(--sheet-cols);
+    align-items: center;
+    gap: 0 12px;
+    width: 100%;
+    padding: 0 18px;
+}
+/* Sticky, and it has to sit inside whatever scrolls. Left outside the
+   scrolling box it is wider than the rows by exactly the scrollbar, and every
+   column lands a few pixels off. */
+.sheet-head {
+    min-height: 34px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-sunken);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+/* Both the heading and the value under it are centred in their column, so a
+   column reads as a column rather than as text that happens to start in the
+   same place. The heading carries the cell's own padding as well, or the two
+   would be centred over slightly different widths. */
+/* The checkbox column is not text and takes none of the text treatment. The
+   heading row centred and padded every cell alike, which left the select all
+   box sitting six pixels right of the boxes it selects. */
+.sheet-head > .q-checkbox,
+.sheet-row > .q-checkbox {
+    padding: 0;
+    justify-self: center;
+}
+.sheet-head > *:not(.q-checkbox) {
+    padding: 0 6px;
+    text-align: center;
+    font-size: 0.66rem;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+.sheet-row {
+    min-height: 34px;
+    border-bottom: 1px solid var(--border);
+}
+.sheet-row:last-child      { border-bottom: none; }
+.sheet-row:hover           { background: var(--surface-sunken); }
+.sheet-row.flagged         { background: #fdf7ed; }
+.sheet-row.flagged:hover   { background: #fbf1de; }
+/* A joint with no number or no dates. No certificate can be written from it,
+   which is a harder state than "worth a look". */
+.sheet-row.short           { background: #fdefee; }
+.sheet-row.short:hover     { background: #fbe4e2; }
+.sheet-body                { max-height: 60vh; overflow: auto; width: 100%; }
+
+/* A cell reads as text until it is pointed at. The whole sheet is editable, so
+   every cell being a visible input would make a wall of boxes out of a table
+   that is usually read rather than typed into. */
+.sheet-cell .q-field__control {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: transparent;
+    transition: background 0.1s, box-shadow 0.1s;
+}
+.sheet-cell .q-field__control-container { padding-top: 0; }
+.sheet-cell .q-field__control:before,
+.sheet-cell .q-field__control:after { display: none; }
+/* Same line height as the box, for the same reason as .code-cell. */
+.sheet-cell .q-field__native {
+    font-size: 0.78rem;
+    padding: 0;
+    min-height: 26px;
+    height: 26px;
+    line-height: 26px;
+    color: var(--text);
+    text-align: center;
+}
+.sheet-cell:hover .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.sheet-cell.q-field--focused .q-field__control {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+.sheet-cell.edited .q-field__native { font-weight: 600; }
+
+/* Distributions ---------------------------------------------------------- */
+
+/* Two at a time. One column wastes a wide card; four makes a dashboard out of
+   what is really four short lists. */
+.stat-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px 44px;
+    width: 100%;
+}
+@media (min-width: 1100px) {
+    .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.stat-bar {
+    display: flex;
+    width: 100%;
+    height: 7px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--surface-sunken);
+}
+.stat-bar > * { height: 100%; flex-shrink: 0; }
+.stat-legend { display: flex; flex-wrap: wrap; gap: 3px 14px; }
+.stat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+
+/* Status text: a colour and an icon, never a symbol in the string. */
+.status          { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; }
+.status-neutral  { color: var(--text-muted); }
+.status-positive { color: var(--positive); }
+.status-caution  { color: var(--caution); }
+.status-critical { color: var(--critical); }
+
+/* Quasar overrides so components sit inside the palette ------------------ */
+
+.q-card { box-shadow: none; border: 1px solid var(--border); border-radius: 8px; }
+.q-field--outlined .q-field__control { border-radius: var(--radius); }
+.q-btn { text-transform: none; font-weight: 500; letter-spacing: 0; }
+.q-btn--flat:hover { background: var(--surface-sunken); }
+.q-table thead th { font-weight: 600; color: var(--text-muted); }
+
+/* ------------------------------------------------------------- opens
+   A figure that can be pressed to see the joints behind it. Underlined on
+   hover rather than always: a page of numbers should not read as a page of
+   links, but a number that does something has to say so when pointed at. */
+.opens {
+    cursor: pointer;
+    transition: opacity 0.1s;
+}
+.opens:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    opacity: 0.8;
+}
+
+</style>
+
+<style>
+.ndt-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.ndt-table th {
+  text-align: left; font-weight: 600; font-size: .68rem; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--text-muted);
+  padding: 7px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.ndt-table td {
+  padding: 5px 10px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
+  vertical-align: baseline;
+}
+/* The joint's own cell, written once per joint rather than on every row, so
+   the eye groups the four tubes without a border doing it. */
+/* Bounded, and wrapping. A joint id can be AMS-008-9TRANSDUCER-SPEED-125-
+   2SCAN-WET, and nowrap on that pushes every other column off the screen. */
+.ndt-table td.ndt-joint {
+  font-weight: 600; border-bottom: none;
+  max-width: 260px; width: 260px; overflow-wrap: anywhere;
+}
+.ndt-asfiled { font-weight: 400; font-size: .72rem; color: var(--text-faint);
+               overflow-wrap: anywhere; }
+.ndt-table tr.ndt-first td { border-top: 1px solid var(--border); }
+.ndt-file { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+            font-size: .74rem; word-break: break-all; }
+.ndt-gone { color: #b4232a; font-weight: 600; }
+.ndt-ok   { color: #2f7d5f; }
+.ndt-dim  { color: var(--text-faint); }
+.ndt-num  { text-align: right; font-variant-numeric: tabular-nums; }
+.ndt-scroll { max-height: 620px; overflow: auto; }
+.ndt-pill {
+  display: inline-block; padding: 1px 7px; border-radius: 999px;
+  font-size: .68rem; border: 1px solid var(--border);
+}
+.ndt-pill.on { background: #2f7d5f; border-color: #2f7d5f; color: #fff; }
+.ndt-pill.off { background: #b4232a; border-color: #b4232a; color: #fff; }
+.ndt-pill.part { background: #9c6329; border-color: #9c6329; color: #fff; }
+.ndt-act { font-size: .72rem; color: var(--accent, #2c5f8a); cursor: pointer;
+           text-decoration: underline; }
+
+/* The folder tree. Markup with one delegated handler, and opening a folder is
+   a <details> the browser handles by itself: a tree that asked the server on
+   every expand would be a round trip to look at a folder. */
+.ndt-tree, .ndt-tree ul { list-style: none; margin: 0; padding: 0; }
+.ndt-tree ul { margin-left: 15px; border-left: 1px solid var(--border); }
+.ndt-tree li { margin: 0; }
+.ndt-tree summary, .ndt-row-leaf {
+  display: flex; align-items: center; gap: 8px; padding: 2px 6px;
+  border-radius: 4px; font-size: .78rem; cursor: default;
+}
+.ndt-tree summary { cursor: pointer; }
+.ndt-tree summary:hover, .ndt-row-leaf:hover { background: var(--surface-sunken); }
+.ndt-tree summary::-webkit-details-marker { display: none; }
+.ndt-tree summary::before {
+  /* A drawn triangle, not a character. The glyph escape was eaten on
+     the way in and became a control code, and a font missing the
+     character would have failed differently but just as visibly. */
+  content: ''; width: 0; height: 0; flex: none;
+  border-left: 5px solid var(--text-faint);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform .12s ease;
+}
+.ndt-tree details[open] > summary::before { transform: rotate(90deg); }
+.ndt-row-leaf { padding-left: 21px; }
+.ndt-fname { font-weight: 500; }
+.ndt-fcount {
+  font-size: .7rem; color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+/* A folder left out, and everything under it. Struck through rather than
+   hidden: a folder you cannot see is one you cannot put back. */
+.ndt-off > summary > .ndt-fname, .ndt-off > summary > .ndt-fcount,
+.ndt-row-leaf.ndt-off > .ndt-fname, .ndt-row-leaf.ndt-off > .ndt-fcount {
+  text-decoration: line-through; opacity: .45;
+}
+.ndt-skip {
+  font: inherit; font-size: .7rem; background: none; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 8px;
+  color: var(--text-muted);
+}
+.ndt-skip:hover { border-color: var(--text-faint); }
+.ndt-skip.on { border-color: #b4232a; color: #b4232a; }
+.ndt-treebox { max-height: 380px; overflow: auto; padding: 4px 0; }
+
+/* A panel that folds. The open state is restored from the server on every
+   redraw, because the page rebuilds itself whenever a correction is made and
+   a section somebody opened must not close under them. */
+.ndt-fold { border: 1px solid var(--border); border-radius: 8px;
+            background: var(--surface); }
+.ndt-fold + .ndt-fold { margin-top: 12px; }
+.ndt-fold > summary {
+  display: flex; align-items: baseline; gap: 10px; cursor: pointer;
+  padding: 11px 16px; list-style: none; border-radius: 8px;
+}
+.ndt-fold > summary::-webkit-details-marker { display: none; }
+.ndt-fold > summary:hover { background: var(--surface-sunken); }
+.ndt-fold > summary::before {
+  content: ''; width: 0; height: 0; flex: none; align-self: center;
+  border-left: 5px solid var(--text-faint);
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform .12s ease;
+}
+.ndt-fold[open] > summary::before { transform: rotate(90deg); }
+.ndt-fold[open] > summary { border-bottom: 1px solid var(--border);
+                            border-radius: 8px 8px 0 0; }
+.ndt-fold-name {
+  font-size: .7rem; font-weight: 640; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text);
+}
+/* What the section says while it is shut, so it does not have to be opened
+   to be understood. */
+/* The spacing lives here rather than on the summary's flex gap: both spans
+   are emitted in one ui.html, which wraps them in a div of its own, so they
+   are one flex item and the gap never falls between them. */
+.ndt-fold-note { font-size: .76rem; color: var(--text-muted);
+                 margin-left: 10px; }
+.ndt-fold > summary > div { display: contents; }
+.ndt-fold-body { padding: 14px 16px; }
+
+/* A sortable heading. The arrow is drawn rather than typed, and only the
+   column being sorted shows one. */
+.ndt-sort { cursor: pointer; user-select: none; white-space: nowrap; }
+.ndt-sort:hover { color: var(--text); }
+.ndt-sort .ndt-arrow {
+  display: inline-block; width: 0; height: 0; margin-left: 5px;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+}
+.ndt-sort.up .ndt-arrow { border-bottom: 4px solid var(--text-muted); }
+.ndt-sort.down .ndt-arrow { border-top: 4px solid var(--text-muted); }
+.ndt-sort.on { color: var(--text); }
+
+/* The figures across the top. A grid rather than a flex row so they line up
+   in columns when they wrap, instead of drifting. */
+.ndt-figures {
+  display: grid; gap: 18px 26px;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+.ndt-fig-n { font-size: 1.5rem; font-weight: 620; line-height: 1.1; }
+.ndt-fig-l { font-size: .74rem; color: var(--text-muted); }
+.ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
+.ndt-fig.done .ndt-fig-n { color: #2f7d5f; }
+.ndt-fig.owed .ndt-fig-n { color: #9c6329; }
+</style>
+
+<style>
+  body { margin: 0; background: var(--surface-sunken);
+         font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 26px 32px; }
+  h1 { font-size: 1.35rem; font-weight: 620; margin: 0; }
+  .sub { font-size: .85rem; color: var(--text-muted); margin: 2px 0 24px; }
+  .panel { background: var(--surface); border: 1px solid var(--border);
+           border-radius: 8px; margin-bottom: 12px; }
+  .panel-header { padding: 11px 16px; border-bottom: 1px solid var(--border);
+                  font-size: .7rem; font-weight: 640; letter-spacing: .06em;
+                  text-transform: uppercase; display: flex; gap: 14px;
+                  align-items: center; flex-wrap: wrap; }
+  .panel-body { padding: 14px 16px; }
+  .stand-in { border: 1px solid var(--border); border-radius: 6px;
+              padding: 5px 10px; font-size: .8rem; background: var(--surface);
+              color: var(--text-muted); }
+  .stand-in.on { background: var(--accent); border-color: var(--accent);
+                 color: #fff; }
+  .spacer { flex: 1 1 auto; }
+  .drop { border: 1.5px dashed var(--border); border-radius: 8px;
+          padding: 22px; text-align: center; }
+  .note { font-size: .78rem; color: var(--text-muted); margin: 6px 0 0; }
+</style>
+</head><body><div class="wrap">
+
+<h1>NDT File Loader</h1>
+<p class="sub">Scans sorted onto the joints they belong to, and filed</p>
+
+<div class="panel">
+  <div class="panel-body">
+    <div class="panel-header" style="border:0;padding:0 0 10px">1 &nbsp; WHICH RIG</div>
+    <div class="stand-in" style="max-width:420px">Deepwater Aquila &times;</div>
+    <p class="note">Files are matched against the joints on these rigs, which
+       is what settles a joint number somebody mistyped</p>
+    <div class="panel-header" style="border:0;padding:16px 0 10px">2 &nbsp; THE FILES</div>
+    <div class="drop">
+      <div style="font-weight:560">Drop the campaign folder here</div>
+      <div class="note">The whole folder, subfolders and all. Nothing is
+        uploaded: only the filenames are read.</div>
+      <div class="note"><u>choose a folder</u> &nbsp; <u>choose files</u></div>
+    </div>
+    <p class="note">352 files read &nbsp; <u>Start again</u></p>
+  </div>
+</div>
+
+<details class="ndt-fold">
+  <summary><span class="ndt-fold-name">3 &nbsp; HOW TO READ THEM</span>
+  <span class="ndt-fold-note">labels worked out per file</span></summary>
+  <div class="ndt-fold-body">
+    <div class="panel-header" style="border:0;padding:0 0 8px">HOW JOINTS ARE LABELLED</div>
+    <div class="stand-in" style="max-width:320px">AMS-###</div>
+    <p class="note">Found in these files:
+       <span class="stand-in">AMS-### (1832)</span></p>
+    <div class="panel-header" style="border:0;padding:16px 0 8px">FOLDERS TO IGNORE</div>
+    <div class="ndt-treebox"><ul class="ndt-tree"><li><details open><summary><span class="ndt-fname">PROJECT</span><span class="ndt-fcount">352</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT">ignore</button></summary><ul><li><details><summary><span class="ndt-fname">01022026</span><span class="ndt-fcount">129</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026">ignore</button></summary><ul><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-003</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-003">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-006</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-006">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-009</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-009">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-012</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-012">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-015</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-015">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-018</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-018">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-021</span><span class="ndt-fcount">9</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-021">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-024</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-024">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-027</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-027">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-030</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-030">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-033</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-033">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-036</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-036">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-039</span><span class="ndt-fcount">10</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01022026/AMS-039">ignore</button></div></li></ul></details></li><li><details><summary><span class="ndt-fname">01292026</span><span class="ndt-fcount">110</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026">ignore</button></summary><ul><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-001</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-001">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-004</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-004">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-007</span><span class="ndt-fcount">7</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-007">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-010</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-010">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-013</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-013">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-016</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-016">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-019</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-019">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-022</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-022">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-025</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-025">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-028</span><span class="ndt-fcount">7</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-028">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-031</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-031">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-034</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-034">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-037</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-037">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-040</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/01292026/AMS-040">ignore</button></div></li></ul></details></li><li><details><summary><span class="ndt-fname">02022026</span><span class="ndt-fcount">103</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026">ignore</button></summary><ul><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-002</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-002">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-005</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-005">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-008</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-008">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-011</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-011">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-014</span><span class="ndt-fcount">7</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-014">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-017</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-017">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-020</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-020">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-023</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-023">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-026</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-026">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-029</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-029">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-032</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-032">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-035</span><span class="ndt-fcount">7</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-035">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">AMS-038</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/02022026/AMS-038">ignore</button></div></li></ul></details></li><li><div class="ndt-row-leaf"><span class="ndt-fname">CAL</span><span class="ndt-fcount">8</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/CAL">ignore</button></div></li><li><div class="ndt-row-leaf"><span class="ndt-fname">REGATED FILES</span><span class="ndt-fcount">1</span><button class="ndt-skip" type="button" data-ndt-skip="PROJECT/REGATED FILES">ignore</button></div></li></ul></details></li></ul></div>
+    <div class="panel-header" style="border:0;padding:16px 0 8px">WHAT THE LEVELS ARE</div>
+    <p class="note">Level 1 &mdash; not used &mdash; 1 folder: PROJECT</p>
+    <p class="note">Level 2 &mdash; the day &mdash; 3 folders: 01022026, 01292026 and 1 more</p>
+    <p class="note">Level 3 &mdash; the joint &mdash; 40 folders: AMS-001, AMS-002 and 38 more</p>
+  </div>
+</details>
+
+<div class="panel"><div class="panel-body">
+  <div class="ndt-figures"><div class="ndt-fig owed"><div class="ndt-fig-n">35 of 41</div><div class="ndt-fig-l">joints complete</div><div class="ndt-fig-note"></div></div><div class="ndt-fig owed"><div class="ndt-fig-n">40</div><div class="ndt-fig-l">main tube</div><div class="ndt-fig-note">1 owed</div></div><div class="ndt-fig done"><div class="ndt-fig-n">40</div><div class="ndt-fig-l">mud boost</div><div class="ndt-fig-note">all in</div></div><div class="ndt-fig done"><div class="ndt-fig-n">40</div><div class="ndt-fig-l">choke line</div><div class="ndt-fig-note">all in</div></div><div class="ndt-fig owed"><div class="ndt-fig-n">35</div><div class="ndt-fig-l">kill line</div><div class="ndt-fig-note">6 owed</div></div><div class="ndt-fig "><div class="ndt-fig-n">13 of 41</div><div class="ndt-fig-l">joints with a weld</div><div class="ndt-fig-note">26 girth welds in all</div></div></div>
+  <p class="note">352 of 352 files accounted for. Every one is against a joint, in the calibration list, or set aside.</p>
+</div></div>
+
+<div class="panel">
+  <div class="panel-header">THE JOINTS<span class="spacer"></span>
+    <span class="stand-in">find a joint or a file</span>
+    <span class="stand-in on">Lines</span><span class="stand-in">Girth welds</span>
+    <span class="stand-in">Only unfinished</span>
+  </div>
+  <div class="panel-body"><div class="ndt-scroll"><table class="ndt-table"><thead><tr><th class="ndt-sort on up" data-ndt-sort="joint">Joint<span class="ndt-arrow"></span></th><th>Line</th><th class="ndt-sort" data-ndt-sort="state"><span class="ndt-arrow"></span></th><th>Scan file</th><th>Data export</th><th class="ndt-sort" data-ndt-sort="files">Scan<span class="ndt-arrow"></span></th></tr></thead><tbody><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-001</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-MW.scn">AMS-001-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-MW.CSV">AMS-001-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-BR.scn">AMS-001-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-BR.CSV">AMS-001-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-CK.scn">AMS-001-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-CK.CSV">AMS-001-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-KL.scn">AMS-001-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-001/AMS-001-KL.CSV">AMS-001-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-002</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-MW.scn">AMS-002-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-MW.CSV">AMS-002-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-BR.scn">AMS-002-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-BR.CSV">AMS-002-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-CK.scn">AMS-002-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-CK.CSV">AMS-002-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-KL.scn">AMS-002-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-002/AMS-002-KL.CSV">AMS-002-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-003</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-MW.scn">AMS-003-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-MW.CSV">AMS-003-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-BR.scn">AMS-003-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-BR.CSV">AMS-003-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-CK.scn">AMS-003-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-CK.CSV">AMS-003-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-KL.scn">AMS-003-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-KL.CSV">AMS-003-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-004</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-MW.scn">AMS-004-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-MW.CSV">AMS-004-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-BR.scn">AMS-004-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-BR.CSV">AMS-004-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-CK.scn">AMS-004-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-CK.CSV">AMS-004-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-KL.scn">AMS-004-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-004/AMS-004-KL.CSV">AMS-004-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-005</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-MW.scn">AMS-005-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-MW.CSV">AMS-005-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-BR.scn">AMS-005-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-BR.CSV">AMS-005-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-CK.scn">AMS-005-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-CK.CSV">AMS-005-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-KL.scn">AMS-005-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-005/AMS-005-KL.CSV">AMS-005-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-006</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-MW.scn">AMS-006-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-MW.CSV">AMS-006-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-BR.scn">AMS-006-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-BR.CSV">AMS-006-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-CK.scn">AMS-006-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-CK.CSV">AMS-006-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-KL.scn">AMS-006-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-KL.CSV">AMS-006-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-007</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-MW.scn">AMS-007-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-MW.CSV">AMS-007-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-BR.scn">AMS-007-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-BR.CSV">AMS-007-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-CK.scn">AMS-007-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-CK.CSV">AMS-007-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-007/AMS-007-KL.scn">AMS-007-KL.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-008</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-MW.scn">AMS-008-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-MW.CSV">AMS-008-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-BR.scn">AMS-008-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-BR.CSV">AMS-008-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-CK.scn">AMS-008-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-CK.CSV">AMS-008-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-KL.scn">AMS-008-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-008/AMS-008-KL.CSV">AMS-008-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-009</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-MW.scn">AMS-009-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-MW.CSV">AMS-009-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-BR.scn">AMS-009-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-BR.CSV">AMS-009-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-CK.scn">AMS-009-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-CK.CSV">AMS-009-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-KL.scn">AMS-009-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-KL.CSV">AMS-009-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-010</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-MW.scn">AMS-010-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-MW.CSV">AMS-010-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-BR.scn">AMS-010-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-BR.CSV">AMS-010-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-CK.scn">AMS-010-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-CK.CSV">AMS-010-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-KL.scn">AMS-010-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-010/AMS-010-KL.CSV">AMS-010-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-011</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-MW.scn">AMS-011-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-MW.CSV">AMS-011-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-BR.scn">AMS-011-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-BR.CSV">AMS-011-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-CK.scn">AMS-011-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-CK.CSV">AMS-011-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-KL.scn">AMS-011-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-011/AMS-011-KL.CSV">AMS-011-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-012</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-MW.scn">AMS-012-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-MW.CSV">AMS-012-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-BR.scn">AMS-012-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-BR.CSV">AMS-012-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-CK.scn">AMS-012-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-CK.CSV">AMS-012-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-KL.scn">AMS-012-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-KL.CSV">AMS-012-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-013</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-MW.scn">AMS-013-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-MW.CSV">AMS-013-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-BR.scn">AMS-013-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-BR.CSV">AMS-013-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-CK.scn">AMS-013-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-CK.CSV">AMS-013-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-KL.scn">AMS-013-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-013/AMS-013-KL.CSV">AMS-013-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-014</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-MW.scn">AMS-014-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-MW.CSV">AMS-014-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-BR.scn">AMS-014-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-BR.CSV">AMS-014-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-CK.scn">AMS-014-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-CK.CSV">AMS-014-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-014/AMS-014-KL.scn">AMS-014-KL.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-015</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-MW.scn">AMS-015-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-MW.CSV">AMS-015-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-BR.scn">AMS-015-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-BR.CSV">AMS-015-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-CK.scn">AMS-015-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-CK.CSV">AMS-015-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-KL.scn">AMS-015-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-KL.CSV">AMS-015-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-016</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-MW.scn">AMS-016-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-MW.CSV">AMS-016-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-BR.scn">AMS-016-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-BR.CSV">AMS-016-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-CK.scn">AMS-016-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-CK.CSV">AMS-016-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-KL.scn">AMS-016-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-016/AMS-016-KL.CSV">AMS-016-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-017</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-MW.scn">AMS-017-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-MW.CSV">AMS-017-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-BR.scn">AMS-017-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-BR.CSV">AMS-017-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-CK.scn">AMS-017-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-CK.CSV">AMS-017-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-KL.scn">AMS-017-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-017/AMS-017-KL.CSV">AMS-017-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-018</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-MW.scn">AMS-018-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-MW.CSV">AMS-018-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-BR.scn">AMS-018-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-BR.CSV">AMS-018-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-CK.scn">AMS-018-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-CK.CSV">AMS-018-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-KL.scn">AMS-018-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-KL.CSV">AMS-018-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-019</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-MW.scn">AMS-019-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-MW.CSV">AMS-019-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-BR.scn">AMS-019-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-BR.CSV">AMS-019-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-CK.scn">AMS-019-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-CK.CSV">AMS-019-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-KL.scn">AMS-019-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-019/AMS-019-KL.CSV">AMS-019-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-020</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-MW.scn">AMS-020-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-MW.CSV">AMS-020-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-BR.scn">AMS-020-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-BR.CSV">AMS-020-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-CK.scn">AMS-020-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-CK.CSV">AMS-020-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-KL.scn">AMS-020-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-020/AMS-020-KL.CSV">AMS-020-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-021</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-MW.scn">AMS-021-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-MW.CSV">AMS-021-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-BR.scn">AMS-021-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-BR.CSV">AMS-021-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-CK.scn">AMS-021-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-CK.CSV">AMS-021-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-KL.scn">AMS-021-KL.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-022</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-MW.scn">AMS-022-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-MW.CSV">AMS-022-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-BR.scn">AMS-022-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-BR.CSV">AMS-022-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-CK.scn">AMS-022-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-CK.CSV">AMS-022-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-KL.scn">AMS-022-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-022/AMS-022-KL.CSV">AMS-022-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-023</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-MW.scn">AMS-023-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-MW.CSV">AMS-023-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-BR.scn">AMS-023-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-BR.CSV">AMS-023-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-CK.scn">AMS-023-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-CK.CSV">AMS-023-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-KL.scn">AMS-023-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-023/AMS-023-KL.CSV">AMS-023-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-024</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-MW.scn">AMS-024-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-MW.CSV">AMS-024-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-BR.scn">AMS-024-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-BR.CSV">AMS-024-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-CK.scn">AMS-024-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-CK.CSV">AMS-024-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-KL.scn">AMS-024-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-KL.CSV">AMS-024-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-025</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-MW.scn">AMS-025-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-MW.CSV">AMS-025-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-BR.scn">AMS-025-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-BR.CSV">AMS-025-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-CK.scn">AMS-025-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-CK.CSV">AMS-025-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-KL.scn">AMS-025-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-025/AMS-025-KL.CSV">AMS-025-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-026</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-MW.scn">AMS-026-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-MW.CSV">AMS-026-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-BR.scn">AMS-026-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-BR.CSV">AMS-026-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-CK.scn">AMS-026-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-CK.CSV">AMS-026-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-KL.scn">AMS-026-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-026/AMS-026-KL.CSV">AMS-026-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-027</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-MW.scn">AMS-027-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-MW.CSV">AMS-027-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-BR.scn">AMS-027-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-BR.CSV">AMS-027-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-CK.scn">AMS-027-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-CK.CSV">AMS-027-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-KL.scn">AMS-027-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-KL.CSV">AMS-027-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-028</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-MW.scn">AMS-028-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-MW.CSV">AMS-028-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-BR.scn">AMS-028-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-BR.CSV">AMS-028-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-CK.scn">AMS-028-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-CK.CSV">AMS-028-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-028/AMS-028-KL.scn">AMS-028-KL.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-029</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-MW.scn">AMS-029-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-MW.CSV">AMS-029-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-BR.scn">AMS-029-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-BR.CSV">AMS-029-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-CK.scn">AMS-029-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-CK.CSV">AMS-029-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-KL.scn">AMS-029-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-029/AMS-029-KL.CSV">AMS-029-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-030</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-MW.scn">AMS-030-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-MW.CSV">AMS-030-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-BR.scn">AMS-030-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-BR.CSV">AMS-030-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-CK.scn">AMS-030-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-CK.CSV">AMS-030-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-KL.scn">AMS-030-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-KL.CSV">AMS-030-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-031</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-MW.scn">AMS-031-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-MW.CSV">AMS-031-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-BR.scn">AMS-031-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-BR.CSV">AMS-031-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-CK.scn">AMS-031-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-CK.CSV">AMS-031-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-KL.scn">AMS-031-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-031/AMS-031-KL.CSV">AMS-031-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-032</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-MW.scn">AMS-032-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-MW.CSV">AMS-032-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-BR.scn">AMS-032-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-BR.CSV">AMS-032-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-CK.scn">AMS-032-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-CK.CSV">AMS-032-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-KL.scn">AMS-032-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-032/AMS-032-KL.CSV">AMS-032-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-033</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-MW.scn">AMS-033-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-MW.CSV">AMS-033-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-BR.scn">AMS-033-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-BR.CSV">AMS-033-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-CK.scn">AMS-033-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-CK.CSV">AMS-033-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-KL.scn">AMS-033-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-KL.CSV">AMS-033-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-034</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-MW.scn">AMS-034-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-MW.CSV">AMS-034-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-BR.scn">AMS-034-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-BR.CSV">AMS-034-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-CK.scn">AMS-034-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-CK.CSV">AMS-034-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-KL.scn">AMS-034-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-034/AMS-034-KL.CSV">AMS-034-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-035</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-MW.scn">AMS-035-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-MW.CSV">AMS-035-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-BR.scn">AMS-035-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-BR.CSV">AMS-035-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-CK.scn">AMS-035-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-CK.CSV">AMS-035-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-035/AMS-035-KL.scn">AMS-035-KL.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-036</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-MW.scn">AMS-036-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-MW.CSV">AMS-036-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-BR.scn">AMS-036-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-BR.CSV">AMS-036-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-CK.scn">AMS-036-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-CK.CSV">AMS-036-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-KL.scn">AMS-036-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-KL.CSV">AMS-036-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-037</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-MW.scn">AMS-037-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-MW.CSV">AMS-037-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-BR.scn">AMS-037-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-BR.CSV">AMS-037-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-CK.scn">AMS-037-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-CK.CSV">AMS-037-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-KL.scn">AMS-037-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-037/AMS-037-KL.CSV">AMS-037-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-038</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-MW.scn">AMS-038-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-MW.CSV">AMS-038-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-BR.scn">AMS-038-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-BR.CSV">AMS-038-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-CK.scn">AMS-038-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-CK.CSV">AMS-038-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-KL.scn">AMS-038-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-038/AMS-038-KL.CSV">AMS-038-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-039</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-MW.scn">AMS-039-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-MW.CSV">AMS-039-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-BR.scn">AMS-039-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-BR.CSV">AMS-039-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-CK.scn">AMS-039-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-CK.CSV">AMS-039-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-KL.scn">AMS-039-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-KL.CSV">AMS-039-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-040</td><td>Main Tube</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-MW.scn">AMS-040-MW.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-MW.CSV">AMS-040-MW.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-BR.scn">AMS-040-BR.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-BR.CSV">AMS-040-BR.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-CK.scn">AMS-040-CK.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-CK.CSV">AMS-040-CK.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-KL.scn">AMS-040-KL.scn</span></td><td><span class="ndt-file" title="PROJECT/01292026/AMS-040/AMS-040-KL.CSV">AMS-040-KL.CSV</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="4">AMS-041-9TRANSDUCER-SPEED-125<div class="ndt-gone">no joint on this rig answers to AMS-041-9TRANSDUCER-SPEED-125 or 041-9TRANSDUCER-SPEED-125 or 9TRANSDUCER-SPEED-125</div></td><td>Main Tube</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-file" title="PROJECT/02022026/AMS-041-9TRANSDUCER-SPEED-125-MW.scn">AMS-041-9TRANSDUCER-SPEED-125-MW.scn</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim">S1</td></tr><tr class="ndt-row"><td>Mud Boost</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-gone">missing</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim"></td></tr><tr class="ndt-row"><td>Choke Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-gone">missing</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim"></td></tr><tr class="ndt-row"><td>Kill Line</td><td><span class="ndt-pill off">no</span></td><td><span class="ndt-gone">missing</span></td><td><span class="ndt-gone">missing</span></td><td class="ndt-num ndt-dim"></td></tr></tbody></table></div></div>
+</div>
+
+<div class="panel">
+  <div class="panel-header">THE JOINTS &mdash; GIRTH WELDS VIEW</div>
+  <div class="panel-body"><div class="ndt-scroll"><table class="ndt-table"><thead><tr><th class="ndt-sort on up" data-ndt-sort="joint">Joint<span class="ndt-arrow"></span></th><th>Weld</th><th>Component</th><th>Scan</th><th class="ndt-sort" data-ndt-sort="state"><span class="ndt-arrow"></span></th><th>Scan file</th></tr></thead><tbody><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-001</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-002</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-003</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-B0X-GW.wld">AMS-003-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-003/AMS-003-MID-GW.wld">AMS-003-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-004</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-005</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-006</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-B0X-GW.wld">AMS-006-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-006/AMS-006-MID-GW.wld">AMS-006-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-007</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-008</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-009</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-B0X-GW.wld">AMS-009-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-009/AMS-009-MID-GW.wld">AMS-009-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-010</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-011</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-012</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-B0X-GW.wld">AMS-012-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-012/AMS-012-MID-GW.wld">AMS-012-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-013</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-014</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-015</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-B0X-GW.wld">AMS-015-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-015/AMS-015-MID-GW.wld">AMS-015-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-016</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-017</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-018</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-B0X-GW.wld">AMS-018-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-018/AMS-018-MID-GW.wld">AMS-018-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-019</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-020</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-021</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-B0X-GW.wld">AMS-021-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-021/AMS-021-MID-GW.wld">AMS-021-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-022</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-023</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-024</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-B0X-GW.wld">AMS-024-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-024/AMS-024-MID-GW.wld">AMS-024-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-025</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-026</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-027</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-B0X-GW.wld">AMS-027-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-027/AMS-027-MID-GW.wld">AMS-027-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-028</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-029</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-030</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-B0X-GW.wld">AMS-030-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-030/AMS-030-MID-GW.wld">AMS-030-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-031</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-032</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-033</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-B0X-GW.wld">AMS-033-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-033/AMS-033-MID-GW.wld">AMS-033-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-034</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-035</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-036</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-B0X-GW.wld">AMS-036-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-036/AMS-036-MID-GW.wld">AMS-036-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-037</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-038</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="2">AMS-039</td><td>Girth weld, box end</td><td class="ndt-dim">box</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-B0X-GW.wld">AMS-039-B0X-GW.wld</span></td></tr><tr class="ndt-row"><td>Girth weld, mid joint</td><td class="ndt-dim">mainTube</td><td class="ndt-num ndt-dim">S1</td><td><span class="ndt-pill on">have</span></td><td><span class="ndt-file" title="PROJECT/01022026/AMS-039/AMS-039-MID-GW.wld">AMS-039-MID-GW.wld</span></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-040</td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr><tr class="ndt-row ndt-first"><td class="ndt-joint" rowspan="1">AMS-041-9TRANSDUCER-SPEED-125<div class="ndt-gone">no joint on this rig answers to AMS-041-9TRANSDUCER-SPEED-125 or 041-9TRANSDUCER-SPEED-125 or 9TRANSDUCER-SPEED-125</div></td><td class="ndt-dim" colspan="4">no girth welds</td><td></td></tr></tbody></table></div></div>
+</div>
+
+<details class="ndt-fold">
+  <summary><span class="ndt-fold-name">CALIBRATION RUNS (8)</span>
+  <span class="ndt-fold-note">19.2 MB</span></summary>
+  <div class="ndt-fold-body"><div class="ndt-scroll"><table class="ndt-table"><thead><tr><th>File</th><th>Size</th><th>Why</th><th></th><th></th></tr></thead><tbody><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-001-CAL5-MW.scn">AMS-001-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">empty</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="0">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-002-CAL5-MW.scn">AMS-002-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="1">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-003-CAL5-MW.scn">AMS-003-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="2">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-004-CAL5-MW.scn">AMS-004-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="3">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-005-CAL5-MW.scn">AMS-005-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="4">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-006-CAL5-MW.scn">AMS-006-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="5">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-007-CAL5-MW.scn">AMS-007-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="6">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/CAL/AMS-008-CAL5-MW.scn">AMS-008-CAL5-MW.scn</span><div class="ndt-dim">PROJECT/CAL</div></td><td class="ndt-num ndt-dim">2.3 MB</td><td class="ndt-dim">calibration run</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="7">put it right</button></td></tr></tbody></table></div></div>
+</details>
+
+<details class="ndt-fold">
+  <summary><span class="ndt-fold-name">SET ASIDE (2)</span>
+  <span class="ndt-fold-note">7.1 MB</span></summary>
+  <div class="ndt-fold-body"><div class="ndt-scroll"><table class="ndt-table"><thead><tr><th>File</th><th>Size</th><th>Why</th><th></th><th></th></tr></thead><tbody><tr><td><span class="ndt-file" title="PROJECT/notes.txt">notes.txt</span><div class="ndt-dim">PROJECT</div></td><td class="ndt-num ndt-dim">50.0 KB</td><td class="ndt-dim">not a scan or a data export (.txt); expected .csv, .scn, .wld</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="8">put it right</button></td></tr><tr><td><span class="ndt-file" title="PROJECT/REGATED FILES/report.pdf">report.pdf</span><div class="ndt-dim">PROJECT/REGATED FILES</div></td><td class="ndt-num ndt-dim">50.0 KB</td><td class="ndt-dim">not a scan or a data export (.pdf); expected .csv, .scn, .wld</td><td></td><td><button class="ndt-act" type="button" data-ndt-fix="9">put it right</button></td></tr></tbody></table></div></div>
+</details>
+
+</div></body></html>
