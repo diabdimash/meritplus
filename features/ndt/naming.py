@@ -66,7 +66,13 @@ FIRST_SCAN = 'S1'
 PRACTICE = ('TEST', 'ELEM')
 
 #: What a scanner writes and what its export is.
-KINDS = {'.scn': 'scan', '.csv': 'data'}
+#:
+#: .wld stands beside .scn rather than under it: it is what the weld scanner
+#: writes, and a weld recorded in one is exactly as much evidence as a weld
+#: recorded in the other. Nothing downstream asks which, only whether there is
+#: a scan, so a joint whose welds came off the weld scanner counts the same as
+#: one whose welds came off the other.
+KINDS = {'.scn': 'scan', '.wld': 'scan', '.csv': 'data'}
 
 #: How few pieces a joint id may have. One.
 #:
@@ -98,7 +104,8 @@ class Name:
     scan: str
     #: A calibration run rather than a result.
     calibration: bool
-    #: 'scan' for .scn, 'data' for .csv.
+    #: 'scan' for .scn and .wld, 'data' for .csv. What the file is, not which
+    #: machine wrote it: nothing downstream cares which of the two it was.
     kind: str
     #: Empty when the name was understood, otherwise why it was not.
     trouble: str = ''
@@ -329,7 +336,8 @@ def read(filename: str, practice: bool = True,
                     kind=KINDS.get(ext, ''), trouble=why)
 
     if ext not in KINDS:
-        return bad(f'not a scan or a data export ({ext or "no extension"})')
+        return bad(f'not a scan or a data export ({ext or "no extension"}); '
+                   f'expected ' + ', '.join(sorted(KINDS)))
 
     upper = stem.upper()
     if practice:

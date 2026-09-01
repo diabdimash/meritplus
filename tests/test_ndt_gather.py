@@ -203,3 +203,24 @@ def test_however_many_land_in_one_weld():
     got = gather.gather(files)
     ok, out = got.accounted
     assert ok and out == 6
+
+
+def test_a_weld_off_the_weld_scanner_counts_the_same():
+    got = gather.gather(['TO-AMS-008-BOX-GW.wld', 'TO-AMS-008-MID-GW.scn'])
+    welds = got.joints[0].welds
+    assert len(welds) == 2 and all(w.complete for w in welds)
+    ok, out = got.accounted
+    assert ok and out == 2
+
+
+def test_a_wld_and_a_scn_for_one_weld_keep_both():
+    got = gather.gather(['TO-AMS-008-BOX-GW.scn', 'TO-AMS-008-BOX-GW.wld'])
+    weld = got.joints[0].welds[0]
+    assert weld.complete and len(weld.spares) == 1
+    ok, out = got.accounted
+    assert ok and out == 2
+
+
+def test_a_wld_completes_a_tube_with_its_export():
+    got = gather.gather(['TO-AMS-008-MW.wld', 'TO-AMS-008-MW.csv'])
+    assert got.joints[0].pieces['MW'].complete

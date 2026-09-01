@@ -304,3 +304,29 @@ def test_the_path_is_the_identity_and_the_name_is_what_is_shown():
 def test_backslashes_are_a_separator_too():
     got = naming.read(r'PROJECT\RHI-DODI-53731\MW.scn')
     assert got.joint == 'RHI-DODI-53731' and got.shown == 'MW.scn'
+
+
+# -- the weld scanner writes .wld ------------------------------------------
+
+def test_a_wld_is_a_scan_like_a_scn():
+    got = naming.read('AMS-008-BOX-GW.wld')
+    assert got.understood and got.kind == 'scan'
+    assert got.what == 'GW' and got.where == 'BOX'
+
+
+def test_case_does_not_matter_on_the_extension_either():
+    assert naming.read('AMS-008-MW.WLD').kind == 'scan'
+    assert naming.read('AMS-008-MW.CSV').kind == 'data'
+
+
+def test_a_line_scan_can_be_a_wld_too():
+    """Nothing here decides which machine may write which kind of file."""
+    got = naming.read('AMS-008-MW.wld')
+    assert got.understood and got.what == 'MW' and got.kind == 'scan'
+
+
+def test_the_refusal_says_what_it_would_have_taken():
+    got = naming.read('notes.txt')
+    assert not got.understood
+    for ext in ('.scn', '.wld', '.csv'):
+        assert ext in got.trouble
