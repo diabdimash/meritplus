@@ -81,6 +81,49 @@ def _runs(joint_id: str):
                 yield run
 
 
+#: How many leading characters two joint labels must share before one is
+#: preferred over another. Two, which is what tells AMA from LGS while still
+#: forgiving AMA for AMS.
+SAME_FAMILY = 2
+
+
+def _shared_start(a: str, b: str) -> int:
+    """How many leading characters two labels have in common."""
+    at = 0
+    while at < len(a) and at < len(b) and a[at] == b[at]:
+        at += 1
+    return at
+
+
+def _closest(joint_id: str, found: List['Riser']):
+    """
+    The one of these the file most likely meant, or None if it is a toss-up.
+
+    Reached only when the digits alone matched several joints, which happens
+    because a prefix was mistyped: AMA-026 in the files, and the rig holding
+    both AMS-026 and LGS-026. Those are not equally good answers. AMA and AMS
+    agree for two characters and AMA and LGS agree for none, so one of them is
+    a mistyped letter and the other is a different joint entirely.
+
+    Scored against every run of the id, so a date or a project code written in
+    front does not hide the part that resembles the joint. If nothing shares a
+    beginning, or two share the same amount of it, this returns None and the
+    page asks rather than picks.
+    """
+    runs = [loose(r) for r in _runs(joint_id)]
+    best, score = [], 0
+    for riser in found:
+        theirs = loose(riser.number)
+        mine = max((_shared_start(r, theirs) for r in runs), default=0)
+        if mine > score:
+            best, score = [riser], mine
+        elif mine == score:
+            best.append(riser)
+    if score >= SAME_FAMILY and len(best) == 1:
+        return best[0], score
+    return None, score
+
+
 def _numberish(text) -> bool:
     """
     Whether this is a joint number at all, rather than a word with a digit in.
@@ -214,9 +257,23 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
                 placed = Match(joint=joint, riser=found[0], how=how)
                 break
             if len(found) > 1:
+                # Several joints answer to the same digits. Before giving up,
+                # see whether one of them starts the way this file does.
+                near, shared = _closest(joint.id, found)
+                if near is not None:
+                    placed = Match(joint=joint, riser=near,
+                                   how=f'joint number, and the first {shared} '
+                                       f'characters agree')
+                    break
+                # Two different reasons to give up, and they send somebody
+                # to look at different things. Nothing resembles this file, or
+                # several things resemble it equally.
+                why = ('several of them start the way this one does'
+                       if shared >= SAME_FAMILY else
+                       'none of them starts the way this one does')
                 placed = Match(joint=joint, candidates=list(found),
                                how=f'{len(found)} joints share this '
-                                   f'{how.split(",")[0]}')
+                                   f'{how.split(",")[0]}, and {why}')
                 break
         # Say what was looked for, not just the last piece of it. "No joint
         # numbered 091" is puzzling when the joint on the rig is AMS-091 and

@@ -283,3 +283,58 @@ def test_the_longest_run_merit_knows_still_wins():
            {'id': 'b', 'jointNumber': 'AMS-008', 'serialNumber': 'y'}]
     got = gather.gather(['AMS-008-B-MW.scn'])
     assert match.resolve(got.joints, rig)[0].riser.number == 'AMS-008-B'
+
+
+# -- a mistyped prefix is not the same as a different family ---------------
+#
+# AMA-026 in the files, and the rig holding both AMS-026 and LGS-026. On the
+# digits alone those are equally good answers and the page asked. They are not
+# equally good: AMA and AMS agree for two characters and AMA and LGS agree for
+# none, so one is a mistyped letter and the other is a different joint.
+
+FAMILIES = [{'id': 'a', 'jointNumber': 'AMS-026', 'serialNumber': 'x'},
+            {'id': 'b', 'jointNumber': 'LGS-026', 'serialNumber': 'y'}]
+
+
+def placed_on(joint_id, rig=FAMILIES):
+    got = gather.gather([f'{joint_id}-MW.scn'])
+    return match.resolve(got.joints, rig)[0]
+
+
+def test_a_mistyped_letter_lands_on_the_joint_it_resembles():
+    found = placed_on('AMA-026')
+    assert found.placed and found.riser.number == 'AMS-026'
+    assert 'first 2 characters agree' in found.how
+
+
+def test_a_date_in_front_does_not_hide_the_resemblance():
+    found = placed_on('01022026-AMA-026')
+    assert found.placed and found.riser.number == 'AMS-026'
+
+
+def test_an_exact_number_is_never_second_guessed():
+    assert placed_on('AMS-026').riser.number == 'AMS-026'
+    assert placed_on('LGS-026').riser.number == 'LGS-026'
+    assert placed_on('AMS-026').how == 'joint number'
+
+
+def test_resembling_nothing_still_asks():
+    found = placed_on('XXX-026')
+    assert found.ambiguous
+    assert 'none of them starts the way this one does' in found.how
+
+
+def test_resembling_two_things_equally_still_asks():
+    """AMA shares AM with both AMS and AMT. A tie is not an answer."""
+    rig = FAMILIES + [{'id': 'c', 'jointNumber': 'AMT-026',
+                       'serialNumber': 'z'}]
+    found = placed_on('AMA-026', rig)
+    assert found.ambiguous
+    assert 'several of them start the way this one does' in found.how
+
+
+def test_one_shared_letter_is_not_enough():
+    """A single letter in common is a coincidence, not a family."""
+    rig = [{'id': 'a', 'jointNumber': 'ABC-026', 'serialNumber': 'x'},
+           {'id': 'b', 'jointNumber': 'LGS-026', 'serialNumber': 'y'}]
+    assert placed_on('AXX-026', rig).ambiguous
