@@ -18,6 +18,7 @@ anything done here can be undone and nothing is lost by doing it wrong.
 """
 
 import html as html_lib
+import re
 from typing import Dict, List, Optional
 
 from nicegui import ui
@@ -107,6 +108,65 @@ CSS = """
 .ndt-skip:hover { border-color: var(--text-faint); }
 .ndt-skip.on { border-color: #b4232a; color: #b4232a; }
 .ndt-treebox { max-height: 380px; overflow: auto; padding: 4px 0; }
+
+/* A panel that folds. The open state is restored from the server on every
+   redraw, because the page rebuilds itself whenever a correction is made and
+   a section somebody opened must not close under them. */
+.ndt-fold { border: 1px solid var(--border); border-radius: 8px;
+            background: var(--surface); }
+.ndt-fold + .ndt-fold { margin-top: 12px; }
+.ndt-fold > summary {
+  display: flex; align-items: baseline; gap: 10px; cursor: pointer;
+  padding: 11px 16px; list-style: none; border-radius: 8px;
+}
+.ndt-fold > summary::-webkit-details-marker { display: none; }
+.ndt-fold > summary:hover { background: var(--surface-sunken); }
+.ndt-fold > summary::before {
+  content: ''; width: 0; height: 0; flex: none; align-self: center;
+  border-left: 5px solid var(--text-faint);
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform .12s ease;
+}
+.ndt-fold[open] > summary::before { transform: rotate(90deg); }
+.ndt-fold[open] > summary { border-bottom: 1px solid var(--border);
+                            border-radius: 8px 8px 0 0; }
+.ndt-fold-name {
+  font-size: .7rem; font-weight: 640; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text);
+}
+/* What the section says while it is shut, so it does not have to be opened
+   to be understood. */
+/* The spacing lives here rather than on the summary's flex gap: both spans
+   are emitted in one ui.html, which wraps them in a div of its own, so they
+   are one flex item and the gap never falls between them. */
+.ndt-fold-note { font-size: .76rem; color: var(--text-muted);
+                 margin-left: 10px; }
+.ndt-fold > summary > div { display: contents; }
+.ndt-fold-body { padding: 14px 16px; }
+
+/* A sortable heading. The arrow is drawn rather than typed, and only the
+   column being sorted shows one. */
+.ndt-sort { cursor: pointer; user-select: none; white-space: nowrap; }
+.ndt-sort:hover { color: var(--text); }
+.ndt-sort .ndt-arrow {
+  display: inline-block; width: 0; height: 0; margin-left: 5px;
+  border-left: 3.5px solid transparent; border-right: 3.5px solid transparent;
+}
+.ndt-sort.up .ndt-arrow { border-bottom: 4px solid var(--text-muted); }
+.ndt-sort.down .ndt-arrow { border-top: 4px solid var(--text-muted); }
+.ndt-sort.on { color: var(--text); }
+
+/* The figures across the top. A grid rather than a flex row so they line up
+   in columns when they wrap, instead of drifting. */
+.ndt-figures {
+  display: grid; gap: 18px 26px;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+.ndt-fig-n { font-size: 1.5rem; font-weight: 620; line-height: 1.1; }
+.ndt-fig-l { font-size: .74rem; color: var(--text-muted); }
+.ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
+.ndt-fig.done .ndt-fig-n { color: #2f7d5f; }
+.ndt-fig.owed .ndt-fig-n { color: #9c6329; }
 </style>
 """
 
@@ -138,7 +198,8 @@ _several_rigs = False
 
 
 def joints_table(matches: List, found: gather.Gathering,
-                 only_unfinished: bool, on_pick) -> None:
+                 only_unfinished: bool, on_pick,
+                 order: str = 'joint', down: bool = False) -> None:
     """
     One row per joint per tube. Four rows a joint, always.
 
@@ -151,8 +212,9 @@ def joints_table(matches: List, found: gather.Gathering,
     _several_rigs = len({m.riser.rig for m in matches
                          if getattr(m, 'placed', False) and m.riser.rig}) > 1
 
-    shown = [m for m in matches
-             if not only_unfinished or not m.joint.complete]
+    shown = in_order([m for m in matches
+                      if not only_unfinished or not m.joint.complete],
+                     order, down)
     if not shown:
         ui.label('Nothing to show. Every joint reported here is complete.') \
             .classes('ndt-dim text-sm')
@@ -182,11 +244,13 @@ def joints_table(matches: List, found: gather.Gathering,
                 f'</tr>')
 
     ui.html(
-        '<div class="ndt-scroll"><table class="ndt-table">'
-        '<thead><tr>'
-        '<th>Joint</th><th>Line</th><th></th>'
-        '<th>Scan file</th><th>Data export</th><th>Scan</th>'
-        '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+        '<div class="ndt-scroll"><table class="ndt-table"><thead><tr>'
+        + _heading('Joint', 'joint', order, down)
+        + '<th>Line</th>'
+        + _heading('', 'state', order, down)
+        + '<th>Scan file</th><th>Data export</th>'
+        + _heading('Scan', 'files', order, down)
+        + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
 
 
 def _on_merit(placed) -> str:
@@ -231,7 +295,8 @@ def _joint_cell(placed, joint: gather.Joint, span: int = 4) -> str:
     return (f'<td class="ndt-joint" rowspan="{span}">{_esc(head)}{under}</td>')
 
 
-def welds_table(matches: List) -> None:
+def welds_table(matches: List, order: str = 'joint',
+                down: bool = False) -> None:
     """
     The girth welds, on their own and grouped by joint.
 
@@ -246,7 +311,7 @@ def welds_table(matches: List) -> None:
     this joint got" is answered by looking at one block.
     """
     rows = []
-    for placed in matches:
+    for placed in in_order(matches, order, down):
         welds = sorted(placed.joint.welds,
                        key=lambda w: (_PLACE_ORDER.get(w.where or '', 9),
                                       w.scan_no))
@@ -280,10 +345,12 @@ def welds_table(matches: List) -> None:
         ui.label('No girth welds in this campaign.').classes('ndt-dim text-sm')
         return
     ui.html(
-        '<div class="ndt-scroll"><table class="ndt-table">'
-        '<thead><tr><th>Joint</th><th>Weld</th><th>Component</th>'
-        '<th>Scan</th><th></th><th>Scan file</th>'
-        '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+        '<div class="ndt-scroll"><table class="ndt-table"><thead><tr>'
+        + _heading('Joint', 'joint', order, down)
+        + '<th>Weld</th><th>Component</th><th>Scan</th>'
+        + _heading('', 'state', order, down)
+        + '<th>Scan file</th>'
+        + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
 
 
 #: Along the joint, box to pin, rather than alphabetically.
@@ -374,7 +441,20 @@ WIRING = """
 (function () {
   if (window.__ndtFix) { return; }
   window.__ndtFix = true;
+  /* A section opening or closing. `toggle` does not bubble, so this listens
+     in the capture phase; without that the server never hears about it and a
+     redraw shuts everything somebody had opened. */
+  document.addEventListener('toggle', function (e) {
+    var fold = e.target;
+    if (fold && fold.dataset && fold.dataset.ndtFold) {
+      emitEvent('ndt_fold', {id: fold.dataset.ndtFold, open: fold.open});
+    }
+  }, true);
+
   document.addEventListener('click', function (e) {
+    var sort = e.target.closest && e.target.closest('[data-ndt-sort]');
+    if (sort) { emitEvent('ndt_sort', sort.dataset.ndtSort); return; }
+
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
 
@@ -459,3 +539,71 @@ def _size(sizes: Optional[Dict[str, int]], path: str) -> str:
         if size >= step:
             return f'{size / step:.1f} {unit}'
     return f'{size} B'
+
+
+# ---------------------------------------------------------------- sorting
+
+#: How the joints can be ordered, and what each answer means. Ordered by a
+#: joint rather than by a row: a joint owns four rows in the lines table and
+#: sorting them apart would take a joint to pieces.
+ORDERS = {
+    'joint': 'Joint',
+    'rig': 'Rig',
+    'state': 'How much is done',
+    'files': 'Files',
+}
+
+
+def _natural(text: str):
+    """
+    Sort AMS-9 before AMS-10.
+
+    Joint numbers are digits inside words, and compared as text 10 comes
+    before 9. Split into runs, the numbers compare as numbers.
+    """
+    out = []
+    for run in re.findall(r'\d+|\D+', str(text or '').upper()):
+        out.append((1, int(run), '') if run.isdigit() else (0, 0, run))
+    return out
+
+
+def _key_for(order: str):
+    """One joint's place in the order somebody asked for."""
+    def joint(m):
+        return _natural(_head_of(m))
+
+    def rig(m):
+        return (_rig_of(m), _natural(_head_of(m)))
+
+    def state(m):
+        # Finished last when ascending, because the ones with work left are
+        # what the page is for. Within a state, by joint.
+        return (len(m.joint.done), _natural(_head_of(m)))
+
+    def files(m):
+        return (m.joint.files, _natural(_head_of(m)))
+
+    return {'joint': joint, 'rig': rig, 'state': state, 'files': files}         .get(order, joint)
+
+
+def _head_of(m) -> str:
+    """What the joint is called on screen, which is what sorting must follow."""
+    if getattr(m, 'placed', False) and m.riser.number:
+        return m.riser.number
+    return m.joint.id
+
+
+def _rig_of(m) -> str:
+    return m.riser.rig if getattr(m, 'placed', False) else ''
+
+
+def in_order(matches: List, order: str, down: bool) -> List:
+    """The joints in the order asked for. Stable, so equal rows keep their place."""
+    return sorted(matches, key=_key_for(order), reverse=bool(down))
+
+
+def _heading(label: str, key: str, order: str, down: bool) -> str:
+    """One sortable column heading, saying whether it is the one in force."""
+    on = ' on ' + ('down' if down else 'up') if key == order else ''
+    return (f'<th class="ndt-sort{on}" data-ndt-sort="{key}">{_esc(label)}'
+            f'<span class="ndt-arrow"></span></th>')

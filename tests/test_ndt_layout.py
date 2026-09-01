@@ -459,3 +459,90 @@ class _Capture:
 
     def classes(self, *_a, **_k):
         return self
+
+
+# -- ordering, searching, and sections that stay as they were left ---------
+
+def _rows(joint_ids, unfinished=()):
+    files = []
+    for j in joint_ids:
+        for w in gather.OWED:
+            files.append(f'{j}-{w}.scn')
+            if not (j in unfinished and w == 'KL'):
+                files.append(f'{j}-{w}.csv')
+    got = gather.gather(files)
+    return [SimpleNamespace(joint=j, placed=False, riser=None,
+                            how='no rig chosen') for j in got.joints]
+
+
+def test_joints_sort_the_way_a_person_counts():
+    """AMS-9 before AMS-10, which sorting as text gets backwards."""
+    from features.ndt import report
+    shown = _rows(['AMS-9', 'AMS-10', 'AMS-2'])
+    order = [m.joint.id for m in report.in_order(shown, 'joint', False)]
+    assert order == ['AMS-2', 'AMS-9', 'AMS-10']
+
+
+def test_sorting_by_how_much_is_done_puts_the_work_first():
+    """The whole reason that order exists."""
+    from features.ndt import report
+    shown = _rows(['AMS-1', 'AMS-2', 'AMS-3'], unfinished={'AMS-2'})
+    order = [m.joint.id for m in report.in_order(shown, 'state', False)]
+    assert order[0] == 'AMS-2'
+
+
+def test_sorting_can_be_turned_round():
+    from features.ndt import report
+    shown = _rows(['AMS-1', 'AMS-2', 'AMS-3'])
+    up = [m.joint.id for m in report.in_order(shown, 'joint', False)]
+    down = [m.joint.id for m in report.in_order(shown, 'joint', True)]
+    assert up == list(reversed(down))
+
+
+def test_every_offered_order_is_one_the_code_knows():
+    from features.ndt import report
+    shown = _rows(['AMS-1'])
+    for key in report.ORDERS:
+        assert report.in_order(shown, key, False)
+
+
+def test_a_search_matches_a_joint_or_a_filename():
+    """
+    "Which joint was that scan on" is asked at least as often as "show me
+    joint 26", so the filenames are searched too.
+    """
+    from features.ndt import page
+    shown = _rows(['AMS-1', 'AMS-2'])
+    state = {'look': 'AMS-2'}
+    assert len(page._looked_for(state, shown)) == 1
+    state = {'look': 'AMS-1-KL.scn'}
+    assert len(page._looked_for(state, shown)) == 1
+    state = {'look': ''}
+    assert len(page._looked_for(state, shown)) == 2
+
+
+def test_a_search_that_matches_nothing_says_so_rather_than_showing_all():
+    from features.ndt import page
+    shown = _rows(['AMS-1'])
+    assert page._looked_for({'look': 'nothing like this'}, shown) == []
+
+
+def test_a_section_left_open_is_still_open_after_a_redraw():
+    """
+    The page rebuilds itself whenever a correction is made, and a section
+    somebody opened must not shut under them.
+    """
+    from features.ndt import page
+    state = {}
+    page._folded(state, {'id': 'cal', 'open': True})
+    assert state['open']['cal'] is True
+    page._folded(state, {'id': 'cal', 'open': False})
+    assert state['open']['cal'] is False
+
+
+def test_nonsense_from_the_browser_does_not_raise():
+    from features.ndt import page
+    state = {}
+    for junk in (None, 'x', 42, {}, {'id': ''}):
+        page._folded(state, junk)
+    assert state.get('open', {}) == {}

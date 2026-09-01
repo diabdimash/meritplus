@@ -67,6 +67,10 @@ def create_ndt_page():
             'plan': layout.Plan(),
             'again': 0,       # duplicates ignored on the last drop
             'view': 'lines',  # which table is showing
+            'order': 'joint',  # which column the table is by
+            'down': False,
+            'look': '',       # the joint being searched for
+            'open': {},       # which sections are unfolded
             'hide_done': False,
             'owner': mine.id,
         }
@@ -77,6 +81,10 @@ def create_ndt_page():
     # the upgrade being invisible.
     state.setdefault('sites', [])
     state.setdefault('sizes', {})
+    state.setdefault('open', {})
+    state.setdefault('order', 'joint')
+    state.setdefault('down', False)
+    state.setdefault('look', '')
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -247,7 +255,85 @@ def _forget(state: dict):
     _rematch(state)
 
 
+# ---------------------------------------------------------------- the folds
+
+def _fold(state: dict, key: str, name: str, note: str = '',
+          shut_by_default: bool = True):
+    """
+    A section that folds, remembering whether somebody had it open.
+
+    The page rebuilds itself whenever a correction is made, so an open section
+    would shut under the person who opened it. The state is kept here and put
+    back on the element, and the browser tells us when it changes.
+
+    Reference material starts shut and the answer starts open. What a shut
+    section says on its summary line matters more than it looks: a section
+    that has to be opened to find out whether it is worth opening is a section
+    everybody opens.
+    """
+    opened = state.setdefault('open', {})
+    is_open = opened.get(key, not shut_by_default)
+    panel = ui.element('details').classes('ndt-fold w-full')
+    panel._props['data-ndt-fold'] = key
+    if is_open:
+        panel._props['open'] = True
+    with panel:
+        with ui.element('summary'):
+            ui.html(f'<span class="ndt-fold-name">{report._esc(name)}</span>'
+                    + (f'<span class="ndt-fold-note">{report._esc(note)}</span>'
+                       if note else ''))
+        body = ui.element('div').classes('ndt-fold-body')
+    return body
+
+
+def _folded(state: dict, said):
+    """The browser saying a section was opened or shut."""
+    if not isinstance(said, dict):
+        return
+    key = str(said.get('id') or '')
+    if key:
+        state.setdefault('open', {})[key] = bool(said.get('open'))
+
+
+def _sorted_by(state: dict, column):
+    """
+    A heading was clicked: sort by it, or turn it round if it already is.
+
+    Turning it round on a second click is what everybody expects and what
+    nothing tells them, so it is the behaviour rather than a tooltip.
+    """
+    column = str(column or '')
+    if not column:
+        return
+    if state.get('order') == column:
+        state['down'] = not state.get('down')
+    else:
+        state['order'], state['down'] = column, False
+    _draw(state)
+
+
 # ------------------------------------------------------------ what to scan
+
+def _setup_note(state: dict) -> str:
+    """
+    What the setup section says while it is shut.
+
+    A section that has to be opened to find out whether it is worth opening is
+    a section everybody opens, so the three things it decides are written on
+    the outside of it.
+    """
+    plan = state['plan']
+    said = []
+    said.append(f'labels like {plan.joint_shape}' if plan.joint_shape
+                else 'labels worked out per file')
+    if plan.skip:
+        said.append(f'{len(plan.skip)} folder'
+                    f'{"" if len(plan.skip) == 1 else "s"} ignored')
+    named = [d for d, r in plan.roles.items() if r in layout.READ_FROM]
+    if named:
+        said.append(f'{len(named)} level{"" if len(named) == 1 else "s"} named')
+    return ' · '.join(said)
+
 
 def _setup(state: dict):
     """
@@ -265,18 +351,16 @@ def _setup(state: dict):
     shape, found = state.get('shape'), state.get('survey')
     if shape is None or not shape.files or state.get('tree') is None:
         return
-    with ui.element('div').classes('panel w-full'):
-        ui.label('3  WHAT TO SCAN').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            section('HOW JOINTS ARE LABELLED')
-            with group():
-                _shape(state)
-            section('FOLDERS TO IGNORE')
-            with group():
-                _ignore(state, shape)
-            section('WHAT THE LEVELS ARE')
-            with group():
-                _structure(state, found)
+    with _fold(state, 'setup', '3  HOW TO READ THEM', _setup_note(state)):
+        section('HOW JOINTS ARE LABELLED')
+        with group():
+            _shape(state)
+        section('FOLDERS TO IGNORE')
+        with group():
+            _ignore(state, shape)
+        section('WHAT THE LEVELS ARE')
+        with group():
+            _structure(state, found)
 
 
 def _shape(state: dict):
@@ -503,12 +587,13 @@ def _draw(state: dict):
         _tables(state, found)
         _unplaced(state, found)
         if found.calibrations:
-            _aside_panel(state, 'Calibration runs', found.calibrations,
+            _aside_panel(state, 'cal', 'CALIBRATION RUNS',
+                         found.calibrations,
                          'Kept because they were in the folder. A calibration '
                          'proves the kit was working, not that a joint was '
                          'scanned, so none of these count towards a joint.')
         if found.review:
-            _aside_panel(state, 'Set aside', found.review,
+            _aside_panel(state, 'aside', 'SET ASIDE', found.review,
                          'Nothing here was thrown away. Each says why it could '
                          'not be read. Put one right and the counts above '
                          'change.')
@@ -528,15 +613,16 @@ def _headline(state: dict, found: gather.Gathering):
 
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('panel-body'):
-            with ui.element('div').style(
-                    'display: flex; gap: 30px; flex-wrap: wrap; '
-                    'align-items: baseline;'):
+            with ui.element('div').classes('ndt-figures'):
                 _figure(f'{tally["complete"]} of {tally["joints"]}',
-                        'joints complete')
+                        'joints complete',
+                        tone=('done' if tally['complete'] == tally['joints']
+                              and tally['joints'] else 'owed'))
                 for what in gather.OWED:
                     owed = tally['joints'] - tally[what]
                     _figure(str(tally[what]), naming.LINES[what].lower(),
-                            f'{owed} owed' if owed else 'all in')
+                            f'{owed} owed' if owed else 'all in',
+                            'owed' if owed else 'done')
                 _figure(f'{tally["welded"]} of {tally["joints"]}',
                         'joints with a weld',
                         f'{tally["welds"]} girth weld'
@@ -572,13 +658,19 @@ def _corrections_note(state: dict):
             .props('flat dense no-caps')
 
 
-def _figure(number: str, label: str, note: str = ''):
-    with ui.element('div'):
-        ui.label(number).style('font-size: 1.5rem; font-weight: 620; '
-                               'line-height: 1.1;')
-        ui.label(label).classes('text-xs').style('color: var(--text-muted);')
-        if note:
-            ui.label(note).classes('text-xs ndt-dim')
+def _figure(number: str, label: str, note: str = '', tone: str = ''):
+    """
+    One number, what it counts, and what is left.
+
+    Coloured only where there is something to say: a line with everything in
+    reads green and one with work owed reads amber, so the row can be scanned
+    rather than read.
+    """
+    with ui.element('div').classes(f'ndt-fig {tone}'):
+        ui.html(f'<div class="ndt-fig-n">{report._esc(number)}</div>'
+                f'<div class="ndt-fig-l">{report._esc(label)}</div>'
+                + (f'<div class="ndt-fig-note">{report._esc(note)}</div>'
+                   if note else ''))
 
 
 def _unplaced(state: dict, found: gather.Gathering):
@@ -595,14 +687,15 @@ def _unplaced(state: dict, found: gather.Gathering):
             if not getattr(m, 'placed', False)] if state['matches'] else []
     if not lost:
         return
-    with ui.element('div').classes('panel w-full'):
-        ui.label(f'Not on this rig ({len(lost)})').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            hint('Either a joint the roster does not have, which wants a joint '
-                 'chosen for it, or not a joint at all. A name read wrongly '
-                 'can invent one.')
-            for placed in lost:
-                _unplaced_row(state, placed)
+    chosen = sum(1 for m in lost if m.joint.id in state['edits'].riser)
+    with _fold(state, 'lost', f'NOT ON THIS RIG ({len(lost)})',
+               f'{chosen} settled by hand' if chosen else '',
+               shut_by_default=False):
+        hint('Either a joint the roster does not have, which wants a joint '
+             'chosen for it, or not a joint at all. A name read wrongly can '
+             'invent one.')
+        for placed in lost:
+            _unplaced_row(state, placed)
 
 
 def _unplaced_row(state: dict, placed):
@@ -693,28 +786,70 @@ def _disown(state: dict, joint_id: str):
 
 
 def _tables(state: dict, found: gather.Gathering):
-    shown = _shown(state)
+    """
+    The answer: every joint, tube by tube, or weld by weld.
+
+    The one section that does not fold. Everything else on the page is either
+    what was put in or reference material; this is what somebody came for.
+    """
+    shown = _looked_for(state, _shown(state))
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('panel-header').style(
-                'display: flex; gap: 16px; align-items: center;'):
-            ui.label('The files, joint by joint')
+                'display: flex; gap: 14px; align-items: center; '
+                'flex-wrap: wrap;'):
+            ui.label('THE JOINTS')
             ui.space()
+            ui.input(placeholder='find a joint or a file',
+                     value=state['look'],
+                     on_change=lambda e: _set(state, 'look', e.value))                 .props('outlined dense clearable hide-bottom-space')                 .style('min-width: 210px')
             ui.toggle({'lines': 'Lines', 'welds': 'Girth welds'},
                       value=state['view'],
-                      on_change=lambda e: _set(state, 'view', e.value)) \
-                .props('dense unelevated no-caps')
+                      on_change=lambda e: _set(state, 'view', e.value))                 .props('dense unelevated no-caps')
             ui.checkbox('Only unfinished', value=state['hide_done'],
-                        on_change=lambda e: _set(state, 'hide_done', e.value)) \
-                .props('dense')
+                        on_change=lambda e: _set(state, 'hide_done', e.value))                 .props('dense')
+
         with ui.element('div').classes('panel-body'):
             if not state['matches']:
                 hint('Choose a rig above to place these on the joints Merit '
                      'holds. Until then a joint typed two ways is listed '
                      'twice, because only the roster can say they are one.')
+            if state['look'] and not shown:
+                ui.label(f'Nothing matches "{state["look"]}".')                     .classes('ndt-dim text-sm')
+                return
+            if state['look']:
+                hint(f'{len(shown)} of {len(_shown(state))} joints match '
+                     f'"{state["look"]}".')
+            order, down = state['order'], state['down']
             if state['view'] == 'welds':
-                report.welds_table(shown)
+                report.welds_table(shown, order, down)
             else:
-                report.joints_table(shown, found, state['hide_done'], None)
+                report.joints_table(shown, found, state['hide_done'], None,
+                                    order, down)
+
+
+def _looked_for(state: dict, matches):
+    """
+    The joints a search matches, by anything a person might type.
+
+    The joint as the files wrote it, the number Merit holds, the rig, and the
+    filenames themselves -- because "which joint was that scan on" is asked at
+    least as often as "show me joint 26".
+    """
+    look = str(state.get('look') or '').strip().upper()
+    if not look:
+        return matches
+
+    def hit(m):
+        bits = [m.joint.id, *m.joint.spellings]
+        if getattr(m, 'placed', False):
+            bits += [m.riser.number, m.riser.serial, m.riser.rig]
+        for piece in m.joint.pieces.values():
+            bits += [piece.scan or '', piece.data or '', *piece.spares]
+        for weld in m.joint.welds:
+            bits += [weld.scan or '', weld.data or '']
+        return any(look in str(b).upper() for b in bits if b)
+
+    return [m for m in matches if hit(m)]
 
 
 def _set(state: dict, key: str, value):
@@ -729,7 +864,7 @@ def _undo_all(state: dict):
 
 # ------------------------------------------------------- correcting a file
 
-def _aside_panel(state: dict, heading: str, items, why: str):
+def _aside_panel(state: dict, key: str, heading: str, items, why: str):
     """
     The files that count towards nothing, and the means to change that.
 
@@ -745,12 +880,27 @@ def _aside_panel(state: dict, heading: str, items, why: str):
     offset = len(held)
     held.extend(items)
 
-    with ui.element('div').classes('panel w-full'):
-        ui.label(f'{heading} ({len(items)})').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            hint(why)
-            report.aside_table(list(items), state['edits'], offset,
-                               state['sizes'])
+    with _fold(state, key, f'{heading} ({len(items)})',
+               _aside_note(state, items)):
+        hint(why)
+        report.aside_table(list(items), state['edits'], offset,
+                           state['sizes'])
+
+
+def _aside_note(state: dict, items) -> str:
+    """
+    What a shut list says about itself: how big it is, and how much of it has
+    been dealt with.
+    """
+    fixes = state['edits']
+    done = sum(1 for i in items if fixes.touched(i.filename))
+    weight = sum(state['sizes'].get(i.filename, 0) for i in items)
+    said = []
+    if done:
+        said.append(f'{done} put right')
+    if weight:
+        said.append(report._size({'x': weight}, 'x'))
+    return ' · '.join(said)
 
 
 def _fix_wiring(state: dict):
@@ -760,6 +910,10 @@ def _fix_wiring(state: dict):
           lambda event: _open_fix(state, getattr(event, 'args', None)))
     ui.on('ndt_skip',
           lambda event: _skip(state, getattr(event, 'args', None)))
+    ui.on('ndt_sort',
+          lambda event: _sorted_by(state, getattr(event, 'args', None)))
+    ui.on('ndt_fold',
+          lambda event: _folded(state, getattr(event, 'args', None)))
 
 
 def _open_fix(state: dict, at):
