@@ -395,3 +395,67 @@ def test_an_unmatched_joint_keeps_the_name_the_files_gave_it():
                               how='no joint on this rig answers to ODD-999')
     cell = report._joint_cell(nowhere, got.joints[0])
     assert 'ODD-999' in cell and 'no joint on this rig' in cell
+
+
+# -- a joint appears in both tables or neither -----------------------------
+
+def _shown(joint_ids_with_welds, joint_ids_without):
+    from features.ndt import report
+    files = []
+    for j in joint_ids_with_welds:
+        files += [f'{j}-MW.scn', f'{j}-BOX-GW.scn']
+    for j in joint_ids_without:
+        files.append(f'{j}-MW.scn')
+    got = gather.gather(files)
+    return got, [SimpleNamespace(joint=j, placed=False, riser=None,
+                                 how='no rig chosen') for j in got.joints]
+
+
+def test_a_joint_with_no_weld_is_still_listed_among_the_welds():
+    """
+    Missing from that table it reads as a joint that is not in the campaign,
+    when what is true is that nobody has welded it yet -- and "no girth welds"
+    is the answer somebody came for.
+    """
+    from features.ndt import report
+    got, shown = _shown(['AMS-001'], ['AMS-002'])
+    drawn = []
+    report.ui = _Capture(drawn)
+    try:
+        report.welds_table(shown)
+    finally:
+        import nicegui
+        report.ui = nicegui.ui
+    markup = ''.join(drawn)
+    assert 'AMS-001' in markup and 'AMS-002' in markup
+    assert 'no girth welds' in markup
+
+
+def test_the_headline_counts_joints_with_a_weld_not_just_welds():
+    """
+    "332 girth welds" over 225 joints does not say whether that is every joint
+    welded once or forty joints welded eight times.
+    """
+    from features.ndt import report
+    got, shown = _shown(['AMS-001', 'AMS-002'], ['AMS-003'])
+    tally = report.counts(shown, got)
+    assert tally['welded'] == 2
+    assert tally['joints'] == 3
+    assert tally['welds'] == 2
+
+
+class _Capture:
+    """Stands in for nicegui.ui, keeping the markup instead of drawing it."""
+
+    def __init__(self, out):
+        self._out = out
+
+    def html(self, markup):
+        self._out.append(markup)
+
+    def label(self, text):
+        self._out.append(str(text))
+        return self
+
+    def classes(self, *_a, **_k):
+        return self

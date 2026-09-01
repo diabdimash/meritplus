@@ -76,6 +76,7 @@ def create_ndt_page():
     # such key, and its page would fail on the first read rather than
     # the upgrade being invisible.
     state.setdefault('sites', [])
+    state.setdefault('sizes', {})
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -211,24 +212,37 @@ def _file_fields(state: dict):
             .props('flat dense no-caps')
 
 
-def _take(state: dict, names: List[str]) -> None:
+def _take(state: dict, arrived: List[tuple]) -> None:
     """
     Add what was just dropped to what is already there.
 
     A campaign often arrives in several drops, so they accumulate. The same
-    filename twice is the same evidence twice, and counting it twice would put
-    a second scan against a tube that only had one, so duplicates are dropped
+    path twice is the same file twice, and counting it twice would put a
+    second scan against a tube that only had one, so duplicates are dropped
     and said out loud rather than silently.
+
+    Sizes are kept beside the paths rather than in them. The path is the
+    identity of a file and the size is a fact about it; put in the same
+    string, a file that was dropped twice while somebody was still copying it
+    would be two files.
     """
     already = set(state['filenames'])
-    fresh = [n for n in names if n not in already]
-    state['again'] = len(names) - len(fresh)
+    sizes = state.setdefault('sizes', {})
+    fresh = []
+    for path, size in arrived:
+        if size is not None:
+            sizes[path] = size
+        if path not in already:
+            fresh.append(path)
+            already.add(path)
+    state['again'] = len(arrived) - len(fresh)
     state['filenames'].extend(fresh)
     _rematch(state)
 
 
 def _forget(state: dict):
     state['filenames'] = []
+    state['sizes'] = {}
     state['edits'] = corrections.Edits()
     _rematch(state)
 
@@ -523,7 +537,10 @@ def _headline(state: dict, found: gather.Gathering):
                     owed = tally['joints'] - tally[what]
                     _figure(str(tally[what]), naming.LINES[what].lower(),
                             f'{owed} owed' if owed else 'all in')
-                _figure(str(tally['welds']), 'girth welds')
+                _figure(f'{tally["welded"]} of {tally["joints"]}',
+                        'joints with a weld',
+                        f'{tally["welds"]} girth weld'
+                        f'{"" if tally["welds"] == 1 else "s"} in all')
 
             # Say what was not scanned as well as what was. Otherwise the
             # page reads 451 files read and 450 of 450 accounted for, and the
@@ -732,7 +749,8 @@ def _aside_panel(state: dict, heading: str, items, why: str):
         ui.label(f'{heading} ({len(items)})').classes('panel-header')
         with ui.element('div').classes('panel-body'):
             hint(why)
-            report.aside_table(list(items), state['edits'], offset)
+            report.aside_table(list(items), state['edits'], offset,
+                               state['sizes'])
 
 
 def _fix_wiring(state: dict):

@@ -196,7 +196,7 @@ def _on_merit(placed) -> str:
     return f'<div class="ndt-gone">{_esc(placed.how)}</div>'
 
 
-def _joint_cell(placed, joint: gather.Joint) -> str:
+def _joint_cell(placed, joint: gather.Joint, span: int = 4) -> str:
     """
     What this joint is called, written once and spanning its four rows.
 
@@ -228,7 +228,7 @@ def _joint_cell(placed, joint: gather.Joint) -> str:
             under += (f'<div class="ndt-asfiled">also typed '
                       f'{_esc(filed)}</div>')
 
-    return (f'<td class="ndt-joint" rowspan="4">{_esc(head)}{under}</td>')
+    return (f'<td class="ndt-joint" rowspan="{span}">{_esc(head)}{under}</td>')
 
 
 def welds_table(matches: List) -> None:
@@ -251,10 +251,18 @@ def welds_table(matches: List) -> None:
                        key=lambda w: (_PLACE_ORDER.get(w.where or '', 9),
                                       w.scan_no))
         if not welds:
+            # Listed anyway, saying it has none. A joint that appears in the
+            # lines table and not here reads as a joint that is not in the
+            # campaign, when what is true is that nobody has welded it yet --
+            # and "no girth welds" is the answer somebody came for.
+            rows.append(
+                f'<tr class="ndt-row ndt-first">'
+                f'{_joint_cell(placed, placed.joint, span=1)}'
+                f'<td class="ndt-dim" colspan="4">no girth welds</td>'
+                f'<td></td></tr>')
             continue
         for at, weld in enumerate(welds):
-            spot = (f'<td class="ndt-joint" rowspan="{len(welds)}">'
-                    f'{_esc(placed.joint.id)}{_on_merit(placed)}</td>'
+            spot = (_joint_cell(placed, placed.joint, span=len(welds))
                     if at == 0 else '')
             state = ('<span class="ndt-pill on">have</span>' if weld.complete
                      else '<span class="ndt-pill off">no scan</span>')
@@ -303,12 +311,17 @@ def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:
             if piece and piece.complete:
                 out[what] += 1
     out['welds'] = sum(len(m.joint.welds) for m in matches)
+    # How many joints have a weld at all, which is the question somebody
+    # actually has. "332 girth welds" over 225 joints does not say whether
+    # that is every joint welded once or forty joints welded eight times.
+    out['welded'] = sum(1 for m in matches if m.joint.welds)
     out['calibrations'] = len(found.calibrations)
     out['review'] = len(found.review)
     return out
 
 
-def aside_table(items: List[gather.Aside], edits, offset: int = 0) -> None:
+def aside_table(items: List[gather.Aside], edits, offset: int = 0,
+                sizes: Optional[Dict[str, int]] = None) -> None:
     """
     The files that count towards nothing, as markup with one handler.
 
@@ -339,6 +352,8 @@ def aside_table(items: List[gather.Aside], edits, offset: int = 0) -> None:
             + (f'<div class="ndt-dim">{_esc(item.folder)}</div>'
                if item.folder else '')
             + f'</td>'
+            f'<td class="ndt-num ndt-dim">{_esc(_size(sizes, item.filename))}'
+            f'</td>'
             f'<td class="ndt-dim">{_esc(item.why)}</td>'
             f'<td>{state}</td>'
             f'<td><button class="ndt-act" type="button" '
@@ -346,7 +361,8 @@ def aside_table(items: List[gather.Aside], edits, offset: int = 0) -> None:
             f'</tr>')
     ui.html(
         '<div class="ndt-scroll"><table class="ndt-table">'
-        '<thead><tr><th>File</th><th>Why</th><th></th><th></th></tr></thead>'
+        '<thead><tr><th>File</th><th>Size</th><th>Why</th>'
+        '<th></th><th></th></tr></thead>'
         '<tbody>' + ''.join(rows) + '</tbody></table></div>')
 
 
@@ -424,3 +440,22 @@ def _branch(node, plan, depth: int) -> str:
             f'<summary>{label}</summary><ul>'
             + ''.join(_branch(kid, plan, depth + 1) for kid in node.children)
             + '</ul></details></li>')
+
+
+def _size(sizes: Optional[Dict[str, int]], path: str) -> str:
+    """
+    A file size a person can read at a glance, or nothing when it is unknown.
+
+    Nothing rather than a zero: a file whose size never arrived and a file of
+    no bytes are different, and the second is the one worth chasing. An empty
+    scan is a scanner that was not recording.
+    """
+    if not sizes or path not in sizes:
+        return ''
+    size = sizes[path]
+    if size == 0:
+        return 'empty'
+    for unit, step in (('GB', 1 << 30), ('MB', 1 << 20), ('KB', 1 << 10)):
+        if size >= step:
+            return f'{size / step:.1f} {unit}'
+    return f'{size} B'

@@ -224,3 +224,21 @@ def test_a_wld_and_a_scn_for_one_weld_keep_both():
 def test_a_wld_completes_a_tube_with_its_export():
     got = gather.gather(['TO-AMS-008-MW.wld', 'TO-AMS-008-MW.csv'])
     assert got.joints[0].pieces['MW'].complete
+
+
+# -- sizes, and that nothing in the folder goes unmentioned ----------------
+
+def test_every_file_in_the_folder_is_listed_whatever_it_is():
+    """
+    The question was whether a folder's odds and ends reach the page at all.
+    They do: a .txt, a photograph and a report are read, refused, and shown
+    with the reason, and the accounting proves none was dropped on the way.
+    """
+    files = ['a/notes.txt', 'a/photo.JPG', 'a/report.pdf', 'a/AMS-1-MW.scn']
+    got = gather.gather(files)
+    ok, out = got.accounted
+    assert ok and out == 4
+    assert {r.shown for r in got.review} == {'notes.txt', 'photo.JPG',
+                                            'report.pdf'}
+    for aside in got.review:
+        assert 'not a scan or a data export' in aside.why

@@ -76,9 +76,24 @@ _SCRIPT = """
      files MW.scn in every one of them, so by name alone sixty files are one
      file. And when the folder carries the joint id the filename cannot, the
      path is the only place left to read it from. */
+  /* The size, from the File object the entry hands over. That is metadata:
+     the bytes are never read, nothing is uploaded, and the premise of the
+     module is unchanged. It is asked for because a set-aside file of nought
+     bytes and a set-aside file of forty megabytes are different problems and
+     the list could not tell them apart. */
+  function sizeOf(entry) {
+    return new Promise(function (done) {
+      if (!entry.file) { done(null); return; }
+      entry.file(function (f) { done(f.size); }, function () { done(null); });
+    });
+  }
+
   async function walk(entry, out, prefix) {
     if (!entry) { return; }
-    if (entry.isFile) { out.push(prefix + entry.name); return; }
+    if (entry.isFile) {
+      out.push({p: prefix + entry.name, s: await sizeOf(entry)});
+      return;
+    }
     if (entry.isDirectory) {
       var kids = await readAll(entry.createReader());
       var deeper = prefix + entry.name + '/';
@@ -117,7 +132,9 @@ _SCRIPT = """
     } else {
       /* A browser without the entry API still gives loose files. */
       var files = e.dataTransfer.files;
-      for (i = 0; i < files.length; i++) { out.push(files[i].name); }
+      for (i = 0; i < files.length; i++) {
+        out.push({p: files[i].name, s: files[i].size});
+      }
     }
     emitEvent('ndt_names', out);
   });
@@ -135,8 +152,10 @@ _SCRIPT = """
     if (!input) { return; }
     var out = [], files = input.files, i;
     for (i = 0; i < files.length; i++) {
-      /* webkitRelativePath is set by a folder picker and empty otherwise. */
-      out.push(files[i].webkitRelativePath || files[i].name);
+      /* webkitRelativePath is set by a folder picker and empty otherwise.
+         A picked file is already a File, so its size costs nothing. */
+      out.push({p: files[i].webkitRelativePath || files[i].name,
+                s: files[i].size});
     }
     emitEvent('ndt_names', out);
   });
@@ -145,11 +164,36 @@ _SCRIPT = """
 """
 
 
-def wire(on_names: Callable[[List[str]], None]) -> None:
-    """Listen for a dropped or chosen folder. Call once per page."""
+def wire(on_names: Callable[[List[tuple]], None]) -> None:
+    """
+    Listen for a dropped or chosen folder. Call once per page.
+
+    Hands over (path, size) pairs. A bare string is still accepted, because
+    that is what this sent before sizes and a saved session can still be
+    holding one.
+    """
     ui.add_head_html(CSS + _SCRIPT)
     ui.on('ndt_names', lambda event: on_names(
-        [str(n) for n in (getattr(event, 'args', None) or []) if n]))
+        _pairs(getattr(event, 'args', None) or [])))
+
+
+def _pairs(sent) -> List[tuple]:
+    """(path, size) for each item, whatever shape it arrived in."""
+    out = []
+    for item in sent:
+        if isinstance(item, dict):
+            path, size = item.get('p'), item.get('s')
+        else:
+            path, size = item, None
+        path = str(path or '')
+        if not path:
+            continue
+        try:
+            size = int(size) if size is not None else None
+        except (TypeError, ValueError):
+            size = None
+        out.append((path, size))
+    return out
 
 
 def draw() -> None:
