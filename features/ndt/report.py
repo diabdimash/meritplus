@@ -38,9 +38,14 @@ CSS = """
 }
 /* The joint's own cell, written once per joint rather than on every row, so
    the eye groups the four tubes without a border doing it. */
+/* Bounded, and wrapping. A joint id can be AMS-008-9TRANSDUCER-SPEED-125-
+   2SCAN-WET, and nowrap on that pushes every other column off the screen. */
 .ndt-table td.ndt-joint {
-  font-weight: 600; white-space: nowrap; border-bottom: none;
+  font-weight: 600; border-bottom: none;
+  max-width: 260px; width: 260px; overflow-wrap: anywhere;
 }
+.ndt-asfiled { font-weight: 400; font-size: .72rem; color: var(--text-faint);
+               overflow-wrap: anywhere; }
 .ndt-table tr.ndt-first td { border-top: 1px solid var(--border); }
 .ndt-file { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
             font-size: .74rem; word-break: break-all; }
@@ -73,8 +78,14 @@ CSS = """
 .ndt-tree summary:hover, .ndt-row-leaf:hover { background: var(--surface-sunken); }
 .ndt-tree summary::-webkit-details-marker { display: none; }
 .ndt-tree summary::before {
-  content: 'B8'; font-size: .7em; width: 9px; flex: none;
-  color: var(--text-faint); transition: transform .12s ease;
+  /* A drawn triangle, not a character. The glyph escape was eaten on
+     the way in and became a control code, and a font missing the
+     character would have failed differently but just as visibly. */
+  content: ''; width: 0; height: 0; flex: none;
+  border-left: 5px solid var(--text-faint);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform .12s ease;
 }
 .ndt-tree details[open] > summary::before { transform: rotate(90deg); }
 .ndt-row-leaf { padding-left: 21px; }
@@ -169,19 +180,40 @@ def joints_table(matches: List, found: gather.Gathering,
 
 
 def _on_merit(placed) -> str:
-    """Which joint on the rig this is, or why it could not be said."""
+    """Why a joint could not be placed, said under its name."""
     if getattr(placed, 'placed', False):
-        return f'<div class="ndt-dim">joint {_esc(placed.riser.number)}</div>'
+        return ''
     return f'<div class="ndt-gone">{_esc(placed.how)}</div>'
 
 
 def _joint_cell(placed, joint: gather.Joint) -> str:
-    """The joint's identity, written once and spanning its four rows."""
-    typed = ('<div class="ndt-dim">typed '
-             + _esc(', '.join(sorted(joint.spellings))) + '</div>'
-             if len(joint.spellings) > 1 else '')
-    return (f'<td class="ndt-joint" rowspan="4">{_esc(joint.id)}'
-            f'{_on_merit(placed)}{typed}</td>')
+    """
+    What this joint is called, written once and spanning its four rows.
+
+    Merit's number is the heading once there is one, and what the files called
+    it goes underneath. It was the other way round, which read badly in the
+    case it most needed to read well: three spellings of joint AMS-114, two of
+    them mistyped, merged into one joint and headed AM-114 because that was
+    the first spelling seen. The heading was the typo and the truth was the
+    small grey line under it.
+    """
+    filed = joint.id
+    if len(joint.spellings) > 1:
+        filed = ', '.join(sorted(joint.spellings))
+
+    if getattr(placed, 'placed', False):
+        head = placed.riser.number or joint.id
+        under = ''
+        if filed.upper() != head.upper():
+            under = f'<div class="ndt-asfiled">files say {_esc(filed)}</div>'
+    else:
+        head = joint.id
+        under = _on_merit(placed)
+        if len(joint.spellings) > 1:
+            under += (f'<div class="ndt-asfiled">also typed '
+                      f'{_esc(filed)}</div>')
+
+    return (f'<td class="ndt-joint" rowspan="4">{_esc(head)}{under}</td>')
 
 
 def welds_table(matches: List) -> None:

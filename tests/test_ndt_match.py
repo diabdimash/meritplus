@@ -252,3 +252,34 @@ def test_the_failure_says_what_it_looked_for():
     found = match.resolve(got.joints, AMS)[0]
     assert not found.placed
     assert 'AMS-999' in found.how
+
+
+# -- the number can be anywhere inside what the campaign wrote --------------
+
+def test_settings_written_after_the_joint_still_find_it():
+    """
+    AMS-008-6MM-TRANS-SPEED-250 is joint AMS-008 with the transducer size,
+    the speed and the gain written after it. Only endings were tried, so this
+    looked for 250 and 6MM-TRANS-SPEED-250 and never for AMS-008, and the file
+    landed on no joint at all.
+    """
+    rig = [{'id': 'r8', 'jointNumber': 'AMS-008', 'serialNumber': 'x'}]
+    for name in ('AMS-008-6MM-TRANS-SPEED-250-CK.scn',
+                 'AMS-008-9TRANSDUCER-SPEED-125-2SCAN-WET-KL.scn'):
+        got = gather.gather([name])
+        found = match.resolve(got.joints, rig)[0]
+        assert found.placed and found.riser.number == 'AMS-008', name
+
+
+def test_a_date_in_front_and_settings_behind_at_once():
+    rig = [{'id': 'r8', 'jointNumber': 'AMS-008', 'serialNumber': 'x'}]
+    got = gather.gather(['01022026-AMS-008-6MM-SPEED-250-MW.scn'])
+    assert match.resolve(got.joints, rig)[0].riser.number == 'AMS-008'
+
+
+def test_the_longest_run_merit_knows_still_wins():
+    """A two-piece run is only reached once nothing longer has matched."""
+    rig = [{'id': 'a', 'jointNumber': 'AMS-008-B', 'serialNumber': 'x'},
+           {'id': 'b', 'jointNumber': 'AMS-008', 'serialNumber': 'y'}]
+    got = gather.gather(['AMS-008-B-MW.scn'])
+    assert match.resolve(got.joints, rig)[0].riser.number == 'AMS-008-B'

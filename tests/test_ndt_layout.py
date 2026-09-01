@@ -7,6 +7,8 @@ reasons. Reading all of it against one rig gives a page that is correct and
 useless.
 """
 
+from types import SimpleNamespace
+
 from features.ndt import gather, layout
 
 
@@ -363,3 +365,33 @@ def test_a_nonsense_shape_does_not_raise():
 def test_a_shape_counts_as_a_plan():
     assert layout.Plan(joint_shape='AMS-###')
     assert not layout.Plan(joint_shape='')
+
+
+# -- what the joint row is headed with -------------------------------------
+
+def test_a_matched_joint_is_headed_with_merits_number():
+    """
+    It was headed with the first spelling seen, which in the case that most
+    needed to read well was the typo: three spellings of AMS-114, two wrong,
+    merged into one joint and headed AM-114.
+    """
+    import re
+    from features.ndt import match, report
+    rig = [{'id': 'r', 'jointNumber': 'AMS-114', 'serialNumber': 'x'}]
+    files = [f'{sp}-MW.{e}' for sp in ('AM-114', 'AMA-114', 'AMS-114')
+             for e in ('scn', 'csv')]
+    got = gather.gather(files)
+    found = match.merge(match.resolve(got.joints, rig))[0]
+    cell = report._joint_cell(found, found.joint)
+    head = re.sub(r'<[^>]+>', '|', cell).strip('|').split('|')[0]
+    assert head == 'AMS-114'
+    assert 'AM-114' in cell and 'files say' in cell
+
+
+def test_an_unmatched_joint_keeps_the_name_the_files_gave_it():
+    from features.ndt import report
+    got = gather.gather(['ODD-999-MW.scn'])
+    nowhere = SimpleNamespace(joint=got.joints[0], placed=False,
+                              how='no joint on this rig answers to ODD-999')
+    cell = report._joint_cell(nowhere, got.joints[0])
+    assert 'ODD-999' in cell and 'no joint on this rig' in cell

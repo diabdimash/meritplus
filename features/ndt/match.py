@@ -47,15 +47,38 @@ def _digits(text) -> str:
 
 
 def _endings(joint_id: str):
-    """
-    Every ending of a joint id, longest first.
-
-    01022026-AMS-053 gives 01022026-AMS-053, then AMS-053, then 053. Merit
-    holds one of them and the prefix is whatever the campaign put in front.
-    """
+    """Every ending of a joint id, longest first. Used in the failure note."""
     parts = [p for p in str(joint_id or '').split('-') if p]
     for at in range(len(parts)):
         yield '-'.join(parts[at:])
+
+
+def _runs(joint_id: str):
+    """
+    Every run of neighbouring pieces in a joint id, longest first.
+
+    Merit's number is somewhere inside what the campaign wrote, and which end
+    the rest of it is on varies. A date goes in front -- 01022026-AMS-053 --
+    and the scanner's settings go on the back:
+
+        AMS-008-6MM-TRANS-SPEED-250
+
+    That is joint AMS-008 with the transducer size, the speed and the gain
+    written after it. Trying only endings finds 250 and 6MM-TRANS-SPEED-250
+    and never AMS-008, so the file lands on no joint at all, which is what the
+    page was showing.
+
+    Longest first, so the most specific run Merit knows wins and a two-piece
+    run is only reached once nothing longer has matched.
+    """
+    parts = [p for p in str(joint_id or '').split('-') if p]
+    seen = set()
+    for size in range(len(parts), 0, -1):
+        for at in range(len(parts) - size + 1):
+            run = '-'.join(parts[at:at + size])
+            if run not in seen:
+                seen.add(run)
+                yield run
 
 
 def _numberish(text) -> bool:
@@ -180,8 +203,7 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
         # under it a scan filed against whichever joint happened to answer.
         #
         # Longest first, so the most specific ending that Merit knows wins.
-        tries = [(loose(ending), 'joint number')
-                 for ending in _endings(joint.id)]
+        tries = [(loose(run), 'joint number') for run in _runs(joint.id)]
         if _numberish(joint.number):
             tries.append((_digits(joint.number),
                           'joint number, leading zeros aside'))
