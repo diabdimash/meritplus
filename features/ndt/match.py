@@ -138,17 +138,24 @@ def _numberish(text) -> bool:
 
 @dataclass
 class Riser:
-    """One joint on the rig, as Merit holds it."""
+    """One joint on a rig, as Merit holds it."""
 
     id: str
     number: str
     serial: str
+    #: Which rig it is on. Only worth showing once more than one was chosen,
+    #: but always carried, because a joint number is only unique within a rig
+    #: and the answer "joint 026" is incomplete without it.
+    rig: str = ''
 
     @classmethod
     def from_row(cls, row: Dict) -> 'Riser':
+        where = row.get('rig') or row.get('site') or {}
         return cls(id=str(row.get('id') or ''),
                    number=str(row.get('jointNumber') or '').strip(),
-                   serial=str(row.get('serialNumber') or '').strip())
+                   serial=str(row.get('serialNumber') or '').strip(),
+                   rig=str(where.get('name') or '').strip()
+                   if isinstance(where, dict) else str(where).strip())
 
 
 @dataclass
@@ -271,8 +278,11 @@ def resolve(joints: Iterable[Joint], rows: Iterable[Dict],
                 why = ('several of them start the way this one does'
                        if shared >= SAME_FAMILY else
                        'none of them starts the way this one does')
+                where = {c.rig for c in found if c.rig}
+                across = (f' across {len(where)} rigs' if len(where) > 1
+                          else '')
                 placed = Match(joint=joint, candidates=list(found),
-                               how=f'{len(found)} joints share this '
+                               how=f'{len(found)} joints{across} share this '
                                    f'{how.split(",")[0]}, and {why}')
                 break
         # Say what was looked for, not just the last piece of it. "No joint

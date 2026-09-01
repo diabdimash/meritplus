@@ -131,6 +131,12 @@ def _cell(filename: Optional[str]) -> str:
             f'{_esc(leaf)}</span>')
 
 
+#: Whether the rig has to be named beside a joint number. Set once per draw
+#: rather than worked out per row: it is a fact about the whole answer, not
+#: about any one joint, and asking it 240 times would be asking it 240 times.
+_several_rigs = False
+
+
 def joints_table(matches: List, found: gather.Gathering,
                  only_unfinished: bool, on_pick) -> None:
     """
@@ -141,6 +147,10 @@ def joints_table(matches: List, found: gather.Gathering,
     and two hundred and forty NiceGUI elements each with a click handler is how
     this page would come to take a second to draw.
     """
+    global _several_rigs
+    _several_rigs = len({m.riser.rig for m in matches
+                         if getattr(m, 'placed', False) and m.riser.rig}) > 1
+
     shown = [m for m in matches
              if not only_unfinished or not m.joint.complete]
     if not shown:
@@ -204,8 +214,13 @@ def _joint_cell(placed, joint: gather.Joint) -> str:
     if getattr(placed, 'placed', False):
         head = placed.riser.number or joint.id
         under = ''
+        # Which rig, when the answer needs it. A joint number is only unique
+        # within a rig, so with several read at once "joint AMS-026" is half
+        # an answer.
+        if placed.riser.rig and _several_rigs:
+            under = f'<div class="ndt-asfiled">{_esc(placed.riser.rig)}</div>'
         if filed.upper() != head.upper():
-            under = f'<div class="ndt-asfiled">files say {_esc(filed)}</div>'
+            under += f'<div class="ndt-asfiled">files say {_esc(filed)}</div>'
     else:
         head = joint.id
         under = _on_merit(placed)

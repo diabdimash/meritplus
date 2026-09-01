@@ -61,7 +61,8 @@ def create_ndt_page():
     if state is None:
         state = mine.notes['ndt'] = {
             'filenames': [],  # every path dropped in, in the order it arrived
-            'risers': [],     # the chosen rig's roster, from Merit
+            'sites': [],      # every rig chosen
+            'risers': [],     # their joints, from Merit
             'edits': corrections.Edits(),
             'plan': layout.Plan(),
             'again': 0,       # duplicates ignored on the last drop
@@ -71,6 +72,10 @@ def create_ndt_page():
         }
     # Never carried across: these are rebuilt from the filenames every draw,
     # and holding them would keep a page's worth of objects alive for nothing.
+    # A session saved before rigs could be chosen in the plural has no
+    # such key, and its page would fail on the first read rather than
+    # the upgrade being invisible.
+    state.setdefault('sites', [])
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -103,38 +108,86 @@ def create_ndt_page():
 # ------------------------------------------------------------------ the rig
 
 def _rig_fields(state: dict):
-    with row('Rig'):
-        state['site'] = ui.select(options=sites.options(), with_input=True) \
-            .props('outlined dense hide-bottom-space use-input options-dense') \
-            .classes('w-full')
-        state['site'].on_value_change(lambda _: _site_chosen(state))
+    """
+    Which rigs the files belong to. More than one, because a campaign does.
+
+    A crew goes out with a boat and does three rigs in a fortnight, and comes
+    back with one folder. Made to pick one rig at a time, somebody either runs
+    the tool three times and reconciles the answers by hand, or picks the rig
+    most of the files are on and lets the rest report as not on this rig.
+    """
+    with row('Rigs'):
+        state['site'] = (
+            ui.select(options=sites.options(), multiple=True,
+                      with_input=True, value=list(state['sites']))
+            .props('outlined dense hide-bottom-space use-input '
+                   'options-dense use-chips')
+            .classes('w-full'))
+        state['site'].on_value_change(lambda e: _sites_chosen(state, e.value))
         state['site_note'] = hint(
-            'Files are matched against the joints on this rig, which is what '
+            'Files are matched against the joints on these rigs, which is what '
             'settles a joint number somebody mistyped')
+    if state['risers']:
+        _roster_note(state)
 
 
-def _site_chosen(state: dict):
-    site_id = state['site'].value
-    if not site_id:
+def _roster_note(state: dict):
+    rigs = {r.get('rig', {}).get('name') for r in state['risers']
+            if isinstance(r.get('rig'), dict)}
+    rigs.discard(None)
+    state['site_note'].text = (
+        f'{len(state["risers"])} joints across '
+        f'{len(rigs) or len(state["sites"])} rig'
+        f'{"" if len(rigs) == 1 else "s"}')
+
+
+def _sites_chosen(state: dict, chosen):
+    """
+    Read every chosen rig's joints, and forget the ones no longer wanted.
+
+    The roster is rebuilt from the choice rather than added to, so unticking a
+    rig actually removes its joints. Added to, a joint would go on matching
+    against a rig somebody had taken off the list, which is the sort of thing
+    nobody notices until a scan is filed in the wrong place.
+    """
+    wanted = [s for s in (chosen or []) if s]
+    state['sites'] = wanted
+    if not wanted:
+        state['risers'] = []
+        state['site_note'].text = 'No rigs chosen'
+        _rematch(state)
         return
-    state['risers'] = []
-    state['site_note'].text = 'Reading the joints on that rig from Merit...'
-    asyncio.create_task(_load_roster(state, site_id))
+    state['site_note'].text = (f'Reading the joints on {len(wanted)} rig'
+                               f'{"" if len(wanted) == 1 else "s"}...')
+    asyncio.create_task(_load_roster(state, wanted))
 
 
-async def _load_roster(state: dict, site_id: str):
+async def _load_roster(state: dict, site_ids: List[str]):
+    """
+    Every chosen rig's roster, in one request rather than one each.
+
+    search_risers takes a list of sites and pages through the lot, which is
+    what the analytics page learned the hard way: asked one rig at a time,
+    reading ten rigs was ten round trips for an answer Merit will give in one.
+    """
     try:
         auth = session.get_auth()
         rows = await asyncio.to_thread(
-            lambda: MeritAPIClient(auth).risers_on_site(site_id))
+            lambda: MeritAPIClient(auth).search_risers(list(site_ids)))
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f"Could not read the joints: {exc}")
-        state['site_note'].text = f'Could not read that rig from Merit: {exc}'
+        state['site_note'].text = f'Could not read those rigs from Merit: {exc}'
+        return
+    # A late answer for rigs nobody wants any more is dropped rather than
+    # shown: two changes in quick succession would otherwise land out of order
+    # and leave the roster describing the earlier choice.
+    if list(site_ids) != list(state['sites']):
         return
     state['risers'] = rows or []
-    state['site_note'].text = (
-        f'{len(state["risers"])} joints on that rig'
-        if state['risers'] else 'Merit returned no joints for that rig')
+    if state['risers']:
+        _roster_note(state)
+    else:
+        state['site_note'].text = 'Merit returned no joints for those rigs'
     _rematch(state)
 
 
@@ -564,7 +617,8 @@ def _choose_riser(state: dict, joint_id: str):
     fixes = state['edits']
     with ui.dialog() as dialog, ui.card().style('min-width: 460px'):
         ui.label(f'Which joint is {joint_id}?').classes('font-medium')
-        hint('Every joint on the rig. Choosing one files this pile against it.')
+        hint('Every joint on the chosen rigs. Choosing one files this '
+             'pile against it.')
         pick = ui.select(options=_riser_choices(state), with_input=True,
                          value=fixes.riser.get(joint_id), label='joint')             .props('outlined dense options-dense use-input').classes('w-full')
 
@@ -585,16 +639,35 @@ def _choose_riser(state: dict, joint_id: str):
 
 
 def _riser_choices(state: dict) -> Dict[str, str]:
-    """Every joint on the rig, by the number a person would look for."""
+    """
+    Every joint on the chosen rigs, by the number a person would look for.
+
+    The rig is written in when more than one was read, because a joint number
+    is only unique within a rig: a list offering "026" twice is a list nobody
+    can choose from.
+    """
+    rows = state['risers']
+    rigs = {_rig_of(r) for r in rows}
+    rigs.discard('')
+    several = len(rigs) > 1
+
     out = {}
-    for row in state['risers']:
+    for row in rows:
         rid = str(row.get('id') or '')
         if not rid:
             continue
         number = str(row.get('jointNumber') or '').strip()
         serial = str(row.get('serialNumber') or '').strip()
-        out[rid] = f'{number} - {serial}' if number else serial or rid
+        label = f'{number} - {serial}' if number else serial or rid
+        if several:
+            label = f'{label}   ({_rig_of(row)})'
+        out[rid] = label
     return out
+
+
+def _rig_of(row: dict) -> str:
+    where = row.get('rig') or row.get('site') or {}
+    return str(where.get('name') or '').strip() if isinstance(where, dict)         else str(where).strip()
 
 
 def _disown(state: dict, joint_id: str):

@@ -338,3 +338,56 @@ def test_one_shared_letter_is_not_enough():
     rig = [{'id': 'a', 'jointNumber': 'ABC-026', 'serialNumber': 'x'},
            {'id': 'b', 'jointNumber': 'LGS-026', 'serialNumber': 'y'}]
     assert placed_on('AXX-026', rig).ambiguous
+
+
+# -- several rigs at once ---------------------------------------------------
+#
+# A crew goes out with a boat, does three rigs in a fortnight and comes back
+# with one folder. Made to pick one rig at a time, somebody either runs the
+# tool three times and reconciles by hand, or picks the rig most of the files
+# are on and lets the rest report as not on this rig.
+
+def on_rigs(*rigs):
+    """Rows across several rigs: (rig, number) pairs."""
+    return [{'id': f'{rig}-{num}', 'jointNumber': num,
+             'serialNumber': f'1105-{rig}-{num}', 'rig': {'name': rig}}
+            for rig, num in rigs]
+
+
+def test_joints_from_two_rigs_are_both_placed():
+    rows = on_rigs(('Aquila', 'AMS-008'), ('Corcovado', 'LGS-014'))
+    got = gather.gather(['AMS-008-MW.scn', 'LGS-014-MW.scn'])
+    found = match.resolve(got.joints, rows)
+    assert all(m.placed for m in found)
+    assert {m.riser.rig for m in found} == {'Aquila', 'Corcovado'}
+
+
+def test_a_riser_carries_the_rig_it_is_on():
+    rows = on_rigs(('Aquila', 'AMS-008'))
+    got = gather.gather(['AMS-008-MW.scn'])
+    assert match.resolve(got.joints, rows)[0].riser.rig == 'Aquila'
+
+
+def test_the_same_number_on_two_rigs_asks_rather_than_picks():
+    """
+    The case that only exists once more than one rig is read, and the one that
+    would file a scan against the wrong rig if it were guessed at.
+    """
+    rows = on_rigs(('Aquila', 'AMS-026'), ('Corcovado', 'AMS-026'))
+    got = gather.gather(['AMS-026-MW.scn'])
+    found = match.resolve(got.joints, rows)[0]
+    assert found.ambiguous and len(found.candidates) == 2
+    assert 'across 2 rigs' in found.how
+
+
+def test_a_rig_missing_from_a_row_does_not_raise():
+    got = gather.gather(['AMS-008-MW.scn'])
+    rows = [{'id': 'a', 'jointNumber': 'AMS-008', 'serialNumber': 'x'}]
+    assert match.resolve(got.joints, rows)[0].riser.rig == ''
+
+
+def test_files_for_a_rig_nobody_chose_are_still_unplaced():
+    rows = on_rigs(('Aquila', 'AMS-008'))
+    got = gather.gather(['AMS-008-MW.scn', 'ZZZ-999-MW.scn'])
+    found = match.resolve(got.joints, rows)
+    assert sum(m.placed for m in found) == 1
