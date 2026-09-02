@@ -208,6 +208,24 @@ def tickable(state: dict) -> List[str]:
             and chosen_for(state, m.joint.id)]
 
 
+def already_filed(state: dict) -> List[str]:
+    """
+    The ticked joints whose inspection already holds NDT files.
+
+    Named so somebody can be told before the run rather than after it. Not
+    blocked: a second campaign on one inspection is a real thing, and so is
+    adding the export a week after the scan.
+    """
+    out = []
+    for placed in to_send(state):
+        picked = chosen_for(state, placed.joint.id)
+        where = next((c for c in suggest(state).get(placed.joint.id, [])
+                      if c.id == picked), None)
+        if where is not None and where.already_here:
+            out.append(placed.joint.id)
+    return out
+
+
 def to_send(state: dict) -> List:
     """The joints ticked for filing, in the order they are shown."""
     ticked = state.get('ticked') or set()
@@ -438,11 +456,29 @@ def _where(where: Optional[filing.Candidate], joint_id: str,
                    'not on a chosen rig')
                 + '</span>')
     when = where.when.strftime('%d %b %Y') if where.when else 'undated'
-    held = (f' · {where.already} already on it' if where.already else '')
-    return (f'<button type="button" class="ndt-file-where" '
-            f'data-ndt-where="{report._esc(joint_id)}">'
+    return (f'<button type="button" class="ndt-file-where'
+            f'{" holds" if where.already_here else ""}" '
+            f'data-ndt-where="{report._esc(joint_id)}" '
+            f'title="{report._esc(_holds(where))}">'
             f'{report._esc(where.kind_name)} · {when}'
-            f'{report._esc(held)}</button>')
+            f'{report._esc(_holds(where))}</button>')
+
+
+def _holds(where: filing.Candidate) -> str:
+    """
+    What is already in the NDT field this would write into.
+
+    Said on the row rather than found out afterwards. Adding to an inspection
+    that already holds scans is sometimes exactly right and sometimes a
+    campaign going up twice, and the difference is not knowable from a count
+    of files elsewhere on the record.
+    """
+    if where.already_here:
+        return (f' · {where.already_here} file'
+                f'{"" if where.already_here == 1 else "s"} already in NDT')
+    if where.already:
+        return f' · {where.already} elsewhere on it'
+    return ''
 
 
 def _said(done: Optional[filing.Outcome]) -> str:

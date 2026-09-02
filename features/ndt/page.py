@@ -1491,7 +1491,30 @@ def _to_merit(state: dict):
         # "waiting for reconnection" for the length of a campaign.
         state['file_body'] = ui.element('div').style('padding: 12px 16px 16px')
         with state['file_body']:
+            _occupied_note(state)
             _filing_body(state)
+
+
+def _occupied_note(state: dict):
+    """
+    Which of the ticked joints are headed somewhere that already holds scans.
+
+    Before the run rather than after it. Adding to an inspection that already
+    has NDT files is sometimes exactly right, a second campaign or an export
+    arriving a week after its scan, and sometimes the same campaign going up
+    twice. It is not blocked, because only the person filing knows which; it
+    is said, because afterwards nothing says it at all.
+    """
+    over = tofile.already_filed(state)
+    if not over or state.get('busy'):
+        return
+    ui.html('<div class="ndt-warn">'
+            f'<b>{len(over)} of the ticked joints</b> are going onto an '
+            'inspection whose NDT section already holds files: '
+            f'{report._esc(", ".join(over[:4]))}'
+            + (' and others' if len(over) > 4 else '')
+            + '. Sending adds to what is there rather than replacing it.'
+            '</div>')
 
 
 def _filing_body(state: dict):

@@ -951,6 +951,21 @@ CSS = """
 .ndt-file-where.none {
   border: 0; background: none; color: #a32b23; cursor: default;
 }
+/* An inspection whose NDT field already holds something. Amber rather than
+   red: it is a thing to look at, not a thing that is wrong. */
+/* Something worth reading before pressing send. Amber, because it is a
+   thing to look at rather than a thing that is wrong. */
+.ndt-warn {
+  border: 1px solid rgba(138, 97, 0, .35); background: rgba(138, 97, 0, .07);
+  color: #7a5600; border-radius: 6px; padding: 9px 12px; font-size: .75rem;
+  line-height: 1.5; margin-bottom: 12px;
+}
+.ndt-warn b { font-weight: 640; }
+
+.ndt-file-where.holds {
+  border-color: rgba(138, 97, 0, .4); background: rgba(138, 97, 0, .06);
+  color: #8a6100;
+}
 .ndt-file-said {
   flex: 1 1 26%; min-width: 0; font-size: .73rem; color: var(--text-faint);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

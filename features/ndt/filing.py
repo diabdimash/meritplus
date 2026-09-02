@@ -70,10 +70,15 @@ class Candidate:
     status: str
     when: Optional[datetime] = None
     riser_id: str = ''
-    #: How many NDT files it already holds, across every component. Shown
-    #: rather than acted on: an inspection that already has scans is usually
-    #: the wrong one to add more to, and is occasionally exactly the right one.
+    #: How many NDT files it already holds, across every component.
     already: int = 0
+    #: How many are in the place this tool writes to: the main tube's NDT.
+    #: Kept apart from the total because it is the one that matters. Files
+    #: under the box or pin ends were put there by somebody else and are not
+    #: about to be joined; files here mean this joint has been filed before,
+    #: and adding to it silently is how an inspection ends up holding two
+    #: campaigns with nothing saying which scan came from which.
+    already_here: int = 0
 
     @property
     def kind_name(self) -> str:
@@ -166,7 +171,8 @@ def _candidate(row: Dict) -> Optional[Candidate]:
     riser_id = str(riser.get('id') or '') if isinstance(riser, dict) else ''
     return Candidate(id=ident, kind=kind, status=str(status or '').upper(),
                      when=_when(row), riser_id=riser_id,
-                     already=count_attachments(row))
+                     already=count_attachments(row),
+                     already_here=count_here(row))
 
 
 def _when(row: Dict) -> Optional[datetime]:
@@ -193,6 +199,41 @@ def count_attachments(inspection: Dict) -> int:
         if isinstance(ndt, dict):
             total += len(ndt.get('attachments') or [])
     return total
+
+
+def count_here(inspection: Dict) -> int:
+    """
+    How many files are already in the place this tool writes to.
+
+    The main tube's NDT and nowhere else. The total across all three
+    components answers a different question: a scan under the box end was put
+    there by somebody working differently and is not about to be joined.
+    """
+    part = (_body(inspection).get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return 0
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return 0
+    return len(ndt.get('attachments') or [])
+
+
+def names_here(inspection: Dict) -> List[str]:
+    """
+    What is already in there, by the name it was filed under.
+
+    Names rather than a count, because "three files already" is a warning and
+    "AMS-001-MW.scn already" is an answer: it says at a glance whether this
+    is the same campaign going up twice or a different one being joined.
+    """
+    part = (_body(inspection).get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return []
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return []
+    return [str(a.get('originalFilename') or a.get('generatedFilename') or '')
+            for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
 
 
 def to_file(joint: gather.Joint, inspection_id: str) -> Ready:
