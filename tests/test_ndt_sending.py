@@ -8,7 +8,7 @@ and the second sign-in turning out to be the first person again.
 
 import pytest
 
-from features.ndt import filing, gather, sending
+from features.ndt import carry, filing, gather, sending
 
 
 class FakeApi:
@@ -52,88 +52,102 @@ def ready(names, ident='i-1'):
     return filing.to_file(joint, ident)
 
 
-def bytes_for(_path):
-    return b'some bytes'
+def run_for(ready, short=0):
+    """
+    A carrier run as it stands once the browser has posted its files.
+
+    `short` leaves that many of them unsent, which is what a run that broke
+    part way through looks like from here.
+    """
+    run = carry.carrier.open(ready.joint_id, ready.inspection_id,
+                             [p for p, _n in ready.files])
+    for n, (path, _name) in enumerate(ready.files):
+        if n >= len(ready.files) - short:
+            break
+        run.took(path, f'stored-{n + 1}', 4096)
+    return run
 
 
 # -- the happy path, and what it leaves behind -----------------------------
 
-def test_a_joint_goes_up_and_stops_at_pending():
+def test_a_joint_is_written_and_stops_at_pending():
     """
     Confirming is somebody else's to do. A tool that does both halves has not
     recorded a second opinion; it has recorded one person pressing a button
     twice.
     """
     api = FakeApi()
-    out = sending.send(api, INSPECTION,
-                       ready(['AMS-001-MW.scn', 'AMS-001-MW.csv']), bytes_for)
+    want = ready(['AMS-001-MW.scn', 'AMS-001-MW.csv'])
+    out = sending.finish(api, INSPECTION, run_for(want), want)
     assert out.ok
-    assert [n for n, _b in api.uploaded] == ['AMS-001-MW.scn',
-                                             'AMS-001-MW.csv']
     assert api.statuses == [('i-1', filing.PENDING)]
     assert [s.what for s in out.steps] == [
         'uploaded 2 files', 'saved the inspection', 'submitted for confirming']
 
 
-def test_what_was_saved_carries_the_stored_names():
+def test_what_was_saved_carries_the_names_merit_gave():
+    """
+    The bytes went browser to Merit without stopping here. What this module
+    ever had of them is the name each was stored under.
+    """
     api = FakeApi()
-    sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    want = ready(['AMS-001-MW.scn'])
+    sending.finish(api, INSPECTION, run_for(want), want)
     ndt = api.saved[0]['components']['mainTube']['subComponents']['zndt']
     assert [a['generatedFilename'] for a in ndt['attachments']] == ['stored-1']
-    assert [a['originalFilename'] for a in ndt['attachments']] \
-        == ['AMS-001-MW.scn']
+    assert [a['originalFilename'] for a in ndt['attachments']]         == ['AMS-001-MW.scn']
 
 
-def test_the_size_read_at_the_drop_is_preferred_to_the_bytes_length():
+def test_the_size_read_at_the_drop_is_preferred():
     """
-    The drop measured the file; the bytes are what happened to arrive. If the
-    two disagree the drop is the honest one, and Merit shows this number.
+    The drop measured the file; the upload counted what happened to arrive.
+    If the two disagree the drop is the honest one, and Merit shows this.
     """
     api = FakeApi()
-    sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for,
-                 sizes={'AMS-001-MW.scn': 1460714})
+    want = ready(['AMS-001-MW.scn'])
+    sending.finish(api, INSPECTION, run_for(want), want,
+                   sizes={'AMS-001-MW.scn': 1460714})
     ndt = api.saved[0]['components']['mainTube']['subComponents']['zndt']
     assert ndt['attachments'][0]['sizeInBytes'] == 1460714
 
 
-# -- nothing is saved on a half-finished upload ----------------------------
+# -- nothing is written on a half-finished upload --------------------------
 
-def test_a_failed_upload_stops_before_anything_is_saved():
+def test_a_file_that_never_arrived_stops_the_write():
     """
     A half-filed inspection that reports itself as filed is the failure that
     costs a return trip offshore. Better to leave a few unreferenced uploads
     on Merit than to record a joint as done when half its evidence is missing.
     """
-    api = FakeApi(upload=1)          # the second file is refused
-    out = sending.send(api, INSPECTION,
-                       ready(['AMS-001-MW.scn', 'AMS-001-MW.csv']), bytes_for)
+    api = FakeApi()
+    want = ready(['AMS-001-MW.scn', 'AMS-001-MW.csv'])
+    out = sending.finish(api, INSPECTION, run_for(want, short=1), want)
     assert not out.ok
     assert api.saved == [], 'nothing should have been written'
     assert api.statuses == []
-    assert 'AMS-001-MW.csv' in out.failed_at.what
+    assert 'AMS-001-MW.csv' in out.failed_at.said
 
 
-def test_a_file_the_browser_cannot_read_stops_the_run():
+def test_which_files_are_missing_is_said_not_just_how_many():
     api = FakeApi()
-    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']),
-                       lambda _p: None)
-    assert not out.ok
-    assert api.uploaded == [], 'it should not have asked Merit at all'
-    assert 'Drop the folder again' in out.failed_at.said
+    want = ready([f'AMS-001-{w}.scn' for w in ('MW', 'BR', 'CK', 'KL')])
+    out = sending.finish(api, INSPECTION, run_for(want, short=4), want)
+    assert '4 did not get there' in out.failed_at.said
+    assert 'and others' in out.failed_at.said
 
 
 def test_a_joint_with_no_files_is_not_a_silent_success():
     api = FakeApi()
-    out = sending.send(api, INSPECTION,
-                       filing.Ready(joint_id='AMS-001', inspection_id='i-1'),
-                       bytes_for)
+    bare = filing.Ready(joint_id='AMS-001', inspection_id='i-1')
+    out = sending.finish(api, INSPECTION, run_for(bare), bare)
     assert not out.ok
     assert api.saved == []
 
 
 def test_a_refused_save_is_not_submitted():
     api = FakeApi(save=(False, 'no permission'))
-    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    want = ready(['AMS-001-MW.scn'])
+    out = sending.finish(api, INSPECTION, run_for(want), want)
     assert not out.ok
     assert api.statuses == [], 'it must not submit what was not saved'
     assert out.failed_at.said == 'no permission'
@@ -141,7 +155,8 @@ def test_a_refused_save_is_not_submitted():
 
 def test_a_refused_submit_is_reported_but_the_save_stands():
     api = FakeApi(status=(False, 'not yours'))
-    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    want = ready(['AMS-001-MW.scn'])
+    out = sending.finish(api, INSPECTION, run_for(want), want)
     assert not out.ok
     assert api.saved, 'the files are on the inspection either way'
     assert out.failed_at.what == 'submitted for confirming'

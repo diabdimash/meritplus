@@ -1,20 +1,34 @@
 """
-Getting the bytes of a dropped file from the browser to the server.
+Getting a dropped file to Merit without it ever being held here.
 
-The module reads filenames. That is its whole economy: a campaign of three
-and a half thousand files costs three and a half thousand strings, and the
-folder on somebody's disk is never touched. Filing to Merit is the one thing
-that needs the files themselves, and the Merit session lives on this server,
-not in the browser, so the bytes have to come across.
+The module reads filenames. That is its whole economy: a campaign is three
+and a half thousand files and up to seventy gigabytes, and the folder on
+somebody's disk is never touched. Filing is the one thing that needs the
+files themselves, and the Merit session is on this server rather than in the
+browser, so the bytes have to pass through.
 
-They come across for the joints being filed and no others. Filing one joint
-is eight files and perhaps twenty megabytes; the campaign it came from is a
-gigabyte and a half, and nothing here would survive being asked to hold that.
+Pass through is the whole design. An earlier version of this held a joint's
+files until it had them all and then uploaded them, which at seventy
+gigabytes across two hundred joints is a third of a gigabyte in memory per
+joint, per person filing. What happens instead:
 
-What is held is held briefly and by one browser: a batch is opened for a
-named set of paths, the browser posts them, the batch is read once and
-dropped. A batch that is never finished is dropped by the next one that
-needs the room, so an abandoned tab cannot leave a gigabyte behind.
+    the browser sends one file            to this server
+    this server sends it straight on      to Merit, as it arrives
+    what is kept is the name Merit gave   about eighty bytes
+
+So the high-water mark is one file rather than one joint, and it is a file
+the web framework has already spooled to disk rather than into memory. Two
+hundred joints and seventy gigabytes cost the same as one joint and twenty
+megabytes, which is the only reason this is possible at all.
+
+One file at a time, in order, because a browser told to post sixteen at once
+opens sixteen connections, reads sixteen files off the disk together, and
+turns a slow upload into a failed one.
+
+A run is opened for the paths it will send and refuses anything else. The
+route is reachable by whatever a signed-in page can be made to do, and a run
+that accepted anything it was offered would be a way to push files into
+Merit from a page.
 """
 
 import threading
@@ -24,95 +38,95 @@ from typing import Dict, List, Optional
 
 from core.logger import logger
 
-#: The most one batch may hold. A joint's files are a few tens of megabytes;
-#: anything approaching this is a sign somebody is filing far more at once
-#: than they meant to, and it should stop rather than fill the machine.
-MOST_BYTES = 512 * 1024 * 1024
+#: How long a run may sit unfinished before its room is taken. Long enough
+#: for a joint of very large scans on a poor connection.
+KEEP_SECONDS = 60 * 60
 
-#: How long a batch may sit unfinished before its room is taken.
-KEEP_SECONDS = 15 * 60
+#: The most runs to hold at once. Each is a few hundred bytes; the cap is
+#: about not accumulating them for ever, not about memory.
+MOST_RUNS = 200
 
 
-class Batch:
-    """One filing run's files, on their way through."""
+class Run:
+    """One joint's filing, and the names Merit gave its files."""
 
-    def __init__(self, token: str, wanted: List[str]):
+    def __init__(self, token: str, joint_id: str, inspection_id: str,
+                 wanted: List[str]):
         self.token = token
+        self.joint_id = joint_id
+        self.inspection_id = inspection_id
         self.wanted = list(wanted)
-        self.held: Dict[str, bytes] = {}
+        #: path -> the name Merit stored it under. The only thing kept.
+        self.stored: Dict[str, str] = {}
+        #: path -> how many bytes went up, for what Merit is told afterwards.
+        self.sizes: Dict[str, int] = {}
         self.opened = time.time()
-        self.total = 0
+        self.failed = ''
+
+    def wants(self, path: str) -> bool:
+        return path in self.wanted and path not in self.stored
+
+    def took(self, path: str, name: str, size: int) -> None:
+        self.stored[path] = name
+        self.sizes[path] = int(size or 0)
+        self.opened = time.time()
 
     @property
     def missing(self) -> List[str]:
-        return [p for p in self.wanted if p not in self.held]
+        return [p for p in self.wanted if p not in self.stored]
 
     @property
     def done(self) -> bool:
-        return not self.missing
+        return not self.missing and not self.failed
 
-    def take(self, path: str, blob: bytes) -> bool:
-        """
-        Keep one file, if it is one that was asked for.
-
-        Only the paths the batch was opened for. The route is reachable by
-        anything the signed-in browser can be made to do, and a batch that
-        accepted whatever it was sent would be a way to fill this machine's
-        memory from a page.
-        """
-        if path not in self.wanted:
-            logger.warning(f"A file nobody asked for was offered: {path}")
-            return False
-        if self.total + len(blob) > MOST_BYTES:
-            logger.error("Filing batch is over the size it is allowed")
-            return False
-        if path not in self.held:
-            self.total += len(blob)
-        self.held[path] = blob
-        return True
+    @property
+    def sent(self) -> int:
+        return len(self.stored)
 
 
 class Carrier:
     """
-    Every batch on its way through, for every browser.
+    Every filing run in flight, for every browser.
 
-    Keyed by a token rather than by session, so a token that leaks tells
-    somebody nothing about who opened it, and so a stale page cannot post
-    into a run somebody else started.
+    Keyed by a token rather than by session, so a stale page cannot post into
+    a run somebody else started.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._batches: Dict[str, Batch] = {}
+        self._runs: Dict[str, Run] = {}
 
-    def open(self, wanted: List[str]) -> Batch:
+    def open(self, joint_id: str, inspection_id: str,
+             wanted: List[str]) -> Run:
         with self._lock:
             self._forget_the_stale()
-            batch = Batch(uuid.uuid4().hex, list(wanted))
-            self._batches[batch.token] = batch
-            return batch
+            run = Run(uuid.uuid4().hex, joint_id, inspection_id, list(wanted))
+            self._runs[run.token] = run
+            return run
 
-    def get(self, token: str) -> Optional[Batch]:
+    def get(self, token: str) -> Optional[Run]:
         with self._lock:
-            return self._batches.get(str(token or ''))
+            return self._runs.get(str(token or ''))
 
     def close(self, token: str) -> None:
-        """Drop a batch and the bytes it held, done with or not."""
         with self._lock:
-            self._batches.pop(str(token or ''), None)
+            self._runs.pop(str(token or ''), None)
 
     def _forget_the_stale(self) -> None:
         old = time.time() - KEEP_SECONDS
-        for token in [t for t, b in self._batches.items() if b.opened < old]:
-            logger.info("Dropping an unfinished filing batch")
-            self._batches.pop(token, None)
+        for token in [t for t, r in self._runs.items() if r.opened < old]:
+            logger.info('Dropping a filing run nobody finished')
+            self._runs.pop(token, None)
+        if len(self._runs) >= MOST_RUNS:
+            oldest = min(self._runs, key=lambda t: self._runs[t].opened)
+            self._runs.pop(oldest, None)
 
     @property
-    def holding(self) -> int:
+    def count(self) -> int:
         with self._lock:
-            return sum(b.total for b in self._batches.values())
+            return len(self._runs)
 
 
-#: One per process. The bytes are in flight, not stored, so they do not want
-#: the persistence everything else on this page has.
+#: One per process. These are in flight rather than stored, so they do not
+#: want the persistence everything else on this page has.
 carrier = Carrier()

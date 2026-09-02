@@ -8,16 +8,22 @@ system, and the two want completely different care taken over them.
 The order is fixed and every step is reported on its own:
 
     1  upload      each file, one call each, giving back the name Merit
-                   stored it under
+                   stored it under. This happens in `route`, as the browser
+                   sends them, so that nothing accumulates here
     2  save        the whole inspection with the attachments added, which
                    drops it to DRAFT
     3  submit      DRAFT to PENDING
     4  confirm     PENDING to CONFIRMED, under a second person's sign-in
 
+Steps 2 and 3 are `finish`. Step 1 is not here because a campaign is up to
+seventy gigabytes and this process must never be holding it: the files go
+browser to Merit through one route, and what reaches this module is the list
+of names Merit gave them.
+
 Step 4 is deliberately not part of the run. The point of it is that somebody
 other than the person who filed the scans looked at them and said yes, and a
 tool that does both halves itself has not recorded a second opinion, it has
-recorded one person pressing a button twice. So `send` stops at PENDING and
+recorded one person pressing a button twice. So `finish` stops at PENDING and
 `confirm_as` is a separate call that takes a different sign-in.
 
 Nothing is saved unless every file went up. A half-filed inspection that
@@ -29,25 +35,27 @@ never logged and never put on the page state. They exist for the length of
 this call.
 """
 
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from core.auth import AuthManager
 from core.logger import logger
 from features.ndt import filing
 
 
-def send(api, inspection: Dict, ready: filing.Ready,
-         bytes_for: Callable[[str], Optional[bytes]],
-         sizes: Optional[Dict[str, int]] = None) -> filing.Outcome:
+def finish(api, inspection: Dict, run, ready: filing.Ready,
+           sizes: Optional[Dict[str, int]] = None) -> filing.Outcome:
     """
-    Upload the files, write the record, and submit it for confirming.
+    Write the record for a joint whose files are already on Merit.
 
-    `bytes_for` is asked for one file's content at a time rather than handed
-    a folder: the bytes come from the browser that dropped them and were
-    never on this machine, and holding a campaign's worth of them at once is
-    not something to do for the sake of a tidier signature.
+    The uploading happened one file at a time as the browser sent them, so by
+    the time this runs the only thing left of them here is the name Merit
+    stored each under. That is the whole point: seventy gigabytes went past
+    this process without any of it staying.
 
-    Stops at PENDING. Confirming is somebody else's to do.
+    Nothing is written unless every file got there. A half-filed inspection
+    that reports itself as filed is the failure that costs a return trip
+    offshore, and a few unreferenced uploads left on Merit is a cheap price
+    for never doing it.
     """
     sizes = sizes or {}
     out = filing.Outcome(joint_id=ready.joint_id,
@@ -57,23 +65,19 @@ def send(api, inspection: Dict, ready: filing.Ready,
                                      'This joint has no files to send.'))
         return out
 
-    attached = []
-    for path, name in ready.files:
-        blob = bytes_for(path)
-        if not blob:
-            out.steps.append(filing.Step(
-                f'upload {name}', False,
-                'The file could not be read from the browser. Drop the '
-                'folder again and retry.'))
-            return out
-        stored = api.upload_inspection_file(name, blob)
-        if not stored:
-            out.steps.append(filing.Step(
-                f'upload {name}', False, 'Merit would not take the file.'))
-            return out
-        out.stored.append(stored)
-        attached.append(filing.attachment(name, stored,
-                                          sizes.get(path) or len(blob)))
+    short = [name for path, name in ready.files if path not in run.stored]
+    if short:
+        out.steps.append(filing.Step(
+            f'upload {len(ready.files)} files', False,
+            f'{len(short)} did not get there: ' + ', '.join(short[:3])
+            + (' and others' if len(short) > 3 else '')))
+        return out
+
+    attached = [
+        filing.attachment(name, run.stored[path],
+                          sizes.get(path) or run.sizes.get(path) or 0)
+        for path, name in ready.files]
+    out.stored = [a['generatedFilename'] for a in attached]
     out.steps.append(filing.Step(
         f'uploaded {len(attached)} file{"" if len(attached) == 1 else "s"}',
         True))
