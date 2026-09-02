@@ -70,17 +70,32 @@ _SCRIPT = """
      module is unchanged. It is asked for because a set-aside file of nought
      bytes and a set-aside file of forty megabytes are different problems and
      the list could not tell them apart. */
-  function sizeOf(entry) {
+  /* The File objects, kept by the path they were dropped under.
+
+     Reading a name costs a string and reading the bytes costs the file, so
+     the bytes are still never read here. What is kept is the handle: a File
+     is a reference to something on disk, not a copy of it, and without one
+     the campaign cannot be filed to Merit later without asking somebody to
+     find the folder again. They live until the tab is closed. */
+  window.ndtFiles = window.ndtFiles || new Map();
+
+  function keep(path, file) {
+    if (file) { window.ndtFiles.set(path, file); }
+  }
+
+  function sizeOf(entry, path) {
     return new Promise(function (done) {
       if (!entry.file) { done(null); return; }
-      entry.file(function (f) { done(f.size); }, function () { done(null); });
+      entry.file(function (f) { keep(path, f); done(f.size); },
+                 function () { done(null); });
     });
   }
 
   async function walk(entry, out, prefix) {
     if (!entry) { return; }
     if (entry.isFile) {
-      out.push({p: prefix + entry.name, s: await sizeOf(entry)});
+      var path = prefix + entry.name;
+      out.push({p: path, s: await sizeOf(entry, path)});
       return;
     }
     if (entry.isDirectory) {
@@ -122,6 +137,7 @@ _SCRIPT = """
       /* A browser without the entry API still gives loose files. */
       var files = e.dataTransfer.files;
       for (i = 0; i < files.length; i++) {
+        keep(files[i].name, files[i]);
         out.push({p: files[i].name, s: files[i].size});
       }
     }
@@ -143,8 +159,9 @@ _SCRIPT = """
     for (i = 0; i < files.length; i++) {
       /* webkitRelativePath is set by a folder picker and empty otherwise.
          A picked file is already a File, so its size costs nothing. */
-      out.push({p: files[i].webkitRelativePath || files[i].name,
-                s: files[i].size});
+      var path = files[i].webkitRelativePath || files[i].name;
+      keep(path, files[i]);
+      out.push({p: path, s: files[i].size});
     }
     emitEvent('ndt_names', out);
   });

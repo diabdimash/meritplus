@@ -49,6 +49,40 @@ def _stamp(moment: Optional[datetime]) -> Optional[int]:
     return int(moment.timestamp()) if moment else None
 
 
+def _type_id(row: Dict) -> Optional[int]:
+    """
+    An inspection's kind, as a number, however Merit wrote it.
+
+    A search row carries ``{"type": {"id": 3, "name": "ADHOC"}}``; a saved
+    inspection carries ``"type": 3``. Both turn up, and reading only one of
+    them filters every inspection out without saying so.
+    """
+    raw = row.get('type') if isinstance(row, dict) else None
+    if isinstance(raw, dict):
+        raw = raw.get('id')
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _when(row: Dict) -> Optional[datetime]:
+    """The inspection's date, from whichever field this deployment used."""
+    if not isinstance(row, dict):
+        return None
+    for name in ('dateCreated', 'date', 'submittedDate', 'inspectionDate'):
+        raw = row.get(name)
+        if raw in (None, ''):
+            continue
+        try:
+            if isinstance(raw, (int, float)):
+                return datetime.fromtimestamp(raw)
+            return datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
+        except (ValueError, OSError, OverflowError):
+            continue
+    return None
+
+
 def _with_page(payload: Dict, page: int, count: int) -> Dict:
     """The same payload, asking for one particular page of it."""
     asked = dict(payload)
@@ -246,6 +280,179 @@ class MeritAPIClient:
             logger.error(f"Error searching inspections: {str(e)}")
             return None
     
+    #: Merit's own numbering, from domain/catalogs.json. Named here because
+    #: the filing code reads as a sentence with them and as a puzzle without.
+    MAJOR, ANNUAL, ADHOC = 1, 2, 3
+    DRAFT, PENDING, CONFIRMED, REJECTED = 1, 2, 3, 4
+
+    def find_inspections(self, site_ids: List[str],
+                         types: Optional[List[int]] = None,
+                         since: Optional[datetime] = None,
+                         until: Optional[datetime] = None,
+                         count: int = 300) -> List[Dict]:
+        """
+        The inspections a scan could be filed against, newest first.
+
+        Narrowed by kind and by date because the answer is otherwise every
+        inspection the rig has ever had. Only ad hoc and major inspections
+        take NDT files, so those are the default: offering an annual would
+        offer somewhere the file cannot go.
+
+        `until` is applied here rather than asked of Merit. searchInspections
+        takes a `submittedAfter` and nothing for the other end, so the far end
+        of a range has to be trimmed from what comes back.
+        """
+        kinds = list(types) if types else [self.MAJOR, self.ADHOC]
+        payload = {
+            "data": {
+                "term": "",
+                "count": count,
+                "page": 1,
+                "sortDir": "desc",
+                "sortCol": "date",
+                "filters": {
+                    "status": [],
+                    "type": kinds,
+                    "submittedAfter": _stamp(since),
+                    "siteids": list(site_ids),
+                },
+            }
+        }
+        response = self._make_request(
+            'POST', f"{self.base_url}/searchInspections", json=payload)
+        if not response or response.status_code != 200:
+            logger.error("Could not search inspections: "
+                         f"{response.status_code if response else 'no response'}")
+            return []
+        try:
+            found = ((response.json() or {}).get('data') or {})
+        except ValueError:
+            logger.error("Inspection search returned something that is not JSON")
+            return []
+        rows = found.get('inspections') or []
+
+        # Merit has been seen to ignore an empty type filter and, on some
+        # deployments, the type filter altogether. Filtering again here costs
+        # nothing and means a file can never be offered an annual inspection,
+        # which is the one outcome that must not happen.
+        wanted = set(kinds)
+        out = []
+        for row in rows:
+            if _type_id(row) not in wanted:
+                continue
+            when = _when(row)
+            if until and when and when > until:
+                continue
+            if since and when and when < since:
+                continue
+            out.append(row)
+        logger.info(f"{len(out)} inspections can take files, of {len(rows)} read")
+        return out
+
+    def upload_inspection_file(self, name: str, blob: bytes) -> Optional[str]:
+        """
+        Put one file on Merit and give back the name it stored it under.
+
+        That name is the whole point: the inspection record points at it, so
+        an attachment saved without one points at nothing. The bytes are
+        passed in rather than read from disk, because they come from the
+        browser that dropped them and were never on this machine.
+
+        Content-Type is left off the headers deliberately, as it is for the
+        library upload: the session sets application/json, and requests has to
+        set multipart itself so that it carries the boundary.
+        """
+        if not blob:
+            logger.error(f"Nothing to upload for {name}")
+            return None
+        headers = {
+            'Accept': '*/*',
+            'User-Agent': self.auth.get_session_headers().get('User-Agent', ''),
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+        response = self._make_request(
+            'POST', f"{self.base_url}/inspectionFiles",
+            headers=headers,
+            files={'file': (name, blob, 'application/octet-stream')})
+        if not response or response.status_code not in (200, 201):
+            logger.error(f"Upload of {name} failed: "
+                         f"{response.status_code if response else 'no response'}")
+            return None
+        try:
+            body = response.json() or {}
+        except ValueError:
+            logger.error(f"Upload of {name} returned something that is not JSON")
+            return None
+        data = body.get('data')
+        data = data if isinstance(data, dict) else {}
+        # Merit answers with its own success flag inside a successful request,
+        # and has been seen to say 200 over a refusal.
+        if data.get('Success') is False:
+            logger.error(f"Merit refused {name}: {data.get('ErrorMessage')}")
+            return None
+        stored = data.get('GeneratedFilename')
+        if not stored:
+            logger.error(f"Merit took {name} but named no stored copy")
+            return None
+        return str(stored)
+
+    def save_inspection(self, inspection: Dict) -> Tuple[bool, str]:
+        """
+        Write an inspection back, whole.
+
+        Merit takes the entire record rather than a patch, so what goes up is
+        what came down with the attachments added. Anything dropped on the way
+        through is dropped from the inspection, which is why the payload is
+        never rebuilt from parts.
+
+        Saving puts the inspection into DRAFT whatever it was before. That is
+        Merit's behaviour, not a choice made here, and it is why filing is
+        three calls rather than one.
+        """
+        response = self._make_request(
+            'POST', f"{self.base_url}/saveInspection",
+            json={"data": {"inspection": inspection}})
+        return self._said_yes(response, 'save the inspection')
+
+    def change_inspection_status(self, inspection_id: str, status: int,
+                                 notify: str = '-1') -> Tuple[bool, str]:
+        """
+        Move an inspection to submitted or confirmed.
+
+        Two calls in sequence, because Merit will not take a saved draft
+        straight to confirmed: DRAFT -> PENDING -> CONFIRMED. `notify` is
+        Merit's "tell this user"; -1 is nobody, which is what its own screen
+        sends when the box is left alone.
+        """
+        response = self._make_request(
+            'POST', f"{self.base_url}/changeInspectionStatus",
+            json={"userToNotify": {"id": str(notify)},
+                  "inspection": {"id": str(inspection_id),
+                                 "status": {"id": int(status)}}})
+        return self._said_yes(response, f'set status {status}')
+
+    def _said_yes(self, response, what: str) -> Tuple[bool, str]:
+        """
+        Whether Merit did it, and what it said if not.
+
+        Merit answers a refusal with 200 and success: false, so the status
+        code alone is not an answer. A write that reports itself as done when
+        it was not is the worst thing this module could do.
+        """
+        if not response:
+            return False, f'No answer from Merit trying to {what}.'
+        if response.status_code >= 400:
+            return False, (f'Merit returned {response.status_code} trying to '
+                           f'{what}.')
+        try:
+            body = response.json() or {}
+        except ValueError:
+            return False, f'Merit answered {what} with something that is not JSON.'
+        if body.get('success') is False:
+            return False, str(body.get('message') or
+                              f'Merit refused to {what} and said nothing.')
+        return True, ''
+
     def get_inspection_detail(self, inspection_id: str) -> Optional[Dict]:
         """
         Get detailed inspection data

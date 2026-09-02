@@ -1,0 +1,287 @@
+"""
+Putting a joint's scans onto its inspection in Merit.
+
+Everything up to here reads. This is the half that writes, and it writes to
+the customer's asset system, so the shape of it is set by that: nothing is
+sent that was not asked for, nothing is guessed, and every step says what it
+did rather than reporting the whole thing as done.
+
+Merit takes three calls per joint, in this order and no other:
+
+    inspectionFiles         one per file. Gives back the name Merit stored it
+                            under, which is the only thing that links the
+                            record to the bytes.
+    saveInspection          the whole inspection, with the attachments added.
+                            Saving puts it into DRAFT whatever it was.
+    changeInspectionStatus  twice: DRAFT to PENDING, then PENDING to
+                            CONFIRMED. Merit will not take a draft straight
+                            to confirmed.
+
+Why the whole inspection goes back up: saveInspection takes a record, not a
+patch. Anything left out of what is sent is left out of the inspection. So
+the payload here is the one Merit gave us with the attachments added to it
+and nothing else touched, and it is built by mutating a copy rather than by
+assembling a new one from the fields we happen to know about. A field this
+module has never heard of has to survive a round trip through it.
+
+Where the files go: all of them onto the main tube's NDT sub-component. The
+girth welds could be split across box, main tube and pin by where they were
+taken, and the tubes could not be split at all because nothing in a tube scan
+says which end it belongs to. One place for the lot is what the crew asked
+for, and it is the one rule that cannot put a file somewhere it does not
+belong.
+
+Only ad hoc and major inspections take NDT files. An annual is never offered.
+"""
+
+import copy
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Dict, List, Optional, Tuple
+
+from features.ndt import gather
+
+#: The component every scan is filed against, and the sub-component within it.
+#: Merit calls the three components box, mainTube and pin; `zndt` is the NDT
+#: sub-component each of them carries.
+COMPONENT = 'mainTube'
+NDT = 'zndt'
+
+#: Merit's own numbering. Repeated from the catalog rather than imported so
+#: that this module can be read on its own, and pinned by a test against the
+#: catalog so the two cannot drift.
+MAJOR, ANNUAL, ADHOC = 1, 2, 3
+DRAFT, PENDING, CONFIRMED = 1, 2, 3
+
+#: The kinds of inspection a scan can be filed against.
+TAKES_FILES = (MAJOR, ADHOC)
+
+
+@dataclass
+class Candidate:
+    """One inspection a joint's scans could go on."""
+
+    id: str
+    kind: int
+    status: str
+    when: Optional[datetime] = None
+    riser_id: str = ''
+    #: How many NDT files it already holds, across every component. Shown
+    #: rather than acted on: an inspection that already has scans is usually
+    #: the wrong one to add more to, and is occasionally exactly the right one.
+    already: int = 0
+
+    @property
+    def kind_name(self) -> str:
+        return {MAJOR: 'Major', ANNUAL: 'Annual', ADHOC: 'Ad hoc'}.get(
+            self.kind, 'Unknown')
+
+    @property
+    def takes_files(self) -> bool:
+        return self.kind in TAKES_FILES
+
+
+@dataclass
+class Ready:
+    """A joint, the inspection chosen for it, and the files to go up."""
+
+    joint_id: str
+    inspection_id: str
+    #: (path, name to store it under). The path is the file's identity in the
+    #: drop; the name is what Merit shows a person afterwards.
+    files: List[Tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def count(self) -> int:
+        return len(self.files)
+
+
+@dataclass
+class Step:
+    """One thing that was done to Merit, and how it went."""
+
+    what: str
+    ok: bool
+    said: str = ''
+
+
+@dataclass
+class Outcome:
+    """What happened to one joint, step by step."""
+
+    joint_id: str
+    inspection_id: str
+    steps: List[Step] = field(default_factory=list)
+    stored: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.steps) and all(s.ok for s in self.steps)
+
+    @property
+    def failed_at(self) -> Optional[Step]:
+        return next((s for s in self.steps if not s.ok), None)
+
+
+def candidates(rows: List[Dict], riser_id: str = '') -> List[Candidate]:
+    """
+    The inspections on offer, newest first, filtered to the ones that can
+    take files.
+
+    An annual inspection is dropped rather than shown greyed out. A choice
+    that cannot be chosen is a choice somebody spends time reading.
+    """
+    out = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        one = _candidate(row)
+        if one is None or not one.takes_files:
+            continue
+        if riser_id and one.riser_id and one.riser_id != riser_id:
+            continue
+        out.append(one)
+    out.sort(key=lambda c: (c.when or datetime.min), reverse=True)
+    return out
+
+
+def _candidate(row: Dict) -> Optional[Candidate]:
+    ident = str(row.get('id') or '')
+    if not ident:
+        return None
+    kind = row.get('type')
+    if isinstance(kind, dict):
+        kind = kind.get('id')
+    try:
+        kind = int(kind)
+    except (TypeError, ValueError):
+        return None
+    status = row.get('status')
+    status = status.get('name') if isinstance(status, dict) else status
+    riser = row.get('riser')
+    riser_id = str(riser.get('id') or '') if isinstance(riser, dict) else ''
+    return Candidate(id=ident, kind=kind, status=str(status or '').upper(),
+                     when=_when(row), riser_id=riser_id,
+                     already=count_attachments(row))
+
+
+def _when(row: Dict) -> Optional[datetime]:
+    for name in ('dateCreated', 'date', 'submittedDate', 'inspectionDate'):
+        raw = row.get(name)
+        if raw in (None, ''):
+            continue
+        try:
+            if isinstance(raw, (int, float)):
+                return datetime.fromtimestamp(raw)
+            return datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
+        except (ValueError, OSError, OverflowError):
+            continue
+    return None
+
+
+def count_attachments(inspection: Dict) -> int:
+    """How many NDT files an inspection already holds, across every component."""
+    total = 0
+    for part in (_body(inspection).get('components') or {}).values():
+        if not isinstance(part, dict):
+            continue
+        ndt = (part.get('subComponents') or {}).get(NDT)
+        if isinstance(ndt, dict):
+            total += len(ndt.get('attachments') or [])
+    return total
+
+
+def to_file(joint: gather.Joint, inspection_id: str) -> Ready:
+    """
+    Every file a joint holds, in the order somebody would read them.
+
+    The tubes in their own order and then the welds, rather than whatever
+    order the folder happened to be in, so two joints filed a minute apart
+    read the same way in Merit.
+
+    Spares go up too. A second scan of the same tube is evidence, and leaving
+    it behind because the first one exists is the tool deciding which of two
+    readings a person gets to see.
+    """
+    paths: List[str] = []
+    for what in gather.OWED:
+        piece = joint.pieces.get(what)
+        if piece is None:
+            continue
+        for one in (piece.scan, piece.data, *piece.spares):
+            if one and one not in paths:
+                paths.append(one)
+    for weld in joint.welds:
+        for one in (weld.scan, weld.data, *weld.spares):
+            if one and one not in paths:
+                paths.append(one)
+    return Ready(joint_id=joint.id, inspection_id=inspection_id,
+                 files=[(p, _leaf(p)) for p in paths])
+
+
+def _leaf(path: str) -> str:
+    return str(path or '').replace(chr(92), '/').rpartition('/')[2]
+
+
+def _body(inspection: Dict) -> Dict:
+    """
+    The inspection itself, out of whichever envelope Merit used.
+
+    getInspection answers `{"data": {"inspection": {...}}}` on some calls and
+    `{"inspection": {...}}` on others, and a search row is bare.
+    """
+    body = inspection if isinstance(inspection, dict) else {}
+    if isinstance(body.get('data'), dict):
+        body = body['data']
+    if isinstance(body.get('inspection'), dict):
+        body = body['inspection']
+    return body
+
+
+def with_attachments(inspection: Dict, stored: List[Dict]) -> Dict:
+    """
+    The inspection Merit gave us, with these files added to it.
+
+    A deep copy, mutated. Not rebuilt: saveInspection takes a record rather
+    than a patch, so a field this module has never heard of has to survive a
+    round trip through it, and the only way to be sure of that is to keep the
+    original and change the one thing.
+
+    Added to what is already there rather than replacing it. An inspection
+    that already holds a photograph must not lose it because a scan arrived.
+
+    `filesToSave` is what Merit reads to know which attachments are new; the
+    same entries go in both, which is what its own screen sends.
+    """
+    out = copy.deepcopy(_body(inspection))
+    components = out.setdefault('components', {})
+    part = components.setdefault(COMPONENT, {})
+    part.setdefault('name', 'Main-Tube')
+    subs = part.setdefault('subComponents', {})
+    ndt = subs.setdefault(NDT, {})
+    ndt.setdefault('name', 'NDT')
+    ndt.setdefault('notes', '')
+
+    have = ndt.setdefault('attachments', [])
+    if not isinstance(have, list):
+        have = ndt['attachments'] = []
+    # Merit keys an attachment by the name it stored it under, so the same
+    # stored name twice is the same file twice. Sending it twice is how an
+    # inspection ends up listing one scan four times after four retries.
+    known = {a.get('generatedFilename') for a in have if isinstance(a, dict)}
+    fresh = [a for a in stored if a.get('generatedFilename') not in known]
+    have.extend(fresh)
+    ndt['filesToSave'] = list(fresh)
+
+    out['action'] = 'update'
+    return out
+
+
+def attachment(original: str, generated: str, size: int) -> Dict:
+    """One attachment, in the shape Merit's own screen sends."""
+    return {
+        'originalFilename': original,
+        'generatedFilename': generated,
+        'generatedThumbnailFilename': None,
+        'sizeInBytes': int(size or 0),
+    }
