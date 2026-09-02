@@ -1432,10 +1432,6 @@ def _to_merit(state: dict):
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
-                '<button type="button" class="ndt-only" data-ndt-all>'
-                'Tick all</button>'
-                '<button type="button" class="ndt-only" data-ndt-none>'
-                'Tick none</button>'
                 '<button type="button" class="ndt-only" data-ndt-look-insp>'
                 'Find inspections</button>'
                 '<button type="button" class="ndt-top-btn go" data-ndt-send>'
@@ -1449,17 +1445,43 @@ def _to_merit(state: dict):
                 'ones this campaign belongs to, then tick the joints to file.')
             hint(said)
 
-        running = state.get('running')
-        if running:
-            ui.html(
-                '<div class="ndt-run"><span>' + report._esc(running['said'])
-                + '</span><span class="ndt-run-bar"><i style="width:'
-                + str(running['at']) + '%"></i></span></div>')
+        running = state.get('running') or {}
+        ui.html(
+            f'<div class="ndt-run"{"" if running else " hidden"}>'
+            '<span>' + report._esc(running.get('said', ''))
+            + '</span><span class="ndt-run-bar"><i style="width:'
+            + str(running.get('at', 0)) + '%"></i></span></div>')
 
-        with ui.element('div').style('padding: 12px 16px 16px'):
-            ui.html('<div class="ndt-aside-list">'
-                    + tofile.rows_html(state) + '</div>')
-            _confirm_row(state)
+        # Its own element, because a run redraws this and nothing else. It
+        # used to redraw the page between joints: the whole answer column,
+        # figures, two hundred grid rows and every aside list, once per joint
+        # while an upload was in flight. That is what put the page into
+        # "waiting for reconnection" for the length of a campaign.
+        state['file_body'] = ui.element('div').style('padding: 12px 16px 16px')
+        with state['file_body']:
+            _filing_body(state)
+
+
+def _filing_body(state: dict):
+    ui.html('<div class="ndt-aside-list">' + tofile.rows_html(state)
+            + '</div>')
+    _confirm_row(state)
+
+
+def _draw_filing(state: dict):
+    """
+    Redraw the filing list alone.
+
+    Everything else on the page is unchanged by a joint going up, and
+    rebuilding it all between joints is what made the socket time out.
+    """
+    body = state.get('file_body')
+    if body is None:
+        _draw(state)
+        return
+    body.clear()
+    with body:
+        _filing_body(state)
 
 
 def _when_fields(state: dict):
@@ -1470,11 +1492,12 @@ def _when_fields(state: dict):
     have to do, and a year of inspections is a list nobody can read. So the
     common answer is a button and the uncommon one is still there.
     """
-    which = state.get('window') or 'recent'
+    which = state.get('window') or 'latest'
     ui.html(
         '<div class="ndt-when">'
-        f'<button type="button" class="ndt-shape{" on" if which == "recent" else ""}" '
-        f'data-ndt-when="recent">Recent</button>'
+        f'<button type="button" class="ndt-shape'
+        f'{" on" if which != "range" else ""}" '
+        f'data-ndt-when="latest">Latest major or ad hoc</button>'
         f'<button type="button" class="ndt-shape{" on" if which == "range" else ""}" '
         f'data-ndt-when="range">Between dates</button>'
         + ('<input type="date" data-ndt-from '
@@ -1522,7 +1545,7 @@ def _dates(state: dict, said):
 
 
 def _when_chosen(state: dict, which):
-    state['window'] = str(which or 'recent')
+    state['window'] = str(which or 'latest')
     _draw(state)
 
 
@@ -1542,14 +1565,14 @@ def _ticked(state: dict, said):
 
 def _tick_all(state: dict, on: bool):
     """
-    Every joint that could go, or none of them.
+    Every joint that could go, or none of them, from the box in the heading.
 
     Two hundred and twenty-five tick boxes is not a thing to ask somebody to
     click. Only the ones with somewhere to go are ticked: ticking a joint
     that cannot be sent would be a count that means nothing.
     """
     state['ticked'] = set(tofile.tickable(state)) if on else set()
-    _draw(state)
+    _draw_filing(state)
 
 
 def _send_ticked(state: dict):
@@ -1574,6 +1597,8 @@ def _next_joint(state: dict):
     if not queue:
         state['running'] = None
         state['file_note'] = _run_over(state)
+        # The whole page, once, at the end. The counts above it have changed
+        # by then and this is the moment there is nothing in flight to stall.
         _draw(state)
         return
     joint_id = queue[0]
@@ -1590,7 +1615,8 @@ def _next_joint(state: dict):
         return
     state['running'] = {'token': run.token, 'joint': joint_id, 'at': 0,
                         'said': f'{joint_id}: sending 0 of {len(run.wanted)}'}
-    _draw(state)
+    _draw_filing(state)
+    _run_bar(state)
     ui.run_javascript(
         f'window.ndtFileRun({json.dumps(run.token)}, '
         f'{json.dumps(run.wanted)})')
@@ -1636,7 +1662,9 @@ def _run_bar(state: dict):
         ui.run_javascript(
             'var r = document.querySelector(".ndt-run");'
             'if (r) {'
-            f'  r.firstElementChild.textContent = {json.dumps(running.get("said", ""))};'
+            f'  r.hidden = {"false" if running else "true"};'
+            f'  r.firstElementChild.textContent = '
+            f'{json.dumps(running.get("said", ""))};'
             f'  r.querySelector("i").style.width = "{running.get("at", 0)}%";'
             '}')
     except Exception:                                         # noqa: BLE001
@@ -1686,11 +1714,12 @@ def _run_failed(state: dict, said):
 
 def _ask_approver(state: dict):
     """
-    The second person's sign-in.
+    The second person's sign-in, in the same hand as the rest of the page.
 
     Their own credentials, typed by them, used once to make one session and
-    dropped. Nothing here keeps them: they are read off the fields and handed
-    straight to the call that signs in.
+    dropped. Nothing here keeps them: they are read off the fields at the
+    moment of asking and handed straight to the call that signs in, and the
+    password field is emptied whatever the answer was.
     """
     waiting = tofile.awaiting(state)
     if not waiting:
@@ -1700,38 +1729,73 @@ def _ask_approver(state: dict):
             '<div class="ndt-dlg-title">Confirm as someone else</div>'
             f'<p class="ndt-dlg-said">{len(waiting)} inspection'
             f'{"" if len(waiting) == 1 else "s"} are submitted and waiting. '
-            'Confirming them has to be done by somebody other than the '
-            'person who filed them, which is what makes the record worth '
-            'anything.</p>'
-            '<p class="ndt-dlg-said">These credentials are used once to sign '
-            'in, and are not stored or written down anywhere.</p>')
-        who = ui.input(label='Merit email') \
-            .props('outlined dense autocomplete=off').classes('w-full')
-        secret = ui.input(label='Password', password=True) \
-            .props('outlined dense autocomplete=off').classes('w-full')
-        told = ui.label('').classes('ndt-dlg-said')
-
-        async def go():
-            told.text = 'Signing in...'
-            got, wrong = await tofile.confirm(state, who.value or '',
-                                              secret.value or '')
-            # Whatever happens next, the password does not outlive this.
-            secret.value = ''
-            if wrong:
-                told.text = wrong
-                return
-            bad = [f'{i}: {s}' for i, ok, s in got if not ok]
-            dialog.close()
-            state['file_note'] = (
-                f'{len(got) - len(bad)} confirmed.'
-                + (' Not confirmed: ' + '; '.join(bad) if bad else ''))
-            _draw(state)
-
-        with ui.element('div').classes('ndt-dlg-acts'):
-            ui.button('Cancel', on_click=dialog.close) \
-                .props('flat dense no-caps')
-            ui.button('Confirm', on_click=go).props('dense no-caps unelevated')
+            'Confirming has to be done by somebody other than the person who '
+            'filed the scans, which is what makes the record worth anything.'
+            '</p>'
+            '<div class="ndt-dlg-block">'
+            '<div class="ndt-sub">Who is confirming</div>'
+            '<input class="ndt-dlg-find" type="email" data-ndt-who '
+            'autocomplete="off" placeholder="Merit email" '
+            'aria-label="Merit email">'
+            '<input class="ndt-dlg-find" type="password" data-ndt-secret '
+            'autocomplete="new-password" placeholder="Password" '
+            'aria-label="Password">'
+            '</div>'
+            '<p class="ndt-dlg-said ndt-said-quiet">Used once to sign in. Not '
+            'stored, not written down, and not kept after this.</p>')
+        told = ui.html('')
+        state['approve_told'] = told
+        state['approve_dialog'] = dialog
+        ui.html('<div class="ndt-dlg-acts">'
+                '<button type="button" class="ndt-top-btn" data-ndt-noapprove>'
+                'Cancel</button>'
+                '<button type="button" class="ndt-top-btn go" '
+                'data-ndt-doapprove>Confirm them</button></div>')
     dialog.open()
+
+
+def _do_approve(state: dict, said):
+    """
+    Sign in as the approver and confirm, then forget the credentials.
+
+    They arrive in this one message and are not put on the page state, not
+    logged and not held after the call. The browser clears the field it read
+    them from as it sends.
+    """
+    if not isinstance(said, dict):
+        return
+    told = state.get('approve_told')
+
+    def say(words: str, bad: bool = True):
+        if told is not None:
+            told.content = (f'<p class="ndt-dlg-said'
+                            f'{" ndt-said-bad" if bad else ""}">'
+                            f'{report._esc(words)}</p>')
+
+    say('Signing in...', bad=False)
+
+    async def go():
+        got, wrong = await tofile.confirm(state, str(said.get('who') or ''),
+                                          str(said.get('secret') or ''))
+        if wrong:
+            say(wrong)
+            return
+        bad = [f'{i}: {s}' for i, ok, s in got if not ok]
+        dialog = state.get('approve_dialog')
+        if dialog is not None:
+            dialog.close()
+        state['file_note'] = (
+            f'{len(got) - len(bad)} confirmed.'
+            + (' Not confirmed: ' + '; '.join(bad) if bad else ''))
+        _draw(state)
+
+    asyncio.create_task(go())
+
+
+def _shut_approver(state: dict):
+    dialog = state.get('approve_dialog')
+    if dialog is not None:
+        dialog.close()
 
 
 
@@ -1767,8 +1831,8 @@ def _fix_wiring(state: dict):
     ui.on('ndt_tick',
           lambda event: _ticked(state, getattr(event, 'args', None)))
     ui.on('ndt_send', lambda _event: _send_ticked(state))
-    ui.on('ndt_all', lambda _event: _tick_all(state, True))
-    ui.on('ndt_none', lambda _event: _tick_all(state, False))
+    ui.on('ndt_tickall',
+          lambda event: _tick_all(state, bool(getattr(event, 'args', False))))
     ui.on('ndt_run_on',
           lambda event: _run_on(state, getattr(event, 'args', None)))
     ui.on('ndt_run_done',
@@ -1776,6 +1840,9 @@ def _fix_wiring(state: dict):
     ui.on('ndt_run_failed',
           lambda event: _run_failed(state, getattr(event, 'args', None)))
     ui.on('ndt_approve', lambda _event: _ask_approver(state))
+    ui.on('ndt_doapprove',
+          lambda event: _do_approve(state, getattr(event, 'args', None)))
+    ui.on('ndt_noapprove', lambda _event: _shut_approver(state))
     ui.on('ndt_dates',
           lambda event: _dates(state, getattr(event, 'args', None)))
     ui.on('ndt_undo',

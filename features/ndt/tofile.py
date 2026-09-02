@@ -36,8 +36,9 @@ from core.logger import logger
 from features.ndt import (carry, filing, gather, naming, report,
                           sending)
 
-#: How far back "the recent ones" reaches. A campaign is filed within days of
-#: being run, and a year of inspections is a list nobody can read.
+#: How far back a dated search reaches when somebody has not said. Only used
+#: for the typed window's open end; the default asks for everything and takes
+#: the latest, because a campaign can be filed long after it was run.
 RECENT_DAYS = 120
 
 
@@ -114,8 +115,24 @@ def chosen_for(state: dict, joint_id: str) -> Optional[str]:
     picked = (state.get('pick') or {}).get(joint_id)
     if picked:
         return picked
-    offered = suggest(state).get(joint_id) or []
-    return offered[0].id if offered else None
+    best = best_of(suggest(state).get(joint_id) or [])
+    return best.id if best else None
+
+
+def best_of(offered: List[filing.Candidate]) -> Optional[filing.Candidate]:
+    """
+    The one to suggest: the latest major, else the latest ad hoc.
+
+    Major first rather than newest first. A major inspection is the fuller
+    record and the one a scan belongs on when there is a choice; an ad hoc
+    raised afterwards for something unrelated should not take the scans off
+    it just for being more recent. Within a kind the latest wins, which is
+    the ordering the list is already in.
+    """
+    if not offered:
+        return None
+    major = [c for c in offered if c.kind == filing.MAJOR]
+    return (major or offered)[0]
 
 
 async def look_for_inspections(state: dict) -> None:
@@ -150,8 +167,8 @@ async def look_for_inspections(state: dict) -> None:
 
 def _found_note(state: dict, rows: List) -> str:
     if not rows:
-        return ('No ad hoc or major inspections in that window. Only those '
-                'two kinds take NDT files.')
+        return ('No ad hoc or major inspections found. Only those two kinds '
+                'take NDT files.')
     placed = sum(1 for j in suggest(state).values() if j)
     here = len(joints_here(state))
     return (f'{len(rows)} inspection{"" if len(rows) == 1 else "s"} found. '
@@ -160,8 +177,11 @@ def _found_note(state: dict, rows: List) -> str:
 
 def window(state: dict):
     """The two dates the search runs between, whichever way it was asked."""
-    if (state.get('window') or 'recent') == 'recent':
-        return datetime.now() - timedelta(days=RECENT_DAYS), None
+    if (state.get('window') or 'latest') != 'range':
+        # No floor. A campaign can be filed long after it was run, and the
+        # thing being looked for is the latest inspection that exists rather
+        # than the ones inside an arbitrary few months.
+        return None, None
     return _date(state.get('from')), _date(state.get('to'))
 
 
@@ -329,6 +349,18 @@ def rows_html(state: dict) -> str:
     ticked = state.get('ticked') or set()
     filed = state.get('filed') or {}
     out = []
+    every = tickable(state)
+    all_on = bool(every) and set(every) <= set(ticked)
+    out.append(
+        '<div class="ndt-file-row head">'
+        '<label class="ndt-file-tick">'
+        f'<input type="checkbox" data-ndt-tickall{" checked" if all_on else ""}'
+        f'{" disabled" if not every else ""}>'
+        f'<span class="ndt-file-id">Joint</span></label>'
+        '<span class="ndt-file-n">Files</span>'
+        '<span class="ndt-file-owed">Owed</span>'
+        '<span class="ndt-file-where head">Inspection</span>'
+        '<span class="ndt-file-said"></span></div>')
     for placed in joints_here(state):
         joint = placed.joint
         done = filed.get(joint.id)
@@ -353,7 +385,7 @@ def rows_html(state: dict) -> str:
             + _where(where, joint.id, on_rig)
             + _said(done)
             + '</div>')
-    if not out:
+    if len(out) == 1:
         return ('<div class="ndt-aside-none">Nothing read yet. Drop the '
                 'campaign folder in.</div>')
     return ''.join(out)
@@ -365,7 +397,7 @@ def _where(where: Optional[filing.Candidate], joint_id: str,
         # The two reasons a joint has nowhere to go are different problems
         # and want different answers, so they are not one message.
         return ('<span class="ndt-file-where none">'
-                + ('no inspection in this window' if on_rig else
+                + ('no major or ad hoc inspection' if on_rig else
                    'not on a chosen rig')
                 + '</span>')
     when = where.when.strftime('%d %b %Y') if where.when else 'undated'

@@ -824,6 +824,22 @@ CSS = """
 /* The one that undoes sits away from the two that decide, so it is not
    clicked on the way to them. */
 .ndt-dlg-acts .apart { margin-right: auto; }
+.ndt-dlg-find + .ndt-dlg-find { margin-top: 7px; }
+.ndt-said-quiet { color: var(--text-faint); font-size: .72rem; }
+.ndt-said-bad { color: #a32b23; }
+
+/* The filing table's heading row, which carries the box that ticks the lot.
+   It replaced two buttons: a heading with a box in it is where anybody looks
+   for select-all, and it says what the columns are at the same time. */
+.ndt-file-row.head {
+  background: var(--surface-sunken); border-bottom: 1px solid
+  var(--border-strong); font-size: .62rem; font-weight: 650;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--text-faint);
+}
+.ndt-file-row.head .ndt-file-id { font-family: inherit; font-weight: 650; }
+.ndt-file-where.head {
+  border: 0; background: none; color: inherit; cursor: default; padding: 0;
+}
 
 /* ------------------------------------------------------ filing to Merit
    The one screen on this page that writes. Every row says where it is going
@@ -1161,6 +1177,24 @@ WIRING = """
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
     }
+    if (e.target.closest && e.target.closest('[data-ndt-noapprove]')) {
+      emitEvent('ndt_noapprove', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-doapprove]')) {
+      /* Read at the moment of asking and cleared as it goes. The field does
+         not go on holding a password while somebody reads the answer. */
+      var who = document.querySelector('[data-ndt-who]');
+      var secret = document.querySelector('[data-ndt-secret]');
+      var said = {who: who ? who.value : '',
+                  secret: secret ? secret.value : ''};
+      if (secret) { secret.value = ''; }
+      emitEvent('ndt_doapprove', said);
+      return;
+    }
+
+    /* The box in the table heading, which took the place of two buttons. */
+    var tickall = e.target.closest && e.target.closest('[data-ndt-tickall]');
+    if (tickall) { emitEvent('ndt_tickall', tickall.checked); return; }
     var when = e.target.closest && e.target.closest('[data-ndt-when]');
     if (when) { emitEvent('ndt_when', when.dataset.ndtWhen); return; }
 

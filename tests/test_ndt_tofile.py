@@ -83,7 +83,7 @@ def test_a_finished_joint_says_nothing_about_what_it_owes():
     import re
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
     html = tofile.rows_html(state)
-    said = re.search(r'class="ndt-file-owed">([^<]*)<', html).group(1)
+    said = re.findall(r'class="ndt-file-owed">([^<]*)<', html)[1]
     assert said == '', 'nothing is owed, so nothing is said'
     assert 'ndt-dot done' in html
 
@@ -184,10 +184,14 @@ def test_a_run_knows_the_files_before_the_browser_sends_them():
 
 # -- the window ------------------------------------------------------------
 
-def test_recent_is_the_last_few_months():
-    since, until = tofile.window({'window': 'recent'})
-    assert until is None
-    assert (datetime.now() - since).days == tofile.RECENT_DAYS
+def test_the_default_window_has_no_floor():
+    """
+    A campaign can be filed long after it was run. What is wanted is the
+    latest inspection that exists, not the ones inside an arbitrary few
+    months, so nothing is asked for by date unless somebody types a range.
+    """
+    assert tofile.window({}) == (None, None)
+    assert tofile.window({'window': 'latest'}) == (None, None)
 
 
 def test_a_range_is_read_from_what_was_typed():
@@ -230,7 +234,7 @@ def test_a_row_says_where_it_is_going_before_anything_is_sent():
 
 def test_a_row_says_when_there_is_nowhere_for_it_to_go():
     state = {'shown': [placed(WHOLE)], 'inspections': []}
-    assert 'no inspection in this window' in tofile.rows_html(state)
+    assert 'no major or ad hoc inspection' in tofile.rows_html(state)
 
 
 def test_a_row_says_what_happened_to_it_rather_than_a_count_at_the_end():
@@ -293,3 +297,76 @@ def test_one_file_is_one_file():
     state = {'shown': [placed(['AMS-001-MW.scn'])],
              'inspections': [inspection('i-1')]}
     assert '1 file<' in tofile.rows_html(state)
+
+
+# -- which inspection is suggested -----------------------------------------
+
+def test_a_major_is_suggested_over_a_newer_adhoc():
+    """
+    A major inspection is the fuller record and the one a scan belongs on
+    when there is a choice. An ad hoc raised afterwards for something
+    unrelated should not take the scans off it just for being more recent.
+    """
+    state = {'shown': [placed(WHOLE)],
+             'inspections': [inspection('adhoc', kind=filing.ADHOC, days_ago=2),
+                             inspection('major', kind=filing.MAJOR,
+                                        days_ago=40)]}
+    assert tofile.chosen_for(state, 'AMS-001') == 'major'
+
+
+def test_the_latest_major_wins_among_majors():
+    state = {'shown': [placed(WHOLE)],
+             'inspections': [inspection('old', kind=filing.MAJOR, days_ago=90),
+                             inspection('new', kind=filing.MAJOR,
+                                        days_ago=10)]}
+    assert tofile.chosen_for(state, 'AMS-001') == 'new'
+
+
+def test_an_adhoc_is_suggested_when_there_is_no_major():
+    state = {'shown': [placed(WHOLE)],
+             'inspections': [inspection('old', kind=filing.ADHOC, days_ago=90),
+                             inspection('new', kind=filing.ADHOC, days_ago=2)]}
+    assert tofile.chosen_for(state, 'AMS-001') == 'new'
+
+
+def test_a_person_still_overrides_the_suggestion():
+    state = {'shown': [placed(WHOLE)],
+             'inspections': [inspection('major', kind=filing.MAJOR),
+                             inspection('adhoc', kind=filing.ADHOC)],
+             'pick': {'AMS-001': 'adhoc'}}
+    assert tofile.chosen_for(state, 'AMS-001') == 'adhoc'
+
+
+def test_best_of_nothing_is_nothing():
+    assert tofile.best_of([]) is None
+
+
+# -- the heading row -------------------------------------------------------
+
+def test_the_heading_carries_the_box_that_ticks_the_lot():
+    """
+    It replaced two buttons. A heading with a box in it is where anybody
+    looks for select-all, and it names the columns at the same time.
+    """
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    html = tofile.rows_html(state)
+    assert 'data-ndt-tickall' in html
+    assert 'ndt-file-row head' in html
+    assert html.index('ndt-file-row head') < html.index('data-ndt-tick=')
+
+
+def test_the_heading_box_is_ticked_when_everything_that_can_go_is():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'}}
+    assert 'data-ndt-tickall checked' in tofile.rows_html(state)
+    state['ticked'] = set()
+    assert 'data-ndt-tickall checked' not in tofile.rows_html(state)
+
+
+def test_the_heading_box_is_dead_when_nothing_can_go():
+    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    assert 'data-ndt-tickall disabled' in tofile.rows_html(state)
+
+
+def test_the_heading_alone_is_not_a_list():
+    assert 'Nothing read yet' in tofile.rows_html({'shown': []})
