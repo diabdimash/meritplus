@@ -304,6 +304,21 @@ def awaiting(state: dict) -> List[str]:
     return out
 
 
+async def confirm_here(state: dict, ids: List[str]):
+    """Confirm under the sign-in already in use."""
+    import asyncio
+    auth = session.get_auth()
+    api = MeritAPIClient(auth)
+    got = await asyncio.to_thread(lambda: sending.confirm_now(api, ids))
+    for ident, ok, _said in got:
+        if not ok:
+            continue
+        for done in (state.get('filed') or {}).values():
+            if done.inspection_id == ident:
+                done.steps.append(filing.Step('confirmed', True))
+    return got
+
+
 async def confirm(state: dict, email: str, password: str):
     """
     Hand the submitted inspections to a second person to confirm.

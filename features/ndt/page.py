@@ -895,6 +895,15 @@ def _draw(state: dict):
         with setup:
             _setup(state)
 
+    # Once there is a rig and a drop, the question is asked without anybody
+    # having to find the button. A page holding everything it needs while
+    # saying "no inspections" reads as an answer rather than as a question
+    # nobody put.
+    if state.get('sites') and state.get('filenames') \
+            and not state.get('asked_merit') \
+            and (state.get('window') or 'latest') != 'range':
+        _look_for_inspections(state, again=False)
+
     holder = state.get('answer')
     if holder is None:
         return
@@ -996,17 +1005,27 @@ def _headline(state: dict, found: gather.Gathering):
                     f'{found.seen - out} went missing, which is a bug in this '
                     f'tool. Do not trust the counts above.</div>')
 
-        if state['edits']:
-            _corrections_note(state)
 
 
 def _corrections_note(state: dict):
+    """
+    How many corrections stand, and the way to take them all back off.
+
+    It sat under the figures, where it read as a fact about the campaign
+    rather than as something somebody had done, and its label and its button
+    were a paragraph and a Quasar link that never lined up. It belongs with
+    the corrections themselves.
+    """
     made = state['edits'].count
-    with ui.element('div').style('display: flex; gap: 10px; '
-                                 'align-items: baseline;'):
-        hint(f'{made} correction{"" if made == 1 else "s"} applied by hand.')
-        ui.button('Undo all', on_click=lambda: _undo_all(state)) \
-            .props('flat dense no-caps')
+    if not made:
+        return
+    ui.html('<div class="ndt-doing">'
+            f'<span class="ndt-doing-said">{made} correction'
+            f'{"" if made == 1 else "s"} applied by hand. They are kept apart '
+            'from the files, so undoing one changes the counts back.</span>'
+            '<span class="ndt-doing-acts">'
+            '<button type="button" class="ndt-top-btn" data-ndt-undoall>'
+            'Undo all</button></span></div>')
 
 
 def _figure(number: str, label: str, note: str = '', tone: str = ''):
@@ -1128,6 +1147,7 @@ def _did_not_count(state: dict, found: gather.Gathering):
             else:
                 report.aside_table(list(piles[tab]), state['edits'],
                                    offsets[tab], state['sizes'])
+            _corrections_note(state)
 
 
 def _aside_note(total: int, done: int) -> str:
@@ -1175,7 +1195,7 @@ def _unplaced_list(state: dict, lost) -> None:
 
 
 def _picks(choices: Dict[str, str], chosen: str, field: str,
-           word: bool = False) -> str:
+           word: bool = False, rows: bool = False) -> str:
     """
     Every choice as a chip, with what is chosen lit.
 
@@ -1185,7 +1205,8 @@ def _picks(choices: Dict[str, str], chosen: str, field: str,
     As widgets they could not be drawn at all: a select per correction is the
     shape that stalled this page once already.
     """
-    return f'<div class="ndt-picks" data-ndt-field="{field}">' + ''.join(
+    return (f'<div class="ndt-picks{" rows" if rows else ""}" '
+            f'data-ndt-field="{field}">') + ''.join(
         f'<button type="button" class="ndt-pick{" word" if word else ""}'
         f'{" on" if key == chosen else ""}" data-ndt-pick="{report._esc(key)}" '
         f'data-name="{report._esc(str(label).lower())}" '
@@ -1210,7 +1231,8 @@ def _choose_riser(state: dict, joint_id: str):
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(choices) > 8 else '')
-            + _picks(choices, state['picking']['riser'], 'riser')
+            + _picks(choices, state['picking']['riser'], 'riser',
+                      rows=True)
             + '<div class="ndt-dlg-acts">'
             '<button type="button" class="ndt-top-btn" data-ndt-riserdo='
             '"clear">Clear</button>'
@@ -1426,24 +1448,34 @@ def _to_merit(state: dict):
     this is the last thing somebody does. Nothing in it happens without being
     asked for: no joint is filed because it looked ready.
     """
+    busy = state.get('busy') or ''
     with ui.element('div').classes('panel w-full').style('min-width: 0'):
         ui.html('<div class="ndt-panel-head">'
                 '<span class="ndt-panel-name">File to Merit</span>'
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
-                '<button type="button" class="ndt-only" data-ndt-look-insp>'
-                'Find inspections</button>'
-                '<button type="button" class="ndt-top-btn go" data-ndt-send>'
-                'Send ticked joints</button>'
+                '<button type="button" class="ndt-only" data-ndt-look-insp'
+                + (' disabled' if busy else '') + '>'
+                + ('Looking...' if busy == 'inspections'
+                   else 'Find inspections') + '</button>'
+                '<button type="button" class="ndt-top-btn go" data-ndt-send'
+                + (' disabled' if busy else '') + '>'
+                + ('Sending...' if busy == 'send' else 'Send ticked joints')
+                + '</button>'
                 '</span></div>')
 
         with ui.element('div').style('padding: 12px 16px 0'):
             _when_fields(state)
-            said = state.get('file_note') or (
-                'Only ad hoc and major inspections take NDT files. Find the '
-                'ones this campaign belongs to, then tick the joints to file.')
-            hint(said)
+            if busy == 'inspections':
+                ui.html('<div class="ndt-busy"><span class="ndt-spinner">'
+                        '</span><span>Asking Merit which inspections these '
+                        'can go on...</span></div>')
+            else:
+                said = state.get('file_note') or (
+                    'Only ad hoc and major inspections take NDT files. Tick '
+                    'the joints to file, and send them.')
+                hint(said)
 
         running = state.get('running') or {}
         ui.html(
@@ -1511,28 +1543,126 @@ def _when_fields(state: dict):
 
 def _confirm_row(state: dict):
     """
-    What is written and waiting for somebody else to say yes to it.
+    What is written and waiting to be confirmed, and the two ways to do it.
 
-    Shown only when there is something waiting, and worded as the thing it
-    is: these are submitted, not done.
+    Two, because the second-person rule is a rule about the record and not
+    about who is sitting at the machine. Usually the approver signs in here;
+    sometimes the approver is the person already signed in, and a tool that
+    cannot say so sends them to Merit to do by hand what this could do.
+
+    The buttons are markup in one row with the words, rather than a paragraph
+    and a button that happen to be near each other. Emitted separately they
+    were each wrapped in a div of their own, so the margin meant to push them
+    right had nothing to push and they sat wherever they fell.
     """
     waiting = tofile.awaiting(state)
     if not waiting:
+        _result_line(state)
         return
-    with ui.element('div').style('display:flex; align-items:center; '
-                                 'gap:10px; margin-top: 12px;'):
-        ui.html(f'<span class="ndt-hint" style="margin:0">{len(waiting)} '
-                f'inspection{"" if len(waiting) == 1 else "s"} submitted, '
-                f'waiting for a second person to confirm.</span>'
-                '<button type="button" class="ndt-top-btn go" '
-                'style="margin-left:auto" data-ndt-approve>'
-                'Confirm as someone else</button>')
+    busy = state.get('busy') == 'confirm'
+    ui.html(
+        '<div class="ndt-doing">'
+        f'<span class="ndt-doing-said">{len(waiting)} inspection'
+        f'{"" if len(waiting) == 1 else "s"} submitted, waiting to be '
+        'confirmed.</span>'
+        '<span class="ndt-doing-acts">'
+        f'<button type="button" class="ndt-top-btn" data-ndt-confirmme'
+        f'{" disabled" if busy else ""}>Confirm as me</button>'
+        f'<button type="button" class="ndt-top-btn go" data-ndt-approve'
+        f'{" disabled" if busy else ""}>Confirm as someone else</button>'
+        '</span></div>')
+    _result_line(state)
 
 
-def _look_for_inspections(state: dict):
+def _result_line(state: dict):
+    """
+    What just happened, said where the thing that did it is.
+
+    A result that appears only in a heading somewhere above is a result
+    nobody sees, and "it worked" is exactly the thing somebody is standing
+    there waiting to be told.
+    """
+    said = state.get('result') or ''
+    if state.get('busy') == 'confirm':
+        ui.html('<div class="ndt-result busy">Confirming with Merit...</div>')
+        return
+    if not said:
+        return
+    ui.html(f'<div class="ndt-result{" bad" if state.get("result_bad") else ""}">'
+            f'{report._esc(said)}</div>')
+
+
+def _confirm_as_me(state: dict):
+    """
+    Confirm under the sign-in already in use.
+
+    The second-person rule is about the record. When the approver is the
+    person already here, saying so plainly is better than sending them to
+    Merit to do the same thing by hand.
+    """
+    ids = tofile.awaiting(state)
+    if not ids or state.get('busy'):
+        return
+    state['busy'] = 'confirm'
+    state['result'] = ''
+    _draw_filing(state)
+
     async def go():
-        await tofile.look_for_inspections(state)
+        try:
+            got = await tofile.confirm_here(state, ids)
+            _confirmed(state, got, '')
+        except Exception as exc:                              # noqa: BLE001
+            logger.error(f'Confirming failed: {exc}')
+            _confirmed(state, [], f'Could not confirm: {exc}')
+
+    asyncio.create_task(go())
+
+
+def _confirmed(state: dict, got, wrong: str):
+    """Say what came of it, in words, where the button was."""
+    state['busy'] = ''
+    if wrong:
+        state['result'], state['result_bad'] = wrong, True
+        _draw_filing(state)
+        return
+    bad = [f'{s}' for _i, ok, s in got if not ok]
+    good = len(got) - len(bad)
+    state['result_bad'] = bool(bad)
+    state['result'] = (
+        f'{good} inspection{"" if good == 1 else "s"} confirmed.'
+        + (f' {len(bad)} refused: ' + '; '.join(bad[:2]) if bad else ''))
+    if good:
+        # Confirmed inspections are no longer waiting, so the buttons go.
+        for done in (state.get('filed') or {}).values():
+            if done.ok and not any(s.what == 'confirmed' for s in done.steps):
+                done.steps.append(filing.Step('confirmed', True))
+    _draw_filing(state)
+
+
+def _look_for_inspections(state: dict, again: bool = True):
+    """
+    Ask Merit what this campaign could be filed against.
+
+    Asked without being told to, once there is a rig and a drop. The button
+    was the only way to run it, so a page that had everything it needed sat
+    saying no inspections until somebody found the button and pressed it,
+    which reads as an answer rather than as a question nobody asked.
+    """
+    if state.get('busy') == 'inspections':
+        return
+    if not again and (state.get('inspections') or state.get('asked_merit')):
+        return
+    state['asked_merit'] = True
+    state['busy'] = 'inspections'
+    _draw_filing(state)
+
+    async def go():
+        try:
+            await tofile.look_for_inspections(state)
+        finally:
+            state['busy'] = ''
         _draw(state)
+
     asyncio.create_task(go())
 
 
@@ -1545,8 +1675,18 @@ def _dates(state: dict, said):
 
 
 def _when_chosen(state: dict, which):
+    """
+    The window changed, so what was found against the old one is stale.
+
+    Cleared rather than left: a list found over four months, still on screen
+    under a heading that now says every inspection, is a screen that lies.
+    """
     state['window'] = str(which or 'latest')
+    state['inspections'] = []
+    state['asked_merit'] = False
     _draw(state)
+    if state['window'] != 'range':
+        _look_for_inspections(state)
 
 
 def _ticked(state: dict, said):
@@ -1589,6 +1729,8 @@ def _send_ticked(state: dict):
         _draw(state)
         return
     state['queue'] = [m.joint.id for m in waiting]
+    state['busy'] = 'send'
+    state['result'] = ''
     _next_joint(state)
 
 
@@ -1596,6 +1738,7 @@ def _next_joint(state: dict):
     queue = state.get('queue') or []
     if not queue:
         state['running'] = None
+        state['busy'] = ''
         state['file_note'] = _run_over(state)
         # The whole page, once, at the end. The counts above it have changed
         # by then and this is the moment there is nothing in flight to stall.
@@ -1772,7 +1915,7 @@ def _do_approve(state: dict, said):
                             f'{" ndt-said-bad" if bad else ""}">'
                             f'{report._esc(words)}</p>')
 
-    say('Signing in...', bad=False)
+    say('Signing in and confirming...', bad=False)
 
     async def go():
         got, wrong = await tofile.confirm(state, str(said.get('who') or ''),
@@ -1780,14 +1923,10 @@ def _do_approve(state: dict, said):
         if wrong:
             say(wrong)
             return
-        bad = [f'{i}: {s}' for i, ok, s in got if not ok]
         dialog = state.get('approve_dialog')
         if dialog is not None:
             dialog.close()
-        state['file_note'] = (
-            f'{len(got) - len(bad)} confirmed.'
-            + (' Not confirmed: ' + '; '.join(bad) if bad else ''))
-        _draw(state)
+        _confirmed(state, got, '')
 
     asyncio.create_task(go())
 
@@ -1843,6 +1982,8 @@ def _fix_wiring(state: dict):
     ui.on('ndt_doapprove',
           lambda event: _do_approve(state, getattr(event, 'args', None)))
     ui.on('ndt_noapprove', lambda _event: _shut_approver(state))
+    ui.on('ndt_confirmme', lambda _event: _confirm_as_me(state))
+    ui.on('ndt_undoall', lambda _event: _undo_all(state))
     ui.on('ndt_dates',
           lambda event: _dates(state, getattr(event, 'args', None)))
     ui.on('ndt_undo',
@@ -1909,7 +2050,8 @@ def _show_fix(state: dict):
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(joints) > 8 else '')
-            + _picks(joints, state['picking']['joint'], 'joint')
+            + _picks(joints, state['picking']['joint'], 'joint',
+                      rows=True)
             + '</div>'
 
             '<div class="ndt-dlg-block">'

@@ -370,3 +370,23 @@ def test_the_heading_box_is_dead_when_nothing_can_go():
 
 def test_the_heading_alone_is_not_a_list():
     assert 'Nothing read yet' in tofile.rows_html({'shown': []})
+
+
+def test_the_joint_picker_is_a_column_not_a_wall_of_chips():
+    """
+    Four hundred joint numbers as wrapped chips is near-identical text with
+    no edge to run the eye down: the one being looked for is found by reading
+    rather than by scanning.
+    """
+    from features.ndt import page
+    wall = page._picks({'a': 'AMS-001'}, '', 'joint')
+    column = page._picks({'a': 'AMS-001'}, '', 'joint', rows=True)
+    assert 'ndt-picks rows' in column
+    assert 'ndt-picks rows' not in wall
+
+
+def test_the_short_fixed_sets_stay_as_chips():
+    """Five lines read better side by side than as five rows."""
+    from features.ndt import page
+    html = page._picks(page._type_choices(), '', 'line', word=True)
+    assert 'ndt-picks rows' not in html

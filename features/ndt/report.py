@@ -802,6 +802,26 @@ CSS = """
   display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
   max-height: 148px; overflow-y: auto;
 }
+/* Joints, one to a line. As wrapped chips four hundred joint numbers are a
+   wall of near-identical text with no edge to run the eye down, and the one
+   being looked for is found by reading rather than by scanning. A column of
+   rows has that edge. The short fixed sets -- the four lines and a weld --
+   stay as chips, because five of them read better side by side. */
+.ndt-picks.rows {
+  display: block; max-height: 210px; border: 1px solid var(--border);
+  border-radius: 6px; margin-top: 8px; padding: 0;
+}
+.ndt-picks.rows .ndt-pick {
+  display: flex; align-items: center; width: 100%; box-sizing: border-box;
+  border: 0; border-bottom: 1px solid var(--border-soft, #f1f3f5);
+  border-radius: 0; padding: 7px 11px; text-align: left;
+}
+.ndt-picks.rows .ndt-pick:last-of-type { border-bottom: 0; }
+.ndt-picks.rows .ndt-pick:hover { background: var(--surface-sunken); }
+.ndt-picks.rows .ndt-pick.on {
+  background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+.ndt-picks.rows .ndt-picks-none { padding: 16px 11px; }
 .ndt-pick {
   padding: 4px 10px; border-radius: 5px; cursor: pointer;
   font-family: ui-monospace, Consolas, monospace; font-size: .74rem;
@@ -837,9 +857,58 @@ CSS = """
   letter-spacing: .07em; text-transform: uppercase; color: var(--text-faint);
 }
 .ndt-file-row.head .ndt-file-id { font-family: inherit; font-weight: 650; }
+/* The heading is a heading. Owed is amber on a row because it is a warning
+   there; as a column name it is warning about nothing. */
+.ndt-file-row.head .ndt-file-owed { color: inherit; }
 .ndt-file-where.head {
   border: 0; background: none; color: inherit; cursor: default; padding: 0;
 }
+
+/* A line with something to say and something to do about it. One flex row
+   rather than a paragraph and a button that happen to be near each other:
+   both of these were emitted through ui.html, which wraps them in a div, so
+   the margin meant to push the buttons right had nothing to push. */
+.ndt-doing {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.ndt-doing-said {
+  font-size: .75rem; color: var(--text-muted); min-width: 0; flex: 1 1 auto;
+}
+.ndt-doing-acts { display: flex; gap: 8px; flex: none; }
+.ndt-doing.flat { margin-top: 0; padding-top: 0; border-top: 0; }
+
+/* What just happened, where the thing that did it is. A result that appears
+   only in a heading somewhere above is a result nobody sees. */
+.ndt-result {
+  display: flex; align-items: center; gap: 8px; margin-top: 10px;
+  font-size: .75rem;
+}
+.ndt-result::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: #1f6b4d;
+}
+.ndt-result.bad { color: #a32b23; }
+.ndt-result.bad::before { background: #a32b23; }
+.ndt-result.busy::before { background: var(--accent); animation: ndt-pulse
+                           1s ease-in-out infinite; }
+
+/* Something is happening. Without this the page looks identical for the
+   fifteen seconds Merit takes to answer, and the only way to tell whether a
+   button worked is to press it again. */
+@keyframes ndt-pulse { 50% { opacity: .25; } }
+@keyframes ndt-spin { to { transform: rotate(360deg); } }
+.ndt-spinner {
+  width: 13px; height: 13px; flex: none; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: ndt-spin .7s linear infinite;
+}
+/* A button that is waiting on Merit says so and cannot be pressed again. */
+.ndt-top-btn[disabled], .ndt-only[disabled] {
+  opacity: .55; cursor: not-allowed;
+}
+.ndt-busy { display: flex; align-items: center; gap: 9px; font-size: .75rem;
+            color: var(--text-muted); }
 
 /* ------------------------------------------------------ filing to Merit
    The one screen on this page that writes. Every row says where it is going
@@ -1079,6 +1148,12 @@ WIRING = """
   }, true);
 
   document.addEventListener('click', function (e) {
+    /* A button waiting on Merit is not a button. Without this the delegated
+       handler fires for it anyway, because disabled stops the element's own
+       listeners and not one bound to the document. */
+    var pressed = e.target.closest && e.target.closest('button');
+    if (pressed && pressed.disabled) { return; }
+
     var sort = e.target.closest && e.target.closest('[data-ndt-sort]');
     if (sort) {
       ndtKeepPlace(); emitEvent('ndt_sort', sort.dataset.ndtSort);
@@ -1176,6 +1251,12 @@ WIRING = """
     }
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-confirmme]')) {
+      emitEvent('ndt_confirmme', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-undoall]')) {
+      emitEvent('ndt_undoall', 1); return;
     }
     if (e.target.closest && e.target.closest('[data-ndt-noapprove]')) {
       emitEvent('ndt_noapprove', 1); return;

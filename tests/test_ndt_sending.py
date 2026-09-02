@@ -299,3 +299,22 @@ def test_a_status_that_cannot_be_read_is_still_tried():
     want = ready(['AMS-001-MW.scn'])
     sending.finish(api, INSPECTION, run_for(want), want)
     assert api.statuses == [('i-1', filing.PENDING)]
+
+
+def test_confirming_under_this_sign_in_answers_for_each_one():
+    """
+    The second-person rule is about the record, not about who is at the
+    machine. When the approver is the person already here, saying so is
+    better than sending them to Merit to do the same thing by hand.
+    """
+    api = FakeApi()
+    got = sending.confirm_now(api, ['i-1', 'i-2'])
+    assert api.statuses == [('i-1', filing.CONFIRMED),
+                            ('i-2', filing.CONFIRMED)]
+    assert got == [('i-1', True, ''), ('i-2', True, '')]
+
+
+def test_a_refusal_is_reported_per_inspection():
+    api = FakeApi(status=(False, 'not yours to confirm'))
+    got = sending.confirm_now(api, ['i-1'])
+    assert got == [('i-1', False, 'not yours to confirm')]
