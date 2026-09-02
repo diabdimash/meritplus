@@ -1165,41 +1165,37 @@ def _tables(state: dict, found: gather.Gathering):
     The one section that does not fold. Everything else on the page is either
     what was put in or reference material; this is what somebody came for.
     """
-    shown = _looked_for(state, _shown(state))
-    with ui.element('div').classes('panel w-full'):
-        with ui.element('div').classes('panel-header').style(
-                'display: flex; gap: 14px; align-items: center; '
-                'flex-wrap: wrap;'):
-            ui.label('THE JOINTS')
-            # How many, beside the name. A section headed only "The
-            # joints" makes somebody scroll to the bottom to find out how
-            # many there are, which the heading can simply answer.
-            ui.html(f'<span class="ndt-count">{len(shown)} joint'
-                    f'{"" if len(shown) == 1 else "s"}</span>')
-            ui.space()
-            ui.input(placeholder='find a joint or a file',
-                     value=state['look'],
-                     on_change=lambda e: _set(state, 'look', e.value))                 .props('outlined dense clearable hide-bottom-space')                 .style('min-width: 210px')
-            # A button rather than a tick box: it is one of two views of
-            # the same list, and reads as one when it looks like the
-            # things beside it rather than like a form control.
-            ui.button('Only unfinished',
-                      on_click=lambda: _set(state, 'hide_done',
-                                            not state['hide_done'])).props(
-                'no-caps dense '
-                + ('unelevated' if state['hide_done'] else 'outline'))
+    every = _shown(state)
+    shown = _looked_for(state, every)
+    look = str(state.get('look') or '')
+    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+        # Plain markup, not Quasar controls. Both of these live inside the
+        # panel the page redraws, and a control that is destroyed and rebuilt
+        # loses the caret in it: typing in the search box moved the focus
+        # somewhere else on every character. They filter in the browser now
+        # and tell the server after, so a redraw is not on the path at all.
+        ui.html(
+            '<div class="ndt-panel-head">'
+            '<span class="ndt-panel-name">The joints</span>'
+            f'<span class="ndt-panel-note" data-ndt-jcount>'
+            f'{_joints_note(len(shown), len(every))}</span>'
+            '<span class="ndt-panel-acts">'
+            f'<input class="ndt-look" type="text" data-ndt-look '
+            f'placeholder="Find a joint or a file" '
+            f'aria-label="Find a joint or a file" '
+            f'value="{report._esc(look)}">'
+            f'<button type="button" class="ndt-only'
+            f'{" on" if state["hide_done"] else ""}" data-ndt-only>'
+            'Only unfinished</button>'
+            '</span></div>')
 
-        with ui.element('div').classes('panel-body'):
+        with ui.element('div').style('min-width: 0'):
             if not state['matches']:
-                hint('Choose a rig above to place these on the joints Merit '
-                     'holds. Until then a joint typed two ways is listed '
-                     'twice, because only the roster can say they are one.')
-            if state['look'] and not shown:
-                ui.label(f'Nothing matches "{state["look"]}".')                     .classes('ndt-dim text-sm')
-                return
-            if state['look']:
-                hint(f'{len(shown)} of {len(_shown(state))} joints match '
-                     f'"{state["look"]}".')
+                with ui.element('div').style('padding: 12px 16px 0'):
+                    hint('Choose a rig above to place these on the joints '
+                         'Merit holds. Until then a joint typed two ways is '
+                         'listed twice, because only the roster can say they '
+                         'are one.')
             _grid(state, shown)
 
 
@@ -1214,14 +1210,29 @@ def _grid(state: dict, shown):
     """
     wanted = [m for m in shown
               if not state['hide_done'] or not m.joint.complete]
-    if not wanted:
-        ui.label('Nothing to show. Every joint reported here is complete.')             .classes('ndt-dim text-sm')
-        return
     ordered = report.in_order(wanted, state['order'], state['down'])
+    # The empty state is drawn inside the table rather than in place of it, so
+    # the search box and the filter that emptied it are still on screen to be
+    # undone. Hidden rather than left out when there is something to show:
+    # the browser decides which of the two is up, without asking.
     ui.html('<div class="ndt-scroll"><div class="ndt-grid">'
             + grid.heading(state['order'], state['down'])
             + grid.rows(ordered, state['opened'])
-            + '</div></div>' + grid.LEGEND)
+            + '<div class="ndt-nohit"' + ('' if not ordered else ' hidden')
+            + '><b>No joint matches</b><span>Clear the search, or turn off '
+            '"only unfinished".</span></div>'
+            + '</div></div>'
+            + '<div class="ndt-foot"><span class="ndt-foot-said">A cell is '
+            'one tube. S is the scan and D the data export, each with how '
+            'many arrived; a dashed badge is the one that never did. Open a '
+            'joint for the filenames.</span>' + grid.LEGEND + '</div>')
+
+
+def _joints_note(shown: int, every: int) -> str:
+    """How many joints, and how many of them a filter is letting through."""
+    if shown == every:
+        return f'{every} joint{"" if every == 1 else "s"}'
+    return f'{shown} of {every} joints'
 
 
 def _looked_for(state: dict, matches):
@@ -1254,6 +1265,18 @@ def _set(state: dict, key: str, value):
     _draw(state)
 
 
+def _noted(state: dict, key: str, value):
+    """
+    Remember what the browser is already showing, without drawing it again.
+
+    The search and the unfinished filter hide rows in the page. The server is
+    told so that the next redraw, for some other reason, comes back filtered
+    the same way; redrawing here would undo the very thing that was just
+    done, and take the caret with it.
+    """
+    state[key] = value
+
+
 def _undo_all(state: dict):
     state['edits'] = corrections.Edits()
     _rematch(state)
@@ -1284,6 +1307,12 @@ def _fix_wiring(state: dict):
     ui.on('ndt_shape',
           lambda event: _use_shape(state, getattr(event, 'args', None)))
     ui.on('ndt_useall', lambda _event: _use_all(state))
+    ui.on('ndt_look',
+          lambda event: _noted(state, 'look',
+                               str(getattr(event, 'args', '') or '')))
+    ui.on('ndt_only',
+          lambda event: _noted(state, 'hide_done',
+                               bool(getattr(event, 'args', False))))
 
 
 def _open_fix(state: dict, at):

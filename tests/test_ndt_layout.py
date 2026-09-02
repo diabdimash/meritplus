@@ -734,3 +734,36 @@ def test_the_skeleton_draws_the_whole_shape():
     assert bones.count('ndt-pair') == 24          # four tubes on each
     assert bones.count('ndt-chip') == 18          # three places on each
     assert 'BOX' in bones and 'PIN' in bones
+
+
+# -- the table's own heading ----------------------------------------------
+
+def test_the_heading_says_how_many_joints_and_how_many_got_through():
+    from features.ndt import page
+    assert page._joints_note(31, 31) == '31 joints'
+    assert page._joints_note(1, 1) == '1 joint'
+    assert page._joints_note(10, 31) == '10 of 31 joints'
+
+
+def test_the_search_is_remembered_without_redrawing_the_table():
+    """
+    The browser has already hidden the rows by the time the server hears
+    about it. Drawing again here would undo the very thing that was just
+    done, and take the caret in the search box with it.
+
+    The server is told so that a redraw for some other reason -- a joint
+    opened, a correction made -- comes back filtered the same way.
+    """
+    from features.ndt import page
+    import features.ndt.page as mod
+    drawn = []
+    real = mod._draw
+    mod._draw = lambda st: drawn.append(st)
+    try:
+        state = {}
+        page._noted(state, 'look', 'ams-01')
+        page._noted(state, 'hide_done', True)
+    finally:
+        mod._draw = real
+    assert state == {'look': 'ams-01', 'hide_done': True}
+    assert drawn == [], 'the browser is already showing it'

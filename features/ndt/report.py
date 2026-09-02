@@ -253,13 +253,18 @@ CSS = """
 .ndt-fig.owed .ndt-fig-n, .ndt-fig.owed .ndt-fig-note { color: #8a6100; }
 
 /* What the counts rest on, on its own line under them. */
+/* It reads as the footer of the figures it accounts for, on its own ground
+   and above its own rule, rather than as a sentence left under them. This
+   line has caught two real data-loss bugs, so it stays visible and it goes
+   red rather than quiet when it does not balance. */
 .ndt-acct {
-  display: flex; align-items: baseline; gap: 8px; padding: 10px 20px;
+  display: flex; align-items: center; gap: 9px; padding: 9px 16px;
+  border-top: 1px solid var(--border); background: var(--surface-sunken);
   font-size: .78rem; color: var(--text-muted);
 }
 .ndt-acct::before {
   content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none;
-  background: #1f6b4d; align-self: center;
+  background: #1f6b4d;
 }
 .ndt-acct.bad { color: #a32b23; }
 .ndt-acct.bad::before { background: #a32b23; }
@@ -277,16 +282,19 @@ CSS = """
      has to hold two badges and a border, which is 78px; asking for more put
      a horizontal scrollbar under a grid whose whole point is being read at a
      glance. */
-  grid-template-columns: minmax(112px, 1.2fr) repeat(4, minmax(84px, 1fr))
-                         minmax(116px, 1.2fr) 44px;
-  align-items: center; gap: 8px; padding: 0 10px;
+  grid-template-columns: minmax(112px, 1.4fr) repeat(4, minmax(84px, 1fr))
+                         minmax(116px, 1.3fr);
+  align-items: center; gap: 8px; padding: 0 16px;
 }
 .ndt-grid-head {
   position: sticky; top: 0; z-index: 2; background: var(--surface-sunken);
-  border-bottom: 1px solid var(--border); padding-top: 9px;
-  padding-bottom: 9px; font-size: .64rem; font-weight: 640;
-  letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted);
+  border-bottom: 1px solid var(--border-strong); padding-top: 8px;
+  padding-bottom: 8px; font-size: .62rem; font-weight: 650;
+  letter-spacing: .07em; text-transform: uppercase; color: var(--text-faint);
 }
+/* Only the column being sorted is spoken for. A head that darkened on every
+   column would say the table is sorted six ways. */
+.ndt-grid-head .ndt-sort.on { color: var(--accent); }
 .ndt-jrow {
   min-height: 46px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
 }
@@ -315,9 +323,18 @@ CSS = """
    export proves nothing -- and because a handler per badge is twice as many
    handlers for no more meaning. */
 .ndt-pair {
-  display: inline-flex; gap: 3px; padding: 3px; border-radius: 5px;
+  display: inline-flex; gap: 3px; padding: 3px 5px; border-radius: 5px;
   border: 1px solid var(--border); background: var(--surface);
-  cursor: pointer; font: inherit;
+  cursor: pointer; font: inherit; width: fit-content;
+}
+/* A tube that owes something is tinted, so the gaps in a column of two
+   hundred rows are a pattern seen before a single badge is read. A finished
+   tube stays white: there is nothing to find in it. */
+.ndt-pair.half {
+  border-color: rgba(138, 97, 0, .27); background: rgba(138, 97, 0, .06);
+}
+.ndt-pair.gone {
+  border-color: rgba(163, 43, 35, .27); background: rgba(163, 43, 35, .06);
 }
 .ndt-pair:hover { border-color: var(--text-faint); }
 .ndt-b {
@@ -371,12 +388,65 @@ CSS = """
 .ndt-jopen .ndt-none { color: #a32b23; }
 .ndt-jopen .ndt-na { color: var(--text-faint); }
 
-.ndt-legend {
-  display: flex; gap: 16px; flex-wrap: wrap; justify-content: flex-end;
-  font-size: .68rem; color: var(--text-faint); padding: 8px 12px 0;
+/* The legend belongs to the table, so it sits on the table's own footer
+   rather than floating under it. What the badges mean is said in words on
+   the left, because a legend of four colours does not explain what S and D
+   are or that a number means a second file. */
+.ndt-foot {
+  display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+  padding: 10px 16px; border-top: 1px solid var(--border);
+  background: var(--surface-sunken);
 }
-.ndt-key { display: inline-flex; align-items: center; gap: 5px; }
+.ndt-foot-said { font-size: .72rem; color: var(--text-faint); min-width: 0; }
+.ndt-legend {
+  margin-left: auto; display: flex; gap: 14px; flex-wrap: wrap;
+  font-size: .72rem; color: var(--text-muted);
+}
+.ndt-key { display: inline-flex; align-items: center; gap: 6px; }
 .ndt-key i { width: 9px; height: 9px; border-radius: 2px; display: block; }
+
+/* ------------------------------------------------ the table's own heading
+   A plain field and a plain button. Both were Quasar controls inside the
+   panel the page redraws, so every keystroke in the search destroyed the box
+   it was typed into. They filter in the browser now and tell the server
+   after, which is why they can be plain. */
+.ndt-panel-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 11px 16px; border-bottom: 1px solid var(--border);
+}
+.ndt-panel-name {
+  font-size: .8rem; font-weight: 600; letter-spacing: .03em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.ndt-panel-note { font-size: .75rem; color: var(--text-faint); }
+.ndt-panel-acts {
+  margin-left: auto; display: flex; align-items: center; gap: 9px;
+  flex-wrap: wrap;
+}
+.ndt-look {
+  height: 31px; width: 194px; padding: 0 11px; box-sizing: border-box;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-look:focus { border-color: var(--accent); }
+.ndt-only {
+  height: 31px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: .78rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted);
+}
+.ndt-only:hover { color: var(--text); }
+.ndt-only.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+/* Nothing left after a search or a filter. Said inside the table rather than
+   in place of it, so the way back out is still on screen. */
+.ndt-nohit { padding: 36px 18px; text-align: center; }
+.ndt-nohit b { font-size: .88rem; font-weight: 560; display: block; }
+.ndt-nohit span {
+  font-size: .78rem; color: var(--text-muted); margin-top: 5px; display: block;
+}
 
 /* ------------------------------------------------- the shell and its rail
    What is put in on the left, what came of it on the right. The three steps
@@ -749,10 +819,14 @@ WIRING = """
 
   document.addEventListener('click', function (e) {
     var sort = e.target.closest && e.target.closest('[data-ndt-sort]');
-    if (sort) { emitEvent('ndt_sort', sort.dataset.ndtSort); return; }
+    if (sort) {
+      ndtKeepPlace(); emitEvent('ndt_sort', sort.dataset.ndtSort);
+      return;
+    }
 
     var open = e.target.closest && e.target.closest('[data-ndt-open]');
-    if (open) { emitEvent('ndt_open', open.dataset.ndtOpen); return; }
+    if (open) {
+      ndtKeepPlace(); emitEvent('ndt_open', open.dataset.ndtOpen); return; }
 
     var tab = e.target.closest && e.target.closest('[data-ndt-tab]');
     if (tab) { emitEvent('ndt_tab', tab.dataset.ndtTab); return; }
@@ -791,6 +865,14 @@ WIRING = """
 
     if (e.target.closest && e.target.closest('[data-ndt-useall]')) {
       emitEvent('ndt_useall', 1);
+      return;
+    }
+
+    var only = e.target.closest && e.target.closest('[data-ndt-only]');
+    if (only) {
+      var on = only.classList.toggle('on');
+      ndtFilter();
+      emitEvent('ndt_only', on);
       return;
     }
 
@@ -860,6 +942,79 @@ WIRING = """
                        + (all === 1 ? '' : 's');
   }
   window.ndtRigCount = ndtRigCount;
+
+  /* ---------------------------------------------------------- the table
+
+     Filtering happens here, over rows already on screen. On the server it
+     redrew the table on every keystroke, which destroyed the box being typed
+     into; and a round trip per character to hide rows the browser is already
+     holding is a round trip for nothing. The server is told afterwards, so
+     that a redraw for some other reason comes back filtered the same way. */
+  function ndtFilter() {
+    var box = document.querySelector('[data-ndt-look]');
+    var only = document.querySelector('[data-ndt-only]');
+    var want = box ? box.value.trim().toLowerCase() : '';
+    var unfinished = only ? only.classList.contains('on') : false;
+    var rows = document.querySelectorAll('[data-ndt-row]');
+    var shown = 0;
+    rows.forEach(function (row) {
+      var ok = (!want || (row.dataset.hay || '').indexOf(want) >= 0)
+               && (!unfinished || row.dataset.done !== '1');
+      row.hidden = !ok;
+      /* A joint left open keeps its detail, which is a sibling of the row
+         rather than a child of it, so it has to be hidden alongside. */
+      var open = row.nextElementSibling;
+      if (open && open.classList.contains('ndt-jopen')) { open.hidden = !ok; }
+      if (ok) { shown += 1; }
+    });
+    var none = document.querySelector('.ndt-nohit');
+    if (none) { none.hidden = shown > 0; }
+    var count = document.querySelector('[data-ndt-jcount]');
+    if (count) {
+      count.textContent = shown === rows.length
+        ? rows.length + (rows.length === 1 ? ' joint' : ' joints')
+        : shown + ' of ' + rows.length + ' joints';
+    }
+  }
+  window.ndtFilter = ndtFilter;
+
+  var lookTimer = null;
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches || !e.target.matches('[data-ndt-look]')) { return; }
+    ndtFilter();
+    /* Told late and once. The server only needs to know where the filter
+       ended up, not every letter on the way there. */
+    clearTimeout(lookTimer);
+    var said = e.target.value;
+    lookTimer = setTimeout(function () {
+      emitEvent('ndt_look', said);
+    }, 400);
+  });
+
+  /* --------------------------------------------------- keeping your place
+
+     Opening a joint redraws the answer column, and a rebuilt column starts
+     at the top: the row somebody clicked went off screen at the moment they
+     asked to see more of it. The two scroll positions are put back once the
+     rebuild has settled. */
+  function ndtKeepPlace() {
+    var box = document.querySelector('.ndt-scroll');
+    var page = window.scrollY;
+    var inner = box ? box.scrollTop : 0;
+    var quiet = null;
+    var seen = new MutationObserver(function () {
+      var now = document.querySelector('.ndt-scroll');
+      if (now) { now.scrollTop = inner; }
+      window.scrollTo(0, page);
+      clearTimeout(quiet);
+      /* Stops as soon as the page stops changing, so it cannot fight
+         somebody who scrolls away while it is waiting. */
+      quiet = setTimeout(function () { seen.disconnect(); }, 250);
+    });
+    seen.observe(document.body, { childList: true, subtree: true });
+    setTimeout(function () { seen.disconnect(); }, 4000);
+  }
+  window.ndtKeepPlace = ndtKeepPlace;
 
   document.addEventListener('change', function (e) {
     if (e.target.matches && e.target.matches('[data-ndt-shape]')) {

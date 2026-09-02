@@ -41,7 +41,7 @@ GONE, HALF, BOTH = 'gone', 'half', 'both'
 PLACES = ('BOX', 'MID', 'PIN')
 
 #: Which columns can be sorted, and what the heading says.
-COLUMNS = (('joint', 'Joint'), ('files', 'Files'))
+COLUMNS = (('joint', 'Joint'),)
 
 #: The column heading for each tube. Shorter than the tube's own name, which
 #: is what the joint detail uses: a heading has to fit a column that is mostly
@@ -90,7 +90,8 @@ def _tube(joint: gather.Joint, what: str, name: str) -> str:
     state = _state_of(piece)
     said = {BOTH: 'scan and export in', HALF: 'one half owed',
             GONE: 'nothing received'}[state]
-    return (f'<div><button class="ndt-pair" type="button" '
+    tint = '' if state == BOTH else f' {state}'
+    return (f'<div><button class="ndt-pair{tint}" type="button" '
             f'data-ndt-open="{_esc(joint.id)}" '
             f'title="{_esc(name)}: {said}">'
             + _badge(piece, 'S', state) + _badge(piece, 'D', state)
@@ -122,6 +123,26 @@ def _head_of(placed, joint: gather.Joint) -> str:
     return joint.id
 
 
+def _hay(placed, joint: gather.Joint) -> str:
+    """
+    Everything a search could ask this row about, on the row itself.
+
+    The search runs in the browser, so what it searches has to be in the page.
+    Put here rather than fetched: filtering on the server redrew the table on
+    every keystroke, which destroyed the box being typed into, and a round
+    trip per character to hide rows already on screen is a round trip for
+    nothing.
+    """
+    bits = [joint.id, *joint.spellings]
+    if getattr(placed, 'placed', False):
+        bits += [placed.riser.number, placed.riser.serial, placed.riser.rig]
+    for piece in joint.pieces.values():
+        bits += [piece.scan or '', piece.data or '', *piece.spares]
+    for weld in joint.welds:
+        bits += [weld.scan or '', weld.data or '']
+    return ' '.join(str(b) for b in bits if b).lower()
+
+
 def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
     """Every joint as a row, with the opened ones carrying their detail."""
     opened = opened or set()
@@ -130,7 +151,10 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
         joint = placed.joint
         is_open = joint.id in opened
         out.append(
-            f'<div class="ndt-jrow{" open" if is_open else ""}">'
+            f'<div class="ndt-jrow{" open" if is_open else ""}" '
+            f'data-ndt-row="{_esc(joint.id)}" '
+            f'data-done="{1 if joint.complete else 0}" '
+            f'data-hay="{_esc(_hay(placed, joint))}">'
             f'<div class="ndt-jname" data-ndt-open="{_esc(joint.id)}">'
             f'<span class="ndt-caret"></span>'
             f'<span class="ndt-dot {_dot(joint)}"></span>'
@@ -139,8 +163,7 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
             + ''.join(_tube(joint, what, naming.LINES[what])
                       for what in gather.OWED)
             + _welds(joint)
-            + f'<div class="ndt-jfiles">{joint.files}</div>'
-            f'</div>')
+            + '</div>')
         if is_open:
             out.append(detail(placed, joint))
     return ''.join(out)
@@ -213,7 +236,6 @@ def heading(order: str, down: bool) -> str:
             + ''.join(f'<div>{_esc(HEADS.get(w, naming.LINES[w]))}</div>'
                       for w in gather.OWED)
             + '<div>Girth welds</div>'
-            + sortable('files', 'Files')
             + '</div>')
 
 

@@ -146,3 +146,56 @@ def test_nothing_in_a_filename_can_break_the_markup():
     assert '<script' not in html
     assert 'AM&lt;S&gt;-1' in html
     assert '<S>' not in html
+
+
+# -- what the row carries, and what it no longer does ----------------------
+
+def test_the_row_does_not_count_its_files():
+    """
+    The count was a column of numbers nobody sorted by and nobody read: how
+    many files a joint holds says nothing about whether it is finished, which
+    is the only question the table exists to answer. The badges say how many
+    of each arrived, in the cell where that means something.
+    """
+    shown = joint(['AMS-001-MW.scn', 'AMS-001-MW.csv'])
+    assert 'ndt-jfiles' not in grid.rows(shown)
+    assert 'Files' not in grid.heading('joint', False)
+    assert [k for k, _ in grid.COLUMNS] == ['joint']
+
+
+def test_a_tube_that_owes_something_says_so_on_the_cell():
+    """
+    The badges inside say which half is missing; the cell itself is tinted so
+    that the gaps down a column of two hundred rows are a pattern seen before
+    a single badge is read.
+    """
+    both = grid.rows(joint(['AMS-001-MW.scn', 'AMS-001-MW.csv']))
+    half = grid.rows(joint(['AMS-002-MW.scn']))
+    assert 'ndt-pair half' in half
+    assert 'ndt-pair gone' in half        # the three tubes with nothing at all
+    # A finished tube is left alone: there is nothing to find in it.
+    assert 'ndt-pair half' not in both.split('Booster')[0].split('</div>')[0]
+
+
+def test_every_row_carries_what_a_search_would_ask_it():
+    """
+    The search runs in the browser, so what it searches has to be in the page.
+    On the server it redrew the table on every keystroke, which destroyed the
+    box being typed into.
+    """
+    # All four tubes, both halves each: a joint is not finished because one
+    # tube is.
+    shown = joint([f'AMS-001-{w}.{e}' for w in gather.OWED
+                   for e in ('scn', 'csv')])
+    html = grid.rows(shown)
+    assert 'data-ndt-row=' in html
+    assert 'data-done="1"' in html          # this one is finished
+    hay = re.search(r'data-hay="([^"]*)"', html).group(1)
+    assert 'ams-001' in hay                 # the joint, as the files wrote it
+    assert 'ams-001-mw.scn' in hay          # and the filenames themselves
+    assert hay == hay.lower(), 'the browser compares against lower case'
+
+
+def test_an_unfinished_row_says_that_too():
+    html = grid.rows(joint(['AMS-002-MW.scn']))
+    assert 'data-done="0"' in html
