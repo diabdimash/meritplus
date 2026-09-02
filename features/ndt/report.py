@@ -72,8 +72,9 @@ CSS = """
 .ndt-tree ul { margin-left: 15px; border-left: 1px solid var(--border); }
 .ndt-tree li { margin: 0; }
 .ndt-tree summary, .ndt-row-leaf {
-  display: flex; align-items: center; gap: 8px; padding: 2px 6px;
-  border-radius: 4px; font-size: .78rem; cursor: default;
+  display: flex; align-items: center; gap: 7px; padding: 4px 5px;
+  border-radius: 5px; font-size: .74rem; cursor: default;
+  font-family: ui-monospace, Consolas, monospace;
 }
 .ndt-tree summary { cursor: pointer; }
 .ndt-tree summary:hover, .ndt-row-leaf:hover { background: var(--surface-sunken); }
@@ -90,9 +91,11 @@ CSS = """
 }
 .ndt-tree details[open] > summary::before { transform: rotate(90deg); }
 .ndt-row-leaf { padding-left: 21px; }
-.ndt-fname { font-weight: 500; }
+.ndt-fname { flex: 1; min-width: 0; overflow: hidden;
+             text-overflow: ellipsis; white-space: nowrap; }
 .ndt-fcount {
-  font-size: .7rem; color: var(--text-faint); font-variant-numeric: tabular-nums;
+  flex: none; font-size: .71rem; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
 }
 /* A folder left out, and everything under it. Struck through rather than
    hidden: a folder you cannot see is one you cannot put back. */
@@ -100,14 +103,23 @@ CSS = """
 .ndt-row-leaf.ndt-off > .ndt-fname, .ndt-row-leaf.ndt-off > .ndt-fcount {
   text-decoration: line-through; opacity: .45;
 }
+/* A folder left out says "include" and is filled in, rather than saying
+   "ignore" in red. What the button does next is what it should be labelled,
+   and a red button on a folder somebody deliberately excluded reads as a
+   fault rather than as a decision. */
 .ndt-skip {
-  font: inherit; font-size: .7rem; background: none; cursor: pointer;
-  border: 1px solid var(--border); border-radius: 999px; padding: 0 8px;
-  color: var(--text-muted);
+  flex: none; font: inherit; font-size: .68rem; height: 22px; padding: 0 8px;
+  border-radius: 4px; cursor: pointer; background: var(--surface);
+  border: 1px solid var(--border); color: var(--text-muted);
 }
-.ndt-skip:hover { border-color: var(--text-faint); }
-.ndt-skip.on { border-color: #b4232a; color: #b4232a; }
-.ndt-treebox { max-height: 380px; overflow: auto; padding: 4px 0; }
+.ndt-skip:hover { border-color: var(--border-strong); color: var(--text); }
+.ndt-skip.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+.ndt-treebox {
+  margin-top: 9px; border: 1px solid var(--border); border-radius: 6px;
+  max-height: 280px; overflow: auto; padding: 6px;
+}
 
 /* A panel that folds. The open state is restored from the server on every
    redraw, because the page rebuilds itself whenever a correction is made and
@@ -116,33 +128,92 @@ CSS = """
             background: var(--surface); }
 .ndt-fold + .ndt-fold { margin-top: 12px; }
 .ndt-fold > summary {
-  display: flex; align-items: baseline; gap: 10px; cursor: pointer;
-  padding: 11px 16px; list-style: none; border-radius: 8px;
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  padding: 12px 16px; list-style: none; border-radius: 8px;
 }
 .ndt-fold > summary::-webkit-details-marker { display: none; }
 .ndt-fold > summary:hover { background: var(--surface-sunken); }
-.ndt-fold > summary::before {
-  content: ''; width: 0; height: 0; flex: none; align-self: center;
-  border-left: 5px solid var(--text-faint);
-  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+/* The caret sits at the far end rather than in front of the name, so a fold
+   reads as a heading with a control on it rather than as a bullet. Drawn
+   rather than typed: the glyph escape was eaten on the way in once already
+   and came out as a control code. */
+.ndt-fold > summary::after {
+  content: ''; width: 0; height: 0; flex: none; margin-left: auto;
+  border-top: 5px solid var(--text-muted);
+  border-left: 4px solid transparent; border-right: 4px solid transparent;
   transition: transform .12s ease;
 }
-.ndt-fold[open] > summary::before { transform: rotate(90deg); }
+.ndt-fold[open] > summary::after { transform: rotate(180deg); }
+.ndt-fold > summary:hover::after { border-top-color: var(--text); }
 .ndt-fold[open] > summary { border-bottom: 1px solid var(--border);
                             border-radius: 8px 8px 0 0; }
+/* The same heading as the cards in the rail above, so the steps read as
+   several of a kind rather than two cards and a fold. */
 .ndt-fold-name {
-  font-size: .7rem; font-weight: 640; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--text);
+  font-size: .8rem; font-weight: 600; letter-spacing: .03em;
+  text-transform: uppercase; color: var(--text-muted); flex: none;
 }
 /* What the section says while it is shut, so it does not have to be opened
    to be understood. */
 /* The spacing lives here rather than on the summary's flex gap: both spans
    are emitted in one ui.html, which wraps them in a div of its own, so they
    are one flex item and the gap never falls between them. */
-.ndt-fold-note { font-size: .76rem; color: var(--text-muted);
-                 margin-left: 10px; }
+/* Beside the name rather than against the right edge, because it finishes
+   the sentence the name starts, and the caret has the right edge. */
+.ndt-fold-note {
+  font-size: .74rem; color: var(--text-faint); margin-left: 6px;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .ndt-fold > summary > div { display: contents; }
-.ndt-fold-body { padding: 14px 16px; }
+.ndt-fold-body { padding: 14px 16px 16px; }
+
+/* --------------------------------------------------------- inside a fold
+   A heading for one setting among several, small enough that the settings
+   under it stay the loudest thing in the panel. */
+.ndt-sub {
+  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+/* With what that setting currently comes to, on the right of its own line. */
+.ndt-sub-row {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px;
+}
+.ndt-sub-note { font-size: .72rem; color: var(--text-faint); flex: none; }
+/* One setting from the next. A rule rather than white space, because three
+   settings in a column with only air between them read as one long form. */
+.ndt-block {
+  margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border);
+}
+
+/* The label pattern: the one setting that fixes a whole campaign at once, so
+   it is a field of its own rather than a row in a form. Monospace and accent
+   coloured because what goes in it is a pattern, not prose. */
+.ndt-pattern {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 8px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--accent); font-weight: 600;
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: .79rem; outline: none;
+}
+.ndt-pattern:focus { border-color: var(--accent); }
+.ndt-found { font-size: .74rem; color: var(--text-muted); margin: 8px 0 0; }
+.ndt-shapes { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.ndt-shape {
+  padding: 4px 9px; border-radius: 5px; cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace; font-size: .73rem;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-muted);
+}
+.ndt-shape:hover { border-color: var(--border-strong); color: var(--text); }
+.ndt-shape.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+.ndt-shape span {
+  font-variant-numeric: tabular-nums; font-size: .7rem; margin-left: 3px;
+  color: var(--text-faint);
+}
+.ndt-shape.on span { color: rgba(255, 255, 255, .75); }
 
 /* A sortable heading. The arrow is drawn rather than typed, and only the
    column being sorted shows one. */
@@ -478,6 +549,7 @@ CSS = """
 .ndt-read > div { min-width: 0; }
 .ndt-read button {
   margin-left: auto; flex: none; height: 29px; padding: 0 11px;
+  white-space: nowrap;
   border: 1px solid var(--border-strong); border-radius: 6px;
   background: var(--surface); color: var(--text-muted);
   font-family: inherit; font-size: .76rem; cursor: pointer;
@@ -554,15 +626,13 @@ CSS = """
 /* The third step folds, and sits in the rail beside two that do not, so it
    is shaped like them: the same border, the same heading, a step number in
    the same place. */
+/* A fold in the rail is one of the numbered steps, so it is the card above
+   it with a caret on the end: the same padding, the same heading, the note
+   in the same place. It had its own tighter measurements, which made the
+   third step look like a footnote to the first two. The rail's own gap
+   spaces them, so the margin between folds comes off. */
 .ndt-rail .ndt-fold { border-radius: 8px; }
 .ndt-rail .ndt-fold + .ndt-fold { margin-top: 0; }
-.ndt-rail .ndt-fold > summary { padding: 10px 14px; }
-.ndt-rail .ndt-fold-body { padding: 12px 14px; }
-.ndt-rail .ndt-fold-note {
-  margin-left: auto; text-align: right; font-size: .72rem;
-  color: var(--text-faint); overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; max-width: 130px;
-}
 </style>
 """
 
@@ -710,6 +780,20 @@ WIRING = """
       return;
     }
 
+    var shape = e.target.closest && e.target.closest('[data-ndt-useshape]');
+    if (shape) {
+      /* Clicking the chip that is already on takes the pattern off again,
+         so the one control both sets it and clears it. */
+      emitEvent('ndt_shape', shape.classList.contains('on')
+                             ? '' : shape.dataset.ndtUseshape);
+      return;
+    }
+
+    if (e.target.closest && e.target.closest('[data-ndt-useall]')) {
+      emitEvent('ndt_useall', 1);
+      return;
+    }
+
     var shut = e.target.closest && e.target.closest('[data-ndt-riglist]');
     if (shut) {
       var box = document.querySelector('.ndt-rig-list');
@@ -776,6 +860,19 @@ WIRING = """
                        + (all === 1 ? '' : 's');
   }
   window.ndtRigCount = ndtRigCount;
+
+  document.addEventListener('change', function (e) {
+    if (e.target.matches && e.target.matches('[data-ndt-shape]')) {
+      emitEvent('ndt_shape', e.target.value);
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.matches
+        && e.target.matches('[data-ndt-shape]')) {
+      e.preventDefault();
+      emitEvent('ndt_shape', e.target.value);
+    }
+  });
 
   /* An × on a chip is the same choice as unticking the row, so the row has
      to follow it or the two would disagree until the next redraw. */

@@ -178,10 +178,9 @@ def _rail_notes(state: dict):
                             f'{"1" if key == "rigs" else "2"}</span>')
 
     read = state['filenames']
-    for key in ('drop_zone', 'file_wait'):
-        spot = state.get(key)
-        if spot is not None:
-            spot.set_visibility(not read)
+    spot = state.get('drop_zone')
+    if spot is not None:
+        spot.set_visibility(not read)
     done = state.get('file_done')
     if done is not None:
         done.clear()
@@ -210,6 +209,12 @@ def _what_was_read(state: dict):
     said = [report._size({'x': total}, 'x')] if total else []
     said.append(f'{len(seen)} folder{"" if len(seen) == 1 else "s"}')
     said.append(f'read {state.get("read_at") or ""}'.strip())
+    # A campaign often arrives in several drops. Saying how many of the last
+    # one had already been read is the difference between a drop that did
+    # nothing and a drop that was the wrong folder.
+    again = state.get('again') or 0
+    if again:
+        said.append(f'{again} already seen')
     with ui.element('div').classes('ndt-read'):
         ui.html(f'<div><div class="ndt-read-n">'
                 f'{len(state["filenames"])} files read</div>'
@@ -484,12 +489,6 @@ def _file_fields(state: dict):
     with state['drop_zone']:
         dropzone.draw()
     state['file_done'] = ui.element('div').classes('w-full')
-    # Only shown before anything is read. Afterwards the count lives in
-    # the summary above, and saying it twice in a rail this narrow makes a
-    # panel look like it has not been finished.
-    state['file_wait'] = ui.element('div').classes('w-full')
-    with state['file_wait']:
-        state['file_note'] = hint('Nothing dropped in yet')
 
 
 def _take(state: dict, arrived: List[tuple]) -> None:
@@ -532,7 +531,7 @@ def _forget(state: dict):
 # ---------------------------------------------------------------- the folds
 
 def _fold(state: dict, key: str, name: str, note: str = '',
-          shut_by_default: bool = True):
+          shut_by_default: bool = True, step: str = '', done: bool = False):
     """
     A section that folds, remembering whether somebody had it open.
 
@@ -553,9 +552,16 @@ def _fold(state: dict, key: str, name: str, note: str = '',
         panel._props['open'] = True
     with panel:
         with ui.element('summary'):
-            ui.html(f'<span class="ndt-fold-name">{report._esc(name)}</span>'
-                    + (f'<span class="ndt-fold-note">{report._esc(note)}</span>'
-                       if note else ''))
+            # Each part its own ui.html. Emitted together they are wrapped in
+            # one div and become a single flex item, and the gaps between the
+            # number, the name and the note never fall.
+            if step:
+                ui.html(f'<span class="ndt-step{"" if done else " todo"}">'
+                        f'{report._esc(step)}</span>')
+            ui.html(f'<span class="ndt-fold-name">{report._esc(name)}</span>')
+            if note:
+                ui.html(f'<span class="ndt-fold-note">'
+                        f'{report._esc(note)}</span>')
         body = ui.element('div').classes('ndt-fold-body')
     return body
 
@@ -640,15 +646,17 @@ def _setup(state: dict):
     shape, found = state.get('shape'), state.get('survey')
     if shape is None or not shape.files or state.get('tree') is None:
         return
-    with _fold(state, 'setup', '3   HOW TO READ THEM', _setup_note(state)):
-        section('HOW JOINTS ARE LABELLED')
-        with group():
-            _shape(state)
-        section('FOLDERS TO IGNORE')
-        with group():
+    # Filled in as soon as there is a drop to read, rather than waiting for
+    # somebody to set a pattern. Every setting in here has a working default,
+    # so a step nobody needs to touch must not sit greyed out saying the work
+    # is unfinished.
+    with _fold(state, 'setup', 'How to read them', _setup_note(state),
+               step='3', done=True):
+        ui.html('<div class="ndt-sub">How joints are labelled</div>')
+        _shape(state)
+        with ui.element('div').classes('ndt-block'):
             _ignore(state, shape)
-        section('WHAT THE LEVELS ARE')
-        with group():
+        with ui.element('div').classes('ndt-block'):
             _structure(state, found)
 
 
@@ -671,24 +679,27 @@ def _shape(state: dict):
     plan = state['plan']
     names = state['filenames']
 
-    with row('Label looks like'):
-        state['shape_field'] = ui.input(
-            value=plan.joint_shape, placeholder='AMS-###',
-            on_change=lambda e: _set_shape(state, e.value))             .props('outlined dense hide-bottom-space').classes('w-full')
-        hint('# is a run of digits, * is any run of letters or digits, and '
-             'everything else is literal. Leave it empty to work each name '
-             'out on its own, which is what happens now.')
+    # A plain field, changed on Enter or on leaving it, rather than a Quasar
+    # input reporting every keystroke. Every change re-reads the whole drop,
+    # and re-reading three thousand six hundred names per character typed is
+    # work nobody asked for on the way to a pattern that is not finished yet.
+    ui.html(f'<input class="ndt-pattern" type="text" placeholder="AMS-###" '
+            f'aria-label="Label pattern" data-ndt-shape '
+            f'value="{report._esc(plan.joint_shape or "")}">')
 
     found = layout.shapes(names)
     if found:
-        with ui.element('div').style(
-                'display: flex; gap: 8px; align-items: center; '
-                'flex-wrap: wrap; margin-top: 4px;'):
-            ui.label('Found in these files:').classes('text-xs ndt-dim')
-            for shape, _times in found:
-                hits = layout.matching(names, shape)
-                ui.button(f'{shape}  ({hits})',
-                          on_click=lambda s=shape: _use_shape(state, s))                     .props('flat dense no-caps').classes('text-xs')
+        ui.html('<p class="ndt-found">Found in these files:</p>')
+        ui.html('<div class="ndt-shapes">' + ''.join(
+            f'<button type="button" class="ndt-shape'
+            f'{" on" if shape == plan.joint_shape else ""}" '
+            f'data-ndt-useshape="{report._esc(shape)}">{report._esc(shape)}'
+            f'<span>{layout.matching(names, shape)}</span></button>'
+            for shape, _times in found) + '</div>')
+
+    hint('# is a run of digits, * is any run of letters or digits, and '
+         'everything else is literal. Leave it empty to work each name out '
+         'on its own, which is what happens now.')
 
     if plan.joint_shape:
         hits = layout.matching(names, plan.joint_shape)
@@ -706,10 +717,7 @@ def _set_shape(state: dict, value):
 
 
 def _use_shape(state: dict, shape: str):
-    state['plan'].joint_shape = shape
-    field = state.get('shape_field')
-    if field is not None:
-        field.value = shape
+    state['plan'].joint_shape = str(shape or '')
     _rematch(state)
 
 
@@ -722,19 +730,18 @@ def _ignore(state: dict, shape):
     and leaving one out must not leave out the other. Ignoring a folder takes
     everything under it, and the number beside each says what that costs.
     """
-    hint('Click ignore on any folder to leave it and everything under it out. '
-         'This happens before the structure below is worked out, so a folder '
-         'that is not part of this campaign cannot change what the levels '
-         'look like.')
-    report.tree_html(state['tree'], state['plan'])
     skipped = state['plan'].skip
+    left = (f'{len(skipped)} folder{"" if len(skipped) == 1 else "s"} ignored'
+            if skipped else 'all folders read')
+    ui.html('<div class="ndt-sub-row"><span class="ndt-sub">Folders to '
+            f'ignore</span><span class="ndt-sub-note">{left}</span></div>')
+    report.tree_html(state['tree'], state['plan'])
+    hint('Ignoring a folder leaves out everything under it. This happens '
+         'before the levels below are worked out, so a folder that is not '
+         'part of this campaign cannot change what they look like.')
     if skipped:
-        with ui.element('div').style('display: flex; gap: 10px; '
-                                     'align-items: baseline; margin-top: 6px;'):
-            hint(f'{len(skipped)} folder{"" if len(skipped) == 1 else "s"} '
-                 f'left out.')
-            ui.button('Use them all again',
-                      on_click=lambda: _use_all(state))                 .props('flat dense no-caps')
+        ui.html('<button type="button" class="ndt-shape" data-ndt-useall>'
+                'Use them all again</button>')
 
 
 def _skip(state: dict, path):
@@ -764,10 +771,14 @@ def _structure(state: dict, found):
     and the panel says so -- a control that looks like it works and does not
     is worse than no control at all.
     """
+    plan = state['plan']
+    named = [d for d, r in plan.roles.items() if r in layout.READ_FROM]
+    ui.html('<div class="ndt-sub-row"><span class="ndt-sub">What the levels '
+            f'are</span><span class="ndt-sub-note">'
+            f'{len(named)} named</span></div>')
     if found is None or not found.levels:
         hint('Nothing left to describe.')
         return
-    plan = state['plan']
     guess = found.joint_depth
 
     for level in found.levels:
@@ -815,12 +826,6 @@ def _rematch(state: dict):
     the work somebody has done on it.
     """
     names = state['filenames']
-    again = state.get('again') or 0
-    state['file_note'].text = (
-        f'{len(names)} file{"" if len(names) == 1 else "s"} read'
-        + (f', {again} already seen and ignored' if again else '')
-        if names else 'Nothing dropped in yet')
-
     fixes, plan = state['edits'], state['plan']
     # Twice, and the order is the point. Everything, so a folder that has
     # been left out is still offered to put back; then only what is kept, so
@@ -1276,6 +1281,9 @@ def _fix_wiring(state: dict):
     ui.on('ndt_unrig',
           lambda event: _rig_removed(state, getattr(event, 'args', None)))
     ui.on('ndt_forget', lambda _event: _forget(state))
+    ui.on('ndt_shape',
+          lambda event: _use_shape(state, getattr(event, 'args', None)))
+    ui.on('ndt_useall', lambda _event: _use_all(state))
 
 
 def _open_fix(state: dict, at):
