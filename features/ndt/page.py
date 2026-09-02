@@ -39,9 +39,11 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import (dropzone, gather, grid, layout, match, naming,
+from features.ndt import (carry, dropzone, filing, gather, grid, layout, match, naming,
                           report)
 from features.ndt import edits as corrections
+from features.ndt import route as file_route
+from features.ndt import tofile
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, require_sign_in
 
@@ -897,6 +899,7 @@ def _draw(state: dict):
         _headline(state, found)
         _tables(state, found)
         _did_not_count(state, found)
+        _to_merit(state)
 
 
 def _empty(state: dict):
@@ -1400,6 +1403,309 @@ def _undo_all(state: dict):
     _rematch(state)
 
 
+# ------------------------------------------------------------ step four
+
+def _to_merit(state: dict):
+    """
+    The one section that writes. Everything above it reads.
+
+    Its own panel rather than a fold, because a fold says "reference" and
+    this is the last thing somebody does. Nothing in it happens without being
+    asked for: no joint is filed because it looked ready.
+    """
+    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+        ui.html('<div class="ndt-panel-head">'
+                '<span class="ndt-panel-name">File to Merit</span>'
+                f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
+                '</span>'
+                '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-look-insp>'
+                'Find inspections</button>'
+                '<button type="button" class="ndt-top-btn go" data-ndt-send>'
+                'Send ticked joints</button>'
+                '</span></div>')
+
+        with ui.element('div').style('padding: 12px 16px 0'):
+            _when_fields(state)
+            said = state.get('file_note') or (
+                'Only ad hoc and major inspections take NDT files. Find the '
+                'ones this campaign belongs to, then tick the joints to file.')
+            hint(said)
+
+        running = state.get('running')
+        if running:
+            ui.html(
+                '<div class="ndt-run"><span>' + report._esc(running['said'])
+                + '</span><span class="ndt-run-bar"><i style="width:'
+                + str(running['at']) + '%"></i></span></div>')
+
+        with ui.element('div').style('padding: 12px 16px 16px'):
+            ui.html('<div class="ndt-aside-list">'
+                    + tofile.rows_html(state) + '</div>')
+            _confirm_row(state)
+
+
+def _when_fields(state: dict):
+    """
+    Which inspections to look at: the recent ones, or a window somebody types.
+
+    Two dates for a campaign filed the week it was run is work nobody should
+    have to do, and a year of inspections is a list nobody can read. So the
+    common answer is a button and the uncommon one is still there.
+    """
+    which = state.get('window') or 'recent'
+    ui.html(
+        '<div class="ndt-when">'
+        f'<button type="button" class="ndt-shape{" on" if which == "recent" else ""}" '
+        f'data-ndt-when="recent">Recent</button>'
+        f'<button type="button" class="ndt-shape{" on" if which == "range" else ""}" '
+        f'data-ndt-when="range">Between dates</button>'
+        + ('<input type="date" data-ndt-from '
+           f'value="{report._esc(state.get("from") or "")}" '
+           'aria-label="From">'
+           '<input type="date" data-ndt-to '
+           f'value="{report._esc(state.get("to") or "")}" aria-label="To">'
+           if which == 'range' else '')
+        + '</div>')
+
+
+def _confirm_row(state: dict):
+    """
+    What is written and waiting for somebody else to say yes to it.
+
+    Shown only when there is something waiting, and worded as the thing it
+    is: these are submitted, not done.
+    """
+    waiting = tofile.awaiting(state)
+    if not waiting:
+        return
+    with ui.element('div').style('display:flex; align-items:center; '
+                                 'gap:10px; margin-top: 12px;'):
+        ui.html(f'<span class="ndt-hint" style="margin:0">{len(waiting)} '
+                f'inspection{"" if len(waiting) == 1 else "s"} submitted, '
+                f'waiting for a second person to confirm.</span>'
+                '<button type="button" class="ndt-top-btn go" '
+                'style="margin-left:auto" data-ndt-approve>'
+                'Confirm as someone else</button>')
+
+
+def _look_for_inspections(state: dict):
+    async def go():
+        await tofile.look_for_inspections(state)
+        _draw(state)
+    asyncio.create_task(go())
+
+
+def _dates(state: dict, said):
+    """The typed window, remembered without drawing anything."""
+    if not isinstance(said, dict):
+        return
+    state['from'] = str(said.get('from') or '')
+    state['to'] = str(said.get('to') or '')
+
+
+def _when_chosen(state: dict, which):
+    state['window'] = str(which or 'recent')
+    _draw(state)
+
+
+def _ticked(state: dict, said):
+    """A joint ticked or unticked. Remembered without drawing anything."""
+    if not isinstance(said, dict):
+        return
+    joint_id = str(said.get('id') or '')
+    if not joint_id:
+        return
+    ticked = state.setdefault('ticked', set())
+    if said.get('on'):
+        ticked.add(joint_id)
+    else:
+        ticked.discard(joint_id)
+
+
+def _send_ticked(state: dict):
+    """
+    Start the run: one joint, then the next, browser to Merit.
+
+    One at a time on purpose. A campaign is up to seventy gigabytes, and the
+    machine that would try all of it at once is the one that finishes none of
+    it.
+    """
+    waiting = tofile.to_send(state)
+    if not waiting:
+        state['file_note'] = ('Nothing is ticked that has somewhere to go.')
+        _draw(state)
+        return
+    state['queue'] = [m.joint.id for m in waiting]
+    _next_joint(state)
+
+
+def _next_joint(state: dict):
+    queue = state.get('queue') or []
+    if not queue:
+        state['running'] = None
+        state['file_note'] = _run_over(state)
+        _draw(state)
+        return
+    joint_id = queue[0]
+    placed = next((m for m in tofile.joints_ready(state)
+                   if m.joint.id == joint_id), None)
+    if placed is None:
+        state['queue'] = queue[1:]
+        _next_joint(state)
+        return
+    run = tofile.open_run(state, placed)
+    if run is None:
+        state['queue'] = queue[1:]
+        _next_joint(state)
+        return
+    state['running'] = {'token': run.token, 'joint': joint_id, 'at': 0,
+                        'said': f'{joint_id}: sending 0 of {len(run.wanted)}'}
+    _draw(state)
+    ui.run_javascript(
+        f'window.ndtFileRun({json.dumps(run.token)}, '
+        f'{json.dumps(run.wanted)})')
+
+
+def _run_over(state: dict) -> str:
+    done = state.get('filed') or {}
+    good = sum(1 for o in done.values() if o.ok)
+    bad = len(done) - good
+    if not done:
+        return 'Nothing was sent.'
+    said = (f'{good} joint{"" if good == 1 else "s"} filed and submitted')
+    if bad:
+        said += f', {bad} did not go. Each row says what stopped it.'
+    else:
+        said += '. They are waiting for a second person to confirm them.'
+    return said
+
+
+def _run_on(state: dict, said):
+    """One file through. The bar moves; the page is not rebuilt."""
+    if not isinstance(said, dict):
+        return
+    running = state.get('running')
+    if not running or running['token'] != str(said.get('token') or ''):
+        return
+    sent, of = int(said.get('sent') or 0), int(said.get('of') or 1)
+    running['at'] = int(sent / max(of, 1) * 100)
+    running['said'] = f'{running["joint"]}: sent {sent} of {of}'
+    _run_bar(state)
+
+
+def _run_bar(state: dict):
+    """
+    Move the bar in place rather than redrawing the page.
+
+    A campaign is seventy gigabytes and this fires once per file. Rebuilding
+    the answer column that often would make the upload the fastest thing on
+    screen.
+    """
+    running = state.get('running') or {}
+    try:
+        ui.run_javascript(
+            'var r = document.querySelector(".ndt-run");'
+            'if (r) {'
+            f'  r.firstElementChild.textContent = {json.dumps(running.get("said", ""))};'
+            f'  r.querySelector("i").style.width = "{running.get("at", 0)}%";'
+            '}')
+    except Exception:                                         # noqa: BLE001
+        pass
+
+
+def _run_done(state: dict, said):
+    """Every file is on Merit. Write the record, then take the next joint."""
+    if not isinstance(said, dict):
+        return
+    token = str(said.get('token') or '')
+    running = state.get('running')
+    if not running or running['token'] != token:
+        return
+
+    async def go():
+        await tofile.write_record(state, token)
+        state['queue'] = (state.get('queue') or [])[1:]
+        _next_joint(state)
+
+    asyncio.create_task(go())
+
+
+def _run_failed(state: dict, said):
+    """
+    A file did not get there, so nothing is written for this joint.
+
+    The run carries on to the next joint rather than stopping: nineteen
+    joints should not go unfiled because the twentieth had a file somebody
+    had moved.
+    """
+    if not isinstance(said, dict):
+        return
+    token = str(said.get('token') or '')
+    running = state.get('running')
+    if not running or running['token'] != token:
+        return
+    joint_id = running['joint']
+    state.setdefault('filed', {})[joint_id] = filing.Outcome(
+        joint_id=joint_id, inspection_id='',
+        steps=[filing.Step('send the files', False,
+                           str(said.get('said') or 'The upload stopped.'))])
+    carry.carrier.close(token)
+    state['queue'] = (state.get('queue') or [])[1:]
+    _next_joint(state)
+
+
+def _ask_approver(state: dict):
+    """
+    The second person's sign-in.
+
+    Their own credentials, typed by them, used once to make one session and
+    dropped. Nothing here keeps them: they are read off the fields and handed
+    straight to the call that signs in.
+    """
+    waiting = tofile.awaiting(state)
+    if not waiting:
+        return
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            '<div class="ndt-dlg-title">Confirm as someone else</div>'
+            f'<p class="ndt-dlg-said">{len(waiting)} inspection'
+            f'{"" if len(waiting) == 1 else "s"} are submitted and waiting. '
+            'Confirming them has to be done by somebody other than the '
+            'person who filed them, which is what makes the record worth '
+            'anything.</p>'
+            '<p class="ndt-dlg-said">These credentials are used once to sign '
+            'in, and are not stored or written down anywhere.</p>')
+        who = ui.input(label='Merit email') \
+            .props('outlined dense autocomplete=off').classes('w-full')
+        secret = ui.input(label='Password', password=True) \
+            .props('outlined dense autocomplete=off').classes('w-full')
+        told = ui.label('').classes('ndt-dlg-said')
+
+        async def go():
+            told.text = 'Signing in...'
+            got, wrong = await tofile.confirm(state, who.value or '',
+                                              secret.value or '')
+            # Whatever happens next, the password does not outlive this.
+            secret.value = ''
+            if wrong:
+                told.text = wrong
+                return
+            bad = [f'{i}: {s}' for i, ok, s in got if not ok]
+            dialog.close()
+            state['file_note'] = (
+                f'{len(got) - len(bad)} confirmed.'
+                + (' Not confirmed: ' + '; '.join(bad) if bad else ''))
+            _draw(state)
+
+        with ui.element('div').classes('ndt-dlg-acts'):
+            ui.button('Cancel', on_click=dialog.close) \
+                .props('flat dense no-caps')
+            ui.button('Confirm', on_click=go).props('dense no-caps unelevated')
+    dialog.open()
+
+
+
 # ------------------------------------------------------- correcting a file
 
 def _fix_wiring(state: dict):
@@ -1425,6 +1731,22 @@ def _fix_wiring(state: dict):
     ui.on('ndt_shape',
           lambda event: _use_shape(state, getattr(event, 'args', None)))
     ui.on('ndt_useall', lambda _event: _use_all(state))
+    file_route.wire()
+    ui.on('ndt_look_insp', lambda _event: _look_for_inspections(state))
+    ui.on('ndt_when',
+          lambda event: _when_chosen(state, getattr(event, 'args', None)))
+    ui.on('ndt_tick',
+          lambda event: _ticked(state, getattr(event, 'args', None)))
+    ui.on('ndt_send', lambda _event: _send_ticked(state))
+    ui.on('ndt_run_on',
+          lambda event: _run_on(state, getattr(event, 'args', None)))
+    ui.on('ndt_run_done',
+          lambda event: _run_done(state, getattr(event, 'args', None)))
+    ui.on('ndt_run_failed',
+          lambda event: _run_failed(state, getattr(event, 'args', None)))
+    ui.on('ndt_approve', lambda _event: _ask_approver(state))
+    ui.on('ndt_dates',
+          lambda event: _dates(state, getattr(event, 'args', None)))
     ui.on('ndt_undo',
           lambda event: _undo_one(state, getattr(event, 'args', None)))
     ui.on('ndt_riser',

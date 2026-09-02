@@ -1,0 +1,230 @@
+"""
+Step four: choosing where a joint's scans go, and saying what happened.
+
+The writing itself is tested in test_ndt_sending. What is here is the
+choosing: which joints may be offered at all, which inspections may be
+offered against them, and what a row says once a run is over.
+"""
+
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+from features.ndt import filing, gather, match, tofile
+
+
+def placed(names, riser_id='r-1', number='026'):
+    joint = gather.gather(names).joints[0]
+    return SimpleNamespace(
+        joint=joint, placed=True,
+        riser=match.Riser(id=riser_id, number=number, serial='s', rig='Rig'))
+
+
+WHOLE = [f'AMS-001-{w}.{e}' for w in gather.OWED for e in ('scn', 'csv')]
+HALF = ['AMS-002-MW.scn']
+
+
+def inspection(ident, kind=filing.ADHOC, days_ago=1, riser='r-1'):
+    when = datetime.now() - timedelta(days=days_ago)
+    return {'id': ident, 'type': {'id': kind}, 'riser': {'id': riser},
+            'dateCreated': when.timestamp(),
+            'status': {'name': 'CONFIRMED'}}
+
+
+# -- which joints may be offered -------------------------------------------
+
+def test_only_finished_joints_are_offered():
+    """
+    Filing half a joint's evidence records it as inspected, which is the
+    mistake this whole tool exists to stop. Left out rather than greyed: a
+    row somebody can see is a row somebody eventually finds a way to press.
+    """
+    state = {'matches': [placed(WHOLE), placed(HALF, number='027')]}
+    assert [m.joint.id for m in tofile.joints_ready(state)] == ['AMS-001']
+
+
+def test_a_joint_no_rig_claims_is_not_offered():
+    """Without a Merit riser there is no inspection to put it on."""
+    loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
+                            placed=False, riser=None)
+    assert tofile.joints_ready({'matches': [loose]}) == []
+
+
+# -- which inspections may be offered --------------------------------------
+
+def test_only_this_joints_own_riser():
+    """
+    An inspection belongs to one riser. Offering a rig's whole list against
+    every joint would be offering the wrong answer two hundred times over.
+    """
+    state = {'matches': [placed(WHOLE, riser_id='r-1')],
+             'inspections': [inspection('mine', riser='r-1'),
+                             inspection('theirs', riser='r-2')]}
+    assert [c.id for c in tofile.suggest(state)['AMS-001']] == ['mine']
+
+
+def test_an_annual_is_never_offered():
+    state = {'matches': [placed(WHOLE)],
+             'inspections': [inspection('a', kind=filing.ANNUAL),
+                             inspection('b', kind=filing.MAJOR)]}
+    assert [c.id for c in tofile.suggest(state)['AMS-001']] == ['b']
+
+
+def test_the_newest_is_suggested_and_can_be_overridden():
+    """
+    A suggestion so the common case is one button; shown on the row rather
+    than applied silently, so the uncommon case is visible.
+    """
+    state = {'matches': [placed(WHOLE)],
+             'inspections': [inspection('old', days_ago=90),
+                             inspection('new', days_ago=2)]}
+    assert tofile.chosen_for(state, 'AMS-001') == 'new'
+    state['pick'] = {'AMS-001': 'old'}
+    assert tofile.chosen_for(state, 'AMS-001') == 'old'
+
+
+def test_a_joint_with_nowhere_to_go_chooses_nothing():
+    state = {'matches': [placed(WHOLE)], 'inspections': []}
+    assert tofile.chosen_for(state, 'AMS-001') is None
+
+
+# -- what gets sent --------------------------------------------------------
+
+def test_only_what_was_ticked_is_sent():
+    """No joint is filed because it looked ready."""
+    state = {'matches': [placed(WHOLE)], 'inspections': [inspection('i')],
+             'ticked': set()}
+    assert tofile.to_send(state) == []
+    state['ticked'] = {'AMS-001'}
+    assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-001']
+
+
+def test_a_joint_already_filed_is_not_sent_again():
+    state = {'matches': [placed(WHOLE)], 'inspections': [inspection('i')],
+             'ticked': {'AMS-001'},
+             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i')}}
+    assert tofile.to_send(state) == []
+
+
+def test_a_ticked_joint_with_nowhere_to_go_is_not_sent():
+    state = {'matches': [placed(WHOLE)], 'inspections': [],
+             'ticked': {'AMS-001'}}
+    assert tofile.to_send(state) == []
+
+
+def test_a_run_knows_the_files_before_the_browser_sends_them():
+    """
+    That is what lets the route refuse everything else: it reaches Merit with
+    this server's session, so it must not take whatever it is offered.
+    """
+    state = {'matches': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    run = tofile.open_run(state, tofile.joints_ready(state)[0])
+    assert run.inspection_id == 'i-1'
+    assert len(run.wanted) == 8
+    assert run.wants('AMS-001-MW.scn')
+    assert not run.wants('/etc/passwd')
+
+
+# -- the window ------------------------------------------------------------
+
+def test_recent_is_the_last_few_months():
+    since, until = tofile.window({'window': 'recent'})
+    assert until is None
+    assert (datetime.now() - since).days == tofile.RECENT_DAYS
+
+
+def test_a_range_is_read_from_what_was_typed():
+    since, until = tofile.window(
+        {'window': 'range', 'from': '2026-01-01', 'to': '2026-03-31'})
+    assert since == datetime(2026, 1, 1)
+    assert until == datetime(2026, 3, 31)
+
+
+def test_a_date_nobody_finished_typing_is_no_date():
+    assert tofile.window({'window': 'range', 'from': '2026-0'})[0] is None
+    assert tofile.window({'window': 'range', 'to': ''})[1] is None
+
+
+# -- what is waiting for a second person -----------------------------------
+
+def test_only_what_went_up_is_waiting_to_be_confirmed():
+    good = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('saved', True)])
+    bad = filing.Outcome('AMS-002', 'i-2',
+                         steps=[filing.Step('saved', False, 'no')])
+    state = {'filed': {'AMS-001': good, 'AMS-002': bad}}
+    assert tofile.awaiting(state) == ['i-1']
+
+
+def test_two_joints_on_one_inspection_are_confirmed_once():
+    a = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('saved', True)])
+    b = filing.Outcome('AMS-002', 'i-1', steps=[filing.Step('saved', True)])
+    assert tofile.awaiting({'filed': {'a': a, 'b': b}}) == ['i-1']
+
+
+# -- what the rows say -----------------------------------------------------
+
+def test_a_row_says_where_it_is_going_before_anything_is_sent():
+    state = {'matches': [placed(WHOLE)],
+             'inspections': [inspection('i-1', kind=filing.MAJOR, days_ago=3)]}
+    html = tofile.rows_html(state)
+    assert 'Major' in html
+    assert 'data-ndt-tick="AMS-001"' in html
+
+
+def test_a_row_says_when_there_is_nowhere_for_it_to_go():
+    state = {'matches': [placed(WHOLE)], 'inspections': []}
+    assert 'no inspection in this window' in tofile.rows_html(state)
+
+
+def test_a_row_says_what_happened_to_it_rather_than_a_count_at_the_end():
+    """
+    "Eighteen filed" over a campaign somebody has to answer for is not
+    something anybody can act on. The one that failed is the row that matters.
+    """
+    state = {'matches': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'filed': {'AMS-001': filing.Outcome(
+                 'AMS-001', 'i-1',
+                 steps=[filing.Step('saved the inspection', False,
+                                    'no permission')])}}
+    html = tofile.rows_html(state)
+    assert 'saved the inspection' in html
+    assert 'no permission' in html          # the why, in the row's title
+    assert 'ndt-file-said bad' in html
+
+
+def test_a_filed_row_cannot_be_ticked_again():
+    state = {'matches': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    assert 'disabled' in tofile.rows_html(state)
+
+
+def test_an_inspection_that_already_holds_scans_says_so():
+    """
+    Usually the wrong one to add to, occasionally exactly the right one. So
+    it is said, not acted on.
+    """
+    row = inspection('i-1')
+    row['components'] = {'mainTube': {'subComponents': {'zndt': {
+        'attachments': [{'generatedFilename': 'a'},
+                        {'generatedFilename': 'b'}]}}}}
+    state = {'matches': [placed(WHOLE)], 'inspections': [row]}
+    assert '2 already on it' in tofile.rows_html(state)
+
+
+def test_nothing_to_file_says_why_rather_than_showing_an_empty_list():
+    assert 'No finished joint' in tofile.rows_html({'matches': []})
+
+
+def test_the_heading_says_where_the_step_has_got_to():
+    state = {'matches': [placed(WHOLE)]}
+    assert tofile.note(state) == '1 ready'
+    state['filed'] = {'AMS-001': filing.Outcome('AMS-001', 'i')}
+    assert tofile.note(state) == '1 of 1 filed'
+    assert tofile.note({'matches': []}) == 'nothing ready'
+
+
+def test_nothing_in_a_joint_number_can_break_the_markup():
+    state = {'matches': [placed(WHOLE, number='<script>x</script>')],
+             'inspections': [inspection('i-1')]}
+    html = tofile.rows_html(state)
+    assert '<script>' not in html
+    assert '&lt;script&gt;' in html

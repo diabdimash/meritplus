@@ -825,6 +825,68 @@ CSS = """
    clicked on the way to them. */
 .ndt-dlg-acts .apart { margin-right: auto; }
 
+/* ------------------------------------------------------ filing to Merit
+   The one screen on this page that writes. Every row says where it is going
+   before anything is sent, and what happened to it afterwards, because a
+   count at the end is not something anybody can act on. */
+.ndt-file-row {
+  display: flex; align-items: center; gap: 12px; padding: 8px 11px;
+  border-bottom: 1px solid var(--border-soft, #f1f3f5); font-size: .78rem;
+}
+.ndt-file-row:last-child { border-bottom: 0; }
+.ndt-file-row.done { background: var(--surface-sunken); }
+.ndt-file-tick {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  flex: 1 1 34%; cursor: pointer;
+}
+.ndt-file-id {
+  font-family: ui-monospace, Consolas, monospace; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-file-n {
+  flex: none; width: 62px; text-align: right; color: var(--text-faint);
+  font-size: .73rem; font-variant-numeric: tabular-nums;
+}
+.ndt-file-where {
+  flex: 1 1 30%; min-width: 0; text-align: left; font: inherit;
+  font-size: .74rem; padding: 3px 8px; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ndt-file-where:hover { border-color: var(--accent); color: var(--text); }
+.ndt-file-where.none {
+  border: 0; background: none; color: #a32b23; cursor: default;
+}
+.ndt-file-said {
+  flex: 1 1 26%; min-width: 0; font-size: .73rem; color: var(--text-faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-file-said.ok { color: #1f6b4d; }
+.ndt-file-said.bad { color: #a32b23; }
+
+/* What the run is doing right now. A campaign is seventy gigabytes, so this
+   is on screen for a long time and has to say more than "working". */
+.ndt-run {
+  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+  border-bottom: 1px solid var(--border); background: var(--surface-sunken);
+  font-size: .75rem; color: var(--text-muted);
+}
+.ndt-run-bar {
+  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
+  background: var(--border); overflow: hidden;
+}
+.ndt-run-bar i {
+  display: block; height: 100%; border-radius: 3px; background: var(--accent);
+  transition: width .2s ease;
+}
+.ndt-when { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ndt-when input[type="date"] {
+  height: 30px; padding: 0 8px; border: 1px solid var(--border-strong);
+  border-radius: 6px; background: var(--surface); font-family: inherit;
+  font-size: .77rem; color: var(--text); outline: none;
+}
+
 /* --------------------------------------------------- the page's own acts
    Markup, at the size the design gives them. As Quasar buttons they were a
    flat link and a filled one, which read as a suggestion and a command
@@ -1076,6 +1138,18 @@ WIRING = """
     var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
     if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
 
+    if (e.target.closest && e.target.closest('[data-ndt-look-insp]')) {
+      emitEvent('ndt_look_insp', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-send]')) {
+      emitEvent('ndt_send', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
+      emitEvent('ndt_approve', 1); return;
+    }
+    var when = e.target.closest && e.target.closest('[data-ndt-when]');
+    if (when) { emitEvent('ndt_when', when.dataset.ndtWhen); return; }
+
     var only = e.target.closest && e.target.closest('[data-ndt-only]');
     if (only) {
       var on = only.classList.toggle('on');
@@ -1205,6 +1279,51 @@ WIRING = """
     if (none) { none.hidden = shown > 0; }
   });
 
+  /* Sending one joint's files to Merit, one at a time and in order.
+
+     In order because a browser told to post sixteen at once opens sixteen
+     connections and reads sixteen files off the disk together, which turns a
+     slow upload into a failed one. One at a time because a campaign is up to
+     seventy gigabytes and the point of the whole arrangement is that none of
+     it is ever held anywhere. */
+  window.ndtFileRun = async function (token, paths) {
+    var files = window.ndtFiles || new Map();
+    var sent = 0;
+    for (var i = 0; i < paths.length; i++) {
+      var path = paths[i];
+      var file = files.get(path);
+      if (!file) {
+        emitEvent('ndt_run_failed',
+                  {token: token, said: 'This file is no longer in the '
+                   + 'browser: ' + path + '. Drop the folder again.'});
+        return;
+      }
+      var form = new FormData();
+      form.append('token', token);
+      form.append('path', path);
+      form.append('size', String(file.size || 0));
+      form.append('file', file, file.name);
+      var answer;
+      try {
+        answer = await fetch('/ndt/file', {method: 'POST', body: form});
+      } catch (err) {
+        emitEvent('ndt_run_failed',
+                  {token: token, said: 'The upload was cut off at ' + path});
+        return;
+      }
+      var said = await answer.json().catch(function () { return {}; });
+      if (!answer.ok || !said.ok) {
+        emitEvent('ndt_run_failed',
+                  {token: token,
+                   said: (said && said.said) || ('Merit refused ' + path)});
+        return;
+      }
+      sent += 1;
+      emitEvent('ndt_run_on', {token: token, sent: sent, of: paths.length});
+    }
+    emitEvent('ndt_run_done', {token: token});
+  };
+
   var lookTimer = null;
   document.addEventListener('input', function (e) {
     if (!e.target.matches || !e.target.matches('[data-ndt-look]')) { return; }
@@ -1246,6 +1365,20 @@ WIRING = """
   document.addEventListener('change', function (e) {
     if (e.target.matches && e.target.matches('[data-ndt-shape]')) {
       emitEvent('ndt_shape', e.target.value);
+      return;
+    }
+    /* A joint ticked for filing. Remembered on the server without anything
+       being drawn again: rebuilding the list would take the tick with it. */
+    if (e.target.matches && e.target.matches('[data-ndt-tick]')) {
+      emitEvent('ndt_tick', {id: e.target.dataset.ndtTick,
+                             on: e.target.checked});
+      return;
+    }
+    if (e.target.matches && (e.target.matches('[data-ndt-from]')
+                             || e.target.matches('[data-ndt-to]'))) {
+      var a = document.querySelector('[data-ndt-from]');
+      var b = document.querySelector('[data-ndt-to]');
+      emitEvent('ndt_dates', {from: a ? a.value : '', to: b ? b.value : ''});
     }
   });
   document.addEventListener('keydown', function (e) {
