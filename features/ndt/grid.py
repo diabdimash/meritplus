@@ -171,29 +171,34 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
 
 def detail(placed, joint: gather.Joint) -> str:
     """
-    One joint opened: every tube and every weld, with the filenames.
+    One joint opened: every line once, with everything filed under it.
+
+    A line is a row, and a row is a line. Welds were keyed by where they were
+    taken and by their scan number, so a joint scanned twice at the box end
+    grew two rows both called "Girth weld BOX" and somebody had to read the
+    filenames to work out that they were the same place. What repeats is the
+    file, not the line, so the repeats go under the one row the line has.
 
     The four-row table that used to be the whole page, kept for the joint
-    somebody is actually looking at. Welds are listed here rather than in a
-    table of their own, so a joint is one thing to read.
+    somebody is actually looking at rather than paid for on all two hundred.
     """
     lines = []
     for what in gather.OWED:
         piece = joint.pieces.get(what)
-        lines.append(_detail_row(
-            naming.LINES[what],
-            piece.scan if piece else None,
-            piece.data if piece else None,
-            piece.spares if piece else []))
-    for weld in sorted(joint.welds,
-                       key=lambda w: PLACES.index(w.where)
-                       if w.where in PLACES else 9):
-        lines.append(_detail_row(f'Girth weld {weld.where or "unplaced"}',
-                                 weld.scan, None, weld.spares, weld=True))
+        lines.append(_detail_row(naming.LINES[what],
+                                 _scans_of(piece), _datas_of(piece)))
+
+    # Every place, in the order they run along the joint, whether or not
+    # anything was taken there. A place with nothing is the thing being
+    # looked for, and a table that lists only what it has cannot show it.
     for place in PLACES:
-        if not any(w.where == place for w in joint.welds):
-            lines.append(_detail_row(f'Girth weld {place}', None, None, [],
-                                     weld=True))
+        here = [w for w in joint.welds if w.where == place]
+        lines.append(_detail_row(f'Girth weld {place}',
+                                 _weld_scans(here), [], weld=True))
+    loose = [w for w in joint.welds if w.where not in PLACES]
+    if loose:
+        lines.append(_detail_row('Girth weld, place unknown',
+                                 _weld_scans(loose), [], weld=True))
 
     typed = ''
     if len(joint.spellings) > 1:
@@ -207,17 +212,56 @@ def detail(placed, joint: gather.Joint) -> str:
             + ''.join(lines) + '</tbody></table>' + typed + '</div>')
 
 
-def _detail_row(label: str, scan, data, spares, weld: bool = False) -> str:
-    def cell(name, absent: str) -> str:
-        if not name:
-            return f'<span class="{absent}">{"not exported" if weld and absent == "ndt-na" else "none"}</span>'
-        return f'<span class="ndt-file">{_esc(_leaf(name))}</span>'
+def _scans_of(piece) -> List[str]:
+    """The scan and any scan that came after it, in the order they arrived."""
+    if piece is None:
+        return []
+    return ([piece.scan] if piece.scan else []) + \
+           [f for f in piece.spares if not f.lower().endswith('.csv')]
 
-    extra = ''.join(f'<div class="ndt-file ndt-dim">{_esc(_leaf(f))}</div>'
-                    for f in spares)
+
+def _datas_of(piece) -> List[str]:
+    """
+    The data export and its repeats.
+
+    Split from the scans by extension rather than lumped together: a second
+    .csv listed under "Scan file" is a file in the wrong column, which on a
+    page whose whole job is saying what is missing is worse than saying
+    nothing.
+    """
+    if piece is None:
+        return []
+    return ([piece.data] if piece.data else []) + \
+           [f for f in piece.spares if f.lower().endswith('.csv')]
+
+
+def _weld_scans(welds: List) -> List[str]:
+    """Every file taken at one place, however many welds it was split across."""
+    out = []
+    for weld in welds:
+        if weld.scan:
+            out.append(weld.scan)
+        out.extend(weld.spares)
+    return out
+
+
+def _detail_row(label: str, scans: List[str], datas: List[str],
+                weld: bool = False) -> str:
+    def cell(names: List[str], absent: str) -> str:
+        if not names:
+            said = 'not exported' if weld and absent == 'ndt-na' else 'none'
+            return f'<span class="{absent}">{said}</span>'
+        # The first is the one that counts and the rest are what else turned
+        # up; they are dimmed rather than labelled, because a second scan is
+        # not an error and does not need explaining, only showing.
+        return ''.join(
+            f'<div class="ndt-file{"" if n == 0 else " ndt-dim"}">'
+            f'{_esc(_leaf(name))}</div>'
+            for n, name in enumerate(names))
+
     return (f'<tr><td>{_esc(label)}</td>'
-            f'<td>{cell(scan, "ndt-none")}{extra}</td>'
-            f'<td>{cell(data, "ndt-na" if weld else "ndt-none")}</td></tr>')
+            f'<td>{cell(scans, "ndt-none")}</td>'
+            f'<td>{cell(datas, "ndt-na" if weld else "ndt-none")}</td></tr>')
 
 
 def _leaf(path: str) -> str:

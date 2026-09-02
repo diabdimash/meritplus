@@ -115,7 +115,10 @@ def create_ndt_page():
                            done=bool(state['filenames'])):
                     _file_fields(state)
                 state['setup'] = ui.element('div')
-            state['answer'] = ui.element('div').style('min-width: 0')
+            # A column with a gap, like the rail beside it. Left as a
+            # plain div the three panels sat flush against each other
+            # and read as one long panel with rules through it.
+            state['answer'] = ui.element('div').classes('ndt-answer')
 
     # Whatever was read before the reload is still here; put it back on screen.
     _rematch(state) if state['filenames'] else _draw(state)

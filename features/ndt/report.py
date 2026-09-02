@@ -462,6 +462,9 @@ CSS = """
   .ndt-shell { grid-template-columns: minmax(0, 1fr); }
 }
 .ndt-rail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* The same, on the side that holds the answer: the figures, the table
+   and what did not count are three panels, not one. */
+.ndt-answer { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ndt-card {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px;

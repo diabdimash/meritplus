@@ -199,3 +199,43 @@ def test_every_row_carries_what_a_search_would_ask_it():
 def test_an_unfinished_row_says_that_too():
     html = grid.rows(joint(['AMS-002-MW.scn']))
     assert 'data-done="0"' in html
+
+
+# -- an opened joint: one row per line ------------------------------------
+
+def test_two_scans_at_one_place_are_one_row():
+    """
+    Welds are keyed by where they were taken and by their scan number, so a
+    joint scanned twice at the box end grew two rows both called "Girth weld
+    BOX" and somebody had to read the filenames to see they were the same
+    place. What repeats is the file, not the line.
+    """
+    shown = joint(['AMS-001-BOX-GW-SCN1.scn', 'AMS-001-BOX-GW-SCN2.scn'])
+    html = grid.detail(shown[0], shown[0].joint)
+    assert html.count('Girth weld BOX') == 1
+    assert 'AMS-001-BOX-GW-SCN1.scn' in html
+    assert 'AMS-001-BOX-GW-SCN2.scn' in html
+
+
+def test_a_second_export_is_filed_under_the_exports():
+    """
+    Spares were all listed under "Scan file" whatever they were, so a repeated
+    .csv appeared in the scan column. On a page whose whole job is saying what
+    is missing, a file in the wrong column is worse than saying nothing.
+    """
+    shown = joint(['AMS-001-MW.scn', 'AMS-001-MW.csv', 'AMS-001-MW-SCN2.csv'])
+    html = grid.detail(shown[0], shown[0].joint)
+    row = [r for r in re.findall(r'<tr>(.*?)</tr>', html, re.S)
+           if 'Main Tube' in r][0]
+    cells = re.findall(r'<td>(.*?)</td>', row, re.S)
+    assert cells[1].count('.csv') == 0, 'no export belongs in the scan column'
+    assert cells[2].count('.csv') == 2, 'both exports belong in this one'
+
+
+def test_every_weld_place_gets_a_row_even_with_nothing_in_it():
+    """A gap is the thing being looked for, so it has to have somewhere to be."""
+    shown = joint(['AMS-001-MW.scn'])
+    html = grid.detail(shown[0], shown[0].joint)
+    for place in grid.PLACES:
+        assert f'Girth weld {place}' in html
+    assert html.count('not exported') == 3
