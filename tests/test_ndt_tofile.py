@@ -260,20 +260,46 @@ def test_a_filed_row_cannot_be_ticked_again():
     assert 'disabled' in tofile.rows_html(state)
 
 
-def test_an_inspection_whose_ndt_field_is_not_empty_says_so():
+def detail(ident, ndt_files=(), elsewhere=0):
+    """A full inspection, as getInspection answers it."""
+    comps = {'mainTube': {'subComponents': {'zndt': {
+        'attachments': [{'originalFilename': n} for n in ndt_files]}}}}
+    if elsewhere:
+        comps['box'] = {'subComponents': {'zndt': {
+            'attachments': [{'generatedFilename': 'x'}] * elsewhere}}}
+    return {'inspection': {'id': ident, 'components': comps}}
+
+
+def test_nothing_is_known_about_an_inspection_until_it_is_read():
     """
-    The question is about the field being written into, not the record as a
-    whole. Adding to it is sometimes exactly right and sometimes a campaign
-    going up twice, and the difference is not knowable afterwards.
+    searchInspections answers with summary rows and no components, so what is
+    in an NDT section is not knowable from the search at all. "Nothing in
+    NDT" and "nobody has checked" are opposite answers to the question
+    somebody asks before sending, and they must not look the same.
     """
-    row = inspection('i-1')
-    row['components'] = {'mainTube': {'subComponents': {'zndt': {
-        'attachments': [{'originalFilename': 'AMS-001-MW.scn'},
-                        {'originalFilename': 'AMS-001-MW.CSV'}]}}}}
-    state = {'shown': [placed(WHOLE)], 'inspections': [row]}
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    html = tofile.rows_html(state)
+    assert 'not checked' in html
+    assert 'ndt-file-where unread' in html
+    assert tofile.read_yet(state, 'i-1') is False
+
+
+def test_an_inspection_read_and_empty_says_so():
+    """The answer somebody wanted, not the absence of one."""
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1')}}
+    html = tofile.rows_html(state)
+    assert 'NDT empty' in html
+    assert 'ndt-file-where empty' in html
+
+
+def test_an_inspection_read_and_holding_files_says_how_many():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1',
+                                      ['AMS-001-MW.scn', 'AMS-001-MW.CSV'])}}
     html = tofile.rows_html(state)
     assert '2 files already in NDT' in html
-    assert 'ndt-file-where holds' in html, 'and marked, not just worded'
+    assert 'ndt-file-where holds' in html
 
 
 def test_files_elsewhere_on_the_record_are_not_the_same_warning():
@@ -281,21 +307,20 @@ def test_files_elsewhere_on_the_record_are_not_the_same_warning():
     A scan under the box end was put there by somebody working differently
     and is not about to be joined. Worth mentioning, not worth warning about.
     """
-    row = inspection('i-1')
-    row['components'] = {'box': {'subComponents': {'zndt': {
-        'attachments': [{'generatedFilename': 'a'}]}}}}
-    state = {'shown': [placed(WHOLE)], 'inspections': [row]}
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1', elsewhere=1)}}
     html = tofile.rows_html(state)
     assert '1 elsewhere on it' in html
     assert 'already in NDT' not in html
     assert 'ndt-file-where holds' not in html
 
 
-def test_an_empty_ndt_field_says_nothing_at_all():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
-    html = tofile.rows_html(state)
-    assert 'already' not in html
-    assert 'ndt-file-where holds' not in html
+def test_the_ticked_joints_nobody_has_checked_are_named():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'}}
+    assert tofile.unchecked(state) == ['i-1']
+    state['detail'] = {'i-1': detail('i-1')}
+    assert tofile.unchecked(state) == []
 
 
 def test_the_ticked_joints_headed_somewhere_occupied_are_named():
@@ -304,13 +329,11 @@ def test_the_ticked_joints_headed_somewhere_occupied_are_named():
     a second campaign on one inspection is a real thing, and so is adding the
     export a week after the scan.
     """
-    row = inspection('i-1')
-    row['components'] = {'mainTube': {'subComponents': {'zndt': {
-        'attachments': [{'originalFilename': 'old.scn'}]}}}}
-    state = {'shown': [placed(WHOLE)], 'inspections': [row],
-             'ticked': {'AMS-001'}}
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'},
+             'detail': {'i-1': detail('i-1', ['old.scn'])}}
     assert tofile.already_filed(state) == ['AMS-001']
-    state['inspections'] = [inspection('i-1')]
+    state['detail'] = {'i-1': detail('i-1')}
     assert tofile.already_filed(state) == []
 
 
@@ -319,11 +342,8 @@ def test_what_is_in_there_can_be_named_not_only_counted():
     "Three files already" is a warning; "AMS-001-MW.scn already" says at a
     glance whether this is the same campaign going up twice.
     """
-    row = inspection('i-1')
-    row['components'] = {'mainTube': {'subComponents': {'zndt': {
-        'attachments': [{'originalFilename': 'AMS-001-MW.scn'}]}}}}
-    assert filing.names_here(row) == ['AMS-001-MW.scn']
-    assert filing.names_here(inspection('i-2')) == []
+    assert filing.names_here(detail('i-1', ['AMS-001-MW.scn']))         == ['AMS-001-MW.scn']
+    assert filing.names_here(detail('i-2')) == []
 
 
 def test_nothing_to_file_says_why_rather_than_showing_an_empty_list():

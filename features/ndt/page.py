@@ -1455,6 +1455,10 @@ def _to_merit(state: dict):
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-check'
+                + (' disabled' if busy else '') + '>'
+                + ('Checking...' if busy == 'checking'
+                   else 'Check what is on them') + '</button>'
                 '<button type="button" class="ndt-only" data-ndt-look-insp'
                 + (' disabled' if busy else '') + '>'
                 + ('Looking...' if busy == 'inspections'
@@ -1491,8 +1495,27 @@ def _to_merit(state: dict):
         # "waiting for reconnection" for the length of a campaign.
         state['file_body'] = ui.element('div').style('padding: 12px 16px 16px')
         with state['file_body']:
+            _unread_note(state)
             _occupied_note(state)
             _filing_body(state)
+
+
+def _unread_note(state: dict):
+    """
+    Say when the ticked joints are headed somewhere nobody has looked inside.
+
+    The search does not say what an inspection holds; only reading the record
+    does. So "nothing in NDT" and "nobody has checked" are opposite answers
+    that look identical on a screen that only counts, and the difference is
+    exactly what somebody wants before sending.
+    """
+    blind = tofile.unchecked(state)
+    if not blind or state.get('busy'):
+        return
+    ui.html('<div class="ndt-warn quiet">'
+            f'{len(blind)} of the inspections these are headed for have not '
+            'been read, so what is already in their NDT sections is not '
+            'known. Check them, or open one to look.</div>')
 
 
 def _occupied_note(state: dict):
@@ -1711,6 +1734,132 @@ def _dates(state: dict, said):
         return
     state['from'] = str(said.get('from') or '')
     state['to'] = str(said.get('to') or '')
+
+
+def _check_them(state: dict, only: str = ''):
+    """
+    Read what is actually on the inspections these joints are headed for.
+
+    One request each, which is why it is asked for rather than done on every
+    draw. Only the ones not already read, so pressing it twice costs nothing.
+    """
+    if state.get('busy'):
+        return
+    ids = [only] if only else tofile.unchecked(state)
+    if not ids:
+        state['result'] = 'Every inspection these are headed for has been read.'
+        state['result_bad'] = False
+        _draw_filing(state)
+        return
+    state['busy'] = 'checking'
+    _draw_filing(state)
+
+    async def go():
+        wrong = await tofile.look_at(state, ids)
+        state['busy'] = ''
+        state['result'] = wrong or ''
+        state['result_bad'] = bool(wrong)
+        _draw(state)
+
+    asyncio.create_task(go())
+
+
+def _look_inside(state: dict, joint_id):
+    """
+    Open one joint's inspections and what each already holds.
+
+    The record is read first if nobody has read it. Clicking the cell that
+    says "not checked" and being shown "not checked" again would be a poor
+    joke.
+    """
+    joint_id = str(joint_id or '')
+    if not joint_id or state.get('busy'):
+        return
+    picked = tofile.chosen_for(state, joint_id)
+    if picked and not tofile.read_yet(state, picked):
+        state['busy'] = 'checking'
+        state['look_at'] = joint_id
+        _draw_filing(state)
+
+        async def go():
+            await tofile.look_at(state, [picked])
+            state['busy'] = ''
+            _draw(state)
+            _show_where(state, joint_id)
+
+        asyncio.create_task(go())
+        return
+    _show_where(state, joint_id)
+
+
+def _show_where(state: dict, joint_id: str):
+    """
+    Which inspection this joint's scans go on, and what is on each already.
+
+    The files in an inspection's NDT section are named rather than counted.
+    "Three files already" is a warning; "AMS-001-MW.scn already" says at a
+    glance whether this is the same campaign going up twice or a different
+    one being joined.
+    """
+    offered = tofile.suggest(state).get(joint_id) or []
+    picked = tofile.chosen_for(state, joint_id)
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            f'<div class="ndt-dlg-title">Where do {report._esc(joint_id)}\'s '
+            'scans go?</div>'
+            '<p class="ndt-dlg-said">Every major and ad hoc inspection on '
+            'this joint. What is listed under one is already in its main tube '
+            'NDT section; sending adds to it rather than replacing it.</p>'
+            + _where_rows(state, offered, picked)
+            + '<div class="ndt-dlg-acts">'
+            '<button type="button" class="ndt-top-btn" data-ndt-noapprove>'
+            'Close</button></div>')
+    state['approve_dialog'] = dialog
+    state['where_for'] = joint_id
+    dialog.open()
+
+
+def _where_rows(state: dict, offered, picked) -> str:
+    if not offered:
+        return ('<p class="ndt-dlg-said">No major or ad hoc inspection on '
+                'this joint. Only those two kinds take NDT files.</p>')
+    out = []
+    for one in offered:
+        when = one.when.strftime('%d %b %Y') if one.when else 'undated'
+        body = tofile.detail_of(state, one.id)
+        if body is None:
+            held = ('<span class="ndt-where-note">not read yet</span>')
+        else:
+            names = filing.names_here(body)
+            held = ('<ul class="ndt-where-files">'
+                    + ''.join(f'<li>{report._esc(n)}</li>' for n in names)
+                    + '</ul>') if names else (
+                '<span class="ndt-where-note empty">NDT section is '
+                'empty</span>')
+        out.append(
+            f'<button type="button" class="ndt-where-row'
+            f'{" on" if one.id == picked else ""}" '
+            f'data-ndt-pickinsp="{report._esc(one.id)}">'
+            f'<span class="ndt-where-head">'
+            f'<b>{report._esc(one.kind_name)}</b> · {when}'
+            f' · {report._esc(one.status.title() or "unknown")}</span>'
+            + held + '</button>')
+    return '<div class="ndt-where-list">' + ''.join(out) + '</div>'
+
+
+def _pick_inspection(state: dict, inspection_id):
+    """Send this joint's scans to the inspection somebody just chose."""
+    joint_id = state.get('where_for')
+    ident = str(inspection_id or '')
+    if not joint_id or not ident:
+        return
+    state.setdefault('pick', {})[joint_id] = ident
+    if not tofile.read_yet(state, ident):
+        _shut_approver(state)
+        _check_them(state, only=ident)
+        return
+    _shut_approver(state)
+    _draw_filing(state)
 
 
 def _when_chosen(state: dict, which):
@@ -2023,6 +2172,11 @@ def _fix_wiring(state: dict):
     ui.on('ndt_noapprove', lambda _event: _shut_approver(state))
     ui.on('ndt_confirmme', lambda _event: _confirm_as_me(state))
     ui.on('ndt_undoall', lambda _event: _undo_all(state))
+    ui.on('ndt_check', lambda _event: _check_them(state))
+    ui.on('ndt_where',
+          lambda event: _look_inside(state, getattr(event, 'args', None)))
+    ui.on('ndt_pickinsp',
+          lambda event: _pick_inspection(state, getattr(event, 'args', None)))
     ui.on('ndt_dates',
           lambda event: _dates(state, getattr(event, 'args', None)))
     ui.on('ndt_undo',

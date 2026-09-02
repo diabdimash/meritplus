@@ -99,8 +99,76 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
             # joint is not on one yet.
             out[placed.joint.id] = []
             continue
-        out[placed.joint.id] = filing.candidates(found, riser_id=riser.id)
+        out[placed.joint.id] = [_with_detail(state, c)
+                                for c in filing.candidates(found,
+                                                           riser_id=riser.id)]
     return out
+
+
+def _with_detail(state: dict, one: filing.Candidate) -> filing.Candidate:
+    """
+    A candidate with its counts taken from the record rather than the search.
+
+    The search row carries no components, so its counts are nought whatever
+    the inspection actually holds. Once the record has been read the real
+    numbers replace them.
+    """
+    body = detail_of(state, one.id)
+    if body is None:
+        return one
+    one.already = filing.count_attachments(body)
+    one.already_here = filing.count_here(body)
+    return one
+
+
+def detail_of(state: dict, inspection_id: str) -> Optional[Dict]:
+    """
+    The full inspection, if it has been read.
+
+    searchInspections answers with summary rows: an id, a kind, a date and a
+    riser, and no components. So what is in an inspection's NDT section is
+    not knowable from the search at all, and a count taken off a search row
+    is always nought. It has to be fetched, one inspection at a time, and
+    what comes back is kept here so it is fetched once.
+    """
+    return (state.get('detail') or {}).get(str(inspection_id or ''))
+
+
+def read_yet(state: dict, inspection_id: str) -> bool:
+    """Whether anybody has looked inside this one."""
+    return detail_of(state, inspection_id) is not None
+
+
+async def look_at(state: dict, inspection_ids: List[str]) -> str:
+    """
+    Read what is actually on these inspections.
+
+    One request each, because getInspection takes one. Only the ones not
+    already read, so pressing it twice costs nothing.
+    """
+    import asyncio
+    held = state.setdefault('detail', {})
+    wanted = [i for i in dict.fromkeys(inspection_ids) if i and i not in held]
+    if not wanted:
+        return ''
+    try:
+        auth = session.get_auth()
+        api = MeritAPIClient(auth)
+        got = await asyncio.to_thread(
+            lambda: [(i, api.get_inspection_detail(i)) for i in wanted])
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f'Could not read inspections: {exc}')
+        return f'Could not read those inspections: {exc}'
+    short = []
+    for ident, body in got:
+        if body:
+            held[ident] = body
+        else:
+            short.append(ident)
+    if short:
+        return (f'{len(short)} inspection'
+                f'{"" if len(short) == 1 else "s"} could not be read.')
+    return ''
 
 
 def chosen_for(state: dict, joint_id: str) -> Optional[str]:
@@ -223,6 +291,16 @@ def already_filed(state: dict) -> List[str]:
                       if c.id == picked), None)
         if where is not None and where.already_here:
             out.append(placed.joint.id)
+    return out
+
+
+def unchecked(state: dict) -> List[str]:
+    """The inspections the ticked joints are headed for that nobody has read."""
+    out = []
+    for placed in to_send(state):
+        picked = chosen_for(state, placed.joint.id)
+        if picked and not read_yet(state, picked) and picked not in out:
+            out.append(picked)
     return out
 
 
@@ -437,7 +515,7 @@ def rows_html(state: dict) -> str:
             f'<span class="ndt-file-n">{joint.files} '
             f'file{"" if joint.files == 1 else "s"}</span>'
             f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
-            + _where(where, joint.id, on_rig)
+            + _where(state, where, joint.id, on_rig)
             + _said(done)
             + '</div>')
     if len(out) == 1:
@@ -446,8 +524,8 @@ def rows_html(state: dict) -> str:
     return ''.join(out)
 
 
-def _where(where: Optional[filing.Candidate], joint_id: str,
-           on_rig: bool = True) -> str:
+def _where(state: dict, where: Optional[filing.Candidate],
+           joint_id: str, on_rig: bool = True) -> str:
     if where is None:
         # The two reasons a joint has nowhere to go are different problems
         # and want different answers, so they are not one message.
@@ -456,12 +534,19 @@ def _where(where: Optional[filing.Candidate], joint_id: str,
                    'not on a chosen rig')
                 + '</span>')
     when = where.when.strftime('%d %b %Y') if where.when else 'undated'
-    return (f'<button type="button" class="ndt-file-where'
-            f'{" holds" if where.already_here else ""}" '
+    tone = _looked(state, where)
+    # The NDT section is the answer; anything elsewhere on the record is a
+    # footnote to it, and a footnote is not a reason to drop the answer.
+    said = {'unread': ' · not checked',
+            'empty': ' · NDT empty',
+            'holds': _holds(where)}[tone]
+    if tone == 'empty' and where.already:
+        said += f' · {where.already} elsewhere on it'
+    return (f'<button type="button" class="ndt-file-where {tone}" '
             f'data-ndt-where="{report._esc(joint_id)}" '
-            f'title="{report._esc(_holds(where))}">'
+            f'title="Click to see what is on this inspection">'
             f'{report._esc(where.kind_name)} · {when}'
-            f'{report._esc(_holds(where))}</button>')
+            f'{report._esc(said)}</button>')
 
 
 def _holds(where: filing.Candidate) -> str:
@@ -479,6 +564,21 @@ def _holds(where: filing.Candidate) -> str:
     if where.already:
         return f' · {where.already} elsewhere on it'
     return ''
+
+
+def _looked(state: dict, where: Optional[filing.Candidate]) -> str:
+    """
+    Whether anybody has looked inside this inspection yet.
+
+    Three states, not two. "Nothing in NDT" and "nobody has checked" look the
+    same on a screen that only counts, and they are opposite answers to the
+    question somebody asks before sending.
+    """
+    if where is None:
+        return ''
+    if not read_yet(state, where.id):
+        return 'unread'
+    return 'holds' if where.already_here else 'empty'
 
 
 def _said(done: Optional[filing.Outcome]) -> str:

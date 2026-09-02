@@ -962,6 +962,39 @@ CSS = """
 }
 .ndt-warn b { font-weight: 640; }
 
+.ndt-warn.quiet {
+  border-color: var(--border-strong); background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+/* One inspection, and what is already in its NDT section. The files are
+   named rather than counted: "three files already" is a warning, and
+   "AMS-001-MW.scn already" is an answer. */
+.ndt-where-list {
+  margin-top: 10px; border: 1px solid var(--border); border-radius: 6px;
+  max-height: 260px; overflow-y: auto;
+}
+.ndt-where-row {
+  display: block; width: 100%; box-sizing: border-box; text-align: left;
+  border: 0; border-bottom: 1px solid var(--border-soft, #f1f3f5);
+  background: none; padding: 9px 11px; cursor: pointer; font: inherit;
+}
+.ndt-where-row:last-child { border-bottom: 0; }
+.ndt-where-row:hover { background: var(--surface-sunken); }
+.ndt-where-row.on { background: var(--accent-soft); }
+.ndt-where-head { display: block; font-size: .78rem; color: var(--text); }
+.ndt-where-row.on .ndt-where-head { color: var(--accent); }
+.ndt-where-note { font-size: .72rem; color: var(--text-faint); }
+.ndt-where-note.empty { color: #1f6b4d; }
+.ndt-where-files {
+  margin: 5px 0 0; padding: 0 0 0 14px; font-size: .72rem; color: #8a6100;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* Read, and holding something. Read and empty is worth saying too: it is
+   the answer somebody wanted, not the absence of one. */
+.ndt-file-where.unread { border-style: dashed; color: var(--text-faint); }
+.ndt-file-where.empty { color: var(--text-muted); }
 .ndt-file-where.holds {
   border-color: rgba(138, 97, 0, .4); background: rgba(138, 97, 0, .06);
   color: #8a6100;
@@ -1267,6 +1300,18 @@ WIRING = """
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
     }
+    if (e.target.closest && e.target.closest('[data-ndt-check]')) {
+      emitEvent('ndt_check', 1); return;
+    }
+    var where = e.target.closest && e.target.closest('[data-ndt-where]');
+    if (where) { emitEvent('ndt_where', where.dataset.ndtWhere); return; }
+
+    var insp = e.target.closest && e.target.closest('[data-ndt-pickinsp]');
+    if (insp) {
+      emitEvent('ndt_pickinsp', insp.dataset.ndtPickinsp);
+      return;
+    }
+
     if (e.target.closest && e.target.closest('[data-ndt-confirmme]')) {
       emitEvent('ndt_confirmme', 1); return;
     }
