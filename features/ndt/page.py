@@ -29,6 +29,8 @@ NiceGUI. This module draws the answer and takes the instructions.
 """
 
 import asyncio
+import json
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Dict, List
 
@@ -197,35 +199,39 @@ def _what_was_read(state: dict):
     copied, and no other number on this page would say so.
     """
     total = sum(state['sizes'].get(f, 0) for f in state['filenames'])
-    folders = len({layout.folders(f)[0] if layout.folders(f) else ''
-                   for f in state['filenames']})
+    # Every folder, not just the top one. "1 top folder" is true of almost
+    # every drop and so says nothing; twenty six folders against a campaign
+    # somebody remembers as three days of work is worth a second look.
+    seen = set()
+    for one in state['filenames']:
+        parts = layout.folders(one)
+        for depth in range(len(parts)):
+            seen.add('/'.join(parts[:depth + 1]))
     said = [report._size({'x': total}, 'x')] if total else []
-    said.append(f'{folders} top folder{"" if folders == 1 else "s"}')
-    with ui.element('div').style('display: flex; align-items: flex-start; '
-                                 'gap: 10px;'):
+    said.append(f'{len(seen)} folder{"" if len(seen) == 1 else "s"}')
+    said.append(f'read {state.get("read_at") or ""}'.strip())
+    with ui.element('div').classes('ndt-read'):
         ui.html(f'<div><div class="ndt-read-n">'
                 f'{len(state["filenames"])} files read</div>'
-                f'<div class="ndt-read-l">{report._esc(" · ".join(said))}</div>'
+                f'<div class="ndt-read-l">'
+                f'{report._esc(" · ".join(x for x in said if x))}</div>'
                 f'</div>')
-        ui.space()
-        ui.button('Start again',
-                  on_click=lambda: _forget(state)).props('outline dense no-caps')
+        # Markup rather than a ui.button. A Quasar button arrives with its own
+        # weight and accent colour and became the loudest thing on a card
+        # whose whole job is to be finished with.
+        ui.html('<button type="button" data-ndt-forget>Start again</button>')
 
 
 def _rig_note(state: dict) -> str:
     """
     How many rigs of how many, on the card's own heading.
 
-    "1 of 52" rather than "1 rig", because the number that matters while
-    choosing is how much is left to choose from, and the roster is long.
+    "0 of 52" rather than nothing, because a step that has not been done yet
+    still has to say what it is waiting for, and how much there is to choose
+    from is the thing somebody wants to know before opening the list.
     """
     chosen = len(state['sites'])
-    try:
-        available = len(sites.options())
-    except Exception:                                         # noqa: BLE001
-        available = 0
-    if not chosen:
-        return f'none of {available}' if available else 'none chosen'
+    available = len(_roster(state))
     return f'{chosen} of {available}' if available else f'{chosen} chosen'
 
 
@@ -290,6 +296,7 @@ def _draw_rig_list(state: dict):
     out of the analytics rig menu.
     """
     roster = _roster(state)
+    known = _joint_counts(state)
     chosen = set(state['sites'])
     options = ''.join(
         f'<button type="button" class="ndt-rig-opt'
@@ -297,7 +304,8 @@ def _draw_rig_list(state: dict):
         f'data-name="{report._esc(str(name).lower())}">'
         f'<span class="ndt-tick"></span>'
         f'<span>{report._esc(name)}</span>'
-        f'<span class="ndt-rig-n"></span></button>'
+        f'<span class="ndt-rig-n">'
+        f'{f"{known[rid]} joints" if known.get(rid) else ""}</span></button>'
         for rid, name in roster.items())
     ui.html(
         f'<input class="ndt-rig-in" type="text" placeholder="Add a rig" '
@@ -309,13 +317,79 @@ def _draw_rig_list(state: dict):
         f'{"" if len(roster) == 1 else "s"}</span>'
         f'<button type="button" data-ndt-riglist="shut">Done</button>'
         f'</div></div>')
+    _push_counts(state)
 
 
 def _roster(state: dict) -> dict:
+    """
+    Every rig, id to name.
+
+    The rig's own name rather than the picker label, which carries the
+    customer in brackets after it. In a rail this narrow "Deepwater Aquila
+    (Transocean)" is ellipsised down to the customer being invisible and the
+    rig being half readable, and the customer is not what is being chosen.
+    """
     try:
-        return sites.options() or {}
+        return {one.id: one.name or one.label for one in sites.sites()}
     except Exception:                                         # noqa: BLE001
         return {}
+
+
+def _joint_counts(state: dict) -> dict:
+    """
+    How many joints each rig has, as far as anybody here knows.
+
+    Merit is not asked for this. There are fifty two rigs and no count-only
+    call, so a number beside every name would cost fifty two roster reads to
+    fill a column nobody has looked at yet. What is shown instead is what has
+    already been read: choose a rig once and its count is known for the rest
+    of the session, which is the case that matters, because the rigs somebody
+    picks between are the ones they work on.
+    """
+    return state.setdefault('rig_joints', {})
+
+
+def _learn_counts(state: dict) -> None:
+    """
+    Remember what the roster just read came to, per rig.
+
+    Counted by the rig each joint names rather than by which rigs were asked
+    for, so reading four at once teaches four numbers rather than one total
+    divided four ways.
+    """
+    kept = _joint_counts(state)
+    by_name: Dict[str, int] = {}
+    for r in state['risers']:
+        rig = r.get('rig')
+        name = str(rig.get('name', '')) if isinstance(rig, dict) else ''
+        if name:
+            by_name[name] = by_name.get(name, 0) + 1
+    for rid, name in _roster(state).items():
+        if name in by_name:
+            kept[rid] = by_name[name]
+    _push_counts(state)
+
+
+def _push_counts(state: dict) -> None:
+    """
+    Write the counts into a list the server does not redraw.
+
+    The list is drawn once on purpose: rebuilding it takes the caret out of
+    the box somebody is typing in. So a count learned later is put in place
+    rather than rendered, which is the price of the box staying put.
+    """
+    known = {k: v for k, v in _joint_counts(state).items() if v}
+    if not known:
+        return
+    try:
+        ui.run_javascript(
+            'Object.entries(' + json.dumps(known) + ').forEach(function (p) {'
+            '  var s = document.querySelector('
+            '    `.ndt-rig-opt[data-ndt-rig="${p[0]}"] .ndt-rig-n`);'
+            '  if (s) { s.textContent = p[1] + " joints"; }'
+            '});')
+    except Exception:                                         # noqa: BLE001
+        pass
 
 
 def _rig_added(state: dict, site_id):
@@ -384,6 +458,7 @@ async def _load_roster(state: dict, site_ids: List[str]):
     if list(site_ids) != list(state['sites']):
         return
     state['risers'] = rows or []
+    _learn_counts(state)
     if state['risers']:
         _roster_note(state)
     else:
@@ -442,6 +517,8 @@ def _take(state: dict, arrived: List[tuple]) -> None:
             already.add(path)
     state['again'] = len(arrived) - len(fresh)
     state['filenames'].extend(fresh)
+    if fresh:
+        state['read_at'] = datetime.now().strftime('%H:%M')
     _rematch(state)
 
 
@@ -1198,6 +1275,7 @@ def _fix_wiring(state: dict):
           lambda event: _rig_added(state, getattr(event, 'args', None)))
     ui.on('ndt_unrig',
           lambda event: _rig_removed(state, getattr(event, 'args', None)))
+    ui.on('ndt_forget', lambda _event: _forget(state))
 
 
 def _open_fix(state: dict, at):

@@ -347,10 +347,14 @@ CSS = """
   white-space: nowrap; max-width: 150px;
 }
 .ndt-card-body { padding: 12px 16px 14px; }
-/* The heading's three parts are emitted in one ui.html, which wraps them in a
-   div of its own; without this they are one flex item and the gap never falls
-   between the step number and the name. It read as "1WHICH RIGS". */
-.ndt-card-head > div { display: contents; }
+/* The heading's parts are emitted through ui.html, which wraps each in a div
+   of its own; without this the step number and the name are one flex item and
+   the gap never falls between them. It read as "1WHICH RIGS".
+
+   Scoped away from the note, which is a real element and needs its own
+   margin-left: auto to reach the right edge. Given display: contents it lost
+   the box that margin belongs to and sat against the name instead. */
+.ndt-card-head > div:not(.ndt-card-note) { display: contents; }
 
 /* A step number that says whether its step has been done. Grey until then,
    so the rail read top to bottom shows how far somebody has got. */
@@ -404,6 +408,7 @@ CSS = """
   border: 0; background: none; cursor: pointer; color: var(--text);
 }
 .ndt-rig-opt:hover { background: var(--surface-sunken); }
+.ndt-rig-opt.on { background: var(--accent-soft); }
 .ndt-rig-opt > span:nth-child(2) {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -469,6 +474,15 @@ CSS = """
 }
 
 /* What the drop came to, where the drop target was. */
+.ndt-read { display: flex; align-items: center; gap: 11px; }
+.ndt-read > div { min-width: 0; }
+.ndt-read button {
+  margin-left: auto; flex: none; height: 29px; padding: 0 11px;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--text-muted);
+  font-family: inherit; font-size: .76rem; cursor: pointer;
+}
+.ndt-read button:hover { background: var(--surface-sunken); color: var(--text); }
 .ndt-read-n {
   font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums;
 }
@@ -679,14 +693,22 @@ WIRING = """
          to send new chips, but the row somebody clicked should answer at
          once, and the list must not be rebuilt or the box they typed in
          would go with it. */
-      add.classList.toggle('on');
+      var now = add.classList.toggle('on');
       ndtRigCount();
-      emitEvent('ndt_rig', add.dataset.ndtRig);
+      /* Both directions, because the row is a toggle. Sending 'added' for a
+         row being unticked left the chip standing for a rig no longer in the
+         list, and the two disagreed until something else redrew the page. */
+      emitEvent(now ? 'ndt_rig' : 'ndt_unrig', add.dataset.ndtRig);
       return;
     }
 
     var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
     if (off) { emitEvent('ndt_unrig', off.dataset.ndtUnrig); return; }
+
+    if (e.target.closest && e.target.closest('[data-ndt-forget]')) {
+      emitEvent('ndt_forget', 1);
+      return;
+    }
 
     var shut = e.target.closest && e.target.closest('[data-ndt-riglist]');
     if (shut) {

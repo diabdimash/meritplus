@@ -561,7 +561,10 @@ def test_the_rail_says_what_each_step_has_been_told():
     from features.ndt import page
     # How many of how many, because the number that matters while choosing is
     # how much is left to choose from.
-    assert page._rig_note({'sites': []}).startswith('none of')
+    # A number either way, so an untouched step still says what it is
+    # waiting for and the line does not change shape when the first rig
+    # is chosen.
+    assert page._rig_note({'sites': []}).startswith('0 of')
     assert page._rig_note({'sites': ['a']}).startswith('1 of')
     assert page._rig_note({'sites': ['a', 'b']}).startswith('2 of')
     assert page._files_note({'filenames': []}) == 'nothing yet'
@@ -622,9 +625,15 @@ def _picker(state):
     box = _Box()
     state.setdefault('rig_chips', box)
     real_ui, real_sites = mod.ui, mod.sites
-    mod.ui = type('U', (), {'html': staticmethod(lambda m: box.out.append(m))})
-    mod.sites = type('S', (), {'options': staticmethod(
-        lambda: {'s-1': 'Deepwater Corcovado', 's-2': 'Noble Viking'})})
+    mod.ui = type('U', (), {
+        'html': staticmethod(lambda m: box.out.append(m)),
+        'run_javascript': staticmethod(lambda *_a, **_k: None)})
+    # Site values rather than the id-to-label mapping: the picker shows the
+    # rig's own name, and the label carries the customer in brackets after it.
+    from domain import Site
+    mod.sites = type('S', (), {'sites': staticmethod(lambda: [
+        Site(id='s-1', name='Deepwater Corcovado', account='Transocean'),
+        Site(id='s-2', name='Noble Viking', account='Noble')])})
     try:
         page._draw_chips(state)
         page._draw_rig_list(state)
@@ -650,6 +659,49 @@ def test_the_picker_shows_what_is_chosen_and_what_is_left():
     assert 'ndt-rig-opt on' in html                 # and ticked
     assert 'data-ndt-rig="s-2"' in html
     assert 'data-name="noble viking"' in html       # lower-cased, for filtering
+    # The rig, not the rig and its customer. In a rail this narrow the label
+    # ellipsises down to the customer being invisible and the rig half read.
+    assert '(Transocean)' not in html
+
+
+def test_a_rig_says_how_many_joints_it_has_once_that_is_known():
+    """
+    Merit has no count-only call and fifty two rigs, so the number beside a
+    name is what has already been read rather than what could be asked for.
+    Blank until then, which is honest; a rig chosen once carries its count
+    for the rest of the session, which is the case that matters.
+    """
+    from features.ndt import page
+    assert 'joints' not in _picker({'sites': [], 'risers': []})
+    html = _picker({'sites': [], 'risers': [], 'rig_joints': {'s-1': 147}})
+    assert '147 joints' in html
+    # And only for the rig it was read for.
+    assert html.count('joints') == 1
+
+
+def test_the_count_is_learned_from_the_rig_each_joint_names():
+    """
+    Counted per rig rather than as one total, so reading four rigs at once
+    teaches four numbers instead of one divided four ways.
+    """
+    from features.ndt import page
+    import features.ndt.page as mod
+    from domain import Site
+    state = {'sites': ['s-1', 's-2'], 'rig_joints': {},
+             'risers': [{'rig': {'name': 'Deepwater Corcovado'}},
+                        {'rig': {'name': 'Deepwater Corcovado'}},
+                        {'rig': {'name': 'Noble Viking'}}]}
+    real_ui, real_sites = mod.ui, mod.sites
+    mod.ui = type('U', (), {'run_javascript': staticmethod(
+        lambda *_a, **_k: None)})
+    mod.sites = type('S', (), {'sites': staticmethod(lambda: [
+        Site(id='s-1', name='Deepwater Corcovado'),
+        Site(id='s-2', name='Noble Viking')])})
+    try:
+        page._learn_counts(state)
+    finally:
+        mod.ui, mod.sites = real_ui, real_sites
+    assert state['rig_joints'] == {'s-1': 2, 's-2': 1}
 
 
 def test_the_whole_roster_is_drawn_so_typing_never_asks_the_server():
