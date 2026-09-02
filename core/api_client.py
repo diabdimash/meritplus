@@ -49,6 +49,33 @@ def _stamp(moment: Optional[datetime]) -> Optional[int]:
     return int(moment.timestamp()) if moment else None
 
 
+def _status_name(code) -> str:
+    """A status by name and number, so a log line reads without a lookup."""
+    names = {1: 'DRAFT', 2: 'PENDING', 3: 'CONFIRMED', 4: 'REJECTED'}
+    return f'{names.get(int(code), "?")} ({code})'
+
+
+def _reason(response) -> str:
+    """
+    What Merit said went wrong, out of whichever field it used.
+
+    Merit answers errors as JSON sometimes and as an HTML error page others.
+    Both are worth showing; neither is worth showing in full.
+    """
+    try:
+        body = response.json() or {}
+        for key in ('message', 'error', 'ErrorMessage', 'detail'):
+            said = body.get(key)
+            if said:
+                return str(said)[:300]
+    except Exception:                                         # noqa: BLE001
+        pass
+    text = (getattr(response, 'text', '') or '').strip()
+    if not text or text.lstrip().startswith('<'):
+        return ''
+    return text[:300]
+
+
 def _type_id(row: Dict) -> Optional[int]:
     """
     An inspection's kind, as a number, however Merit wrote it.
@@ -411,7 +438,7 @@ class MeritAPIClient:
         """
         response = self._make_request(
             'POST', f"{self.base_url}/saveInspection",
-            json={"data": {"inspection": inspection}})
+            json={"data": {"inspection": inspection}}, keep_errors=True)
         return self._said_yes(response, 'save the inspection')
 
     def change_inspection_status(self, inspection_id: str, status: int,
@@ -424,12 +451,17 @@ class MeritAPIClient:
         Merit's "tell this user"; -1 is nobody, which is what its own screen
         sends when the box is left alone.
         """
+        # One attempt, and the error kept. A refused transition is Merit's
+        # answer rather than its weather: asking three times gets the same
+        # 500 three times, six seconds later, with the reason still thrown
+        # away.
         response = self._make_request(
             'POST', f"{self.base_url}/changeInspectionStatus",
             json={"userToNotify": {"id": str(notify)},
                   "inspection": {"id": str(inspection_id),
-                                 "status": {"id": int(status)}}})
-        return self._said_yes(response, f'set status {status}')
+                                 "status": {"id": int(status)}}},
+            retries=1, keep_errors=True)
+        return self._said_yes(response, f'set status to {_status_name(status)}')
 
     def _said_yes(self, response, what: str) -> Tuple[bool, str]:
         """
@@ -442,8 +474,12 @@ class MeritAPIClient:
         if not response:
             return False, f'No answer from Merit trying to {what}.'
         if response.status_code >= 400:
+            # Merit's own words where it has any. A 500 with a reason in it is
+            # a different problem from a 500 with nothing, and "no response"
+            # for both is how a fault stays unexplained.
+            said = _reason(response)
             return False, (f'Merit returned {response.status_code} trying to '
-                           f'{what}.')
+                           f'{what}.' + (f' It said: {said}' if said else ''))
         try:
             body = response.json() or {}
         except ValueError:
@@ -631,6 +667,11 @@ class MeritAPIClient:
         # ask works. A few know that a 500 is Merit's answer rather than its
         # weather, and those say so instead of asking three times.
         tries = kwargs.pop('retries', None) or settings.MAX_RETRIES
+        # A 500 is usually Merit being briefly busy, and the response is worth
+        # nothing. For the few calls where it is Merit's considered answer,
+        # the body carries the reason and throwing it away leaves whoever is
+        # looking at the screen with "no response" and nothing to act on.
+        keep_errors = kwargs.pop('keep_errors', False)
 
         what = (getattr(self._local, 'asking', None)
                 or url.rsplit('/', 1)[-1].split('?')[0] or url)
@@ -658,7 +699,14 @@ class MeritAPIClient:
                 # Success
                 if response.status_code < 500:
                     return response
-                
+
+                if keep_errors:
+                    logger.warning(
+                        f"Server error {response.status_code} from "
+                        f"{url.rsplit('/', 1)[-1]}: "
+                        f"{(response.text or '')[:400]}")
+                    return response
+
                 # Server error - retry
                 logger.warning(f"Server error {response.status_code}, attempt {attempt + 1}/{tries}")
                 

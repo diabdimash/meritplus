@@ -14,26 +14,16 @@ from features.ndt import carry, filing, gather, sending
 class FakeApi:
     """Merit, as much of it as sending.py touches."""
 
-    def __init__(self, upload=True, save=(True, ''), status=(True, '')):
-        self.upload_ok = upload
+    def __init__(self, save=(True, ''), status=(True, ''), after=filing.DRAFT):
         self.save_answer = save
         self.status_answer = status
-        self.uploaded = []
+        #: What Merit is holding the inspection at once the save is done.
+        self.after = after
         self.saved = []
         self.statuses = []
-        self._n = 0
 
-    def upload_inspection_file(self, name, blob):
-        self.uploaded.append((name, blob))
-        if self.upload_ok is False:
-            return None
-        if isinstance(self.upload_ok, int) and \
-                not isinstance(self.upload_ok, bool):
-            # Fail on the nth file, to test a run that breaks part way.
-            self._n += 1
-            if self._n > self.upload_ok:
-                return None
-        return f'stored-{len(self.uploaded)}'
+    def get_inspection_detail(self, ident):
+        return {'inspection': {'id': ident, 'status': {'id': self.after}}}
 
     def save_inspection(self, payload):
         self.saved.append(payload)
@@ -82,7 +72,8 @@ def test_a_joint_is_written_and_stops_at_pending():
     assert out.ok
     assert api.statuses == [('i-1', filing.PENDING)]
     assert [s.what for s in out.steps] == [
-        'uploaded 2 files', 'saved the inspection', 'submitted for confirming']
+        'uploaded 2 files', 'saved the inspection', 'saved as a draft',
+        'submitted for confirming']
 
 
 def test_what_was_saved_carries_the_names_merit_gave():
@@ -260,3 +251,51 @@ def test_the_password_is_not_kept_anywhere_afterwards(monkeypatch):
     assert seen['closed'] is True
     # Whatever comes back describes inspections, not the person who signed in.
     assert 'hunter2' not in repr(out)
+
+
+# -- the transition is read off the record, not decided in advance ---------
+
+def test_where_merit_left_it_is_read_rather_than_assumed():
+    """
+    The first live run failed here with three 500s and no reason. The
+    transition was decided in advance instead of read off the record, and an
+    inspection that is not a draft cannot be moved to pending: asking anyway
+    is a refusal that explains nothing.
+    """
+    api = FakeApi(after=filing.PENDING)
+    want = ready(['AMS-001-MW.scn'])
+    out = sending.finish(api, INSPECTION, run_for(want), want)
+    assert out.ok
+    assert api.statuses == [], 'it must not ask for a move it cannot make'
+    assert 'already waiting to be confirmed' in [s.what for s in out.steps]
+
+
+def test_an_inspection_merit_left_confirmed_is_left_alone():
+    api = FakeApi(after=filing.CONFIRMED)
+    want = ready(['AMS-001-MW.scn'])
+    out = sending.finish(api, INSPECTION, run_for(want), want)
+    assert out.ok
+    assert api.statuses == []
+    assert any('confirmed' in s.what for s in out.steps)
+
+
+def test_a_draft_is_submitted():
+    api = FakeApi(after=filing.DRAFT)
+    want = ready(['AMS-001-MW.scn'])
+    sending.finish(api, INSPECTION, run_for(want), want)
+    assert api.statuses == [('i-1', filing.PENDING)]
+
+
+def test_a_status_that_cannot_be_read_is_still_tried():
+    """
+    Merit not answering the read is no reason to leave a saved inspection as
+    a draft nobody will look at. It is tried, and the refusal is reported.
+    """
+    class Quiet(FakeApi):
+        def get_inspection_detail(self, ident):
+            return None
+
+    api = Quiet()
+    want = ready(['AMS-001-MW.scn'])
+    sending.finish(api, INSPECTION, run_for(want), want)
+    assert api.statuses == [('i-1', filing.PENDING)]

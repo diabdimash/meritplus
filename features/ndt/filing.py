@@ -56,6 +56,10 @@ DRAFT, PENDING, CONFIRMED = 1, 2, 3
 #: The kinds of inspection a scan can be filed against.
 TAKES_FILES = (MAJOR, ADHOC)
 
+#: Statuses by name, for saying which one Merit left a record at.
+NAMES = {1: 'a draft', 2: 'waiting to be confirmed', 3: 'confirmed',
+         4: 'rejected'}
+
 
 @dataclass
 class Candidate:

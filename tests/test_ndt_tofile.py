@@ -244,8 +244,9 @@ def test_a_row_says_what_happened_to_it_rather_than_a_count_at_the_end():
                  steps=[filing.Step('saved the inspection', False,
                                     'no permission')])}}
     html = tofile.rows_html(state)
-    assert 'saved the inspection' in html
-    assert 'no permission' in html          # the why, in the row's title
+    # Merit's own words, on the row rather than only in a tooltip: the first
+    # live run put the reason in the server log and nowhere a person looks.
+    assert 'no permission' in html
     assert 'ndt-file-said bad' in html
 
 

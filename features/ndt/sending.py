@@ -88,10 +88,52 @@ def finish(api, inspection: Dict, run, ready: filing.Ready,
     if not ok:
         return out
 
+    # What Merit actually did with it, rather than what saving is supposed
+    # to do. The first live run failed here with three 500s and no reason,
+    # because the transition being asked for was decided in advance instead
+    # of read off the record: an inspection already past DRAFT cannot be
+    # moved to PENDING, and asking anyway is a refusal with no explanation.
+    now = _status_of(api, ready.inspection_id)
+    out.steps.append(filing.Step(
+        f'saved as {filing.NAMES.get(now, now or "unknown")}', True))
+
+    if now == filing.PENDING:
+        out.steps.append(filing.Step(
+            'already waiting to be confirmed', True))
+        return out
+    if now == filing.CONFIRMED:
+        out.steps.append(filing.Step(
+            'Merit left it confirmed. Nothing further was sent.', True))
+        return out
+
     ok, said = api.change_inspection_status(ready.inspection_id,
                                             filing.PENDING)
     out.steps.append(filing.Step('submitted for confirming', ok, said))
     return out
+
+
+def _status_of(api, inspection_id: str) -> Optional[int]:
+    """
+    The status Merit is holding an inspection at, as a number.
+
+    Read back rather than assumed. Saving is said to drop an inspection into
+    DRAFT; if that is ever untrue, or untrue for one kind of inspection, the
+    next call asks for a transition that cannot happen and Merit answers with
+    a 500 that explains nothing.
+    """
+    try:
+        held = api.get_inspection_detail(inspection_id) or {}
+    except Exception:                                         # noqa: BLE001
+        return None
+    body = held.get('data') if isinstance(held.get('data'), dict) else held
+    body = body.get('inspection') if isinstance(body.get('inspection'), dict)         else body
+    raw = (body or {}).get('status')
+    if isinstance(raw, dict):
+        raw = raw.get('id')
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 class NotASecondPerson(Exception):

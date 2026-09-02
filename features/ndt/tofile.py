@@ -390,6 +390,9 @@ def _said(done: Optional[filing.Outcome]) -> str:
         return ('<span class="ndt-file-said ok">filed, waiting to be '
                 'confirmed</span>')
     bad = done.failed_at
+    # Merit's own words on the row, not only in a tooltip. The first live run
+    # failed with a reason that was in the server log and nowhere a person
+    # would look, so the screen said "submitted for confirming" and stopped.
+    said = (bad.said if bad else '') or (bad.what if bad else 'failed')
     return (f'<span class="ndt-file-said bad" '
-            f'title="{report._esc(bad.said if bad else "")}">'
-            f'{report._esc(bad.what if bad else "failed")}</span>')
+            f'title="{report._esc(said)}">{report._esc(said)}</span>')
