@@ -902,7 +902,7 @@ def _draw(state: dict):
     if state.get('sites') and state.get('filenames') \
             and not state.get('asked_merit') \
             and (state.get('window') or 'latest') != 'range':
-        _look_for_inspections(state, again=False)
+        _look_for_inspections(state, again=False, quiet=True)
 
     holder = state.get('answer')
     if holder is None:
@@ -1509,7 +1509,8 @@ def _draw_filing(state: dict):
     """
     body = state.get('file_body')
     if body is None:
-        _draw(state)
+        # Nothing to refresh yet. Not a reason to draw the whole page: the
+        # only way to get here is from inside one.
         return
     body.clear()
     with body:
@@ -1647,7 +1648,8 @@ def _confirmed(state: dict, got, wrong: str):
     _draw_filing(state)
 
 
-def _look_for_inspections(state: dict, again: bool = True):
+def _look_for_inspections(state: dict, again: bool = True,
+                          quiet: bool = False):
     """
     Ask Merit what this campaign could be filed against.
 
@@ -1662,7 +1664,13 @@ def _look_for_inspections(state: dict, again: bool = True):
         return
     state['asked_merit'] = True
     state['busy'] = 'inspections'
-    _draw_filing(state)
+    # `quiet` when the caller is a draw already in progress. Drawing again
+    # from inside a draw re-enters it, and on the first one the panel this
+    # would refresh does not exist yet, so it fell back to redrawing the
+    # whole page from halfway through drawing the whole page. The draw that
+    # is running renders the busy state anyway, having just been told.
+    if not quiet:
+        _draw_filing(state)
 
     async def go():
         try:
