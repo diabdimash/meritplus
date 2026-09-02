@@ -564,7 +564,7 @@ def test_the_rail_says_what_each_step_has_been_told():
     assert page._rig_note({'sites': []}).startswith('none of')
     assert page._rig_note({'sites': ['a']}).startswith('1 of')
     assert page._rig_note({'sites': ['a', 'b']}).startswith('2 of')
-    assert page._files_note({'filenames': []}) == ''
+    assert page._files_note({'filenames': []}) == 'nothing yet'
     assert page._files_note({'filenames': ['a', 'b']}) == '2 read'
 
 
@@ -599,48 +599,76 @@ def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
 
 # -- the rig picker, and the page before there is anything on it ----------
 
-def test_the_picker_offers_what_is_not_already_chosen():
+class _Box:
+    """A stand-in for a NiceGUI container, keeping the markup put into it."""
+
+    def __init__(self):
+        self.out = []
+
+    def clear(self):
+        self.out.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _picker(state):
+    """Draw the picker with the roster stubbed, and give back its markup."""
+    from features.ndt import page
+    import features.ndt.page as mod
+    box = _Box()
+    state.setdefault('rig_chips', box)
+    real_ui, real_sites = mod.ui, mod.sites
+    mod.ui = type('U', (), {'html': staticmethod(lambda m: box.out.append(m))})
+    mod.sites = type('S', (), {'options': staticmethod(
+        lambda: {'s-1': 'Deepwater Corcovado', 's-2': 'Noble Viking'})})
+    try:
+        page._draw_chips(state)
+        page._draw_rig_list(state)
+    finally:
+        mod.ui, mod.sites = real_ui, real_sites
+    return ''.join(box.out)
+
+
+def test_the_picker_shows_what_is_chosen_and_what_is_left():
     """
     Chips and a list, not a select. A select puts what is chosen behind a
     control that has to be opened to be read, and the rigs a campaign covers
     are the first thing somebody checks against the folder in front of them.
+
+    The list keeps every rig, ticked or not, rather than dropping the chosen
+    ones: a list that loses a row when you pick it makes the next pick land
+    somewhere else.
     """
-    from features.ndt import page, report
+    html = _picker({'sites': ['s-1'], 'risers': []})
+    assert 'Deepwater Corcovado' in html            # the chip
+    assert 'data-ndt-unrig="s-1"' in html           # and how to take it off
+    assert 'data-ndt-rig="s-1"' in html             # still in the list
+    assert 'ndt-rig-opt on' in html                 # and ticked
+    assert 'data-ndt-rig="s-2"' in html
+    assert 'data-name="noble viking"' in html       # lower-cased, for filtering
 
-    class Capture:
-        def __init__(self):
-            self.out = []
 
-        def html(self, markup):
-            self.out.append(markup)
+def test_the_whole_roster_is_drawn_so_typing_never_asks_the_server():
+    """
+    Filtering in Python redraws the list and takes the caret with it, which
+    is what the analytics rig menu did. Worse here: redrawing the box to open
+    the list destroyed the input somebody had just clicked into, so the list
+    opened, the focus went, and typing did nothing at all.
+    """
+    html = _picker({'sites': [], 'risers': []})
+    assert html.count('ndt-rig-opt') == 2           # every rig, unfiltered
+    assert 'data-ndt-rigfilter' in html             # the box that filters them
+    assert 'hidden' in html                         # shut until focused
 
-        def clear(self):
-            pass
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    box = Capture()
-    state = {'sites': ['s-1'], 'rig_box': box}
-    import features.ndt.page as mod
-    real_ui, real_sites = mod.ui, mod.sites
-    mod.ui = type('U', (), {'html': staticmethod(box.html)})
-    mod.sites = type('S', (), {'options': staticmethod(
-        lambda: {'s-1': 'Deepwater Corcovado', 's-2': 'Noble Viking'})})
-    try:
-        page._draw_rigs(state)
-    finally:
-        mod.ui, mod.sites = real_ui, real_sites
-
-    html = ''.join(box.out)
-    assert 'Deepwater Corcovado' in html          # the chip
-    assert 'data-ndt-unrig="s-1"' in html         # and how to take it off
-    assert 'data-ndt-rig="s-2"' in html           # the one still to choose
-    assert 'data-ndt-rig="s-1"' not in html       # not offered twice
-    assert 'data-name="noble viking"' in html     # lower-cased, for filtering
+def test_the_picker_says_so_when_nothing_is_chosen():
+    html = _picker({'sites': [], 'risers': []})
+    assert 'Nothing can be matched' in html
+    assert 'ndt-rig-opt on' not in html
 
 
 def test_the_skeleton_draws_the_whole_shape():

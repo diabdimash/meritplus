@@ -73,6 +73,7 @@ def create_ndt_page():
             'open': {},       # which sections are unfolded
             'opened': set(),  # which joints are expanded
             'tab': None,      # which did-not-count list is showing
+            'rig_list': False,  # whether the rig list is open
             'hide_done': False,
             'owner': mine.id,
         }
@@ -89,6 +90,7 @@ def create_ndt_page():
     state.setdefault('look', '')
     state.setdefault('opened', set())
     state.setdefault('tab', None)
+    state.setdefault('rig_list', False)
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -104,9 +106,11 @@ def create_ndt_page():
         _top(state)
         with ui.element('div').classes('ndt-shell w-full'):
             with ui.element('div').classes('ndt-rail'):
-                with _card(state, '1', 'WHICH RIGS', 'rigs'):
+                with _card(state, '1', 'WHICH RIGS', 'rigs',
+                           done=bool(state['sites'])):
                     _rig_fields(state)
-                with _card(state, '2', 'THE FILES', 'files'):
+                with _card(state, '2', 'THE FILES', 'files',
+                           done=bool(state['filenames'])):
                     _file_fields(state)
                 state['setup'] = ui.element('div')
             state['answer'] = ui.element('div').style('min-width: 0')
@@ -135,7 +139,7 @@ def _top(state: dict):
                          'nothing is sent to Merit.')
 
 
-def _card(state: dict, step: str, name: str, key: str):
+def _card(state: dict, step: str, name: str, key: str, done: bool = False):
     """
     One step in the rail: its number, its name, and what it has been told.
 
@@ -145,19 +149,31 @@ def _card(state: dict, step: str, name: str, key: str):
     """
     with ui.element('div').classes('ndt-card'):
         with ui.element('div').classes('ndt-card-head'):
-            ui.html(f'<span class="ndt-step">{report._esc(step)}</span>'
-                    f'<span class="ndt-card-name">{report._esc(name)}</span>')
+            # The step number is kept as its own element for the same
+            # reason the note is: the rail is built once and the page redraws
+            # around it, so a number written in stays grey however far
+            # somebody gets.
+            state[f'step_{key}'] = ui.html(
+                f'<span class="ndt-step{"" if done else " todo"}">'
+                f'{report._esc(step)}</span>')
+            ui.html(f'<span class="ndt-card-name">'
+                    f'{report._esc(name)}</span>')
             state[f'note_{key}'] = ui.label('').classes('ndt-card-note')
         return ui.element('div').classes('ndt-card-body')
 
 
 def _rail_notes(state: dict):
     """Bring the rail up to date. Cheap, and called on every draw."""
-    for key, said in (('rigs', _rig_note(state)),
-                      ('files', _files_note(state))):
+    for key, said, done in (('rigs', _rig_note(state), bool(state['sites'])),
+                           ('files', _files_note(state),
+                            bool(state['filenames']))):
         spot = state.get(f'note_{key}')
         if spot is not None:
             spot.text = said
+        step = state.get(f'step_{key}')
+        if step is not None:
+            step.content = (f'<span class="ndt-step{"" if done else " todo"}">'
+                            f'{"1" if key == "rigs" else "2"}</span>')
 
     read = state['filenames']
     for key in ('drop_zone', 'file_wait'):
@@ -214,7 +230,7 @@ def _rig_note(state: dict) -> str:
 
 
 def _files_note(state: dict) -> str:
-    return f'{len(state["filenames"])} read' if state['filenames'] else ''
+    return f'{len(state["filenames"])} read' if state['filenames']         else 'nothing yet'
 
 
 # ------------------------------------------------------------------ the rig
@@ -226,69 +242,93 @@ def _rig_fields(state: dict):
     Chips and a plain input rather than a select. A select puts what is chosen
     behind a control that has to be opened to be read, and the rigs a campaign
     covers are the first thing somebody checks against the folder in front of
-    them. The list is filtered in the browser, because typing is not worth a
-    round trip and filtering on the server redraws the list and takes the
-    caret with it.
+    them.
 
-    A crew goes out with a boat and does three rigs in a fortnight, and comes
-    back with one folder. Made to pick one rig at a time, somebody either runs
-    the tool three times and reconciles the answers by hand, or picks the rig
-    most of the files are on and lets the rest report as not on this rig.
+    The input and the list are drawn once and never redrawn. That is the whole
+    reason this is split in two: redrawing the box to open the list destroyed
+    the input somebody had just clicked into, so the list opened, the focus
+    went, and typing did nothing at all. Only the chips come from the server
+    now; opening, filtering and ticking are the browser's business.
     """
     state['rig_box'] = ui.element('div').classes('ndt-rigs')
-    _draw_rigs(state)
+    with state['rig_box']:
+        state['rig_chips'] = ui.element('div').classes('ndt-chips')
+        _draw_chips(state)
+        _draw_rig_list(state)
     ui.html('<p class="ndt-hint">Files are matched against the joints on '
             'these rigs, which is what settles a joint number somebody '
             'mistyped.</p>')
     state['site_note'] = ui.label('').classes('ndt-hint')
 
 
-def _draw_rigs(state: dict):
-    """The chips and the list, rebuilt whenever the choice changes."""
-    box = state.get('rig_box')
-    if box is None:
+def _draw_chips(state: dict):
+    """The rigs chosen so far. The only part of the picker the server draws."""
+    spot = state.get('rig_chips')
+    if spot is None:
         return
-    box.clear()
-    try:
-        roster = sites.options()
-    except Exception:                                         # noqa: BLE001
-        roster = {}
-    chosen = [s for s in state['sites'] if s in roster] or list(state['sites'])
+    spot.clear()
+    roster = _roster(state)
+    with spot:
+        if not state['sites']:
+            ui.html('<span class="ndt-rig-empty">No rig chosen. '
+                    'Nothing can be matched.</span>')
+            return
+        ui.html(''.join(
+            f'<span class="ndt-rig">'
+            f'<span>{report._esc(roster.get(one, one))}</span>'
+            f'<button type="button" aria-label="Remove rig" '
+            f'data-ndt-unrig="{report._esc(one)}">&times;</button></span>'
+            for one in state['sites']))
 
-    chips = ''.join(
-        f'<span class="ndt-rig"><span>{report._esc(roster.get(one, one))}</span>'
-        f'<button type="button" aria-label="Remove rig" '
-        f'data-ndt-unrig="{report._esc(one)}">&times;</button></span>'
-        for one in chosen)
 
-    left = [(rid, name) for rid, name in roster.items() if rid not in chosen]
+def _draw_rig_list(state: dict):
+    """
+    Every rig, once, with a tick beside the chosen ones.
+
+    Drawn whole rather than filtered here: the whole roster is a few dozen
+    names, and asking the server on every keystroke is what took the caret
+    out of the analytics rig menu.
+    """
+    roster = _roster(state)
+    chosen = set(state['sites'])
     options = ''.join(
-        f'<button type="button" data-ndt-rig="{report._esc(rid)}" '
+        f'<button type="button" class="ndt-rig-opt'
+        f'{" on" if rid in chosen else ""}" data-ndt-rig="{report._esc(rid)}" '
         f'data-name="{report._esc(str(name).lower())}">'
-        f'{report._esc(name)}</button>'
-        for rid, name in left)
+        f'<span class="ndt-tick"></span>'
+        f'<span>{report._esc(name)}</span>'
+        f'<span class="ndt-rig-n"></span></button>'
+        for rid, name in roster.items())
+    ui.html(
+        f'<input class="ndt-rig-in" type="text" placeholder="Add a rig" '
+        f'aria-label="Add a rig" data-ndt-rigfilter>'
+        f'<div class="ndt-rig-list" hidden><div class="ndt-rig-scroll">'
+        f'{options}<div class="ndt-rig-none" hidden>No rig matches that.</div>'
+        f'</div><div class="ndt-rig-foot">'
+        f'<span data-ndt-rigcount>0 chosen of {len(roster)} rig'
+        f'{"" if len(roster) == 1 else "s"}</span>'
+        f'<button type="button" data-ndt-riglist="shut">Done</button>'
+        f'</div></div>')
 
-    with box:
-        ui.html(
-            f'<div class="ndt-chips">{chips}</div>'
-            f'<input class="ndt-rig-in" type="text" placeholder="Add a rig" '
-            f'aria-label="Add a rig" data-ndt-rigfilter>'
-            f'<div class="ndt-rig-list" hidden>{options}'
-            f'<div class="ndt-rig-none" hidden>No rig matches that.</div>'
-            f'</div>')
+
+def _roster(state: dict) -> dict:
+    try:
+        return sites.options() or {}
+    except Exception:                                         # noqa: BLE001
+        return {}
 
 
 def _rig_added(state: dict, site_id):
     one = str(site_id or '')
     if one and one not in state['sites']:
         _sites_chosen(state, list(state['sites']) + [one])
-    _draw_rigs(state)
+    _draw_chips(state)
 
 
 def _rig_removed(state: dict, site_id):
     one = str(site_id or '')
     _sites_chosen(state, [s for s in state['sites'] if s != one])
-    _draw_rigs(state)
+    _draw_chips(state)
 
 
 def _roster_note(state: dict):

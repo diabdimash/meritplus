@@ -27,25 +27,14 @@ from nicegui import ui
 
 CSS = """
 <style>
-.ndt-drop {
-  border: 1.5px dashed var(--border); border-radius: 8px;
-  padding: 22px 20px; text-align: center; cursor: pointer;
-  background: var(--surface); transition: background-color .12s ease,
-                                          border-color .12s ease;
-}
+/* Sizing and colour come from .ndt-well in report.py, beside the rest of
+   the page. What is here is only what a drop target needs to be one. */
+.ndt-drop { cursor: pointer; transition: background-color .12s ease,
+                                         border-color .12s ease; }
 .ndt-drop:hover { border-color: var(--text-faint); }
 /* Set while something is being dragged over it. A drop target that does not
    say it is a drop target is one people drop next to. */
-.ndt-drop.ndt-over { border-color: var(--accent, #2c5f8a); background: var(--surface-sunken); }
-.ndt-drop-main { font-size: .95rem; font-weight: 560; }
-.ndt-drop-sub  { font-size: .8rem; color: var(--text-muted); margin-top: 3px; }
-.ndt-drop-pick {
-  display: inline-flex; gap: 14px; margin-top: 10px; font-size: .8rem;
-}
-.ndt-drop-pick button {
-  font: inherit; color: var(--accent, #2c5f8a); background: none;
-  border: none; padding: 0; cursor: pointer; text-decoration: underline;
-}
+.ndt-drop.ndt-over { border-color: var(--accent); background: var(--accent-soft); }
 .ndt-drop input[type=file] { display: none; }
 </style>
 """
@@ -206,15 +195,17 @@ def draw() -> None:
     any Python behaviour to bind.
     """
     ui.html("""
-      <div class="ndt-drop">
-        <div class="ndt-drop-main">Drop the campaign folder here</div>
-        <div class="ndt-drop-sub">
+      <div class="ndt-drop ndt-well">
+        <div class="ndt-well-t">Drop the campaign folder here</div>
+        <div class="ndt-well-p">
           The whole folder, subfolders and all. Nothing is uploaded: only the
           filenames are read.
         </div>
-        <div class="ndt-drop-pick">
-          <button type="button" data-ndt-pick="folder">choose a folder</button>
-          <button type="button" data-ndt-pick="files">choose files</button>
+        <div class="ndt-well-acts">
+          <button type="button" class="go" data-ndt-pick="folder"
+            >Choose a folder</button>
+          <button type="button" class="also" data-ndt-pick="files"
+            >Choose files</button>
         </div>
         <input type="file" data-ndt-input="folder" webkitdirectory directory
                multiple>

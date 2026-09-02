@@ -347,6 +347,14 @@ CSS = """
   white-space: nowrap; max-width: 150px;
 }
 .ndt-card-body { padding: 12px 16px 14px; }
+/* The heading's three parts are emitted in one ui.html, which wraps them in a
+   div of its own; without this they are one flex item and the gap never falls
+   between the step number and the name. It read as "1WHICH RIGS". */
+.ndt-card-head > div { display: contents; }
+
+/* A step number that says whether its step has been done. Grey until then,
+   so the rail read top to bottom shows how far somebody has got. */
+.ndt-step.todo { background: var(--border); color: var(--text-faint); }
 .ndt-hint {
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin: 10px 0 0;
@@ -381,19 +389,84 @@ CSS = """
   color: var(--text); outline: none;
 }
 .ndt-rig-in:focus { border-color: var(--accent); }
+/* The list sits in the card rather than floating over it. A rig is chosen
+   once and checked against the folder for the rest of the session, so it is
+   worth the room; a dropdown that covers the card is for a choice somebody
+   makes and forgets. */
 .ndt-rig-list {
-  position: absolute; left: 0; right: 0; z-index: 30; margin-top: 3px;
-  max-height: 240px; overflow: auto; background: var(--surface);
-  border: 1px solid var(--border-strong); border-radius: 6px;
-  box-shadow: 0 8px 22px rgba(22, 24, 29, .12);
+  margin-top: 8px; border: 1px solid var(--border); border-radius: 6px;
+  overflow: hidden;
 }
-.ndt-rig-list button {
-  display: block; width: 100%; text-align: left; font: inherit;
-  font-size: .79rem; padding: 6px 11px; border: 0; background: none;
-  cursor: pointer; color: var(--text);
+.ndt-rig-scroll { max-height: 210px; overflow-y: auto; }
+.ndt-rig-opt {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  text-align: left; font: inherit; font-size: .79rem; padding: 7px 11px;
+  border: 0; background: none; cursor: pointer; color: var(--text);
 }
-.ndt-rig-list button:hover { background: var(--accent-soft); }
-.ndt-rig-none { padding: 6px 11px; font-size: .78rem; color: var(--text-faint); }
+.ndt-rig-opt:hover { background: var(--surface-sunken); }
+.ndt-rig-opt > span:nth-child(2) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-rig-n {
+  margin-left: auto; flex: none; font-size: .71rem; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ndt-tick {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; flex: none; border-radius: 3px;
+  font-size: .6rem; color: #fff; border: 1px solid #cfd4da;
+  background: var(--surface);
+}
+.ndt-rig-opt.on .ndt-tick {
+  border-color: var(--accent); background: var(--accent);
+}
+/* Drawn rather than written, so ticking a row in the browser needs only a
+   class and never has to put a character into the box. */
+.ndt-rig-opt.on .ndt-tick::after {
+  content: ''; width: 4px; height: 7px; margin-top: -2px;
+  border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.ndt-rig-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 7px 11px; border-top: 1px solid var(--border);
+  background: var(--surface-sunken);
+}
+.ndt-rig-foot span { font-size: .72rem; color: var(--text-muted); }
+.ndt-rig-foot button {
+  border: 0; background: none; padding: 0; font-family: inherit;
+  font-size: .74rem; color: var(--accent); cursor: pointer;
+}
+.ndt-rig-none {
+  padding: 16px 11px; font-size: .78rem; color: var(--text-faint);
+}
+.ndt-rig-empty { font-size: .78rem; color: var(--text-faint); }
+
+/* The drop target, as the design has it: a dashed well with two real
+   buttons rather than two underlined words. */
+.ndt-well {
+  border: 1px dashed var(--border-strong); border-radius: 6px;
+  background: var(--surface-sunken); padding: 26px 14px; text-align: center;
+}
+.ndt-well-t { font-size: .85rem; font-weight: 560; }
+.ndt-well-p {
+  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
+  margin-top: 5px;
+}
+.ndt-well-acts {
+  display: flex; gap: 9px; justify-content: center; margin-top: 12px;
+}
+.ndt-well-acts button {
+  height: 32px; padding: 0 15px; border-radius: 6px; font-family: inherit;
+  font-size: .8rem; cursor: pointer;
+}
+.ndt-well-acts .go {
+  border: 1px solid var(--accent); background: var(--accent); color: #fff;
+  font-weight: 500;
+}
+.ndt-well-acts .also {
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted);
+}
 
 /* What the drop came to, where the drop target was. */
 .ndt-read-n {
@@ -601,10 +674,35 @@ WIRING = """
     if (tab) { emitEvent('ndt_tab', tab.dataset.ndtTab); return; }
 
     var add = e.target.closest && e.target.closest('[data-ndt-rig]');
-    if (add) { emitEvent('ndt_rig', add.dataset.ndtRig); return; }
+    if (add) {
+      /* Tick it here rather than waiting for the redraw. The server is about
+         to send new chips, but the row somebody clicked should answer at
+         once, and the list must not be rebuilt or the box they typed in
+         would go with it. */
+      add.classList.toggle('on');
+      ndtRigCount();
+      emitEvent('ndt_rig', add.dataset.ndtRig);
+      return;
+    }
 
     var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
     if (off) { emitEvent('ndt_unrig', off.dataset.ndtUnrig); return; }
+
+    var shut = e.target.closest && e.target.closest('[data-ndt-riglist]');
+    if (shut) {
+      var box = document.querySelector('.ndt-rig-list');
+      if (box) { box.hidden = true; }
+      return;
+    }
+
+    /* Clicking the box opens the list, as well as focusing it. Focus alone
+       would do for a person, but a click is the thing that can be checked,
+       and behaviour nobody can check is behaviour nobody knows about. */
+    if (e.target.closest && e.target.closest('[data-ndt-rigfilter]')) {
+      var open3 = document.querySelector('.ndt-rig-list');
+      if (open3) { open3.hidden = false; }
+      return;
+    }
 
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
@@ -619,12 +717,6 @@ WIRING = """
       return;
     }
 
-    /* A click anywhere outside shuts the rig list. A list that opens on
-       focus has to be closed by something, and nothing else here will. */
-    if (!(e.target.closest && e.target.closest('.ndt-rigs'))) {
-      var open2 = document.querySelector('.ndt-rig-list');
-      if (open2) { open2.hidden = true; }
-    }
   });
 
   /* Filtering the rig list, in the browser. Typing is not worth a round trip,
@@ -636,14 +728,13 @@ WIRING = """
     var list = document.querySelector('.ndt-rig-list');
     if (!list) { return; }
     var want = box.value.trim().toLowerCase(), shown = 0;
-    list.querySelectorAll('button[data-name]').forEach(function (opt) {
+    list.querySelectorAll('[data-name]').forEach(function (opt) {
       var hit = !want || opt.dataset.name.indexOf(want) >= 0;
-      opt.hidden = !hit;
+      opt.style.display = hit ? '' : 'none';
       if (hit) { shown++; }
     });
     var none = list.querySelector('.ndt-rig-none');
     if (none) { none.hidden = shown > 0; }
-    list.hidden = false;
   });
 
   document.addEventListener('focusin', function (e) {
@@ -651,6 +742,28 @@ WIRING = """
       var list = document.querySelector('.ndt-rig-list');
       if (list) { list.hidden = false; }
     }
+  });
+
+  /* What the footer says, kept right without a redraw. */
+  function ndtRigCount() {
+    var said = document.querySelector('[data-ndt-rigcount]');
+    if (!said) { return; }
+    var on = document.querySelectorAll('.ndt-rig-opt.on').length;
+    var all = document.querySelectorAll('.ndt-rig-opt').length;
+    said.textContent = on + ' chosen of ' + all + ' rig'
+                       + (all === 1 ? '' : 's');
+  }
+  window.ndtRigCount = ndtRigCount;
+
+  /* An × on a chip is the same choice as unticking the row, so the row has
+     to follow it or the two would disagree until the next redraw. */
+  document.addEventListener('click', function (e) {
+    var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
+    if (!off) { return; }
+    var row = document.querySelector('.ndt-rig-opt[data-ndt-rig="'
+                                     + off.dataset.ndtUnrig + '"]');
+    if (row) { row.classList.remove('on'); }
+    ndtRigCount();
   });
 })();
 </script>

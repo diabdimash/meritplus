@@ -130,7 +130,7 @@ body, .q-page, .nicegui-content {
    guard is .nicegui-content's own max-width above, not this. */
 .page-width {
     width: 100%;
-    max-width: max(var(--page-width), 92%);
+    max-width: max(var(--page-width), 84%);
     margin-left: auto;
     margin-right: auto;
 }
