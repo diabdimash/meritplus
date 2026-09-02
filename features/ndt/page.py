@@ -72,6 +72,7 @@ def create_ndt_page():
             'look': '',       # the joint being searched for
             'open': {},       # which sections are unfolded
             'opened': set(),  # which joints are expanded
+            'tab': None,      # which did-not-count list is showing
             'hide_done': False,
             'owner': mine.id,
         }
@@ -87,6 +88,7 @@ def create_ndt_page():
     state.setdefault('down', False)
     state.setdefault('look', '')
     state.setdefault('opened', set())
+    state.setdefault('tab', None)
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -98,22 +100,75 @@ def create_ndt_page():
     dropzone.wire(lambda names: _take(state, names))
     _fix_wiring(state)
 
-    with ui.column().classes('w-full gap-4 page-width'):
-        with ui.element('div').classes('panel w-full'):
-            with ui.element('div').classes('panel-body'):
-                section('1  WHICH RIG')
-                with group():
+    with ui.column().classes('w-full gap-0 page-width'):
+        _top(state)
+        with ui.element('div').classes('ndt-shell w-full'):
+            with ui.element('div').classes('ndt-rail'):
+                with _card(state, '1', 'WHICH RIGS', 'rigs'):
                     _rig_fields(state)
-
-                section('2  THE FILES')
-                with group():
+                with _card(state, '2', 'THE FILES', 'files'):
                     _file_fields(state)
-
-        state['setup'] = ui.element('div').classes('w-full')
-        state['answer'] = ui.element('div').classes('w-full')
+                state['setup'] = ui.element('div')
+            state['answer'] = ui.element('div').style('min-width: 0')
 
     # Whatever was read before the reload is still here; put it back on screen.
     _rematch(state) if state['filenames'] else _draw(state)
+
+
+def _top(state: dict):
+    """
+    The page's own heading, and the two things that can be done to all of it.
+
+    "File to Merit" is the half that is not built. It is shown disabled rather
+    than hidden, because a tool that does not say where it stops is one people
+    assume has already done the rest.
+    """
+    # No heading of its own. The design put one here, and it would be the
+    # second on the page: app_shell already draws "NDT File Loader", which is
+    # the name in the sidebar and the one every sibling page uses. Two
+    # headings for one page is the thing that was fixed a fortnight ago, and
+    # a nicer wording is not worth having it back.
+    with ui.element('div').classes('ndt-top w-full'):
+        with ui.element('div').classes('ndt-top-acts'):
+            ui.button('Start over', on_click=lambda: _forget(state))                 .props('flat dense no-caps')
+            ui.button('File to Merit')                 .props('dense no-caps disable')                 .tooltip('Not built yet. The page reads and organises; '
+                         'nothing is sent to Merit.')
+
+
+def _card(state: dict, step: str, name: str, key: str):
+    """
+    One step in the rail: its number, its name, and what it has been told.
+
+    The note is kept as its own element rather than written into the heading,
+    because the rail is built once and the page redraws around it. Written in,
+    it would say "none chosen" for the rest of the session.
+    """
+    with ui.element('div').classes('ndt-card'):
+        with ui.element('div').classes('ndt-card-head'):
+            ui.html(f'<span class="ndt-step">{report._esc(step)}</span>'
+                    f'<span class="ndt-card-name">{report._esc(name)}</span>')
+            state[f'note_{key}'] = ui.label('').classes('ndt-card-note')
+        return ui.element('div').classes('ndt-card-body')
+
+
+def _rail_notes(state: dict):
+    """Bring the rail's headings up to date. Cheap, and called on every draw."""
+    for key, said in (('rigs', _rig_note(state)),
+                      ('files', _files_note(state))):
+        spot = state.get(f'note_{key}')
+        if spot is not None:
+            spot.text = said
+
+
+def _rig_note(state: dict) -> str:
+    chosen = len(state['sites'])
+    if not chosen:
+        return 'none chosen'
+    return f'{len(state["risers"])} joints' if state['risers']         else f'{chosen} rig{"" if chosen == 1 else "s"}'
+
+
+def _files_note(state: dict) -> str:
+    return f'{len(state["filenames"])} read' if state['filenames'] else ''
 
 
 # ------------------------------------------------------------------ the rig
@@ -368,7 +423,7 @@ def _setup(state: dict):
     shape, found = state.get('shape'), state.get('survey')
     if shape is None or not shape.files or state.get('tree') is None:
         return
-    with _fold(state, 'setup', '3  HOW TO READ THEM', _setup_note(state)):
+    with _fold(state, 'setup', '3   HOW TO READ THEM', _setup_note(state)):
         section('HOW JOINTS ARE LABELLED')
         with group():
             _shape(state)
@@ -585,6 +640,7 @@ def _shown(state: dict) -> List:
 
 
 def _draw(state: dict):
+    _rail_notes(state)
     setup = state.get('setup')
     if setup is not None:
         setup.clear()
@@ -602,18 +658,7 @@ def _draw(state: dict):
             return
         _headline(state, found)
         _tables(state, found)
-        _unplaced(state, found)
-        if found.calibrations:
-            _aside_panel(state, 'cal', 'CALIBRATION RUNS',
-                         found.calibrations,
-                         'Kept because they were in the folder. A calibration '
-                         'proves the kit was working, not that a joint was '
-                         'scanned, so none of these count towards a joint.')
-        if found.review:
-            _aside_panel(state, 'aside', 'SET ASIDE', found.review,
-                         'Nothing here was thrown away. Each says why it could '
-                         'not be read. Put one right and the counts above '
-                         'change.')
+        _did_not_count(state, found)
 
 
 def _headline(state: dict, found: gather.Gathering):
@@ -690,29 +735,83 @@ def _figure(number: str, label: str, note: str = '', tone: str = ''):
                    if note else ''))
 
 
-def _unplaced(state: dict, found: gather.Gathering):
-    """
-    The joints nothing on the rig answers to, and what to do about them.
+#: The three reasons a file did not count, in the order somebody works
+#: through them: the ones that are probably a joint, the ones that are
+#: probably not, and the ones nothing could read.
+TABS = (('lost', 'Not on this rig'),
+        ('cal', 'Calibration runs'),
+        ('aside', 'Set aside'))
 
-    Two different things end up here and the difference matters. Some are real
-    joints the roster does not have, and want a joint chosen for them. Some are
-    not joints at all, invented by a name read wrongly, and want disowning.
-    Only somebody who knows the campaign can tell which, so both are offered
-    and neither is guessed.
+WHY = {
+    'lost': 'Either a joint the roster does not have, which wants a joint '
+            'chosen for it, or not a joint at all. A name read wrongly can '
+            'invent one.',
+    'cal': 'Kept because they were in the folder. A calibration proves the '
+           'kit was working, not that a joint was scanned, so none of these '
+           'count towards a joint.',
+    'aside': 'Nothing here was thrown away. Each says why it could not be '
+             'read. Put one right and the counts above change.',
+}
+
+
+def _did_not_count(state: dict, found: gather.Gathering):
+    """
+    Everything that counted towards nothing, in one section with a tab each.
+
+    Three sections competing with each other and with the answer was three
+    scrolls past reference material. One section says how much of it there is
+    on its own shut summary, and the tabs say what kind without opening
+    anything.
+
+    The lists are all put in `asides` whatever tab is showing, so the index a
+    "put it right" button carries means the same thing from one draw to the
+    next. Only the chosen one is drawn.
     """
     lost = [m for m in _shown(state)
             if not getattr(m, 'placed', False)] if state['matches'] else []
-    if not lost:
+    piles = {'lost': lost, 'cal': found.calibrations, 'aside': found.review}
+    total = sum(len(v) for v in piles.values())
+    if not total:
         return
-    chosen = sum(1 for m in lost if m.joint.id in state['edits'].riser)
-    with _fold(state, 'lost', f'NOT ON THIS RIG ({len(lost)})',
-               f'{chosen} settled by hand' if chosen else '',
+
+    # Fixed order, always, so an index is stable. Only the files have one; an
+    # unplaced joint is corrected by its own row.
+    held = state['asides'] = []
+    offsets = {}
+    for key, _ in TABS:
+        offsets[key] = len(held)
+        if key != 'lost':
+            held.extend(piles[key])
+
+    tab = state.get('tab') or next(k for k, _ in TABS if piles[k])
+    if not piles.get(tab):
+        tab = next((k for k, _ in TABS if piles[k]), tab)
+
+    done = sum(1 for a in held if state['edits'].touched(a.filename))
+    note = f'{done} of {total} put right' if done else ''
+
+    with _fold(state, 'aside', f'DID NOT COUNT ({total})', note,
                shut_by_default=False):
-        hint('Either a joint the roster does not have, which wants a joint '
-             'chosen for it, or not a joint at all. A name read wrongly can '
-             'invent one.')
-        for placed in lost:
-            _unplaced_row(state, placed)
+        with ui.element('div').classes('ndt-tabs'):
+            for key, label in TABS:
+                if not piles[key]:
+                    continue
+                ui.html(f'<button class="ndt-tab{" on" if key == tab else ""}" '
+                        f'type="button" data-ndt-tab="{key}">'
+                        f'{report._esc(label)} <b>{len(piles[key])}</b>'
+                        f'</button>')
+        hint(WHY[tab])
+        if tab == 'lost':
+            for placed in lost:
+                _unplaced_row(state, placed)
+        else:
+            report.aside_table(list(piles[tab]), state['edits'],
+                               offsets[tab], state['sizes'])
+
+
+def _tab_chosen(state: dict, key):
+    state['tab'] = str(key or '') or None
+    _draw(state)
 
 
 def _unplaced_row(state: dict, placed):
@@ -894,45 +993,6 @@ def _undo_all(state: dict):
 
 # ------------------------------------------------------- correcting a file
 
-def _aside_panel(state: dict, key: str, heading: str, items, why: str):
-    """
-    The files that count towards nothing, and the means to change that.
-
-    A list, not a form. This drew a row of widgets per file with two selects of
-    every joint on each, which at seventy-eight files was a hundred and fifty
-    widgets in one update: enough to stall the renderer, time out the socket
-    and have NiceGUI reload the page, taking the campaign with it. The list is
-    markup now and the controls live in one dialog.
-    """
-    # One flat list across every panel, so the index a button carries means the
-    # same thing wherever it was drawn.
-    held = state.setdefault('asides', [])
-    offset = len(held)
-    held.extend(items)
-
-    with _fold(state, key, f'{heading} ({len(items)})',
-               _aside_note(state, items)):
-        hint(why)
-        report.aside_table(list(items), state['edits'], offset,
-                           state['sizes'])
-
-
-def _aside_note(state: dict, items) -> str:
-    """
-    What a shut list says about itself: how big it is, and how much of it has
-    been dealt with.
-    """
-    fixes = state['edits']
-    done = sum(1 for i in items if fixes.touched(i.filename))
-    weight = sum(state['sizes'].get(i.filename, 0) for i in items)
-    said = []
-    if done:
-        said.append(f'{done} put right')
-    if weight:
-        said.append(report._size({'x': weight}, 'x'))
-    return ' · '.join(said)
-
-
 def _fix_wiring(state: dict):
     """One handler for every put-it-right button, and one dialog behind it."""
     ui.add_head_html(report.WIRING)
@@ -946,6 +1006,8 @@ def _fix_wiring(state: dict):
           lambda event: _folded(state, getattr(event, 'args', None)))
     ui.on('ndt_open',
           lambda event: _opened(state, getattr(event, 'args', None)))
+    ui.on('ndt_tab',
+          lambda event: _tab_chosen(state, getattr(event, 'args', None)))
 
 
 def _open_fix(state: dict, at):
@@ -1023,27 +1085,3 @@ def _type_choices() -> Dict[str, str]:
     out[naming.WELD] = 'Girth weld'
     return out
 
-
-def _put(state: dict, where: dict, filename: str, value):
-    if value:
-        where[filename] = value
-    else:
-        where.pop(filename, None)
-    _rematch(state)
-
-
-def _keep(state: dict, filename: str):
-    state['edits'].kept.add(filename)
-    state['edits'].dropped.discard(filename)
-    _rematch(state)
-
-
-def _drop(state: dict, filename: str):
-    state['edits'].dropped.add(filename)
-    state['edits'].kept.discard(filename)
-    _rematch(state)
-
-
-def _undo(state: dict, filename: str):
-    state['edits'].clear(filename)
-    _rematch(state)

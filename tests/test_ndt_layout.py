@@ -548,3 +548,49 @@ def test_nonsense_from_the_browser_does_not_raise():
     for junk in (None, 'x', 42, {}, {'id': ''}):
         page._folded(state, junk)
     assert state.get('open', {}) == {}
+
+
+# -- the rail, and one section for everything that did not count -----------
+
+def test_the_rail_says_what_each_step_has_been_told():
+    """
+    The rail is built once and the page redraws around it, so the notes are
+    their own elements. Written into the heading they would say "none chosen"
+    for the rest of the session.
+    """
+    from features.ndt import page
+    assert page._rig_note({'sites': [], 'risers': []}) == 'none chosen'
+    assert page._rig_note({'sites': ['a'], 'risers': []}) == '1 rig'
+    assert page._rig_note({'sites': ['a', 'b'], 'risers': []}) == '2 rigs'
+    assert page._rig_note({'sites': ['a'], 'risers': [1, 2, 3]}) == '3 joints'
+    assert page._files_note({'filenames': []}) == ''
+    assert page._files_note({'filenames': ['a', 'b']}) == '2 read'
+
+
+def test_every_reason_a_file_did_not_count_has_a_tab_and_a_why():
+    from features.ndt import page
+    assert [k for k, _ in page.TABS] == ['lost', 'cal', 'aside']
+    for key, _label in page.TABS:
+        assert page.WHY[key], key
+
+
+def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
+    """
+    Only one tab is drawn, but all the files go into the list the index runs
+    over. Numbered per tab, the third calibration file and the third set-aside
+    file would both be index 2, and the dialog would correct whichever tab
+    happened to be showing.
+    """
+    from features.ndt import page
+    cal = [gather.Aside(f'cal-{n}.scn', 'calibration run') for n in range(4)]
+    aside = [gather.Aside(f'odd-{n}.txt', 'not a scan') for n in range(3)]
+
+    held, offsets = [], {}
+    for key, _ in page.TABS:
+        offsets[key] = len(held)
+        if key != 'lost':
+            held.extend({'cal': cal, 'aside': aside}[key])
+
+    assert offsets['cal'] == 0 and offsets['aside'] == 4
+    assert held[offsets['aside'] + 1].filename == 'odd-1.txt'
+    assert len(held) == 7

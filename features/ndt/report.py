@@ -177,9 +177,13 @@ CSS = """
 .ndt-grid { font-size: .8rem; }
 .ndt-grid-head, .ndt-jrow {
   display: grid;
-  grid-template-columns: minmax(150px, 1.5fr) repeat(4, minmax(96px, 1fr))
-                         minmax(140px, 1.5fr) 64px;
-  align-items: center; gap: 10px; padding: 0 12px;
+  /* Sized to fit the answer column rather than the page. A tube cell only
+     has to hold two badges and a border, which is 78px; asking for more put
+     a horizontal scrollbar under a grid whose whole point is being read at a
+     glance. */
+  grid-template-columns: minmax(112px, 1.2fr) repeat(4, minmax(84px, 1fr))
+                         minmax(116px, 1.2fr) 44px;
+  align-items: center; gap: 8px; padding: 0 10px;
 }
 .ndt-grid-head {
   position: sticky; top: 0; z-index: 2; background: var(--surface);
@@ -234,9 +238,9 @@ CSS = """
 /* The welds, as three places along the joint. Grey when nothing was taken
    there, which is not an error: how many welds a joint needs is not knowable
    from a filename. */
-.ndt-welds { display: flex; gap: 5px; }
+.ndt-welds { display: flex; gap: 4px; }
 .ndt-chip {
-  min-width: 34px; text-align: center; padding: 2px 6px; border-radius: 3px;
+  min-width: 30px; text-align: center; padding: 2px 5px; border-radius: 3px;
   font-size: .62rem; font-weight: 640; letter-spacing: .03em;
   background: var(--surface-sunken); color: var(--text-faint);
   border: 1px solid transparent;
@@ -270,28 +274,92 @@ CSS = """
 }
 .ndt-key { display: inline-flex; align-items: center; gap: 5px; }
 .ndt-key i { width: 9px; height: 9px; border-radius: 2px; display: block; }
+
+/* ------------------------------------------------- the shell and its rail
+   What is put in on the left, what came of it on the right. The three steps
+   were full-width panels stacked above the answer, so somebody scrolled past
+   the setup they touched once to reach the table they came for. */
+.ndt-shell {
+  display: grid; gap: 14px; align-items: start;
+  grid-template-columns: 318px minmax(0, 1fr);
+}
+@media (max-width: 1100px) {
+  /* Below this the rail is wider than the answer deserves, so the two stack
+     and the reading order is the same one the page already had. */
+  .ndt-shell { grid-template-columns: minmax(0, 1fr); }
+}
+.ndt-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ndt-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ndt-card-head {
+  display: flex; align-items: center; gap: 9px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.ndt-step {
+  width: 19px; height: 19px; border-radius: 50%; flex: none;
+  background: var(--accent); color: #fff; font-size: .66rem; font-weight: 650;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.ndt-card-name {
+  font-size: .68rem; font-weight: 640; letter-spacing: .06em;
+  text-transform: uppercase;
+}
+/* What the step says about itself, on the right of its own heading. Reading
+   the rail top to bottom should say what the page has been told, without
+   opening anything. */
+.ndt-card-note {
+  margin-left: auto; font-size: .72rem; color: var(--text-faint);
+  text-align: right; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; max-width: 150px;
+}
+.ndt-card-body { padding: 12px 14px; }
+
+/* The head of the page, and the two things that can be done to the whole of
+   it. File to Merit is the half that is not built; it is shown disabled
+   rather than hidden, because a tool that does not say where it stops is one
+   people assume has already done it. */
+.ndt-top { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.ndt-eyebrow {
+  font-size: .64rem; font-weight: 640; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.ndt-top-acts { margin-left: auto; display: flex; gap: 8px; }
+
+/* One section for everything that did not count, with a tab per reason.
+   Three lists competing with each other and with the answer was three
+   scrolls past reference material. */
+.ndt-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.ndt-tab {
+  font: inherit; font-size: .74rem; cursor: pointer; padding: 4px 11px;
+  border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-muted);
+}
+.ndt-tab:hover { border-color: var(--text-faint); }
+.ndt-tab.on {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.ndt-tab b { font-weight: 650; }
+
+/* The third step folds, and sits in the rail beside two that do not, so it
+   is shaped like them: the same border, the same heading, a step number in
+   the same place. */
+.ndt-rail .ndt-fold { border-radius: 8px; }
+.ndt-rail .ndt-fold + .ndt-fold { margin-top: 0; }
+.ndt-rail .ndt-fold > summary { padding: 10px 14px; }
+.ndt-rail .ndt-fold-body { padding: 12px 14px; }
+.ndt-rail .ndt-fold-note {
+  margin-left: auto; text-align: right; font-size: .72rem;
+  color: var(--text-faint); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; max-width: 130px;
+}
 </style>
 """
 
 
 def _esc(text) -> str:
     return html_lib.escape(str(text or ''))
-
-
-def _cell(filename: Optional[str]) -> str:
-    """
-    One file, by its name, with its path where the pointer goes.
-
-    The name because a column of PROJECT/DAY2/RHI-DODI-53731/MW.scn is a
-    column of one repeated prefix; the path on hover because when a campaign
-    is laid out one folder per joint, the name alone is MW.scn sixty times.
-    """
-    if not filename:
-        return '<span class="ndt-gone">missing</span>'
-    plain = filename.replace(chr(92), '/')
-    leaf = plain.rpartition('/')[2]
-    return (f'<span class="ndt-file" title="{_esc(plain)}">'
-            f'{_esc(leaf)}</span>')
 
 
 #: Whether the rig has to be named beside a joint number. Set once per draw
@@ -400,6 +468,9 @@ WIRING = """
 
     var open = e.target.closest && e.target.closest('[data-ndt-open]');
     if (open) { emitEvent('ndt_open', open.dataset.ndtOpen); return; }
+
+    var tab = e.target.closest && e.target.closest('[data-ndt-tab]');
+    if (tab) { emitEvent('ndt_tab', tab.dataset.ndtTab); return; }
 
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
@@ -547,9 +618,3 @@ def in_order(matches: List, order: str, down: bool) -> List:
     """The joints in the order asked for. Stable, so equal rows keep their place."""
     return sorted(matches, key=_key_for(order), reverse=bool(down))
 
-
-def _heading(label: str, key: str, order: str, down: bool) -> str:
-    """One sortable column heading, saying whether it is the one in force."""
-    on = ' on ' + ('down' if down else 'up') if key == order else ''
-    return (f'<th class="ndt-sort{on}" data-ndt-sort="{key}">{_esc(label)}'
-            f'<span class="ndt-arrow"></span></th>')
