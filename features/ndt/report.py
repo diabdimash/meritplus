@@ -156,17 +156,33 @@ CSS = """
 .ndt-sort.down .ndt-arrow { border-top: 4px solid var(--text-muted); }
 .ndt-sort.on { color: var(--text); }
 
-/* The figures across the top. A grid rather than a flex row so they line up
-   in columns when they wrap, instead of drifting. */
+/* The figures across the top: white cells on a border-coloured ground, with
+   a one-pixel gap, so the ground shows through as hairlines and the six read
+   as one block rather than six things that happen to be near each other. */
 .ndt-figures {
-  display: grid; gap: 18px 26px;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  display: grid; gap: 1px; background: var(--border);
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  border-bottom: 1px solid var(--border);
 }
-.ndt-fig-n { font-size: 1.5rem; font-weight: 620; line-height: 1.1; }
-.ndt-fig-l { font-size: .74rem; color: var(--text-muted); }
+.ndt-fig { background: var(--surface); padding: 16px 20px; }
+.ndt-fig-n { font-size: 1.3rem; font-weight: 650; line-height: 1.15; }
+.ndt-fig-l { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
 .ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
-.ndt-fig.done .ndt-fig-n { color: #2f7d5f; }
-.ndt-fig.owed .ndt-fig-n { color: #9c6329; }
+/* Colour only where there is work. A figure with nothing owed is black,
+   because six amber numbers say no more than one does. */
+.ndt-fig.owed .ndt-fig-n, .ndt-fig.owed .ndt-fig-note { color: #8a6100; }
+
+/* What the counts rest on, on its own line under them. */
+.ndt-acct {
+  display: flex; align-items: baseline; gap: 8px; padding: 10px 20px;
+  font-size: .78rem; color: var(--text-muted);
+}
+.ndt-acct::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: #1f6b4d; align-self: center;
+}
+.ndt-acct.bad { color: #a32b23; }
+.ndt-acct.bad::before { background: #a32b23; }
 
 /* ------------------------------------------------------------ the grid
    One row per joint, not four. A cell per tube holding two badges: the
@@ -186,20 +202,20 @@ CSS = """
   align-items: center; gap: 8px; padding: 0 10px;
 }
 .ndt-grid-head {
-  position: sticky; top: 0; z-index: 2; background: var(--surface);
-  border-bottom: 1px solid var(--border); padding-top: 8px;
-  padding-bottom: 8px; font-size: .66rem; font-weight: 640;
-  letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted);
+  position: sticky; top: 0; z-index: 2; background: var(--surface-sunken);
+  border-bottom: 1px solid var(--border); padding-top: 9px;
+  padding-bottom: 9px; font-size: .64rem; font-weight: 640;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted);
 }
 .ndt-jrow {
-  min-height: 44px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
+  min-height: 46px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
 }
 .ndt-jrow:hover { background: var(--surface-sunken); }
 
 /* The joint's own cell: a caret, a dot for how it stands, and the name. */
 .ndt-jname {
   display: flex; align-items: center; gap: 8px; cursor: pointer;
-  font-weight: 600; min-width: 0;
+  font-weight: 600; font-size: .84rem; min-width: 0;
 }
 .ndt-caret {
   width: 0; height: 0; flex: none;
@@ -239,13 +255,20 @@ CSS = """
    there, which is not an error: how many welds a joint needs is not knowable
    from a filename. */
 .ndt-welds { display: flex; gap: 4px; }
+/* A weld place. Dashed when nothing was taken there, which is the same
+   language the badges use for a file that never came, so the row reads one
+   way throughout. Not an error: how many welds a joint needs is not knowable
+   from a filename. */
 .ndt-chip {
-  min-width: 30px; text-align: center; padding: 2px 5px; border-radius: 3px;
-  font-size: .62rem; font-weight: 640; letter-spacing: .03em;
-  background: var(--surface-sunken); color: var(--text-faint);
-  border: 1px solid transparent;
+  text-align: center; padding: 2px 7px; border-radius: 4px;
+  font-size: .66rem; font-weight: 600; letter-spacing: .02em;
+  background: var(--surface); color: #c3c9d1;
+  border: 1px dashed var(--border);
 }
-.ndt-chip.on { background: #eef2f7; border-color: #c9d6e6; color: #1f3a5f; }
+.ndt-chip.on {
+  background: rgba(31, 58, 95, .08); border: 1px solid rgba(31, 58, 95, .2);
+  color: #1f3a5f;
+}
 .ndt-jfiles {
   text-align: right; font-size: .74rem; color: var(--text-faint);
   font-variant-numeric: tabular-nums;
@@ -342,6 +365,16 @@ CSS = """
 }
 .ndt-tab b { font-weight: 650; }
 
+/* How many, beside a heading that would otherwise make somebody scroll to
+   the bottom to find out. */
+.ndt-count {
+  font-size: .74rem; font-weight: 400; color: var(--text-faint);
+  text-transform: none; letter-spacing: 0;
+}
+/* What the drop came to, in the place the drop target was. */
+.ndt-read-n { font-size: 1rem; font-weight: 620; }
+.ndt-read-l { font-size: .74rem; color: var(--text-muted); margin-top: 2px; }
+
 /* The third step folds, and sits in the rail beside two that do not, so it
    is shaped like them: the same border, the same heading, a step number in
    the same place. */
@@ -388,6 +421,12 @@ def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:
             piece = joint.pieces.get(what)
             if piece and piece.complete:
                 out[what] += 1
+    # What is owed, beside what is had. The page leads with the work rather
+    # than the achievement: "six main tubes owed" sends somebody to do six
+    # scans, where "sixty main tubes" is a number nobody acts on.
+    for what in gather.OWED:
+        out[f'{what}_owed'] = out['joints'] - out[what]
+    out['unfinished'] = out['joints'] - out['complete']
     out['welds'] = sum(len(m.joint.welds) for m in matches)
     # How many joints have a weld at all, which is the question somebody
     # actually has. "332 girth welds" over 225 joints does not say whether

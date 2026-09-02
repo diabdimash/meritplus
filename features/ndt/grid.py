@@ -43,6 +43,11 @@ PLACES = ('BOX', 'MID', 'PIN')
 #: Which columns can be sorted, and what the heading says.
 COLUMNS = (('joint', 'Joint'), ('files', 'Files'))
 
+#: The column heading for each tube. Shorter than the tube's own name, which
+#: is what the joint detail uses: a heading has to fit a column that is mostly
+#: two badges wide, and "Booster" over a booster reads as well as "Mud Boost".
+HEADS = {'MW': 'Main tube', 'BR': 'Booster', 'CK': 'Choke', 'KL': 'Kill'}
+
 
 def _esc(text) -> str:
     return html_lib.escape(str(text or ''))
@@ -205,7 +210,7 @@ def heading(order: str, down: bool) -> str:
 
     return ('<div class="ndt-grid-head">'
             + sortable('joint', 'Joint')
-            + ''.join(f'<div>{_esc(naming.LINES[w])}</div>'
+            + ''.join(f'<div>{_esc(HEADS.get(w, naming.LINES[w]))}</div>'
                       for w in gather.OWED)
             + '<div>Girth welds</div>'
             + sortable('files', 'Files')

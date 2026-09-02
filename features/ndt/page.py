@@ -152,19 +152,65 @@ def _card(state: dict, step: str, name: str, key: str):
 
 
 def _rail_notes(state: dict):
-    """Bring the rail's headings up to date. Cheap, and called on every draw."""
+    """Bring the rail up to date. Cheap, and called on every draw."""
     for key, said in (('rigs', _rig_note(state)),
                       ('files', _files_note(state))):
         spot = state.get(f'note_{key}')
         if spot is not None:
             spot.text = said
 
+    read = state['filenames']
+    for key in ('drop_zone', 'file_wait'):
+        spot = state.get(key)
+        if spot is not None:
+            spot.set_visibility(not read)
+    done = state.get('file_done')
+    if done is not None:
+        done.clear()
+        if read:
+            with done:
+                _what_was_read(state)
+
+
+def _what_was_read(state: dict):
+    """
+    What the drop came to, where the drop target was.
+
+    The size and the folder count are what somebody checks the drop against:
+    a campaign that should be a gigabyte and reads as forty megabytes was half
+    copied, and no other number on this page would say so.
+    """
+    total = sum(state['sizes'].get(f, 0) for f in state['filenames'])
+    folders = len({layout.folders(f)[0] if layout.folders(f) else ''
+                   for f in state['filenames']})
+    said = [report._size({'x': total}, 'x')] if total else []
+    said.append(f'{folders} top folder{"" if folders == 1 else "s"}')
+    with ui.element('div').style('display: flex; align-items: flex-start; '
+                                 'gap: 10px;'):
+        ui.html(f'<div><div class="ndt-read-n">'
+                f'{len(state["filenames"])} files read</div>'
+                f'<div class="ndt-read-l">{report._esc(" · ".join(said))}</div>'
+                f'</div>')
+        ui.space()
+        ui.button('Start again',
+                  on_click=lambda: _forget(state)).props('outline dense no-caps')
+
 
 def _rig_note(state: dict) -> str:
+    """
+    How many rigs of how many, on the card's own heading.
+
+    "1 of 52" rather than "1 rig", because the number that matters while
+    choosing is how much is left to choose from, and the roster is long.
+    """
     chosen = len(state['sites'])
+    try:
+        available = len(sites.options())
+    except Exception:                                         # noqa: BLE001
+        available = 0
     if not chosen:
-        return 'none chosen'
-    return f'{len(state["risers"])} joints' if state['risers']         else f'{chosen} rig{"" if chosen == 1 else "s"}'
+        return f'none of {available}' if available else 'none chosen'
+    return f'{chosen} of {available}' if available else f'{chosen} chosen'
 
 
 def _files_note(state: dict) -> str:
@@ -177,22 +223,25 @@ def _rig_fields(state: dict):
     """
     Which rigs the files belong to. More than one, because a campaign does.
 
+    No label beside it. The card is headed WHICH RIGS, and a field labelled
+    "Rigs" inside a card called "Which rigs" is the same word twice in a rail
+    that is 318px wide.
+
     A crew goes out with a boat and does three rigs in a fortnight, and comes
     back with one folder. Made to pick one rig at a time, somebody either runs
     the tool three times and reconciles the answers by hand, or picks the rig
     most of the files are on and lets the rest report as not on this rig.
     """
-    with row('Rigs'):
-        state['site'] = (
-            ui.select(options=sites.options(), multiple=True,
-                      with_input=True, value=list(state['sites']))
-            .props('outlined dense hide-bottom-space use-input '
-                   'options-dense use-chips')
-            .classes('w-full'))
-        state['site'].on_value_change(lambda e: _sites_chosen(state, e.value))
-        state['site_note'] = hint(
-            'Files are matched against the joints on these rigs, which is what '
-            'settles a joint number somebody mistyped')
+    state['site'] = (
+        ui.select(options=sites.options(), multiple=True, with_input=True,
+                  value=list(state['sites']), label='Add a rig')
+        .props('outlined dense hide-bottom-space use-input options-dense '
+               'use-chips')
+        .classes('w-full'))
+    state['site'].on_value_change(lambda e: _sites_chosen(state, e.value))
+    state['site_note'] = hint(
+        'Files are matched against the joints on these rigs, which is what '
+        'settles a joint number somebody mistyped')
     if state['risers']:
         _roster_note(state)
 
@@ -268,13 +317,19 @@ def _file_fields(state: dict):
     fast one. It is also the only thing that works: a file input cannot take a
     folder, which is why dropping one on the old uploader did nothing at all.
     """
-    dropzone.draw()
-    with ui.element('div').classes('w-full').style(
-            'display: flex; align-items: baseline; gap: 12px; '
-            'margin-top: 10px;'):
+    # The target stands down once there are files. It is the biggest thing
+    # in the rail and has nothing left to say after the drop; what somebody
+    # wants there afterwards is what was read and a way to start over.
+    state['drop_zone'] = ui.element('div').classes('w-full')
+    with state['drop_zone']:
+        dropzone.draw()
+    state['file_done'] = ui.element('div').classes('w-full')
+    # Only shown before anything is read. Afterwards the count lives in
+    # the summary above, and saying it twice in a rail this narrow makes a
+    # panel look like it has not been finished.
+    state['file_wait'] = ui.element('div').classes('w-full')
+    with state['file_wait']:
         state['file_note'] = hint('Nothing dropped in yet')
-        ui.button('Start again', on_click=lambda: _forget(state)) \
-            .props('flat dense no-caps')
 
 
 def _take(state: dict, arrived: List[tuple]) -> None:
@@ -663,52 +718,51 @@ def _draw(state: dict):
 
 def _headline(state: dict, found: gather.Gathering):
     """
-    What is outstanding, per tube.
+    What is owed, and the proof the counts are worth reading.
 
-    Per tube rather than per joint on purpose. "Two joints unfinished" sends
-    somebody to find out what is unfinished about them; "eleven kill lines
-    outstanding" sends them to do eleven scans.
+    Owed rather than had. "Six main tubes owed" sends somebody to do six
+    scans; "sixty main tubes" is a number nobody acts on, and on a finished
+    campaign both say the same thing anyway. Colour only where there is work,
+    because six amber numbers say no more than one does.
     """
     shown = _shown(state)
     tally = report.counts(shown, found)
     ok, out = found.accounted
 
-    with ui.element('div').classes('panel w-full'):
-        with ui.element('div').classes('panel-body'):
-            with ui.element('div').classes('ndt-figures'):
-                _figure(f'{tally["complete"]} of {tally["joints"]}',
-                        'joints complete',
-                        tone=('done' if tally['complete'] == tally['joints']
-                              and tally['joints'] else 'owed'))
-                for what in gather.OWED:
-                    owed = tally['joints'] - tally[what]
-                    _figure(str(tally[what]), naming.LINES[what].lower(),
-                            f'{owed} owed' if owed else 'all in',
-                            'owed' if owed else 'done')
-                _figure(f'{tally["welded"]} of {tally["joints"]}',
-                        'joints with a weld',
-                        f'{tally["welds"]} girth weld'
-                        f'{"" if tally["welds"] == 1 else "s"} in all')
+    with ui.element('div').classes('panel w-full').style('overflow: hidden'):
+        with ui.element('div').classes('ndt-figures'):
+            _figure(f'{tally["complete"]} of {tally["joints"]}',
+                    'joints complete',
+                    f'{tally["unfinished"]} unfinished'
+                    if tally['unfinished'] else 'all of them',
+                    'owed' if tally['unfinished'] else '')
+            for what in gather.OWED:
+                owed = tally[f'{what}_owed']
+                _figure(str(owed) if owed else str(tally[what]),
+                        f'{grid.HEADS[what]} owed' if owed
+                        else grid.HEADS[what],
+                        'scan or export' if owed else 'all in',
+                        'owed' if owed else '')
+            _figure(str(tally['welds']), 'girth welds',
+                    f'on {tally["welded"]} joint'
+                    f'{"" if tally["welded"] == 1 else "s"}')
 
-            # Say what was not scanned as well as what was. Otherwise the
-            # page reads 451 files read and 450 of 450 accounted for, and the
-            # one that is missing is unexplained -- which is exactly the kind
-            # of small unexplained gap this whole panel exists to avoid.
-            skipped = len(state['filenames']) - found.seen
-            note = (f'{out} of {found.seen} files accounted for'
-                    + (f', {skipped} in folders you left out' if skipped else '')
-                    + (f', {found.dropped} left out by hand'
-                       if found.dropped else '') + '.')
-            if ok:
-                hint(note + ' Every one is against a joint, in the '
-                            'calibration list, or set aside.')
-            else:
-                ui.label(f'{note} {found.seen - out} went missing, which is a '
-                         f'bug in this tool. Do not trust the counts above.') \
-                    .classes('status status-critical')
+        skipped = len(state['filenames']) - found.seen
+        note = (f'{out} of {found.seen} files accounted for'
+                + (f', {skipped} in folders you left out' if skipped else '')
+                + (f', {found.dropped} left out by hand'
+                   if found.dropped else '') + '.')
+        if ok:
+            ui.html(f'<div class="ndt-acct">{report._esc(note)} Every one is '
+                    f'against a joint, in the calibration list, or set '
+                    f'aside.</div>')
+        else:
+            ui.html(f'<div class="ndt-acct bad">{report._esc(note)} '
+                    f'{found.seen - out} went missing, which is a bug in this '
+                    f'tool. Do not trust the counts above.</div>')
 
-            if state['edits']:
-                _corrections_note(state)
+        if state['edits']:
+            _corrections_note(state)
 
 
 def _corrections_note(state: dict):
@@ -721,18 +775,13 @@ def _corrections_note(state: dict):
 
 
 def _figure(number: str, label: str, note: str = '', tone: str = ''):
-    """
-    One number, what it counts, and what is left.
-
-    Coloured only where there is something to say: a line with everything in
-    reads green and one with work owed reads amber, so the row can be scanned
-    rather than read.
-    """
-    with ui.element('div').classes(f'ndt-fig {tone}'):
-        ui.html(f'<div class="ndt-fig-n">{report._esc(number)}</div>'
-                f'<div class="ndt-fig-l">{report._esc(label)}</div>'
-                + (f'<div class="ndt-fig-note">{report._esc(note)}</div>'
-                   if note else ''))
+    """One number, what it counts, and what is left of it."""
+    ui.html(f'<div class="ndt-fig {tone}">'
+            f'<div class="ndt-fig-n">{report._esc(number)}</div>'
+            f'<div class="ndt-fig-l">{report._esc(label)}</div>'
+            + (f'<div class="ndt-fig-note">{report._esc(note)}</div>'
+               if note else '')
+            + '</div>')
 
 
 #: The three reasons a file did not count, in the order somebody works
@@ -914,12 +963,23 @@ def _tables(state: dict, found: gather.Gathering):
                 'display: flex; gap: 14px; align-items: center; '
                 'flex-wrap: wrap;'):
             ui.label('THE JOINTS')
+            # How many, beside the name. A section headed only "The
+            # joints" makes somebody scroll to the bottom to find out how
+            # many there are, which the heading can simply answer.
+            ui.html(f'<span class="ndt-count">{len(shown)} joint'
+                    f'{"" if len(shown) == 1 else "s"}</span>')
             ui.space()
             ui.input(placeholder='find a joint or a file',
                      value=state['look'],
                      on_change=lambda e: _set(state, 'look', e.value))                 .props('outlined dense clearable hide-bottom-space')                 .style('min-width: 210px')
-            ui.checkbox('Only unfinished', value=state['hide_done'],
-                        on_change=lambda e: _set(state, 'hide_done', e.value))                 .props('dense')
+            # A button rather than a tick box: it is one of two views of
+            # the same list, and reads as one when it looks like the
+            # things beside it rather than like a form control.
+            ui.button('Only unfinished',
+                      on_click=lambda: _set(state, 'hide_done',
+                                            not state['hide_done'])).props(
+                'no-caps dense '
+                + ('unelevated' if state['hide_done'] else 'outline'))
 
         with ui.element('div').classes('panel-body'):
             if not state['matches']:

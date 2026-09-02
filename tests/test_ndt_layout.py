@@ -559,10 +559,11 @@ def test_the_rail_says_what_each_step_has_been_told():
     for the rest of the session.
     """
     from features.ndt import page
-    assert page._rig_note({'sites': [], 'risers': []}) == 'none chosen'
-    assert page._rig_note({'sites': ['a'], 'risers': []}) == '1 rig'
-    assert page._rig_note({'sites': ['a', 'b'], 'risers': []}) == '2 rigs'
-    assert page._rig_note({'sites': ['a'], 'risers': [1, 2, 3]}) == '3 joints'
+    # How many of how many, because the number that matters while choosing is
+    # how much is left to choose from.
+    assert page._rig_note({'sites': []}).startswith('none of')
+    assert page._rig_note({'sites': ['a']}).startswith('1 of')
+    assert page._rig_note({'sites': ['a', 'b']}).startswith('2 of')
     assert page._files_note({'filenames': []}) == ''
     assert page._files_note({'filenames': ['a', 'b']}) == '2 read'
 
