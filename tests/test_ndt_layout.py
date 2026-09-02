@@ -805,3 +805,102 @@ def test_a_correction_taken_back_off_by_the_index_it_carried():
         assert len(again) == 1
     finally:
         mod._rematch = real
+
+
+# -- the two forms ---------------------------------------------------------
+
+def test_the_choices_are_chips_that_say_which_question_they_answer():
+    """
+    Chips rather than a select, and markup rather than widgets. Four hundred
+    joints behind a drop-down is four hundred options to scroll past; as
+    widgets they could not be drawn at all, which is the shape that stalled
+    this page once already.
+    """
+    from features.ndt import page
+    html = page._picks({'a': 'AMS-001', 'b': 'AMS-002'}, 'b', 'joint')
+    assert 'data-ndt-field="joint"' in html
+    assert html.count('ndt-pick"') == 1          # the one not chosen
+    assert 'ndt-pick on"' in html                # and the one that is
+    assert 'data-name="ams-001"' in html         # lower cased, for filtering
+    assert '<select' not in html and 'q-select' not in html
+
+
+def test_read_it_anyway_with_nothing_said_keeps_the_file_as_it_is():
+    """
+    The answer when the parser set a file aside over a practice word: it is
+    read as its own name has it, rather than moved onto some other joint.
+    """
+    from features.ndt import page
+    import features.ndt.page as mod
+    from features.ndt import edits as corrections
+    fixes = corrections.Edits()
+    fixes.dropped.add('a/one.scn')
+    state = {'fixing': SimpleNamespace(filename='a/one.scn'), 'edits': fixes,
+             'picking': {}, 'fix_dialog': None}
+    real = mod._rematch
+    mod._rematch = lambda st: None
+    try:
+        page._fix_done(state, 'keep')
+    finally:
+        mod._rematch = real
+    assert fixes.kept == {'a/one.scn'}
+    assert fixes.dropped == set(), 'reading it undoes leaving it out'
+
+
+def test_the_form_applies_what_its_chips_were_told():
+    from features.ndt import page
+    import features.ndt.page as mod
+    from features.ndt import edits as corrections
+    fixes = corrections.Edits()
+    state = {'fixing': SimpleNamespace(filename='a/one.scn'), 'edits': fixes,
+             'picking': {'joint': 'AMS-041', 'line': 'KL'},
+             'fix_dialog': None}
+    real = mod._rematch
+    mod._rematch = lambda st: None
+    try:
+        page._fix_done(state, 'keep')
+        assert fixes.joint == {'a/one.scn': 'AMS-041'}
+        assert fixes.what == {'a/one.scn': 'KL'}
+        assert fixes.kept == set(), 'it was placed, not merely kept'
+        page._fix_done(state, 'undo')
+        assert not fixes
+        page._fix_done(state, 'out')
+        assert fixes.dropped == {'a/one.scn'}
+    finally:
+        mod._rematch = real
+
+
+def test_placing_a_joint_keeps_or_clears_what_was_picked():
+    from features.ndt import page
+    import features.ndt.page as mod
+    from features.ndt import edits as corrections
+    fixes = corrections.Edits()
+    state = {'edits': fixes, 'riser_for': 'AMS-083', 'riser_dialog': None,
+             'picking': {'riser': 'r-9'}}
+    real = mod._rematch
+    mod._rematch = lambda st: None
+    try:
+        page._riser_done(state, 'keep')
+        assert fixes.riser == {'AMS-083': 'r-9'}
+        page._riser_done(state, 'clear')
+        assert fixes.riser == {}
+        # Nothing picked and "use this joint" pressed is not a correction.
+        state['picking'] = {'riser': ''}
+        page._riser_done(state, 'keep')
+        assert fixes.riser == {}
+    finally:
+        mod._rematch = real
+
+
+def test_a_chip_is_remembered_without_redrawing_the_form():
+    """
+    The browser has already lit it. Redrawing would rebuild the dialog around
+    the click that opened it and lose whatever else had been chosen.
+    """
+    from features.ndt import page
+    state = {}
+    page._picked(state, {'field': 'joint', 'value': 'AMS-041'})
+    page._picked(state, {'field': 'line', 'value': ''})
+    assert state['picking'] == {'joint': 'AMS-041', 'line': ''}
+    page._picked(state, 'not a dict')
+    assert state['picking'] == {'joint': 'AMS-041', 'line': ''}

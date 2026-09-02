@@ -1158,30 +1158,68 @@ def _unplaced_list(state: dict, lost) -> None:
     ui.html('<div class="ndt-aside-list">' + ''.join(rows) + '</div>')
 
 
+def _picks(choices: Dict[str, str], chosen: str, field: str,
+           word: bool = False) -> str:
+    """
+    Every choice as a chip, with what is chosen lit.
+
+    Chips rather than a select, and markup rather than widgets. Four hundred
+    joints behind a drop-down is four hundred options to scroll past; the same
+    four hundred as chips under a filter is three characters and one click.
+    As widgets they could not be drawn at all: a select per correction is the
+    shape that stalled this page once already.
+    """
+    return f'<div class="ndt-picks" data-ndt-field="{field}">' + ''.join(
+        f'<button type="button" class="ndt-pick{" word" if word else ""}'
+        f'{" on" if key == chosen else ""}" data-ndt-pick="{report._esc(key)}" '
+        f'data-name="{report._esc(str(label).lower())}" '
+        f'title="{report._esc(label)}">{report._esc(label)}</button>'
+        for key, label in choices.items()) + \
+        '<div class="ndt-picks-none" hidden>Nothing matches that.</div></div>'
+
+
 def _choose_riser(state: dict, joint_id: str):
-    """The rig's joints, in one select, in one dialog, for one joint."""
+    """The rig's joints, as chips under a filter, for one joint."""
+    if not joint_id:
+        return
     fixes = state['edits']
-    with ui.dialog() as dialog, ui.card().style('min-width: 460px'):
-        ui.label(f'Which joint is {joint_id}?').classes('font-medium')
-        hint('Every joint on the chosen rigs. Choosing one files this '
-             'pile against it.')
-        pick = ui.select(options=_riser_choices(state), with_input=True,
-                         value=fixes.riser.get(joint_id), label='joint')             .props('outlined dense options-dense use-input').classes('w-full')
-
-        def keep():
-            if pick.value:
-                fixes.riser[joint_id] = pick.value
-            else:
-                fixes.riser.pop(joint_id, None)
-            dialog.close()
-            _rematch(state)
-
-        with ui.row().classes('w-full justify-end'):
-            ui.button('Clear', on_click=lambda: (fixes.riser.pop(joint_id, None),
-                                                 dialog.close(),
-                                                 _rematch(state)))                 .props('flat dense no-caps')
-            ui.button('Use this joint', on_click=keep).props('dense no-caps')
+    choices = _riser_choices(state)
+    state['picking'] = {'riser': fixes.riser.get(joint_id, '')}
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            f'<div class="ndt-dlg-title">Which joint is '
+            f'{report._esc(joint_id)}?</div>'
+            '<p class="ndt-dlg-said">Every joint on the chosen rigs. '
+            'Choosing one files this pile against it.</p>'
+            + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
+               'placeholder="Find a joint" aria-label="Find a joint">'
+               if len(choices) > 8 else '')
+            + _picks(choices, state['picking']['riser'], 'riser')
+            + '<div class="ndt-dlg-acts">'
+            '<button type="button" class="ndt-top-btn" data-ndt-riserdo='
+            '"clear">Clear</button>'
+            '<button type="button" class="ndt-top-btn go" '
+            'data-ndt-riserdo="keep">Use this joint</button></div>')
+    state['riser_for'] = joint_id
+    state['riser_dialog'] = dialog
     dialog.open()
+
+
+def _riser_done(state: dict, what):
+    """Keep or clear the joint somebody picked, and shut the dialog."""
+    joint_id = state.get('riser_for')
+    dialog = state.get('riser_dialog')
+    if dialog is not None:
+        dialog.close()
+    if not joint_id:
+        return
+    fixes = state['edits']
+    picked = (state.get('picking') or {}).get('riser') or ''
+    if str(what) == 'keep' and picked:
+        fixes.riser[joint_id] = picked
+    else:
+        fixes.riser.pop(joint_id, None)
+    _rematch(state)
 
 
 def _riser_choices(state: dict) -> Dict[str, str]:
@@ -1392,6 +1430,12 @@ def _fix_wiring(state: dict):
     ui.on('ndt_riser',
           lambda event: _choose_riser(state, str(getattr(event, 'args', '')
                                                  or '')))
+    ui.on('ndt_pick',
+          lambda event: _picked(state, getattr(event, 'args', None)))
+    ui.on('ndt_fixdo',
+          lambda event: _fix_done(state, getattr(event, 'args', None)))
+    ui.on('ndt_riserdo',
+          lambda event: _riser_done(state, getattr(event, 'args', None)))
     ui.on('ndt_look',
           lambda event: _noted(state, 'look',
                                str(getattr(event, 'args', '') or '')))
@@ -1418,49 +1462,97 @@ def _open_fix(state: dict, at):
 
 
 def _show_fix(state: dict):
+    """
+    What this file is, asked as two questions with the answers on show.
+
+    Two selects in a card, which is the one place on the page that still
+    looked like a different tool. The questions are the same; they are chips
+    now, under the small headings the rest of the page uses, so what has been
+    chosen is readable without opening anything.
+    """
     item = state.get('fixing')
     if item is None:
         return
     fixes = state['edits']
-    with ui.dialog() as dialog, ui.card().style('min-width: 460px'):
-        ui.label(item.shown).classes('ndt-file')
-        if item.folder:
-            ui.label(item.folder).classes('text-xs ndt-dim')
-        ui.label(item.why).classes('text-xs ndt-dim')
+    joints = _joint_choices(state)
+    state['picking'] = {'joint': fixes.joint.get(item.filename, ''),
+                        'line': fixes.what.get(item.filename, '')}
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            f'<div class="ndt-dlg-file">{report._esc(item.shown)}</div>'
+            + (f'<p class="ndt-dlg-said">{report._esc(item.folder)}</p>'
+               if item.folder else '')
+            + f'<p class="ndt-dlg-said">{report._esc(item.why)}</p>'
 
-        joint = ui.select(options=_joint_choices(state), label='joint',
-                          value=fixes.joint.get(item.filename), with_input=True)             .props('outlined dense options-dense use-input')             .classes('w-full')
-        line = ui.select(options=_type_choices(), label='line',
-                         value=fixes.what.get(item.filename))             .props('outlined dense options-dense').classes('w-full')
+            '<div class="ndt-dlg-block">'
+            '<div class="ndt-sub">Which joint is it</div>'
+            + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
+               'placeholder="Find a joint" aria-label="Find a joint">'
+               if len(joints) > 8 else '')
+            + _picks(joints, state['picking']['joint'], 'joint')
+            + '</div>'
 
-        def keep():
-            if joint.value:
-                fixes.joint[item.filename] = joint.value
-            if line.value:
-                fixes.what[item.filename] = line.value
-            if not joint.value and not line.value:
-                fixes.kept.add(item.filename)
-            fixes.dropped.discard(item.filename)
-            dialog.close()
-            _rematch(state)
+            '<div class="ndt-dlg-block">'
+            '<div class="ndt-sub">Which line is it</div>'
+            + _picks(_type_choices(), state['picking']['line'], 'line',
+                      word=True)
+            + '</div>'
 
-        def leave_out():
-            fixes.dropped.add(item.filename)
-            fixes.kept.discard(item.filename)
-            dialog.close()
-            _rematch(state)
-
-        def undo():
-            fixes.clear(item.filename)
-            dialog.close()
-            _rematch(state)
-
-        with ui.row().classes('w-full justify-end'):
-            if fixes.touched(item.filename):
-                ui.button('Undo', on_click=undo).props('flat dense no-caps')
-            ui.button('Leave it out', on_click=leave_out)                 .props('flat dense no-caps')
-            ui.button('Read it anyway', on_click=keep).props('dense no-caps')
+            '<div class="ndt-dlg-acts">'
+            + ('<button type="button" class="ndt-top-btn apart" '
+               'data-ndt-fixdo="undo">Undo</button>'
+               if fixes.touched(item.filename) else '')
+            + '<button type="button" class="ndt-top-btn" '
+            'data-ndt-fixdo="out">Leave it out</button>'
+            '<button type="button" class="ndt-top-btn go" '
+            'data-ndt-fixdo="keep">Read it anyway</button></div>')
+    state['fix_dialog'] = dialog
     dialog.open()
+
+
+def _fix_done(state: dict, what):
+    """Apply what the dialog was told, and shut it."""
+    item = state.get('fixing')
+    dialog = state.get('fix_dialog')
+    if dialog is not None:
+        dialog.close()
+    if item is None:
+        return
+    fixes = state['edits']
+    said = str(what or '')
+    if said == 'undo':
+        fixes.clear(item.filename)
+    elif said == 'out':
+        fixes.dropped.add(item.filename)
+        fixes.kept.discard(item.filename)
+    else:
+        picked = state.get('picking') or {}
+        joint, line = picked.get('joint') or '', picked.get('line') or ''
+        if joint:
+            fixes.joint[item.filename] = joint
+        if line:
+            fixes.what[item.filename] = line
+        # Nothing said about either, but "read it anyway" said out loud: the
+        # file is kept and read as its own name has it, which is the answer
+        # when the parser set it aside over a practice word.
+        if not joint and not line:
+            fixes.kept.add(item.filename)
+        fixes.dropped.discard(item.filename)
+    _rematch(state)
+
+
+def _picked(state: dict, said):
+    """
+    Remember a chip, without drawing anything again.
+
+    The browser has already lit it. Redrawing would rebuild the dialog around
+    the click that opened it and lose whatever else had been chosen.
+    """
+    if not isinstance(said, dict):
+        return
+    field = str(said.get('field') or '')
+    if field:
+        state.setdefault('picking', {})[field] = str(said.get('value') or '')
 
 
 def _joint_choices(state: dict) -> Dict[str, str]:

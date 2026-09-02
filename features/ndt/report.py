@@ -765,6 +765,66 @@ CSS = """
   color: var(--text-faint);
 }
 
+/* ------------------------------------------------------------- the forms
+   Correcting a file and placing a joint. Both were Quasar cards holding
+   Quasar selects, which is the one place on this page that still looked like
+   a different tool: a floating label, a drop-down arrow and a filled button,
+   against a page made of plain fields and chips.
+
+   A select is also the wrong control for the work. Four hundred joints
+   behind a drop-down is four hundred options to scroll; the same four
+   hundred as chips under a filter is three characters typed and one click,
+   and it costs no widgets, which is what lets it be drawn at all. */
+/* Quasar puts its own four pixel radius on whatever the dialog holds, and
+   wins on specificity, so the corner is claimed back here. */
+.ndt-dlg, .q-dialog__inner > .ndt-dlg {
+  background: var(--surface); border-radius: 8px; padding: 16px 18px 15px;
+  min-width: 480px; max-width: 620px;
+}
+.ndt-dlg-title { font-size: .95rem; font-weight: 600; }
+.ndt-dlg-file {
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: .85rem; font-weight: 600; overflow-wrap: anywhere;
+}
+.ndt-dlg-said {
+  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
+  margin: 5px 0 0; overflow-wrap: anywhere;
+}
+.ndt-dlg-block { margin-top: 16px; }
+.ndt-dlg-find {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 8px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-dlg-find:focus { border-color: var(--accent); }
+.ndt-picks {
+  display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
+  max-height: 148px; overflow-y: auto;
+}
+.ndt-pick {
+  padding: 4px 10px; border-radius: 5px; cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace; font-size: .74rem;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text);
+}
+.ndt-pick:hover { border-color: var(--border-strong); }
+.ndt-pick.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+/* The lines are a fixed set of five, so they are named rather than filtered. */
+.ndt-pick.word { font-family: inherit; }
+.ndt-picks-none {
+  font-size: .75rem; color: var(--text-faint); margin-top: 8px;
+}
+.ndt-dlg-acts {
+  display: flex; align-items: center; gap: 9px; justify-content: flex-end;
+  margin-top: 18px;
+}
+/* The one that undoes sits away from the two that decide, so it is not
+   clicked on the way to them. */
+.ndt-dlg-acts .apart { margin-right: auto; }
+
 /* --------------------------------------------------- the page's own acts
    Markup, at the size the design gives them. As Quasar buttons they were a
    flat link and a filled one, which read as a suggestion and a command
@@ -983,6 +1043,33 @@ WIRING = """
       return;
     }
 
+    /* A chip in one of the forms. Lit here and remembered on the server,
+       which draws nothing back: a redraw would rebuild the dialog around
+       the click that opened it and lose whatever else had been chosen. */
+    var pick = e.target.closest && e.target.closest('[data-ndt-pick]');
+    if (pick) {
+      var group = pick.parentNode;
+      var was = pick.classList.contains('on');
+      group.querySelectorAll('.ndt-pick.on').forEach(function (other) {
+        other.classList.remove('on');
+      });
+      if (!was) { pick.classList.add('on'); }
+      emitEvent('ndt_pick', {
+        field: group.dataset.ndtField,
+        value: was ? '' : pick.dataset.ndtPick
+      });
+      return;
+    }
+
+    var fixdo = e.target.closest && e.target.closest('[data-ndt-fixdo]');
+    if (fixdo) { emitEvent('ndt_fixdo', fixdo.dataset.ndtFixdo); return; }
+
+    var riserdo = e.target.closest && e.target.closest('[data-ndt-riserdo]');
+    if (riserdo) {
+      emitEvent('ndt_riserdo', riserdo.dataset.ndtRiserdo);
+      return;
+    }
+
     var undo = e.target.closest && e.target.closest('[data-ndt-undo]');
     if (undo) { emitEvent('ndt_undo', undo.dataset.ndtUndo); return; }
 
@@ -1098,6 +1185,25 @@ WIRING = """
     }
   }
   window.ndtFilter = ndtFilter;
+
+  /* Filtering the chips in a form. The same shape as the rig list: the box
+     is never redrawn, so the caret stays in it. */
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches || !e.target.matches('[data-ndt-pickfind]')) {
+      return;
+    }
+    var want = e.target.value.trim().toLowerCase();
+    var group = e.target.nextElementSibling;
+    if (!group) { return; }
+    var shown = 0;
+    group.querySelectorAll('.ndt-pick').forEach(function (chip) {
+      var ok = !want || (chip.dataset.name || '').indexOf(want) >= 0;
+      chip.hidden = !ok;
+      if (ok) { shown += 1; }
+    });
+    var none = group.querySelector('.ndt-picks-none');
+    if (none) { none.hidden = shown > 0; }
+  });
 
   var lookTimer = null;
   document.addEventListener('input', function (e) {
