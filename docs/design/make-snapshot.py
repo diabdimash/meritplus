@@ -17,7 +17,7 @@ import sys
 # Run from anywhere: python docs/design/make-snapshot.py
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from features.ndt import gather, layout, match, report   # noqa: E402
+from features.ndt import gather, grid, layout, match, report  # noqa: E402
 from ui import theme                                     # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent / 'ndt-current.html'
@@ -83,8 +83,14 @@ def render():
             report.ui = nicegui.ui
         return ''.join(cap.out)
 
-    lines = grab(report.joints_table, found, got, False, None, 'joint', False)
-    welds = grab(report.welds_table, found, 'joint', False)
+    # One grid now, not two tables. The first joint is drawn open so the
+    # snapshot shows both states.
+    opened = {found[0].joint.id} if found else set()
+    lines = ('<div class="ndt-scroll"><div class="ndt-grid">'
+             + grid.heading('joint', False)
+             + grid.rows(report.in_order(found, 'joint', False), opened)
+             + '</div></div>' + grid.LEGEND)
+    welds = ''
     tree = grab(report.tree_html, layout.tree(files), layout.Plan())
     cal = grab(report.aside_table, got.calibrations,
                __import__('features.ndt.edits', fromlist=['Edits']).Edits(),
@@ -204,11 +210,6 @@ PAGE = """<!doctype html>
     <span class="stand-in">Only unfinished</span>
   </div>
   <div class="panel-body">{lines}</div>
-</div>
-
-<div class="panel">
-  <div class="panel-header">THE JOINTS &mdash; GIRTH WELDS VIEW</div>
-  <div class="panel-body">{welds}</div>
 </div>
 
 <details class="ndt-fold">

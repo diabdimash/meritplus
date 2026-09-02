@@ -1,0 +1,225 @@
+"""
+The joints, one row each, with a cell per tube.
+
+The table this replaces gave every joint four rows, one per tube. That is
+honest and it does not scale: two hundred and twenty-five joints is nine
+hundred rows, and the question "which joints are finished" is answered by
+scrolling past everything that is.
+
+A row is a joint. A cell is a tube, and holds two badges:
+
+    letter   which file it is: S the scan, D the data export
+    number   how many of that kind arrived, so a second scan shows as S2
+    colour   green when the pair is in, amber when one half of it is,
+             dashed red when neither ever came
+
+That last is the point. A gap is what somebody is looking for, so a gap has to
+be visible without reading anything, and a dashed outline in a row of solid
+blocks is visible from across a desk. The number carries what the old table
+said in a `+1 spare` note, in the same space.
+
+Girth welds sit in the same row as three chips, BOX MID PIN, lit where a scan
+was taken. They used to be a separate table behind a toggle, so a joint's tubes
+and its welds could not be seen at once, which is how somebody signs off a
+joint whose weld never arrived.
+
+Opening a joint gives the old detail in full: every tube and every weld with
+the filenames written out. Kept for the one joint being looked at rather than
+paid for on all two hundred.
+"""
+
+import html as html_lib
+from typing import Dict, List, Optional, Set
+
+from features.ndt import gather, naming
+
+#: What a tube can be. Ordered worst first, because the worst of the four is
+#: what the row's dot shows.
+GONE, HALF, BOTH = 'gone', 'half', 'both'
+
+#: The three places a weld is taken, along the joint rather than alphabetical.
+PLACES = ('BOX', 'MID', 'PIN')
+
+#: Which columns can be sorted, and what the heading says.
+COLUMNS = (('joint', 'Joint'), ('files', 'Files'))
+
+
+def _esc(text) -> str:
+    return html_lib.escape(str(text or ''))
+
+
+def _state_of(piece: Optional[gather.Piece]) -> str:
+    if piece is None or (not piece.scan and not piece.data):
+        return GONE
+    return BOTH if piece.complete else HALF
+
+
+def _count(piece: Optional[gather.Piece], which: str) -> int:
+    """
+    How many files of one kind this tube has, spares included.
+
+    The spares are counted rather than listed because the row has no space for
+    a list and because "there are two scans here" is the whole of what somebody
+    needs to know before opening the joint to see which.
+    """
+    if piece is None:
+        return 0
+    here = getattr(piece, 'scan' if which == 'S' else 'data')
+    same = [f for f in piece.spares
+            if f.lower().endswith('.csv') == (which == 'D')]
+    return (1 if here else 0) + len(same)
+
+
+def _badge(piece: Optional[gather.Piece], which: str, state: str) -> str:
+    got = _count(piece, which)
+    missing = (which == 'S' and not (piece and piece.scan)) or \
+              (which == 'D' and not (piece and piece.data))
+    tone = GONE if missing else state
+    return (f'<span class="ndt-b {tone}">{which}'
+            f'{got if got > 1 else ("" if missing else "1")}</span>')
+
+
+def _tube(joint: gather.Joint, what: str, name: str) -> str:
+    """One tube: the pair of badges, in one button that says what it is."""
+    piece = joint.pieces.get(what)
+    state = _state_of(piece)
+    said = {BOTH: 'scan and export in', HALF: 'one half owed',
+            GONE: 'nothing received'}[state]
+    return (f'<div><button class="ndt-pair" type="button" '
+            f'data-ndt-open="{_esc(joint.id)}" '
+            f'title="{_esc(name)}: {said}">'
+            + _badge(piece, 'S', state) + _badge(piece, 'D', state)
+            + '</button></div>')
+
+
+def _welds(joint: gather.Joint) -> str:
+    taken = {w.where for w in joint.welds if w.scan}
+    return ('<div class="ndt-welds">' + ''.join(
+        f'<span class="ndt-chip{" on" if place in taken else ""}">{place}</span>'
+        for place in PLACES) + '</div>')
+
+
+def _dot(joint: gather.Joint) -> str:
+    """
+    How the joint stands, in one mark before its name.
+
+    The worst of its four tubes, so a row can be read at a glance and a joint
+    that is one export short does not look finished.
+    """
+    if joint.complete:
+        return 'done'
+    return 'none' if not joint.done else 'part'
+
+
+def _head_of(placed, joint: gather.Joint) -> str:
+    if getattr(placed, 'placed', False) and placed.riser.number:
+        return placed.riser.number
+    return joint.id
+
+
+def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
+    """Every joint as a row, with the opened ones carrying their detail."""
+    opened = opened or set()
+    out = []
+    for placed in matches:
+        joint = placed.joint
+        is_open = joint.id in opened
+        out.append(
+            f'<div class="ndt-jrow{" open" if is_open else ""}">'
+            f'<div class="ndt-jname" data-ndt-open="{_esc(joint.id)}">'
+            f'<span class="ndt-caret"></span>'
+            f'<span class="ndt-dot {_dot(joint)}"></span>'
+            f'<span class="ndt-jid">{_esc(_head_of(placed, joint))}</span>'
+            f'</div>'
+            + ''.join(_tube(joint, what, naming.LINES[what])
+                      for what in gather.OWED)
+            + _welds(joint)
+            + f'<div class="ndt-jfiles">{joint.files}</div>'
+            f'</div>')
+        if is_open:
+            out.append(detail(placed, joint))
+    return ''.join(out)
+
+
+def detail(placed, joint: gather.Joint) -> str:
+    """
+    One joint opened: every tube and every weld, with the filenames.
+
+    The four-row table that used to be the whole page, kept for the joint
+    somebody is actually looking at. Welds are listed here rather than in a
+    table of their own, so a joint is one thing to read.
+    """
+    lines = []
+    for what in gather.OWED:
+        piece = joint.pieces.get(what)
+        lines.append(_detail_row(
+            naming.LINES[what],
+            piece.scan if piece else None,
+            piece.data if piece else None,
+            piece.spares if piece else []))
+    for weld in sorted(joint.welds,
+                       key=lambda w: PLACES.index(w.where)
+                       if w.where in PLACES else 9):
+        lines.append(_detail_row(f'Girth weld {weld.where or "unplaced"}',
+                                 weld.scan, None, weld.spares, weld=True))
+    for place in PLACES:
+        if not any(w.where == place for w in joint.welds):
+            lines.append(_detail_row(f'Girth weld {place}', None, None, [],
+                                     weld=True))
+
+    typed = ''
+    if len(joint.spellings) > 1:
+        typed = (f'<p class="ndt-dim" style="margin:8px 0 0;font-size:.72rem">'
+                 f'The files called this joint '
+                 f'{_esc(", ".join(sorted(joint.spellings)))}.</p>')
+
+    return ('<div class="ndt-jopen"><table>'
+            '<thead><tr><th>Line</th><th>Scan file</th>'
+            '<th>Data export</th></tr></thead><tbody>'
+            + ''.join(lines) + '</tbody></table>' + typed + '</div>')
+
+
+def _detail_row(label: str, scan, data, spares, weld: bool = False) -> str:
+    def cell(name, absent: str) -> str:
+        if not name:
+            return f'<span class="{absent}">{"not exported" if weld and absent == "ndt-na" else "none"}</span>'
+        return f'<span class="ndt-file">{_esc(_leaf(name))}</span>'
+
+    extra = ''.join(f'<div class="ndt-file ndt-dim">{_esc(_leaf(f))}</div>'
+                    for f in spares)
+    return (f'<tr><td>{_esc(label)}</td>'
+            f'<td>{cell(scan, "ndt-none")}{extra}</td>'
+            f'<td>{cell(data, "ndt-na" if weld else "ndt-none")}</td></tr>')
+
+
+def _leaf(path: str) -> str:
+    return str(path or '').replace(chr(92), '/').rpartition('/')[2]
+
+
+def heading(order: str, down: bool) -> str:
+    """The column headings, with the sortable ones saying so."""
+    def sortable(key: str, label: str) -> str:
+        on = ' on ' + ('down' if down else 'up') if key == order else ''
+        return (f'<div class="ndt-sort{on}" data-ndt-sort="{key}">{label}'
+                f'<span class="ndt-arrow"></span></div>')
+
+    return ('<div class="ndt-grid-head">'
+            + sortable('joint', 'Joint')
+            + ''.join(f'<div>{_esc(naming.LINES[w])}</div>'
+                      for w in gather.OWED)
+            + '<div>Girth welds</div>'
+            + sortable('files', 'Files')
+            + '</div>')
+
+
+LEGEND = (
+    '<div class="ndt-legend">'
+    '<span class="ndt-key"><i style="background:#1f6b4d"></i>'
+    'scan and export in</span>'
+    '<span class="ndt-key"><i style="background:#8a6100"></i>'
+    'one half owed</span>'
+    '<span class="ndt-key"><i style="border:1px dashed #a32b23"></i>'
+    'nothing received</span>'
+    '<span class="ndt-key"><i style="background:#eef2f7;'
+    'border:1px solid #c9d6e6"></i>weld scan in</span>'
+    '</div>')

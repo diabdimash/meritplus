@@ -167,6 +167,109 @@ CSS = """
 .ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
 .ndt-fig.done .ndt-fig-n { color: #2f7d5f; }
 .ndt-fig.owed .ndt-fig-n { color: #9c6329; }
+
+/* ------------------------------------------------------------ the grid
+   One row per joint, not four. A cell per tube holding two badges: the
+   letter says which file, the number says how many arrived, and the colour
+   says whether the pair is complete. A dashed outline is the one that never
+   came, which is the thing being looked for and so is the thing that must be
+   visible without reading anything. */
+.ndt-grid { font-size: .8rem; }
+.ndt-grid-head, .ndt-jrow {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.5fr) repeat(4, minmax(96px, 1fr))
+                         minmax(140px, 1.5fr) 64px;
+  align-items: center; gap: 10px; padding: 0 12px;
+}
+.ndt-grid-head {
+  position: sticky; top: 0; z-index: 2; background: var(--surface);
+  border-bottom: 1px solid var(--border); padding-top: 8px;
+  padding-bottom: 8px; font-size: .66rem; font-weight: 640;
+  letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted);
+}
+.ndt-jrow {
+  min-height: 44px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
+}
+.ndt-jrow:hover { background: var(--surface-sunken); }
+
+/* The joint's own cell: a caret, a dot for how it stands, and the name. */
+.ndt-jname {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  font-weight: 600; min-width: 0;
+}
+.ndt-caret {
+  width: 0; height: 0; flex: none;
+  border-left: 5px solid var(--text-faint);
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+  transition: transform .12s ease;
+}
+.ndt-jrow.open .ndt-caret { transform: rotate(90deg); }
+.ndt-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.ndt-dot.done { background: #1f6b4d; }
+.ndt-dot.part { background: #8a6100; }
+.ndt-dot.none { background: #a32b23; }
+.ndt-jid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A tube: one button holding the scan badge and the export badge. One button
+   rather than two, because the pair is the unit of evidence -- a scan with no
+   export proves nothing -- and because a handler per badge is twice as many
+   handlers for no more meaning. */
+.ndt-pair {
+  display: inline-flex; gap: 3px; padding: 3px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--surface);
+  cursor: pointer; font: inherit;
+}
+.ndt-pair:hover { border-color: var(--text-faint); }
+.ndt-b {
+  min-width: 28px; height: 20px; display: inline-flex; align-items: center;
+  justify-content: center; border-radius: 3px; font-size: .64rem;
+  font-weight: 650; border: 1px solid transparent;
+}
+.ndt-b.both { background: #1f6b4d; border-color: #1f6b4d; color: #fff; }
+.ndt-b.half { background: #8a6100; border-color: #8a6100; color: #fff; }
+.ndt-b.gone {
+  background: var(--surface); border: 1px dashed #a32b23; color: #a32b23;
+}
+
+/* The welds, as three places along the joint. Grey when nothing was taken
+   there, which is not an error: how many welds a joint needs is not knowable
+   from a filename. */
+.ndt-welds { display: flex; gap: 5px; }
+.ndt-chip {
+  min-width: 34px; text-align: center; padding: 2px 6px; border-radius: 3px;
+  font-size: .62rem; font-weight: 640; letter-spacing: .03em;
+  background: var(--surface-sunken); color: var(--text-faint);
+  border: 1px solid transparent;
+}
+.ndt-chip.on { background: #eef2f7; border-color: #c9d6e6; color: #1f3a5f; }
+.ndt-jfiles {
+  text-align: right; font-size: .74rem; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One joint opened: every tube and every weld with the filenames written out.
+   This is the old four-row table, kept for the joint somebody is actually
+   looking at rather than paid for on all two hundred. */
+.ndt-jopen {
+  padding: 4px 12px 14px 40px; border-bottom: 1px solid var(--border);
+  background: var(--surface-sunken);
+}
+.ndt-jopen table { width: 100%; border-collapse: collapse; }
+.ndt-jopen th {
+  text-align: left; font-size: .62rem; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--text-faint); font-weight: 640;
+  padding: 6px 10px 4px 0;
+}
+.ndt-jopen td { padding: 3px 10px 3px 0; vertical-align: baseline; }
+.ndt-jopen .ndt-none { color: #a32b23; }
+.ndt-jopen .ndt-na { color: var(--text-faint); }
+
+.ndt-legend {
+  display: flex; gap: 16px; flex-wrap: wrap; justify-content: flex-end;
+  font-size: .68rem; color: var(--text-faint); padding: 8px 12px 0;
+}
+.ndt-key { display: inline-flex; align-items: center; gap: 5px; }
+.ndt-key i { width: 9px; height: 9px; border-radius: 2px; display: block; }
 </style>
 """
 
@@ -195,166 +298,6 @@ def _cell(filename: Optional[str]) -> str:
 #: rather than worked out per row: it is a fact about the whole answer, not
 #: about any one joint, and asking it 240 times would be asking it 240 times.
 _several_rigs = False
-
-
-def joints_table(matches: List, found: gather.Gathering,
-                 only_unfinished: bool, on_pick,
-                 order: str = 'joint', down: bool = False) -> None:
-    """
-    One row per joint per tube. Four rows a joint, always.
-
-    Written as one piece of markup with a single delegated handler rather than
-    as elements carrying their own. Sixty joints is two hundred and forty rows,
-    and two hundred and forty NiceGUI elements each with a click handler is how
-    this page would come to take a second to draw.
-    """
-    global _several_rigs
-    _several_rigs = len({m.riser.rig for m in matches
-                         if getattr(m, 'placed', False) and m.riser.rig}) > 1
-
-    shown = in_order([m for m in matches
-                      if not only_unfinished or not m.joint.complete],
-                     order, down)
-    if not shown:
-        ui.label('Nothing to show. Every joint reported here is complete.') \
-            .classes('ndt-dim text-sm')
-        return
-
-    rows = []
-    for placed in shown:
-        joint = placed.joint
-        for at, what in enumerate(gather.OWED):
-            piece = joint.pieces.get(what)
-            first = ' ndt-first' if at == 0 else ''
-            spot = _joint_cell(placed, joint) if at == 0 else ''
-            state = ('<span class="ndt-pill on">have</span>' if piece
-                     and piece.complete else
-                     '<span class="ndt-pill off">no</span>')
-            spare = (f'<span class="ndt-dim"> +{len(piece.spares)} spare</span>'
-                     if piece and piece.spares else '')
-            rows.append(
-                f'<tr class="ndt-row{first}">'
-                f'{spot}'
-                f'<td>{_esc(naming.LINES[what])}</td>'
-                f'<td>{state}</td>'
-                f'<td>{_cell(piece.scan if piece else None)}</td>'
-                f'<td>{_cell(piece.data if piece else None)}</td>'
-                f'<td class="ndt-num ndt-dim">{piece.scan_no if piece else ""}'
-                f'{spare}</td>'
-                f'</tr>')
-
-    ui.html(
-        '<div class="ndt-scroll"><table class="ndt-table"><thead><tr>'
-        + _heading('Joint', 'joint', order, down)
-        + '<th>Line</th>'
-        + _heading('', 'state', order, down)
-        + '<th>Scan file</th><th>Data export</th>'
-        + _heading('Scan', 'files', order, down)
-        + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
-
-
-def _on_merit(placed) -> str:
-    """Why a joint could not be placed, said under its name."""
-    if getattr(placed, 'placed', False):
-        return ''
-    return f'<div class="ndt-gone">{_esc(placed.how)}</div>'
-
-
-def _joint_cell(placed, joint: gather.Joint, span: int = 4) -> str:
-    """
-    What this joint is called, written once and spanning its four rows.
-
-    Merit's number is the heading once there is one, and what the files called
-    it goes underneath. It was the other way round, which read badly in the
-    case it most needed to read well: three spellings of joint AMS-114, two of
-    them mistyped, merged into one joint and headed AM-114 because that was
-    the first spelling seen. The heading was the typo and the truth was the
-    small grey line under it.
-    """
-    filed = joint.id
-    if len(joint.spellings) > 1:
-        filed = ', '.join(sorted(joint.spellings))
-
-    if getattr(placed, 'placed', False):
-        head = placed.riser.number or joint.id
-        under = ''
-        # Which rig, when the answer needs it. A joint number is only unique
-        # within a rig, so with several read at once "joint AMS-026" is half
-        # an answer.
-        if placed.riser.rig and _several_rigs:
-            under = f'<div class="ndt-asfiled">{_esc(placed.riser.rig)}</div>'
-        if filed.upper() != head.upper():
-            under += f'<div class="ndt-asfiled">files say {_esc(filed)}</div>'
-    else:
-        head = joint.id
-        under = _on_merit(placed)
-        if len(joint.spellings) > 1:
-            under += (f'<div class="ndt-asfiled">also typed '
-                      f'{_esc(filed)}</div>')
-
-    return (f'<td class="ndt-joint" rowspan="{span}">{_esc(head)}{under}</td>')
-
-
-def welds_table(matches: List, order: str = 'joint',
-                down: bool = False) -> None:
-    """
-    The girth welds, on their own and grouped by joint.
-
-    Apart from the lines because their number is not fixed: a joint may have
-    one weld or six, and how many it ought to have is not knowable from a
-    filename. Mixed into the table above they would either stretch every joint
-    to the length of the worst one or be truncated, and both hide something.
-
-    Grouped by joint because ungrouped it was a list of six hundred filenames
-    in filename order, which is the same information the folder already had.
-    The joint is written once and spans its welds, so the question "what has
-    this joint got" is answered by looking at one block.
-    """
-    rows = []
-    for placed in in_order(matches, order, down):
-        welds = sorted(placed.joint.welds,
-                       key=lambda w: (_PLACE_ORDER.get(w.where or '', 9),
-                                      w.scan_no))
-        if not welds:
-            # Listed anyway, saying it has none. A joint that appears in the
-            # lines table and not here reads as a joint that is not in the
-            # campaign, when what is true is that nobody has welded it yet --
-            # and "no girth welds" is the answer somebody came for.
-            rows.append(
-                f'<tr class="ndt-row ndt-first">'
-                f'{_joint_cell(placed, placed.joint, span=1)}'
-                f'<td class="ndt-dim" colspan="4">no girth welds</td>'
-                f'<td></td></tr>')
-            continue
-        for at, weld in enumerate(welds):
-            spot = (_joint_cell(placed, placed.joint, span=len(welds))
-                    if at == 0 else '')
-            state = ('<span class="ndt-pill on">have</span>' if weld.complete
-                     else '<span class="ndt-pill off">no scan</span>')
-            first = ' ndt-first' if at == 0 else ''
-            rows.append(
-                f'<tr class="ndt-row{first}">'
-                f'{spot}'
-                f'<td>{_esc(weld.part)}</td>'
-                f'<td class="ndt-dim">{_esc(weld.component or "unplaced")}</td>'
-                f'<td class="ndt-num ndt-dim">{_esc(weld.scan_no)}</td>'
-                f'<td>{state}</td>'
-                f'<td>{_cell(weld.scan)}</td>'
-                f'</tr>')
-    if not rows:
-        ui.label('No girth welds in this campaign.').classes('ndt-dim text-sm')
-        return
-    ui.html(
-        '<div class="ndt-scroll"><table class="ndt-table"><thead><tr>'
-        + _heading('Joint', 'joint', order, down)
-        + '<th>Weld</th><th>Component</th><th>Scan</th>'
-        + _heading('', 'state', order, down)
-        + '<th>Scan file</th>'
-        + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
-
-
-#: Along the joint, box to pin, rather than alphabetically.
-_PLACE_ORDER = {'BOX': 0, 'MID': 1, 'PIN': 2}
 
 
 def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:
@@ -454,6 +397,9 @@ WIRING = """
   document.addEventListener('click', function (e) {
     var sort = e.target.closest && e.target.closest('[data-ndt-sort]');
     if (sort) { emitEvent('ndt_sort', sort.dataset.ndtSort); return; }
+
+    var open = e.target.closest && e.target.closest('[data-ndt-open]');
+    if (open) { emitEvent('ndt_open', open.dataset.ndtOpen); return; }
 
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }

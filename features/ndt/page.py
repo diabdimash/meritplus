@@ -37,7 +37,7 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import (dropzone, gather, layout, match, naming,
+from features.ndt import (dropzone, gather, grid, layout, match, naming,
                           report)
 from features.ndt import edits as corrections
 from ui.controls import group, hint, row, section
@@ -71,6 +71,7 @@ def create_ndt_page():
             'down': False,
             'look': '',       # the joint being searched for
             'open': {},       # which sections are unfolded
+            'opened': set(),  # which joints are expanded
             'hide_done': False,
             'owner': mine.id,
         }
@@ -85,6 +86,7 @@ def create_ndt_page():
     state.setdefault('order', 'joint')
     state.setdefault('down', False)
     state.setdefault('look', '')
+    state.setdefault('opened', set())
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -293,6 +295,21 @@ def _folded(state: dict, said):
     key = str(said.get('id') or '')
     if key:
         state.setdefault('open', {})[key] = bool(said.get('open'))
+
+
+def _opened(state: dict, joint_id):
+    """
+    A joint was clicked: show its detail, or put it away again.
+
+    Kept on the session like everything else on this page, so a correction
+    made inside an open joint does not close the joint it was made in.
+    """
+    key = str(joint_id or '')
+    if not key:
+        return
+    opened = state.setdefault('opened', set())
+    opened.discard(key) if key in opened else opened.add(key)
+    _draw(state)
 
 
 def _sorted_by(state: dict, column):
@@ -802,9 +819,6 @@ def _tables(state: dict, found: gather.Gathering):
             ui.input(placeholder='find a joint or a file',
                      value=state['look'],
                      on_change=lambda e: _set(state, 'look', e.value))                 .props('outlined dense clearable hide-bottom-space')                 .style('min-width: 210px')
-            ui.toggle({'lines': 'Lines', 'welds': 'Girth welds'},
-                      value=state['view'],
-                      on_change=lambda e: _set(state, 'view', e.value))                 .props('dense unelevated no-caps')
             ui.checkbox('Only unfinished', value=state['hide_done'],
                         on_change=lambda e: _set(state, 'hide_done', e.value))                 .props('dense')
 
@@ -819,12 +833,28 @@ def _tables(state: dict, found: gather.Gathering):
             if state['look']:
                 hint(f'{len(shown)} of {len(_shown(state))} joints match '
                      f'"{state["look"]}".')
-            order, down = state['order'], state['down']
-            if state['view'] == 'welds':
-                report.welds_table(shown, order, down)
-            else:
-                report.joints_table(shown, found, state['hide_done'], None,
-                                    order, down)
+            _grid(state, shown)
+
+
+def _grid(state: dict, shown):
+    """
+    Every joint as one row, and the opened ones with their detail under them.
+
+    One block of markup with one delegated handler. Two hundred and twenty-five
+    joints is two hundred and twenty-five rows and about fourteen hundred
+    badges, which is nothing as markup and would be a page that never draws as
+    widgets. This page has been broken that way once already.
+    """
+    wanted = [m for m in shown
+              if not state['hide_done'] or not m.joint.complete]
+    if not wanted:
+        ui.label('Nothing to show. Every joint reported here is complete.')             .classes('ndt-dim text-sm')
+        return
+    ordered = report.in_order(wanted, state['order'], state['down'])
+    ui.html('<div class="ndt-scroll"><div class="ndt-grid">'
+            + grid.heading(state['order'], state['down'])
+            + grid.rows(ordered, state['opened'])
+            + '</div></div>' + grid.LEGEND)
 
 
 def _looked_for(state: dict, matches):
@@ -914,6 +944,8 @@ def _fix_wiring(state: dict):
           lambda event: _sorted_by(state, getattr(event, 'args', None)))
     ui.on('ndt_fold',
           lambda event: _folded(state, getattr(event, 'args', None)))
+    ui.on('ndt_open',
+          lambda event: _opened(state, getattr(event, 'args', None)))
 
 
 def _open_fix(state: dict, at):

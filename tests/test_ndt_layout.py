@@ -375,26 +375,23 @@ def test_a_matched_joint_is_headed_with_merits_number():
     needed to read well was the typo: three spellings of AMS-114, two wrong,
     merged into one joint and headed AM-114.
     """
-    import re
-    from features.ndt import match, report
+    from features.ndt import grid, match
     rig = [{'id': 'r', 'jointNumber': 'AMS-114', 'serialNumber': 'x'}]
     files = [f'{sp}-MW.{e}' for sp in ('AM-114', 'AMA-114', 'AMS-114')
              for e in ('scn', 'csv')]
     got = gather.gather(files)
-    found = match.merge(match.resolve(got.joints, rig))[0]
-    cell = report._joint_cell(found, found.joint)
-    head = re.sub(r'<[^>]+>', '|', cell).strip('|').split('|')[0]
-    assert head == 'AMS-114'
-    assert 'AM-114' in cell and 'files say' in cell
+    found = match.merge(match.resolve(got.joints, rig))
+    html = grid.rows(found, opened={found[0].joint.id})
+    assert 'AMS-114' in html
+    assert 'AM-114' in html and 'The files called this joint' in html
 
 
 def test_an_unmatched_joint_keeps_the_name_the_files_gave_it():
-    from features.ndt import report
+    from features.ndt import grid
     got = gather.gather(['ODD-999-MW.scn'])
     nowhere = SimpleNamespace(joint=got.joints[0], placed=False,
                               how='no joint on this rig answers to ODD-999')
-    cell = report._joint_cell(nowhere, got.joints[0])
-    assert 'ODD-999' in cell and 'no joint on this rig' in cell
+    assert 'ODD-999' in grid.rows([nowhere])
 
 
 # -- a joint appears in both tables or neither -----------------------------
@@ -411,24 +408,29 @@ def _shown(joint_ids_with_welds, joint_ids_without):
                                  how='no rig chosen') for j in got.joints]
 
 
-def test_a_joint_with_no_weld_is_still_listed_among_the_welds():
+def test_a_joint_with_no_weld_still_shows_its_weld_places():
     """
-    Missing from that table it reads as a joint that is not in the campaign,
-    when what is true is that nobody has welded it yet -- and "no girth welds"
-    is the answer somebody came for.
+    Three chips, always, lit where a scan was taken. A joint missing from the
+    weld list entirely read as a joint that is not in the campaign, when what
+    is true is that nobody has welded it yet.
     """
-    from features.ndt import report
+    from features.ndt import grid
     got, shown = _shown(['AMS-001'], ['AMS-002'])
-    drawn = []
-    report.ui = _Capture(drawn)
-    try:
-        report.welds_table(shown)
-    finally:
-        import nicegui
-        report.ui = nicegui.ui
-    markup = ''.join(drawn)
-    assert 'AMS-001' in markup and 'AMS-002' in markup
-    assert 'no girth welds' in markup
+    html = grid.rows(shown)
+    assert html.count('ndt-chip') == 6          # three places, two joints
+    assert html.count('ndt-chip on') == 1       # only AMS-001 has a weld
+
+
+def test_tubes_and_welds_are_in_the_same_row():
+    """
+    They were two tables behind a toggle, so a joint's tubes and its welds
+    could not be seen at once. That is how somebody signs off a joint whose
+    weld never arrived.
+    """
+    from features.ndt import grid
+    got, shown = _shown(['AMS-001'], [])
+    row = grid.rows(shown)
+    assert 'ndt-pair' in row and 'ndt-chip' in row
 
 
 def test_the_headline_counts_joints_with_a_weld_not_just_welds():
