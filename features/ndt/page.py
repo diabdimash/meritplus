@@ -138,10 +138,16 @@ def _top(state: dict):
     # headings for one page is the thing that was fixed a fortnight ago, and
     # a nicer wording is not worth having it back.
     with ui.element('div').classes('ndt-top w-full'):
-        with ui.element('div').classes('ndt-top-acts'):
-            ui.button('Start over', on_click=lambda: _forget(state))                 .props('flat dense no-caps')
-            ui.button('File to Merit')                 .props('dense no-caps disable')                 .tooltip('Not built yet. The page reads and organises; '
-                         'nothing is sent to Merit.')
+        # Markup, at the size the design gives them. As Quasar buttons they
+        # were a flat link and a filled one, which read as a suggestion and a
+        # command rather than as two things that can be done to the campaign.
+        ui.html('<div class="ndt-top-acts">'
+                '<button type="button" class="ndt-top-btn" data-ndt-forget>'
+                'Start over</button>'
+                '<button type="button" class="ndt-top-btn" disabled '
+                'title="Not built yet. The page reads and organises; '
+                'nothing is sent to Merit.">File to Merit</button>'
+                '</div>')
 
 
 def _card(state: dict, step: str, name: str, key: str, done: bool = False):
@@ -534,7 +540,8 @@ def _forget(state: dict):
 # ---------------------------------------------------------------- the folds
 
 def _fold(state: dict, key: str, name: str, note: str = '',
-          shut_by_default: bool = True, step: str = '', done: bool = False):
+          shut_by_default: bool = True, step: str = '', done: bool = False,
+          flush: bool = False):
     """
     A section that folds, remembering whether somebody had it open.
 
@@ -565,7 +572,8 @@ def _fold(state: dict, key: str, name: str, note: str = '',
             if note:
                 ui.html(f'<span class="ndt-fold-note">'
                         f'{report._esc(note)}</span>')
-        body = ui.element('div').classes('ndt-fold-body')
+        body = ui.element('div').classes(
+            'ndt-fold-body' + (' flush' if flush else ''))
     return body
 
 
@@ -1029,9 +1037,26 @@ def _did_not_count(state: dict, found: gather.Gathering):
     """
     lost = [m for m in _shown(state)
             if not getattr(m, 'placed', False)] if state['matches'] else []
-    piles = {'lost': lost, 'cal': found.calibrations, 'aside': found.review}
+    # A file left out by hand is gone from the piles, because leaving it out
+    # is exactly what the correction did. It is put back here so it can be
+    # seen and taken back: a decision you cannot find is a decision you
+    # cannot undo, and the only way back was an "undo all" that took every
+    # other decision with it.
+    known = {a.filename for a in found.calibrations} |             {a.filename for a in found.review}
+    by_hand = [gather.Aside(filename=f, why='left out by hand')
+               for f in sorted(state['edits'].dropped) if f not in known]
+    piles = {'lost': lost, 'cal': found.calibrations,
+             'aside': list(found.review) + by_hand}
     total = sum(len(v) for v in piles.values())
-    if not total:
+    # A file put right leaves this section: it is read as a scan now, or it
+    # was left out on purpose. So how far through the work somebody is cannot
+    # be counted from what is still here, which is what made the progress bar
+    # sit at nothing however many corrections were made. The ones that have
+    # gone are counted from the corrections themselves, and the section stays
+    # up while any stand, so the record of what was done does not vanish with
+    # the last file it applied to.
+    done = state['edits'].count
+    if not total and not done:
         return
 
     # Fixed order, always, so an index is stable. Only the files have one; an
@@ -1043,30 +1068,56 @@ def _did_not_count(state: dict, found: gather.Gathering):
         if key != 'lost':
             held.extend(piles[key])
 
-    tab = state.get('tab') or next(k for k, _ in TABS if piles[k])
+    tab = state.get('tab') or next((k for k, _ in TABS if piles[k]),
+                                   TABS[0][0])
     if not piles.get(tab):
         tab = next((k for k, _ in TABS if piles[k]), tab)
 
-    done = sum(1 for a in held if state['edits'].touched(a.filename))
-    note = f'{done} of {total} put right' if done else ''
+    # Everything that ever needed a decision: what is still waiting, plus
+    # what has been dealt with and left.
+    waiting = sum(1 for a in held if not state['edits'].touched(a.filename))
+    waiting += sum(1 for m in lost
+                   if m.joint.id not in state['edits'].riser)
+    asked = done + waiting
 
-    with _fold(state, 'aside', f'DID NOT COUNT ({total})', note,
-               shut_by_default=False):
+    with _fold(state, 'aside', 'Did not count', _aside_note(total, done),
+               shut_by_default=False, flush=True):
+        if done:
+            # How far through the correcting somebody is. Forty files to put
+            # right with nothing saying how many are left is forty files with
+            # no end in sight.
+            ui.html('<div class="ndt-progress">'
+                    f'<span class="ndt-progress-said">{done} of {asked} put '
+                    f'right</span><span class="ndt-progress-bar">'
+                    f'<i style="width:{round(done / asked * 100)}%"></i>'
+                    '</span></div>')
+
         with ui.element('div').classes('ndt-tabs'):
             for key, label in TABS:
                 if not piles[key]:
                     continue
                 ui.html(f'<button class="ndt-tab{" on" if key == tab else ""}" '
                         f'type="button" data-ndt-tab="{key}">'
-                        f'{report._esc(label)} <b>{len(piles[key])}</b>'
-                        f'</button>')
-        hint(WHY[tab])
-        if tab == 'lost':
-            for placed in lost:
-                _unplaced_row(state, placed)
-        else:
-            report.aside_table(list(piles[tab]), state['edits'],
-                               offsets[tab], state['sizes'])
+                        f'{report._esc(label)}'
+                        f'<span>{len(piles[key])}</span></button>')
+
+        with ui.element('div').classes('ndt-aside-body'):
+            ui.html(f'<p class="ndt-aside-why">{report._esc(WHY[tab])}</p>')
+            if not piles[tab]:
+                ui.html('<div class="ndt-aside-list"><div class="ndt-aside-'
+                        'none">Nothing left here. Every one has been put '
+                        'right.</div></div>')
+            elif tab == 'lost':
+                _unplaced_list(state, lost)
+            else:
+                report.aside_table(list(piles[tab]), state['edits'],
+                                   offsets[tab], state['sizes'])
+
+
+def _aside_note(total: int, done: int) -> str:
+    """What the section says while it is shut."""
+    said = f'{total} file{"" if total == 1 else "s"} did not count'
+    return f'{said} · {done} put right' if done else said
 
 
 def _tab_chosen(state: dict, key):
@@ -1074,28 +1125,37 @@ def _tab_chosen(state: dict, key):
     _draw(state)
 
 
-def _unplaced_row(state: dict, placed):
+def _unplaced_list(state: dict, lost) -> None:
     """
-    One unplaced joint, with the choice behind a button rather than on it.
+    The joints no chosen rig has, in the same list as the files beside them.
 
-    A select of every joint on the rig is four hundred options. Drawn once per
-    unplaced joint that is thousands of options in a single update, which is
-    the same way the set-aside list used to break the page.
+    Markup, like the other two tabs and for the same reason: this was a row of
+    Quasar widgets per joint, and a select of every joint on the rig is four
+    hundred options drawn once per unplaced joint. That is the shape that
+    stalled the renderer and lost a campaign.
     """
-    joint = placed.joint
-    chosen = state['edits'].riser.get(joint.id)
-    with ui.element('div').style(
-            'display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; '
-            'padding: 6px 0; border-bottom: 1px solid var(--border);'):
-        ui.label(joint.id).classes('font-medium').style('min-width: 210px')
-        ui.label(f'{joint.files} file{"" if joint.files == 1 else "s"}')             .classes('text-xs ndt-dim').style('min-width: 60px')
-        ui.label(placed.how).classes('text-xs ndt-dim').style('min-width: 230px')
-        if chosen:
-            ui.label(_riser_choices(state).get(chosen, chosen))                 .classes('text-xs')
-        ui.button('Which joint is it?',
-                  on_click=lambda j=joint.id: _choose_riser(state, j))             .props('flat dense no-caps')
-        ui.button('Not a joint',
-                  on_click=lambda j=joint.id: _disown(state, j))             .props('flat dense no-caps')
+    rows = []
+    for placed in lost:
+        joint = placed.joint
+        chosen = state['edits'].riser.get(joint.id)
+        said = (_riser_choices(state).get(chosen, chosen) if chosen
+                else placed.how)
+        rows.append(
+            f'<div class="ndt-aside-row{" done" if chosen else ""}">'
+            f'<div class="ndt-aside-line">'
+            f'<span class="ndt-aside-what">'
+            f'<span class="ndt-aside-name">{report._esc(joint.id)}</span>'
+            f'<span class="ndt-aside-where">{joint.files} file'
+            f'{"" if joint.files == 1 else "s"}</span></span>'
+            f'<span class="ndt-aside-size"></span>'
+            f'<span class="ndt-aside-why" title="{report._esc(said)}">'
+            f'{report._esc(said)}</span>'
+            f'<button type="button" class="ndt-act'
+            f'{" undo" if chosen else ""}" '
+            f'data-ndt-riser="{report._esc(joint.id)}">'
+            f'{"Change it" if chosen else "Which joint is it?"}</button>'
+            f'</div></div>')
+    ui.html('<div class="ndt-aside-list">' + ''.join(rows) + '</div>')
 
 
 def _choose_riser(state: dict, joint_id: str):
@@ -1280,6 +1340,23 @@ def _noted(state: dict, key: str, value):
     state[key] = value
 
 
+def _undo_one(state: dict, at):
+    """
+    Take one correction back off, by the index the button carried.
+
+    Guarded rather than trusted, like the fix button beside it: the row was
+    drawn against a list a redraw may since have replaced, so a stale click
+    has to do nothing rather than undo whichever file now holds that place.
+    """
+    held = state.get('asides') or []
+    try:
+        which = held[int(at)]
+    except (TypeError, ValueError, IndexError):
+        return
+    state['edits'].clear(which.filename)
+    _rematch(state)
+
+
 def _undo_all(state: dict):
     state['edits'] = corrections.Edits()
     _rematch(state)
@@ -1310,6 +1387,11 @@ def _fix_wiring(state: dict):
     ui.on('ndt_shape',
           lambda event: _use_shape(state, getattr(event, 'args', None)))
     ui.on('ndt_useall', lambda _event: _use_all(state))
+    ui.on('ndt_undo',
+          lambda event: _undo_one(state, getattr(event, 'args', None)))
+    ui.on('ndt_riser',
+          lambda event: _choose_riser(state, str(getattr(event, 'args', '')
+                                                 or '')))
     ui.on('ndt_look',
           lambda event: _noted(state, 'look',
                                str(getattr(event, 'args', '') or '')))

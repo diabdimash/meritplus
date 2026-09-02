@@ -62,8 +62,7 @@ CSS = """
 .ndt-pill.on { background: #2f7d5f; border-color: #2f7d5f; color: #fff; }
 .ndt-pill.off { background: #b4232a; border-color: #b4232a; color: #fff; }
 .ndt-pill.part { background: #9c6329; border-color: #9c6329; color: #fff; }
-.ndt-act { font-size: .72rem; color: var(--accent, #2c5f8a); cursor: pointer;
-           text-decoration: underline; }
+
 
 /* The folder tree. Markup with one delegated handler, and opening a folder is
    a <details> the browser handles by itself: a tree that asked the server on
@@ -671,22 +670,126 @@ CSS = """
   font-size: .64rem; font-weight: 640; letter-spacing: .09em;
   text-transform: uppercase; color: var(--text-faint);
 }
-.ndt-top-acts { margin-left: auto; display: flex; gap: 8px; }
+/* The acts are emitted through ui.html, which wraps them in a div of its
+   own; without this that wrapper is the flex item and the margin that
+   pushes them to the right edge has nothing to push. They sat left. */
+.ndt-top > div { display: contents; }
+.ndt-top-acts { margin-left: auto; display: flex; align-items: center;
+                gap: 10px; }
 
 /* One section for everything that did not count, with a tab per reason.
    Three lists competing with each other and with the answer was three
    scrolls past reference material. */
-.ndt-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+/* ------------------------------------------------- what did not count
+   One section with a tab each, rather than three sections competing with
+   each other and with the answer. The body sets its own padding block by
+   block, so the fold gives it none. */
+.ndt-fold-body.flush { padding: 0; }
+.ndt-tabs { display: flex; gap: 7px; flex-wrap: wrap; padding: 12px 16px 0; }
 .ndt-tab {
-  font: inherit; font-size: .74rem; cursor: pointer; padding: 4px 11px;
+  font: inherit; font-size: .77rem; cursor: pointer; padding: 5px 11px;
   border-radius: 999px; border: 1px solid var(--border);
   background: var(--surface); color: var(--text-muted);
 }
-.ndt-tab:hover { border-color: var(--text-faint); }
+.ndt-tab:hover { border-color: var(--border-strong); color: var(--text); }
 .ndt-tab.on {
   background: var(--accent); border-color: var(--accent); color: #fff;
 }
-.ndt-tab b { font-weight: 650; }
+.ndt-tab span {
+  font-variant-numeric: tabular-nums; font-size: .72rem; margin-left: 4px;
+  color: var(--text-faint);
+}
+.ndt-tab.on span { color: rgba(255, 255, 255, .75); }
+.ndt-aside-body { padding: 12px 16px 16px; }
+.ndt-aside-why {
+  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
+  margin: 0 0 10px;
+}
+/* How far through the correcting somebody is. Forty files to put right with
+   nothing saying how many are left is forty files with no end in sight. */
+.ndt-progress {
+  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.ndt-progress-said {
+  font-size: .75rem; color: var(--text-muted); white-space: nowrap;
+}
+.ndt-progress-bar {
+  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
+  background: var(--surface-sunken); overflow: hidden;
+}
+.ndt-progress-bar i {
+  display: block; height: 100%; border-radius: 3px; background: var(--accent);
+}
+/* The list itself: markup with one delegated handler, in a box of its own so
+   a long one scrolls inside the section rather than growing it. */
+.ndt-aside-list {
+  max-height: 320px; overflow-y: auto; border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.ndt-aside-row { border-bottom: 1px solid var(--border-soft, #f1f3f5); }
+.ndt-aside-row:last-child { border-bottom: 0; }
+.ndt-aside-row.done { opacity: .55; }
+.ndt-aside-line {
+  display: flex; align-items: center; gap: 12px; padding: 8px 11px;
+}
+.ndt-aside-what { min-width: 0; flex: 1 1 44%; }
+.ndt-aside-name {
+  display: block; font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: .76rem; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ndt-aside-where {
+  display: block; font-size: .7rem; color: var(--text-faint); margin-top: 1px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-aside-size {
+  flex: none; width: 56px; text-align: right; font-size: .73rem;
+  color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+.ndt-aside-why {
+  min-width: 0; flex: 1 1 42%; font-size: .73rem; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-act {
+  flex: none; height: 27px; padding: 0 11px; border-radius: 5px;
+  cursor: pointer; font-family: inherit; font-size: .75rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--accent); white-space: nowrap;
+}
+.ndt-act:hover { border-color: var(--accent); }
+/* A file already put right offers the way back rather than the way in. */
+.ndt-act.undo { color: var(--text-faint); }
+.ndt-aside-none {
+  padding: 24px 12px; text-align: center; font-size: .78rem;
+  color: var(--text-faint);
+}
+
+/* --------------------------------------------------- the page's own acts
+   Markup, at the size the design gives them. As Quasar buttons they were a
+   flat link and a filled one, which read as a suggestion and a command
+   rather than as two things that can be done to the campaign. */
+.ndt-top-btn {
+  height: 34px; padding: 0 15px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: .82rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted); white-space: nowrap;
+}
+.ndt-top-btn:hover { background: var(--surface-sunken); color: var(--text); }
+.ndt-top-btn.go {
+  padding: 0 16px; font-weight: 500;
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+.ndt-top-btn.go:hover { background: var(--accent); color: #fff; }
+/* Shown rather than hidden while the filing half is unbuilt: a tool that
+   does not say where it stops is one people assume has done the rest. */
+.ndt-top-btn[disabled] {
+  border-color: var(--border-strong); background: var(--surface-sunken);
+  color: #b9bfc6; cursor: not-allowed; font-weight: 500; padding: 0 16px;
+}
+.ndt-top-btn[disabled]:hover {
+  background: var(--surface-sunken); color: #b9bfc6;
+}
 
 /* How many, beside a heading that would otherwise make somebody scroll to
    the bottom to find out. */
@@ -772,34 +875,43 @@ def aside_table(items: List[gather.Aside], edits, offset: int = 0,
     controls for correcting a file live in a single dialog that is opened for
     one file at a time. Two selects exist on this page instead of a hundred and
     fifty.
+
+    The name carries the folder under it rather than beside it. Two files
+    called SCAN001.scn are told apart by where they sat and by nothing else,
+    and a column wide enough for a path is a column that leaves no room for
+    the reason the file is in this list.
     """
-    rows = []
-    for at, item in enumerate(items):
-        plain = item.filename.replace(chr(92), '/')
-        state = ''
-        if edits.touched(item.filename):
-            state = ('<span class="ndt-pill on">put right</span>'
-                     if item.filename not in edits.dropped else
-                     '<span class="ndt-pill">left out</span>')
-        rows.append(
-            f'<tr>'
-            f'<td><span class="ndt-file" title="{_esc(plain)}">'
+    ui.html('<div class="ndt-aside-list">'
+            + ''.join(_aside_row(item, edits, at + offset, sizes)
+                      for at, item in enumerate(items))
+            + '</div>')
+
+
+def _aside_row(item: gather.Aside, edits, at: int,
+               sizes: Optional[Dict[str, int]]) -> str:
+    plain = item.filename.replace(chr(92), '/')
+    fixed = edits.touched(item.filename)
+    said = item.why
+    if fixed:
+        said = ('left out by hand' if item.filename in edits.dropped
+                else 'put right')
+    # What the button does next is what it says. A file already corrected
+    # offers the way back, because the only thing left to do to it is undo.
+    act = (f'<button type="button" class="ndt-act undo" '
+           f'data-ndt-undo="{at}">Undo</button>' if fixed else
+           f'<button type="button" class="ndt-act" '
+           f'data-ndt-fix="{at}">Put it right</button>')
+    return (f'<div class="ndt-aside-row{" done" if fixed else ""}">'
+            f'<div class="ndt-aside-line">'
+            f'<span class="ndt-aside-what">'
+            f'<span class="ndt-aside-name" title="{_esc(plain)}">'
             f'{_esc(item.shown)}</span>'
-            + (f'<div class="ndt-dim">{_esc(item.folder)}</div>'
-               if item.folder else '')
-            + f'</td>'
-            f'<td class="ndt-num ndt-dim">{_esc(_size(sizes, item.filename))}'
-            f'</td>'
-            f'<td class="ndt-dim">{_esc(item.why)}</td>'
-            f'<td>{state}</td>'
-            f'<td><button class="ndt-act" type="button" '
-            f'data-ndt-fix="{at + offset}">put it right</button></td>'
-            f'</tr>')
-    ui.html(
-        '<div class="ndt-scroll"><table class="ndt-table">'
-        '<thead><tr><th>File</th><th>Size</th><th>Why</th>'
-        '<th></th><th></th></tr></thead>'
-        '<tbody>' + ''.join(rows) + '</tbody></table></div>')
+            f'<span class="ndt-aside-where">{_esc(item.folder)}</span>'
+            f'</span>'
+            f'<span class="ndt-aside-size">{_esc(_size(sizes, item.filename))}'
+            f'</span>'
+            f'<span class="ndt-aside-why" title="{_esc(said)}">{_esc(said)}'
+            f'</span>{act}</div></div>')
 
 
 #: One delegated handler for every "put it right" button on the page. The
@@ -870,6 +982,12 @@ WIRING = """
       emitEvent('ndt_useall', 1);
       return;
     }
+
+    var undo = e.target.closest && e.target.closest('[data-ndt-undo]');
+    if (undo) { emitEvent('ndt_undo', undo.dataset.ndtUndo); return; }
+
+    var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
+    if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
 
     var only = e.target.closest && e.target.closest('[data-ndt-only]');
     if (only) {

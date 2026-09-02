@@ -767,3 +767,41 @@ def test_the_search_is_remembered_without_redrawing_the_table():
         mod._draw = real
     assert state == {'look': 'ams-01', 'hide_done': True}
     assert drawn == [], 'the browser is already showing it'
+
+
+# -- what did not count ----------------------------------------------------
+
+def test_the_section_says_how_much_did_not_count_and_how_much_is_put_right():
+    from features.ndt import page
+    assert page._aside_note(9, 0) == '9 files did not count'
+    assert page._aside_note(1, 0) == '1 file did not count'
+    assert page._aside_note(8, 1) == '8 files did not count · 1 put right'
+
+
+def test_a_correction_taken_back_off_by_the_index_it_carried():
+    """
+    Guarded rather than trusted: the row was drawn against a list a redraw may
+    since have replaced, so a stale click has to do nothing rather than undo
+    whichever file now holds that place.
+    """
+    from features.ndt import page
+    import features.ndt.page as mod
+    from features.ndt import edits as corrections
+    fixes = corrections.Edits()
+    fixes.dropped.add('a/notes.txt')
+    state = {'asides': [SimpleNamespace(filename='a/notes.txt')],
+             'edits': fixes}
+    again = []
+    real = mod._rematch
+    mod._rematch = lambda st: again.append(st)
+    try:
+        page._undo_one(state, '4')          # nothing at that index
+        assert fixes.dropped == {'a/notes.txt'}
+        assert again == []
+        page._undo_one(state, None)         # nothing at all
+        assert fixes.dropped == {'a/notes.txt'}
+        page._undo_one(state, '0')
+        assert fixes.dropped == set()
+        assert len(again) == 1
+    finally:
+        mod._rematch = real
