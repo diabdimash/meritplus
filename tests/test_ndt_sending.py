@@ -1,0 +1,247 @@
+"""
+Running a joint's scans up to Merit.
+
+The failures worth testing here are the quiet ones: a save that goes ahead
+after an upload failed, a run that reports itself done when a step did not,
+and the second sign-in turning out to be the first person again.
+"""
+
+import pytest
+
+from features.ndt import filing, gather, sending
+
+
+class FakeApi:
+    """Merit, as much of it as sending.py touches."""
+
+    def __init__(self, upload=True, save=(True, ''), status=(True, '')):
+        self.upload_ok = upload
+        self.save_answer = save
+        self.status_answer = status
+        self.uploaded = []
+        self.saved = []
+        self.statuses = []
+        self._n = 0
+
+    def upload_inspection_file(self, name, blob):
+        self.uploaded.append((name, blob))
+        if self.upload_ok is False:
+            return None
+        if isinstance(self.upload_ok, int) and \
+                not isinstance(self.upload_ok, bool):
+            # Fail on the nth file, to test a run that breaks part way.
+            self._n += 1
+            if self._n > self.upload_ok:
+                return None
+        return f'stored-{len(self.uploaded)}'
+
+    def save_inspection(self, payload):
+        self.saved.append(payload)
+        return self.save_answer
+
+    def change_inspection_status(self, ident, status, notify='-1'):
+        self.statuses.append((ident, status))
+        return self.status_answer
+
+
+INSPECTION = {'inspection': {'id': 'i-1', 'components': {}}}
+
+
+def ready(names, ident='i-1'):
+    joint = gather.gather(names).joints[0]
+    return filing.to_file(joint, ident)
+
+
+def bytes_for(_path):
+    return b'some bytes'
+
+
+# -- the happy path, and what it leaves behind -----------------------------
+
+def test_a_joint_goes_up_and_stops_at_pending():
+    """
+    Confirming is somebody else's to do. A tool that does both halves has not
+    recorded a second opinion; it has recorded one person pressing a button
+    twice.
+    """
+    api = FakeApi()
+    out = sending.send(api, INSPECTION,
+                       ready(['AMS-001-MW.scn', 'AMS-001-MW.csv']), bytes_for)
+    assert out.ok
+    assert [n for n, _b in api.uploaded] == ['AMS-001-MW.scn',
+                                             'AMS-001-MW.csv']
+    assert api.statuses == [('i-1', filing.PENDING)]
+    assert [s.what for s in out.steps] == [
+        'uploaded 2 files', 'saved the inspection', 'submitted for confirming']
+
+
+def test_what_was_saved_carries_the_stored_names():
+    api = FakeApi()
+    sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    ndt = api.saved[0]['components']['mainTube']['subComponents']['zndt']
+    assert [a['generatedFilename'] for a in ndt['attachments']] == ['stored-1']
+    assert [a['originalFilename'] for a in ndt['attachments']] \
+        == ['AMS-001-MW.scn']
+
+
+def test_the_size_read_at_the_drop_is_preferred_to_the_bytes_length():
+    """
+    The drop measured the file; the bytes are what happened to arrive. If the
+    two disagree the drop is the honest one, and Merit shows this number.
+    """
+    api = FakeApi()
+    sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for,
+                 sizes={'AMS-001-MW.scn': 1460714})
+    ndt = api.saved[0]['components']['mainTube']['subComponents']['zndt']
+    assert ndt['attachments'][0]['sizeInBytes'] == 1460714
+
+
+# -- nothing is saved on a half-finished upload ----------------------------
+
+def test_a_failed_upload_stops_before_anything_is_saved():
+    """
+    A half-filed inspection that reports itself as filed is the failure that
+    costs a return trip offshore. Better to leave a few unreferenced uploads
+    on Merit than to record a joint as done when half its evidence is missing.
+    """
+    api = FakeApi(upload=1)          # the second file is refused
+    out = sending.send(api, INSPECTION,
+                       ready(['AMS-001-MW.scn', 'AMS-001-MW.csv']), bytes_for)
+    assert not out.ok
+    assert api.saved == [], 'nothing should have been written'
+    assert api.statuses == []
+    assert 'AMS-001-MW.csv' in out.failed_at.what
+
+
+def test_a_file_the_browser_cannot_read_stops_the_run():
+    api = FakeApi()
+    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']),
+                       lambda _p: None)
+    assert not out.ok
+    assert api.uploaded == [], 'it should not have asked Merit at all'
+    assert 'Drop the folder again' in out.failed_at.said
+
+
+def test_a_joint_with_no_files_is_not_a_silent_success():
+    api = FakeApi()
+    out = sending.send(api, INSPECTION,
+                       filing.Ready(joint_id='AMS-001', inspection_id='i-1'),
+                       bytes_for)
+    assert not out.ok
+    assert api.saved == []
+
+
+def test_a_refused_save_is_not_submitted():
+    api = FakeApi(save=(False, 'no permission'))
+    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    assert not out.ok
+    assert api.statuses == [], 'it must not submit what was not saved'
+    assert out.failed_at.said == 'no permission'
+
+
+def test_a_refused_submit_is_reported_but_the_save_stands():
+    api = FakeApi(status=(False, 'not yours'))
+    out = sending.send(api, INSPECTION, ready(['AMS-001-MW.scn']), bytes_for)
+    assert not out.ok
+    assert api.saved, 'the files are on the inspection either way'
+    assert out.failed_at.what == 'submitted for confirming'
+
+
+# -- the second person -----------------------------------------------------
+
+def test_the_person_who_filed_them_cannot_confirm_them():
+    """
+    The whole purpose of the step is one person's word confirmed by another.
+    Letting the same sign-in through would leave a record saying two people
+    agreed when one did, which is worse than having no second step at all.
+    """
+    with pytest.raises(sending.NotASecondPerson) as raised:
+        sending.confirm_as(['i-1'], 'sam@example.com', 'pw',
+                           filed_by='Sam@Example.com ')
+    assert 'different person' in str(raised.value)
+
+
+def test_an_empty_sign_in_is_refused_before_anything_is_tried():
+    for who, secret in (('', 'pw'), ('sam@example.com', '')):
+        with pytest.raises(sending.NotASecondPerson):
+            sending.confirm_as(['i-1'], who, secret)
+
+
+def test_a_refused_sign_in_says_so_and_confirms_nothing(monkeypatch):
+    tried = []
+
+    class NoLogin:
+        def login(self, *_a, **_k):
+            tried.append('login')
+            return False
+
+        def logout(self):
+            tried.append('logout')
+
+    monkeypatch.setattr(sending, 'AuthManager', NoLogin)
+    with pytest.raises(sending.NotASecondPerson):
+        sending.confirm_as(['i-1'], 'ann@example.com', 'pw',
+                           filed_by='sam@example.com')
+    # The session is closed even on the way out through an exception.
+    assert tried == ['login', 'logout']
+
+
+def test_each_inspection_is_answered_for_on_its_own(monkeypatch):
+    """
+    A run of twenty can fail on the third, and somebody has to know which.
+    """
+    class Ok:
+        def login(self, *_a, **_k):
+            return True
+
+        def logout(self):
+            pass
+
+    answers = {'i-1': (True, ''), 'i-2': (False, 'already confirmed')}
+
+    class Api:
+        def __init__(self, _auth):
+            pass
+
+        def change_inspection_status(self, ident, _status, notify='-1'):
+            return answers[ident]
+
+    monkeypatch.setattr(sending, 'AuthManager', Ok)
+    import core.api_client as client
+    monkeypatch.setattr(client, 'MeritAPIClient', Api)
+    got = sending.confirm_as(['i-1', 'i-2'], 'ann@example.com', 'pw',
+                             filed_by='sam@example.com')
+    assert got == [('i-1', True, ''), ('i-2', False, 'already confirmed')]
+
+
+def test_the_password_is_not_kept_anywhere_afterwards(monkeypatch):
+    """
+    It reaches AuthManager and goes no further. Nothing below that line holds
+    it, and the only thing said out loud about the sign-in is the address.
+    """
+    seen = {}
+
+    class Ok:
+        def login(self, email, password, remember=False):
+            seen['email'] = email
+            seen['password'] = password
+            return True
+
+        def logout(self):
+            seen['closed'] = True
+
+    class Api:
+        def __init__(self, _auth):
+            pass
+
+        def change_inspection_status(self, ident, _s, notify='-1'):
+            return True, ''
+
+    monkeypatch.setattr(sending, 'AuthManager', Ok)
+    import core.api_client as client
+    monkeypatch.setattr(client, 'MeritAPIClient', Api)
+    out = sending.confirm_as(['i-1'], 'ann@example.com', 'hunter2',
+                             filed_by='sam@example.com')
+    assert seen['closed'] is True
+    # Whatever comes back describes inspections, not the person who signed in.
+    assert 'hunter2' not in repr(out)
