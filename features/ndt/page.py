@@ -459,11 +459,20 @@ async def _load_roster(state: dict, site_ids: List[str]):
     search_risers takes a list of sites and pages through the lot, which is
     what the analytics page learned the hard way: asked one rig at a time,
     reading ten rigs was ten round trips for an answer Merit will give in one.
+
+    Every lifecycle state, not Merit's default. Its default leaves out
+    scrapped and not-in-program joints, which is right for a page asking what
+    the working fleet owes and wrong here: this roster is what filenames are
+    matched against, and a scan taken before a joint was scrapped is still
+    that joint's scan. Left on the default, those joints simply were not
+    found, and their files went to the "not on this rig" pile with nothing
+    saying why.
     """
     try:
         auth = session.get_auth()
         rows = await asyncio.to_thread(
-            lambda: MeritAPIClient(auth).search_risers(list(site_ids)))
+            lambda: MeritAPIClient(auth).search_risers(
+                list(site_ids), state=MeritAPIClient.EVERY_STATE))
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f"Could not read the joints: {exc}")
         state['site_note'].text = f'Could not read those rigs from Merit: {exc}'

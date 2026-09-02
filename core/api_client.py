@@ -690,6 +690,11 @@ class MeritAPIClient:
         """
         return self._last_total
 
+    #: Every lifecycle state Merit has, including the two its own default
+    #: leaves out. A caller wanting the whole roster rather than the working
+    #: fleet passes this, and says why it wants it.
+    EVERY_STATE = ['0', '1', '2', '3', '4', '5']
+
     def search_risers(self, site_ids: List[str], count: int = 2000,
                       *, expired: bool = False, overdue: bool = False,
                       assessment_due: bool = False, valid: bool = False,
@@ -712,7 +717,11 @@ class MeritAPIClient:
 
         `state` asks for every lifecycle state bar scrapped and not-in-program,
         because a joint can hold a valid certificate while preserved or in
-        repair. That is Merit's own default and can be narrowed by the caller.
+        repair. That is Merit's own default and can be narrowed by the caller,
+        or widened: pass `EVERY_STATE` for the whole roster rather than the
+        working fleet. A caller matching filenames against joint numbers wants
+        the whole roster, because a scan taken before a joint was scrapped is
+        still that joint's scan.
 
         `now` is the moment the filters are measured against. Merit sends it on
         every one of these and it is what makes `overdue` mean anything; a

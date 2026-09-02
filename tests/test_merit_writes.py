@@ -14,6 +14,19 @@ import pytest
 from core.api_client import MeritAPIClient
 
 
+class _NoTiming:
+    """The timing ledger, doing nothing. These tests are about payloads."""
+
+    def measure(self, *_a, **_k):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _nothing():
+            yield SimpleNamespace(ok=True, size=0)
+
+        return _nothing()
+
+
 class Reply:
     """A requests response, as much of one as these calls read."""
 
@@ -40,6 +53,15 @@ def client(monkeypatch):
         cookies={})
     api.sent = []
     api.reply = Reply()
+    # Enough of what __init__ builds for the paged reads to run. Built by
+    # hand rather than through __init__ so no real session is opened.
+    api._rosters = {}
+    api._last_total = None
+    api._last_reading = None
+    api._local = SimpleNamespace(asking=None)
+    api.shortfalls = []
+    api.underserved = []
+    api.timing = _NoTiming()
 
     def _make_request(method, url, **kwargs):
         api.sent.append({'method': method, 'url': url, **kwargs})
@@ -188,3 +210,45 @@ def test_a_refused_status_change_is_reported(client):
                                'message': 'not yours to confirm'})
     ok, said = client.change_inspection_status('i-1', 3)
     assert not ok and said == 'not yours to confirm'
+
+
+# -- the roster the filenames are matched against --------------------------
+
+def test_merits_own_default_leaves_two_states_out(client):
+    """
+    Pinned because it is right for the pages that ask what the working fleet
+    owes, and wrong for anything matching filenames. Knowing which is which
+    is the whole of the next test.
+    """
+    client.reply = Reply(body={'data': {'risers': [], 'total': 0}})
+    client.search_risers(['s-1'])
+    state = client.sent[0]['json']['data']['filters']['state']
+    assert sorted(state) == ['0', '1', '2', '3']
+    assert '4' not in state and '5' not in state
+
+
+def test_every_state_asks_for_the_whole_roster(client):
+    """
+    A scan taken before a joint was scrapped is still that joint's scan. On
+    Merit's default those joints were not found at all, and their files went
+    to the "not on this rig" pile with nothing saying why.
+    """
+    client.reply = Reply(body={'data': {'risers': [], 'total': 0}})
+    client.search_risers(['s-1'], state=MeritAPIClient.EVERY_STATE)
+    state = client.sent[0]['json']['data']['filters']['state']
+    assert sorted(state) == ['0', '1', '2', '3', '4', '5']
+
+
+def test_nothing_else_narrows_the_roster(client):
+    """
+    State was the only filter dropping joints, and it is worth knowing if a
+    second one ever appears beside it.
+    """
+    client.reply = Reply(body={'data': {'risers': [], 'total': 0}})
+    client.search_risers(['s-1'], state=MeritAPIClient.EVERY_STATE)
+    filters = client.sent[0]['json']['data']['filters']
+    assert filters['status'] == []
+    assert filters['certBefore'] is None
+    assert filters['inspectionBefore'] is None
+    for flag in ('assessmentDue', 'overdue', 'valid', 'expired'):
+        assert filters[flag] is False, flag
