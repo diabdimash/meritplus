@@ -296,10 +296,32 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
 
 
 def awaiting(state: dict) -> List[str]:
-    """The inspections written and submitted, still wanting a second person."""
+    """
+    The inspections written and submitted, still wanting somebody to confirm.
+
+    Still wanting is the point, and it was missing: one already confirmed
+    stayed on the list, so the buttons stayed up and pressing them asked
+    Merit to move a confirmed inspection to confirmed. Merit answered
+    "Invalid State Transition", which was the right answer to a question that
+    should never have been put.
+    """
     out = []
     for done in (state.get('filed') or {}).values():
-        if done.ok and done.inspection_id not in out:
+        if not done.ok or done.inspection_id in out:
+            continue
+        if any(step.what == 'confirmed' for step in done.steps):
+            continue
+        out.append(done.inspection_id)
+    return out
+
+
+def confirmed(state: dict) -> List[str]:
+    """The inspections that are done with, for saying so."""
+    out = []
+    for done in (state.get('filed') or {}).values():
+        if done.inspection_id in out:
+            continue
+        if any(step.what == 'confirmed' for step in done.steps):
             out.append(done.inspection_id)
     return out
 

@@ -1557,6 +1557,14 @@ def _confirm_row(state: dict):
     """
     waiting = tofile.awaiting(state)
     if not waiting:
+        # Nothing left to confirm is worth saying out loud when something was
+        # confirmed a moment ago. Silence there reads as the buttons having
+        # vanished rather than as the work being over.
+        over = tofile.confirmed(state)
+        if over:
+            ui.html('<div class="ndt-doing flat"><span class="ndt-doing-said">'
+                    f'{len(over)} inspection{"" if len(over) == 1 else "s"} '
+                    'confirmed. Nothing is left waiting.</span></div>')
         _result_line(state)
         return
     busy = state.get('busy') == 'confirm'

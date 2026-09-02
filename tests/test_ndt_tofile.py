@@ -390,3 +390,36 @@ def test_the_short_fixed_sets_stay_as_chips():
     from features.ndt import page
     html = page._picks(page._type_choices(), '', 'line', word=True)
     assert 'ndt-picks rows' not in html
+
+
+# -- what is still waiting, and what is done with ---------------------------
+
+def test_a_confirmed_inspection_stops_waiting():
+    """
+    It did not, so the buttons stayed up and pressing one asked Merit to move
+    a confirmed inspection to confirmed. Merit answered "Invalid State
+    Transition", which was the right answer to a question never worth putting.
+    """
+    done = filing.Outcome('AMS-001', 'i-1',
+                          steps=[filing.Step('saved the inspection', True)])
+    state = {'filed': {'AMS-001': done}}
+    assert tofile.awaiting(state) == ['i-1']
+    assert tofile.confirmed(state) == []
+
+    done.steps.append(filing.Step('confirmed', True))
+    assert tofile.awaiting(state) == []
+    assert tofile.confirmed(state) == ['i-1']
+
+
+def test_two_joints_on_one_confirmed_inspection_count_once():
+    a = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('confirmed', True)])
+    b = filing.Outcome('AMS-002', 'i-1', steps=[filing.Step('confirmed', True)])
+    assert tofile.confirmed({'filed': {'a': a, 'b': b}}) == ['i-1']
+
+
+def test_one_that_failed_to_file_is_neither_waiting_nor_done():
+    bad = filing.Outcome('AMS-001', 'i-1',
+                         steps=[filing.Step('saved', False, 'no')])
+    state = {'filed': {'AMS-001': bad}}
+    assert tofile.awaiting(state) == []
+    assert tofile.confirmed(state) == []
