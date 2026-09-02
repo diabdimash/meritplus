@@ -401,9 +401,13 @@ class MeritAPIClient:
             'POST', f"{self.base_url}/inspectionFiles",
             headers=headers,
             files={'file': (name, blob, 'application/octet-stream')})
-        if not response or response.status_code not in (200, 201):
-            logger.error(f"Upload of {name} failed: "
-                         f"{response.status_code if response else 'no response'}")
+        # `is None` again: a 500 response is falsy, so the old reading logged
+        # "no response" for a refusal Merit had explained.
+        if response is None or response.status_code not in (200, 201):
+            logger.error(
+                f"Upload of {name} failed: "
+                + ('no response' if response is None else
+                   f'{response.status_code} {_reason(response)}'.strip()))
             return None
         try:
             body = response.json() or {}
@@ -455,11 +459,15 @@ class MeritAPIClient:
         # answer rather than its weather: asking three times gets the same
         # 500 three times, six seconds later, with the reason still thrown
         # away.
+        # Wrapped in `data`, like every other write here. The first live run
+        # sent it bare, on a capture that showed only the inner body, and
+        # Merit answered {"error": "'data'"} -- a key error from its own
+        # handler, which is as clear as an API ever is about what it wanted.
         response = self._make_request(
             'POST', f"{self.base_url}/changeInspectionStatus",
-            json={"userToNotify": {"id": str(notify)},
-                  "inspection": {"id": str(inspection_id),
-                                 "status": {"id": int(status)}}},
+            json={"data": {"userToNotify": {"id": str(notify)},
+                           "inspection": {"id": str(inspection_id),
+                                          "status": {"id": int(status)}}}},
             retries=1, keep_errors=True)
         return self._said_yes(response, f'set status to {_status_name(status)}')
 
@@ -471,7 +479,10 @@ class MeritAPIClient:
         code alone is not an answer. A write that reports itself as done when
         it was not is the worst thing this module could do.
         """
-        if not response:
+        # `is None`, not falsiness. requests defines a response's truth as
+        # its `ok`, so a 500 -- the case this function exists for -- is
+        # falsy, and the reason Merit gave was reported as no answer at all.
+        if response is None:
             return False, f'No answer from Merit trying to {what}.'
         if response.status_code >= 400:
             # Merit's own words where it has any. A 500 with a reason in it is

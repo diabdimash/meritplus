@@ -37,6 +37,25 @@ class Reply:
         self.content = b'{}'
         self.headers = {}
 
+    def __bool__(self):
+        """
+        As requests defines it: a response is true when it is `ok`.
+
+        Pinned here because it is a trap and this suite exists to catch
+        exactly this. A 500 response is falsy, so `if not response` reads a
+        refusal as no answer at all, and the reason Merit gave never reaches
+        anybody.
+        """
+        return self.status_code < 400
+
+    @property
+    def text(self):
+        import json as _json
+        try:
+            return _json.dumps(self._body)
+        except Exception:                                     # noqa: BLE001
+            return ''
+
     def json(self):
         if self._bad:
             raise ValueError('not json')
@@ -190,19 +209,47 @@ def test_a_body_that_is_not_json_is_not_a_success(client):
 
 # -- moving it through its states ------------------------------------------
 
-def test_the_status_call_is_the_shape_merit_expects(client):
+def test_the_status_call_is_wrapped_the_way_merit_asked(client):
+    """
+    Sent bare on a capture that showed only the inner body, Merit answered
+    {"error": "'data'"} -- a key error out of its own handler, which is as
+    clear as an API ever is about what it wanted.
+    """
     client.reply = Reply(body={'success': True})
     ok, _ = client.change_inspection_status('i-1', MeritAPIClient.PENDING)
     assert ok
-    assert client.sent[0]['json'] == {
+    assert client.sent[0]['json'] == {'data': {
         'userToNotify': {'id': '-1'},
-        'inspection': {'id': 'i-1', 'status': {'id': 2}}}
+        'inspection': {'id': 'i-1', 'status': {'id': 2}}}}
+
+
+def test_every_write_is_wrapped_the_same_way(client):
+    client.reply = Reply(body={'success': True})
+    client.save_inspection({'id': 'i'})
+    client.change_inspection_status('i', 2)
+    for sent in client.sent:
+        assert list(sent['json']) == ['data'], sent['url']
 
 
 def test_nobody_is_notified_unless_somebody_is_named(client):
     client.reply = Reply(body={'success': True})
     client.change_inspection_status('i-1', 3, notify='u-9')
-    assert client.sent[0]['json']['userToNotify'] == {'id': 'u-9'}
+    assert client.sent[0]['json']['data']['userToNotify'] == {'id': 'u-9'}
+
+
+def test_a_refusal_is_an_answer_not_a_silence(client):
+    """
+    requests defines a response's truth as its `ok`, so a 500 is falsy. Read
+    with `if not response` it was reported as no answer at all, and the
+    reason Merit gave -- the only thing that explained the failure -- never
+    reached the person filing.
+    """
+    client.reply = Reply(code=500, body={'error': "'data'"})
+    ok, said = client.change_inspection_status('i-1', 2)
+    assert not ok
+    assert 'No answer' not in said
+    assert '500' in said
+    assert "'data'" in said, 'Merit said what was wrong; it has to be shown'
 
 
 def test_a_refused_status_change_is_reported(client):
@@ -252,3 +299,11 @@ def test_nothing_else_narrows_the_roster(client):
     assert filters['inspectionBefore'] is None
     for flag in ('assessmentDue', 'overdue', 'valid', 'expired'):
         assert filters[flag] is False, flag
+
+
+def test_a_refused_upload_is_not_logged_as_silence(client, caplog):
+    """The same trap, in the call that carries seventy gigabytes past here."""
+    client.reply = Reply(code=500, body={'error': 'disk full'})
+    assert client.upload_inspection_file('a.CSV', b'x') is None
+    assert 'no response' not in caplog.text
+    assert '500' in caplog.text
