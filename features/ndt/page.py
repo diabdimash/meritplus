@@ -875,6 +875,10 @@ def _shown(state: dict) -> List:
 
 
 def _draw(state: dict):
+    # The joints as the tables show them, kept where every section can read
+    # the same list. Filing offers exactly what the answer shows, so a joint
+    # somebody can see is a joint somebody can file.
+    state['shown'] = _shown(state)
     _rail_notes(state)
     setup = state.get('setup')
     if setup is not None:
@@ -1419,6 +1423,10 @@ def _to_merit(state: dict):
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-all>'
+                'Tick all</button>'
+                '<button type="button" class="ndt-only" data-ndt-none>'
+                'Tick none</button>'
                 '<button type="button" class="ndt-only" data-ndt-look-insp>'
                 'Find inspections</button>'
                 '<button type="button" class="ndt-top-btn go" data-ndt-send>'
@@ -1523,6 +1531,18 @@ def _ticked(state: dict, said):
         ticked.discard(joint_id)
 
 
+def _tick_all(state: dict, on: bool):
+    """
+    Every joint that could go, or none of them.
+
+    Two hundred and twenty-five tick boxes is not a thing to ask somebody to
+    click. Only the ones with somewhere to go are ticked: ticking a joint
+    that cannot be sent would be a count that means nothing.
+    """
+    state['ticked'] = set(tofile.tickable(state)) if on else set()
+    _draw(state)
+
+
 def _send_ticked(state: dict):
     """
     Start the run: one joint, then the next, browser to Merit.
@@ -1548,7 +1568,7 @@ def _next_joint(state: dict):
         _draw(state)
         return
     joint_id = queue[0]
-    placed = next((m for m in tofile.joints_ready(state)
+    placed = next((m for m in tofile.joints_here(state)
                    if m.joint.id == joint_id), None)
     if placed is None:
         state['queue'] = queue[1:]
@@ -1738,6 +1758,8 @@ def _fix_wiring(state: dict):
     ui.on('ndt_tick',
           lambda event: _ticked(state, getattr(event, 'args', None)))
     ui.on('ndt_send', lambda _event: _send_ticked(state))
+    ui.on('ndt_all', lambda _event: _tick_all(state, True))
+    ui.on('ndt_none', lambda _event: _tick_all(state, False))
     ui.on('ndt_run_on',
           lambda event: _run_on(state, getattr(event, 'args', None)))
     ui.on('ndt_run_done',

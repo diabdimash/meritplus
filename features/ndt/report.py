@@ -847,6 +847,14 @@ CSS = """
   flex: none; width: 62px; text-align: right; color: var(--text-faint);
   font-size: .73rem; font-variant-numeric: tabular-nums;
 }
+/* What an unfinished joint is short of. Said rather than used to hide it:
+   whether a missing scan matters is the crew's call, not this tool's. */
+.ndt-file-owed {
+  flex: none; width: 116px; font-size: .72rem; color: #8a6100;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-file-tick input[disabled] { cursor: not-allowed; }
+.ndt-file-tick .ndt-dot { margin-right: 2px; }
 .ndt-file-where {
   flex: 1 1 30%; min-width: 0; text-align: left; font: inherit;
   font-size: .74rem; padding: 3px 8px; border-radius: 5px; cursor: pointer;
@@ -1138,6 +1146,12 @@ WIRING = """
     var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
     if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
 
+    if (e.target.closest && e.target.closest('[data-ndt-all]')) {
+      emitEvent('ndt_all', 1); return;
+    }
+    if (e.target.closest && e.target.closest('[data-ndt-none]')) {
+      emitEvent('ndt_none', 1); return;
+    }
     if (e.target.closest && e.target.closest('[data-ndt-look-insp]')) {
       emitEvent('ndt_look_insp', 1); return;
     }

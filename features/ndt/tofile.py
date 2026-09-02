@@ -16,8 +16,9 @@ what would be quickest to use.
                                                  refuses the first person
 
 Only ad hoc and major inspections take NDT files, so those are the only ones
-offered. Only finished joints are offered: filing half a joint's evidence
-records it as inspected, which is the mistake this whole tool exists to stop.
+offered. Every joint is offered, finished or not: whether a missing scan
+matters is the crew's call and not this tool's, and what a joint is short of
+is said on its row rather than used to hide it.
 
 The files go browser to Merit one at a time through `route`, so a campaign of
 seventy gigabytes never sits in this process. What happens here is the
@@ -32,7 +33,8 @@ from nicegui import ui
 from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import carry, filing, report, sending
+from features.ndt import (carry, filing, gather, naming, report,
+                          sending)
 
 #: How far back "the recent ones" reaches. A campaign is filed within days of
 #: being run, and a year of inspections is a list nobody can read.
@@ -41,26 +43,41 @@ RECENT_DAYS = 120
 
 def note(state: dict) -> str:
     """What the step says on its own heading, without being opened."""
-    ready = [m for m in state.get('matches') or []
-             if getattr(m, 'placed', False) and m.joint.complete]
-    if not ready:
-        return 'nothing ready'
+    here = joints_here(state)
+    if not here:
+        return 'nothing read yet'
     done = len(state.get('filed') or {})
     if done:
-        return f'{done} of {len(ready)} filed'
-    return f'{len(ready)} ready'
+        return f'{done} of {len(here)} filed'
+    ticked = len(state.get('ticked') or set())
+    if ticked:
+        return f'{ticked} of {len(here)} ticked'
+    return f'{len(here)} joints'
 
 
-def joints_ready(state: dict) -> List:
+def joints_here(state: dict) -> List:
     """
-    The joints that could be filed: finished, and placed on a Merit riser.
+    Every joint the campaign found, finished or not.
 
-    Unfinished ones are left out rather than shown greyed. Filing half a
-    joint's evidence records it as inspected, and a row somebody can see is a
-    row somebody eventually finds a way to press.
+    This used to offer only finished joints, on the reasoning that filing
+    half a joint's evidence records it as inspected. That was the tool making
+    a judgement that is not its to make. A tube may have gone unscanned
+    because it did not need scanning, a joint may be finished in a second
+    drop that has not happened yet, and either way the scans that do exist
+    are worth having on the record. What is owed is said on the row, loudly,
+    and the decision is left where it belongs.
+
+    A joint no Merit riser claims is still shown. It cannot be filed, because
+    there is no inspection to file it against, and the row says exactly that
+    rather than the joint quietly not being there. That is also why this
+    reads `shown` rather than `matches`: before a rig is chosen there is
+    nothing to match against, and a screen that is empty until then looks
+    broken rather than unready.
+
+    Absorbed joints are left out. They hold no files, having given them to
+    the joint they turned out to be.
     """
-    return [m for m in state.get('matches') or []
-            if getattr(m, 'placed', False) and m.joint.complete]
+    return [m for m in (state.get('shown') or []) if not m.joint.absorbed]
 
 
 def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
@@ -73,9 +90,15 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
     """
     found = state.get('inspections') or []
     out = {}
-    for placed in joints_ready(state):
-        out[placed.joint.id] = filing.candidates(found,
-                                                 riser_id=placed.riser.id)
+    for placed in joints_here(state):
+        riser = getattr(placed, 'riser', None) if \
+            getattr(placed, 'placed', False) else None
+        if riser is None:
+            # Nothing to offer: an inspection belongs to a riser, and this
+            # joint is not on one yet.
+            out[placed.joint.id] = []
+            continue
+        out[placed.joint.id] = filing.candidates(found, riser_id=riser.id)
     return out
 
 
@@ -130,9 +153,9 @@ def _found_note(state: dict, rows: List) -> str:
         return ('No ad hoc or major inspections in that window. Only those '
                 'two kinds take NDT files.')
     placed = sum(1 for j in suggest(state).values() if j)
-    ready = len(joints_ready(state))
+    here = len(joints_here(state))
     return (f'{len(rows)} inspection{"" if len(rows) == 1 else "s"} found. '
-            f'{placed} of {ready} finished joints have somewhere to go.')
+            f'{placed} of {here} joints have somewhere to go.')
 
 
 def window(state: dict):
@@ -152,13 +175,45 @@ def _date(raw) -> Optional[datetime]:
         return None
 
 
+def tickable(state: dict) -> List[str]:
+    """
+    Every joint that could actually be sent if it were ticked.
+
+    Which is every joint with somewhere to go. Completeness does not come
+    into it any more; having an inspection to attach to does, because there
+    is nothing to attach to without one.
+    """
+    return [m.joint.id for m in joints_here(state)
+            if m.joint.id not in (state.get('filed') or {})
+            and chosen_for(state, m.joint.id)]
+
+
 def to_send(state: dict) -> List:
     """The joints ticked for filing, in the order they are shown."""
     ticked = state.get('ticked') or set()
-    return [m for m in joints_ready(state)
+    return [m for m in joints_here(state)
             if m.joint.id in ticked
             and m.joint.id not in (state.get('filed') or {})
             and chosen_for(state, m.joint.id)]
+
+
+def _owed(joint) -> str:
+    """
+    What this joint is still short of, in words, or nothing if it is whole.
+
+    Said on the row rather than used to hide it. Somebody filing an unfinished
+    joint should know they are doing it; they should not be stopped from
+    doing it.
+    """
+    if joint.complete:
+        return ''
+    short = [naming.LINES[w] for w in gather.OWED
+             if not (joint.pieces.get(w) and joint.pieces[w].complete)]
+    if not short:
+        return 'incomplete'
+    if len(short) > 2:
+        return f'{len(short)} lines owed'
+    return f'{" and ".join(short)} owed'
 
 
 def open_run(state: dict, placed) -> Optional[carry.Run]:
@@ -274,35 +329,45 @@ def rows_html(state: dict) -> str:
     ticked = state.get('ticked') or set()
     filed = state.get('filed') or {}
     out = []
-    for placed in joints_ready(state):
+    for placed in joints_here(state):
         joint = placed.joint
         done = filed.get(joint.id)
         picked = chosen_for(state, joint.id)
         where = next((c for c in offered.get(joint.id, []) if c.id == picked),
                      None)
+        on_rig = getattr(placed, 'placed', False)
+        shown = (placed.riser.number or joint.id) if on_rig else joint.id
+        owed = _owed(joint)
         out.append(
             f'<div class="ndt-file-row{" done" if done else ""}">'
             f'<label class="ndt-file-tick">'
             f'<input type="checkbox" data-ndt-tick="{report._esc(joint.id)}"'
             f'{" checked" if joint.id in ticked else ""}'
-            f'{" disabled" if done else ""}>'
-            f'<span class="ndt-file-id">'
-            f'{report._esc(placed.riser.number or joint.id)}</span></label>'
-            f'<span class="ndt-file-n">{joint.files} files</span>'
-            + _where(where, joint.id)
+            f'{" disabled" if done or where is None else ""}>'
+            f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
+            f'</span>'
+            f'<span class="ndt-file-id">{report._esc(shown)}</span></label>'
+            f'<span class="ndt-file-n">{joint.files} '
+            f'file{"" if joint.files == 1 else "s"}</span>'
+            f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
+            + _where(where, joint.id, on_rig)
             + _said(done)
             + '</div>')
     if not out:
-        return ('<div class="ndt-aside-none">No finished joint is placed on a '
-                'Merit riser yet. Choose a rig, and put right anything in '
-                '"did not count".</div>')
+        return ('<div class="ndt-aside-none">Nothing read yet. Drop the '
+                'campaign folder in.</div>')
     return ''.join(out)
 
 
-def _where(where: Optional[filing.Candidate], joint_id: str) -> str:
+def _where(where: Optional[filing.Candidate], joint_id: str,
+           on_rig: bool = True) -> str:
     if where is None:
-        return ('<span class="ndt-file-where none">no inspection in this '
-                'window</span>')
+        # The two reasons a joint has nowhere to go are different problems
+        # and want different answers, so they are not one message.
+        return ('<span class="ndt-file-where none">'
+                + ('no inspection in this window' if on_rig else
+                   'not on a chosen rig')
+                + '</span>')
     when = where.when.strftime('%d %b %Y') if where.when else 'undated'
     held = (f' · {where.already} already on it' if where.already else '')
     return (f'<button type="button" class="ndt-file-where" '
