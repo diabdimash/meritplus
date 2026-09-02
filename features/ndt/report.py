@@ -159,10 +159,19 @@ CSS = """
 /* The figures across the top: white cells on a border-coloured ground, with
    a one-pixel gap, so the ground shows through as hairlines and the six read
    as one block rather than six things that happen to be near each other. */
+/* Three across, two down. Six figures divide into three; left to auto-fit
+   they land as four and two, and the two sit beside a hole where the eye
+   goes looking for a fifth. */
 .ndt-figures {
   display: grid; gap: 1px; background: var(--border);
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   border-bottom: 1px solid var(--border);
+}
+@media (max-width: 900px) {
+  .ndt-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .ndt-figures { grid-template-columns: minmax(0, 1fr); }
 }
 .ndt-fig { background: var(--surface); padding: 16px 20px; }
 .ndt-fig-n { font-size: 1.3rem; font-weight: 650; line-height: 1.15; }
@@ -303,41 +312,123 @@ CSS = """
    were full-width panels stacked above the answer, so somebody scrolled past
    the setup they touched once to reach the table they came for. */
 .ndt-shell {
-  display: grid; gap: 14px; align-items: start;
-  grid-template-columns: 318px minmax(0, 1fr);
+  display: grid; gap: 18px; align-items: start;
+  grid-template-columns: minmax(0, 318px) minmax(0, 1fr);
 }
 @media (max-width: 1100px) {
   /* Below this the rail is wider than the answer deserves, so the two stack
      and the reading order is the same one the page already had. */
   .ndt-shell { grid-template-columns: minmax(0, 1fr); }
 }
-.ndt-rail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ndt-rail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ndt-card {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px;
 }
 .ndt-card-head {
-  display: flex; align-items: center; gap: 9px; padding: 10px 14px;
+  display: flex; align-items: center; gap: 9px; padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
 .ndt-step {
-  width: 19px; height: 19px; border-radius: 50%; flex: none;
-  background: var(--accent); color: #fff; font-size: .66rem; font-weight: 650;
+  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 650;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .ndt-card-name {
-  font-size: .68rem; font-weight: 640; letter-spacing: .06em;
-  text-transform: uppercase;
+  font-size: .8rem; font-weight: 600; letter-spacing: .03em;
+  text-transform: uppercase; color: var(--text-muted);
 }
 /* What the step says about itself, on the right of its own heading. Reading
    the rail top to bottom should say what the page has been told, without
    opening anything. */
 .ndt-card-note {
-  margin-left: auto; font-size: .72rem; color: var(--text-faint);
+  margin-left: auto; font-size: .74rem; color: var(--text-faint);
   text-align: right; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; max-width: 150px;
 }
-.ndt-card-body { padding: 12px 14px; }
+.ndt-card-body { padding: 12px 16px 14px; }
+.ndt-hint {
+  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
+  margin: 10px 0 0;
+}
+
+/* ------------------------------------------------------- the rig picker
+   Chips and a plain input, not a select. A select puts what is chosen
+   behind a control that has to be opened to be read; the rigs a campaign
+   covers are the first thing somebody checks, so they are on the card.
+   The list is filtered in the browser: typing is not worth a round trip,
+   and the analytics page already learned that filtering in Python redraws
+   the menu and takes the caret with it. */
+.ndt-rigs { position: relative; }
+.ndt-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.ndt-rig {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 4px 8px 4px 10px; border-radius: 6px;
+  background: var(--accent-soft); border: 1px solid #c7d5e5;
+  font-size: .78rem; color: var(--accent);
+}
+.ndt-rig span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-rig button {
+  flex: 0 0 auto; border: 0; background: none; padding: 0; color: var(--accent);
+  font-size: .9rem; line-height: 1; cursor: pointer; font-family: inherit;
+}
+.ndt-rig-in {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 10px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-rig-in:focus { border-color: var(--accent); }
+.ndt-rig-list {
+  position: absolute; left: 0; right: 0; z-index: 30; margin-top: 3px;
+  max-height: 240px; overflow: auto; background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  box-shadow: 0 8px 22px rgba(22, 24, 29, .12);
+}
+.ndt-rig-list button {
+  display: block; width: 100%; text-align: left; font: inherit;
+  font-size: .79rem; padding: 6px 11px; border: 0; background: none;
+  cursor: pointer; color: var(--text);
+}
+.ndt-rig-list button:hover { background: var(--accent-soft); }
+.ndt-rig-none { padding: 6px 11px; font-size: .78rem; color: var(--text-faint); }
+
+/* What the drop came to, where the drop target was. */
+.ndt-read-n {
+  font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums;
+}
+.ndt-read-l { font-size: .74rem; color: var(--text-muted); margin-top: 2px; }
+
+/* ---------------------------------------------------------- the skeleton
+   The answer before there is one, at its full size and greyed. Drawn out
+   rather than replaced by a notice, because a page that shows a heading and
+   then stops reads as one that failed halfway through loading, and the eye
+   goes looking for what went wrong. Drawn out it reads as a page waiting for
+   its data, and it says where every part of the answer will appear -- which
+   is worth something before the first read. */
+.ndt-bone {
+  background: var(--surface-sunken); border-radius: 4px; display: inline-block;
+  height: .74em; vertical-align: middle;
+}
+.ndt-skel .ndt-fig-n .ndt-bone { height: 1.1em; width: 66px; }
+.ndt-skel .ndt-fig-l .ndt-bone { width: 84px; }
+.ndt-skel .ndt-jrow { pointer-events: none; }
+.ndt-skel .ndt-pair { border-color: var(--border); background: var(--surface); }
+.ndt-skel .ndt-b {
+  background: var(--surface-sunken); border-color: var(--surface-sunken);
+  color: transparent;
+}
+.ndt-skel .ndt-chip {
+  border-style: solid; border-color: var(--surface-sunken);
+  background: var(--surface-sunken); color: transparent;
+}
+.ndt-skel .ndt-dot { background: var(--border); }
+.ndt-waiting {
+  padding: 26px 16px; text-align: center; font-size: .82rem;
+  color: var(--text-muted);
+}
 
 /* The head of the page, and the two things that can be done to the whole of
    it. File to Merit is the half that is not built; it is shown disabled
@@ -371,9 +462,7 @@ CSS = """
   font-size: .74rem; font-weight: 400; color: var(--text-faint);
   text-transform: none; letter-spacing: 0;
 }
-/* What the drop came to, in the place the drop target was. */
-.ndt-read-n { font-size: 1rem; font-weight: 620; }
-.ndt-read-l { font-size: .74rem; color: var(--text-muted); margin-top: 2px; }
+
 
 /* The third step folds, and sits in the rail beside two that do not, so it
    is shaped like them: the same border, the same heading, a step number in
@@ -511,6 +600,12 @@ WIRING = """
     var tab = e.target.closest && e.target.closest('[data-ndt-tab]');
     if (tab) { emitEvent('ndt_tab', tab.dataset.ndtTab); return; }
 
+    var add = e.target.closest && e.target.closest('[data-ndt-rig]');
+    if (add) { emitEvent('ndt_rig', add.dataset.ndtRig); return; }
+
+    var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
+    if (off) { emitEvent('ndt_unrig', off.dataset.ndtUnrig); return; }
+
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
 
@@ -521,6 +616,40 @@ WIRING = """
       e.preventDefault();
       e.stopPropagation();
       emitEvent('ndt_skip', skip.dataset.ndtSkip);
+      return;
+    }
+
+    /* A click anywhere outside shuts the rig list. A list that opens on
+       focus has to be closed by something, and nothing else here will. */
+    if (!(e.target.closest && e.target.closest('.ndt-rigs'))) {
+      var open2 = document.querySelector('.ndt-rig-list');
+      if (open2) { open2.hidden = true; }
+    }
+  });
+
+  /* Filtering the rig list, in the browser. Typing is not worth a round trip,
+     and doing it on the server redraws the list and takes the caret with it,
+     which the analytics page found out the hard way. */
+  document.addEventListener('input', function (e) {
+    var box = e.target.closest && e.target.closest('[data-ndt-rigfilter]');
+    if (!box) { return; }
+    var list = document.querySelector('.ndt-rig-list');
+    if (!list) { return; }
+    var want = box.value.trim().toLowerCase(), shown = 0;
+    list.querySelectorAll('button[data-name]').forEach(function (opt) {
+      var hit = !want || opt.dataset.name.indexOf(want) >= 0;
+      opt.hidden = !hit;
+      if (hit) { shown++; }
+    });
+    var none = list.querySelector('.ndt-rig-none');
+    if (none) { none.hidden = shown > 0; }
+    list.hidden = false;
+  });
+
+  document.addEventListener('focusin', function (e) {
+    if (e.target.closest && e.target.closest('[data-ndt-rigfilter]')) {
+      var list = document.querySelector('.ndt-rig-list');
+      if (list) { list.hidden = false; }
     }
   });
 })();
@@ -657,3 +786,26 @@ def in_order(matches: List, order: str, down: bool) -> List:
     """The joints in the order asked for. Stable, so equal rows keep their place."""
     return sorted(matches, key=_key_for(order), reverse=bool(down))
 
+
+
+def skeleton_rows(how_many: int = 6) -> str:
+    """
+    Rows with nothing in them, at the size the real ones will be.
+
+    Six, because that is enough to show the shape without pretending there is
+    a campaign. Every cell is drawn: what the page is waiting for is as much
+    the point as what it has.
+    """
+    bone = '<span class="ndt-bone" style="width:70px"></span>'
+    row = ('<div class="ndt-jrow">'
+           '<div class="ndt-jname"><span class="ndt-caret"></span>'
+           '<span class="ndt-dot"></span>' + bone + '</div>'
+           + '<div><span class="ndt-pair">'
+             '<span class="ndt-b">S</span><span class="ndt-b">D</span>'
+             '</span></div>' * 4
+           + '<div class="ndt-welds">'
+             '<span class="ndt-chip">BOX</span>'
+             '<span class="ndt-chip">MID</span>'
+             '<span class="ndt-chip">PIN</span></div>'
+             '<div class="ndt-jfiles"></div></div>')
+    return row * how_many

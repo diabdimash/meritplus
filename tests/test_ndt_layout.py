@@ -595,3 +595,62 @@ def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
     assert offsets['cal'] == 0 and offsets['aside'] == 4
     assert held[offsets['aside'] + 1].filename == 'odd-1.txt'
     assert len(held) == 7
+
+
+# -- the rig picker, and the page before there is anything on it ----------
+
+def test_the_picker_offers_what_is_not_already_chosen():
+    """
+    Chips and a list, not a select. A select puts what is chosen behind a
+    control that has to be opened to be read, and the rigs a campaign covers
+    are the first thing somebody checks against the folder in front of them.
+    """
+    from features.ndt import page, report
+
+    class Capture:
+        def __init__(self):
+            self.out = []
+
+        def html(self, markup):
+            self.out.append(markup)
+
+        def clear(self):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    box = Capture()
+    state = {'sites': ['s-1'], 'rig_box': box}
+    import features.ndt.page as mod
+    real_ui, real_sites = mod.ui, mod.sites
+    mod.ui = type('U', (), {'html': staticmethod(box.html)})
+    mod.sites = type('S', (), {'options': staticmethod(
+        lambda: {'s-1': 'Deepwater Corcovado', 's-2': 'Noble Viking'})})
+    try:
+        page._draw_rigs(state)
+    finally:
+        mod.ui, mod.sites = real_ui, real_sites
+
+    html = ''.join(box.out)
+    assert 'Deepwater Corcovado' in html          # the chip
+    assert 'data-ndt-unrig="s-1"' in html         # and how to take it off
+    assert 'data-ndt-rig="s-2"' in html           # the one still to choose
+    assert 'data-ndt-rig="s-1"' not in html       # not offered twice
+    assert 'data-name="noble viking"' in html     # lower-cased, for filtering
+
+
+def test_the_skeleton_draws_the_whole_shape():
+    """
+    A page that shows a heading and then stops reads as one that failed
+    halfway through loading, and the eye goes looking for what went wrong.
+    """
+    from features.ndt import report
+    bones = report.skeleton_rows(6)
+    assert bones.count('ndt-jrow') == 6
+    assert bones.count('ndt-pair') == 24          # four tubes on each
+    assert bones.count('ndt-chip') == 18          # three places on each
+    assert 'BOX' in bones and 'PIN' in bones

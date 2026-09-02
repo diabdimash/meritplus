@@ -221,29 +221,74 @@ def _files_note(state: dict) -> str:
 
 def _rig_fields(state: dict):
     """
-    Which rigs the files belong to. More than one, because a campaign does.
+    Which rigs the files belong to: what is chosen, and a box to add another.
 
-    No label beside it. The card is headed WHICH RIGS, and a field labelled
-    "Rigs" inside a card called "Which rigs" is the same word twice in a rail
-    that is 318px wide.
+    Chips and a plain input rather than a select. A select puts what is chosen
+    behind a control that has to be opened to be read, and the rigs a campaign
+    covers are the first thing somebody checks against the folder in front of
+    them. The list is filtered in the browser, because typing is not worth a
+    round trip and filtering on the server redraws the list and takes the
+    caret with it.
 
     A crew goes out with a boat and does three rigs in a fortnight, and comes
     back with one folder. Made to pick one rig at a time, somebody either runs
     the tool three times and reconciles the answers by hand, or picks the rig
     most of the files are on and lets the rest report as not on this rig.
     """
-    state['site'] = (
-        ui.select(options=sites.options(), multiple=True, with_input=True,
-                  value=list(state['sites']), label='Add a rig')
-        .props('outlined dense hide-bottom-space use-input options-dense '
-               'use-chips')
-        .classes('w-full'))
-    state['site'].on_value_change(lambda e: _sites_chosen(state, e.value))
-    state['site_note'] = hint(
-        'Files are matched against the joints on these rigs, which is what '
-        'settles a joint number somebody mistyped')
-    if state['risers']:
-        _roster_note(state)
+    state['rig_box'] = ui.element('div').classes('ndt-rigs')
+    _draw_rigs(state)
+    ui.html('<p class="ndt-hint">Files are matched against the joints on '
+            'these rigs, which is what settles a joint number somebody '
+            'mistyped.</p>')
+    state['site_note'] = ui.label('').classes('ndt-hint')
+
+
+def _draw_rigs(state: dict):
+    """The chips and the list, rebuilt whenever the choice changes."""
+    box = state.get('rig_box')
+    if box is None:
+        return
+    box.clear()
+    try:
+        roster = sites.options()
+    except Exception:                                         # noqa: BLE001
+        roster = {}
+    chosen = [s for s in state['sites'] if s in roster] or list(state['sites'])
+
+    chips = ''.join(
+        f'<span class="ndt-rig"><span>{report._esc(roster.get(one, one))}</span>'
+        f'<button type="button" aria-label="Remove rig" '
+        f'data-ndt-unrig="{report._esc(one)}">&times;</button></span>'
+        for one in chosen)
+
+    left = [(rid, name) for rid, name in roster.items() if rid not in chosen]
+    options = ''.join(
+        f'<button type="button" data-ndt-rig="{report._esc(rid)}" '
+        f'data-name="{report._esc(str(name).lower())}">'
+        f'{report._esc(name)}</button>'
+        for rid, name in left)
+
+    with box:
+        ui.html(
+            f'<div class="ndt-chips">{chips}</div>'
+            f'<input class="ndt-rig-in" type="text" placeholder="Add a rig" '
+            f'aria-label="Add a rig" data-ndt-rigfilter>'
+            f'<div class="ndt-rig-list" hidden>{options}'
+            f'<div class="ndt-rig-none" hidden>No rig matches that.</div>'
+            f'</div>')
+
+
+def _rig_added(state: dict, site_id):
+    one = str(site_id or '')
+    if one and one not in state['sites']:
+        _sites_chosen(state, list(state['sites']) + [one])
+    _draw_rigs(state)
+
+
+def _rig_removed(state: dict, site_id):
+    one = str(site_id or '')
+    _sites_chosen(state, [s for s in state['sites'] if s != one])
+    _draw_rigs(state)
 
 
 def _roster_note(state: dict):
@@ -253,7 +298,7 @@ def _roster_note(state: dict):
     state['site_note'].text = (
         f'{len(state["risers"])} joints across '
         f'{len(rigs) or len(state["sites"])} rig'
-        f'{"" if len(rigs) == 1 else "s"}')
+        f'{"" if len(rigs) == 1 else "s"}.')
 
 
 def _sites_chosen(state: dict, chosen):
@@ -710,10 +755,51 @@ def _draw(state: dict):
     with holder:
         found = state['gathering']
         if not found or not found.seen:
+            # Drawn out empty rather than left blank. A page that shows a
+            # heading and then stops reads as one that failed halfway through
+            # loading; drawn out it reads as one waiting for its data, and it
+            # says where every part of the answer will appear.
+            _empty(state)
             return
         _headline(state, found)
         _tables(state, found)
         _did_not_count(state, found)
+
+
+def _empty(state: dict):
+    """The dashboard and the table before there is anything in them."""
+    waiting = ('Choose a rig, then drop the campaign folder in.'
+               if not state['sites'] else
+               'Drop the campaign folder in. Nothing is uploaded: only the '
+               'filenames are read.')
+
+    with ui.element('div').classes('panel w-full ndt-skel')             .style('overflow: hidden'):
+        with ui.element('div').classes('ndt-figures'):
+            _figure_bones('joints complete')
+            for what in gather.OWED:
+                _figure_bones(grid.HEADS[what])
+            _figure_bones('girth welds')
+        ui.html('<div class="ndt-acct" style="opacity:.55">'
+                'Nothing read yet.</div>')
+
+    with ui.element('div').classes('panel w-full ndt-skel'):
+        with ui.element('div').classes('panel-header'):
+            ui.label('THE JOINTS')
+            ui.html('<span class="ndt-count">none yet</span>')
+        with ui.element('div').classes('panel-body'):
+            ui.html('<div class="ndt-grid">'
+                    + grid.heading('joint', False)
+                    + report.skeleton_rows()
+                    + '</div>'
+                    + f'<div class="ndt-waiting">{report._esc(waiting)}</div>')
+
+
+def _figure_bones(label: str):
+    ui.html('<div class="ndt-fig">'
+            '<div class="ndt-fig-n"><span class="ndt-bone"></span></div>'
+            f'<div class="ndt-fig-l">{report._esc(label)}</div>'
+            '<div class="ndt-fig-note"><span class="ndt-bone" '
+            'style="width:56px"></span></div></div>')
 
 
 def _headline(state: dict, found: gather.Gathering):
@@ -1068,6 +1154,10 @@ def _fix_wiring(state: dict):
           lambda event: _opened(state, getattr(event, 'args', None)))
     ui.on('ndt_tab',
           lambda event: _tab_chosen(state, getattr(event, 'args', None)))
+    ui.on('ndt_rig',
+          lambda event: _rig_added(state, getattr(event, 'args', None)))
+    ui.on('ndt_unrig',
+          lambda event: _rig_removed(state, getattr(event, 'args', None)))
 
 
 def _open_fix(state: dict, at):
