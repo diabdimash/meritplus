@@ -27,6 +27,22 @@ from features.ndt import gather, naming
 
 CSS = """
 <style>
+/* Hidden means hidden, for the things this page hides.
+
+   `hidden` works by the browser's own `[hidden] { display: none }`, which any
+   author rule setting `display` outranks. Half the things this page hides
+   carry their own display -- a row is a grid, a joint in a picker is a flex
+   -- so marking them hidden set a property and changed nothing on screen.
+   Both searches looked as though they filtered and did not, and the check
+   that read the property rather than the rendering agreed with them.
+
+   Named one by one rather than as a blanket [hidden] rule. Tried that first:
+   Quasar's own dialogs collapsed to nothing, because an app this size has
+   parts that rely on outranking the browser's default themselves. */
+.ndt-jrow[hidden], .ndt-jopen[hidden], .ndt-pick[hidden],
+.ndt-rig-opt[hidden], .ndt-file-row[hidden], .ndt-run[hidden],
+.ndt-nohit[hidden], .ndt-picks-none[hidden], .ndt-rig-none[hidden],
+.ndt-rig-list[hidden] { display: none !important; }
 .ndt-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
 .ndt-table th {
   text-align: left; font-weight: 600; font-size: .68rem; letter-spacing: .05em;

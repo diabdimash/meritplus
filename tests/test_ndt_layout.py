@@ -904,3 +904,65 @@ def test_a_chip_is_remembered_without_redrawing_the_form():
     assert state['picking'] == {'joint': 'AMS-041', 'line': ''}
     page._picked(state, 'not a dict')
     assert state['picking'] == {'joint': 'AMS-041', 'line': ''}
+
+
+# -- hidden has to mean hidden --------------------------------------------
+
+def _bare_css(css: str) -> str:
+    """
+    The stylesheet alone: no comments, no tags.
+
+    The comments are prose and full of dots, and the block arrives wrapped in
+    a <style> tag which reads as part of the first selector.
+    """
+    import re
+    css = re.sub(r'/\*.*?\*/', ' ', css, flags=re.S)
+    return re.sub(r'</?style[^>]*>', ' ', css)
+
+
+def test_everything_the_browser_hides_is_told_to_disappear():
+    """
+    `hidden` works by the browser's own `[hidden] { display: none }`, and any
+    author rule setting `display` outranks it. Half the things this page
+    hides carry their own display -- a row is a grid, a joint in a picker is
+    a flex -- so marking them hidden set a property and changed nothing on
+    screen. Both searches looked as though they filtered and did not.
+
+    Worse, it was checked by reading the property rather than the rendering,
+    so the check agreed with the bug. This reads the stylesheet instead.
+    """
+    import re
+    from features.ndt import report
+
+    css = _bare_css(report.CSS)
+    # Every class the wiring sets `hidden` on, or renders with a hidden
+    # attribute. Add to this when something new is hidden, which is the whole
+    # point of the test.
+    hides = ['ndt-jrow', 'ndt-jopen', 'ndt-pick', 'ndt-rig-opt',
+             'ndt-file-row', 'ndt-run', 'ndt-nohit', 'ndt-picks-none',
+             'ndt-rig-none', 'ndt-rig-list']
+    told = set()
+    for rule in re.findall(r'([^{}]+)\{[^{}]*display:\s*none\s*!important',
+                           css):
+        told.update(re.findall(r'\.([\w-]+)\[hidden\]', rule))
+    for one in hides:
+        assert one in told, f'.{one} can be hidden and never disappears'
+
+
+def test_the_rule_is_not_a_blanket_one():
+    """
+    A bare [hidden] { display: none !important } was tried first and
+    collapsed Quasar's own dialogs to nothing: an app this size has parts
+    that rely on outranking the browser's default themselves.
+    """
+    import re
+    from features.ndt import report
+
+    for rule in re.findall(r'([^{}]+)\{[^{}]*display:\s*none\s*!important',
+                           _bare_css(report.CSS)):
+        for one in rule.split(','):
+            one = one.strip()
+            if not one:
+                continue
+            assert one.startswith('.'), \
+                f'{one!r} reaches past this page'
