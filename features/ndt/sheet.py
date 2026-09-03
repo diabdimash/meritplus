@@ -34,20 +34,38 @@ from core.logger import logger
 HEADER_FILL = PatternFill('solid', fgColor='1F3A5F')
 HEADER_FONT = Font(color='FFFFFF', bold=True, size=10)
 
-#: The columns, in order, with their widths. `Path` is the one that is read
-#: back; the rest are this page's reading of it and are written for a person.
+#: The file sheet's columns. `Path` is the one that is read back; the rest
+#: are this page's reading of it and are written for a person.
 COLUMNS: Tuple[Tuple[str, int], ...] = (
     ('Joint', 18),
-    ('Merit joint', 14),
-    ('Rig', 20),
     ('Line', 18),
     ('Kind', 12),
     ('File', 34),
-    ('Path', 64),
+    ('Path', 62),
     ('Size', 12),
 )
 
+#: The overview sheet: one row per joint, no filenames.
+JOINT_COLUMNS: Tuple[Tuple[str, int], ...] = (
+    ('Joint', 18),
+    ('Merit joint', 13),
+    ('Serial', 20),
+    ('Rig', 20),
+    ('Files', 8),
+    ('State', 12),
+    ('Lines owed', 30),
+    ('Girth welds', 16),
+    ('Also filed as', 30),
+)
+
 SHEET = 'Files'
+JOINTS = 'Joints'
+
+#: A joint's block, banded so the eye finds where one ends. Alternating
+#: rather than lined, because a rule under every joint on a two hundred joint
+#: campaign is two hundred rules and no help at all.
+BAND_FILL = PatternFill('solid', fgColor='F7F9FB')
+GROUP_FONT = Font(bold=True, size=10)
 
 #: Where a path may be read from, in the order tried. `Path` is what this
 #: writes; `File` is what somebody typing their own list is likely to head
@@ -58,19 +76,9 @@ PATH_NAMES = ('path', 'file path', 'filepath', 'full path', 'file', 'filename',
 SIZE_NAMES = ('size', 'bytes', 'size in bytes')
 
 
-def write(rows: List[Dict], campaign: str = '') -> bytes:
-    """
-    Every identified joint, its files and where they were read from.
-
-    One row per file. The joints appear in the order the page shows them and
-    their files in the order the page lists them, so the workbook and the
-    screen can be read side by side.
-    """
-    book = Workbook()
-    page = book.active
-    page.title = SHEET
-    page.append([name for name, _width in COLUMNS])
-    for at, (_name, width) in enumerate(COLUMNS, start=1):
+def _head(page, columns) -> None:
+    page.append([name for name, _width in columns])
+    for at, (_name, width) in enumerate(columns, start=1):
         page.column_dimensions[get_column_letter(at)].width = width
     for cell in page[1]:
         cell.fill = HEADER_FILL
@@ -78,27 +86,85 @@ def write(rows: List[Dict], campaign: str = '') -> bytes:
         cell.alignment = Alignment(vertical='center')
     page.freeze_panes = 'A2'
 
-    for row in rows:
-        page.append([
+
+def _as_text(page) -> None:
+    """
+    Text stays text.
+
+    A value beginning = + - or @ is a formula to both openpyxl and Excel:
+    written as one it comes back empty, so a path like that would be lost
+    between the two halves of a round trip. It is also how a workbook built
+    from names off somebody else's disk runs something when it is opened.
+    """
+    for line in page.iter_rows(min_row=2):
+        for cell in line:
+            if isinstance(cell.value, str) and cell.value[:1] in '=+-@':
+                cell.data_type = 's'
+
+
+def write(rows: List[Dict], campaign: str = '',
+          joints: Optional[List[Dict]] = None) -> bytes:
+    """
+    The joints, and their files, as two sheets.
+
+    Two, because they answer different questions. "How many joints are short
+    of something" is a joint per row and no filenames; "where did this file
+    go" is a file per row. One sheet doing both is a thousand rows of paths
+    that cannot be counted and a summary nobody can drill into.
+
+    On the file sheet a joint's name is written once, on its first row, and a
+    line's once on its own first row. Repeated down every row it is four
+    hundred copies of AMS-001 for the eye to step over, and the shape of the
+    thing -- this joint, these lines, these files -- disappears into it.
+    Blank means "same as above", which is what a person reads it as anyway.
+    """
+    book = Workbook()
+
+    over = book.active
+    over.title = JOINTS
+    _head(over, JOINT_COLUMNS)
+    for row in joints or []:
+        over.append([
             row.get('joint', ''),
             row.get('number', ''),
+            row.get('serial', ''),
             row.get('rig', ''),
-            row.get('line', ''),
+            row.get('files', 0),
+            row.get('state', ''),
+            row.get('owed', ''),
+            row.get('welds', ''),
+            row.get('spellings', ''),
+        ])
+    _as_text(over)
+    for line in over.iter_rows(min_row=2):
+        if line[5].value == 'unfinished':
+            line[5].font = Font(color='8A6100', bold=True, size=10)
+
+    page = book.create_sheet(SHEET)
+    _head(page, COLUMNS)
+    last_joint = last_line = None
+    band = False
+    for row in rows:
+        joint, line_name = row.get('joint', ''), row.get('line', '')
+        fresh = joint != last_joint
+        if fresh:
+            band = not band
+            last_line = None
+        page.append([
+            joint if fresh else '',
+            line_name if line_name != last_line else '',
             row.get('kind', ''),
             row.get('file', ''),
             row.get('path', ''),
             row.get('size') or None,
         ])
-
-    # Text stays text. A value beginning = + - or @ is a formula to both
-    # openpyxl and Excel: written as one it comes back empty, so a path like
-    # that would be lost between the two halves of a round trip. It is also
-    # how a workbook built from names off somebody else's disk runs something
-    # when it is opened.
-    for line in page.iter_rows(min_row=2):
-        for cell in line:
-            if isinstance(cell.value, str) and cell.value[:1] in '=+-@':
-                cell.data_type = 's'
+        if band:
+            for cell in page[page.max_row]:
+                cell.fill = BAND_FILL
+        if fresh:
+            page.cell(page.max_row, 1).font = GROUP_FONT
+        last_joint, last_line = joint, line_name
+    _as_text(page)
 
     notes = book.create_sheet('About')
     notes.column_dimensions['A'].width = 20
@@ -106,20 +172,25 @@ def write(rows: List[Dict], campaign: str = '') -> bytes:
     for pair in (
         ('Campaign', campaign or 'not named'),
         ('Written', datetime.now().strftime('%d %b %Y %H:%M')),
-        ('Rows', str(len(rows))),
+        ('Joints', str(len(joints or []))),
+        ('Files', str(len(rows))),
+        ('', ''),
+        ('Joints sheet', 'One row per joint: how it stands, what it owes, '
+                         'and what the files called it.'),
+        ('Files sheet', 'One row per file. A joint and a line are written '
+                        'once, on their first row; blank below means the '
+                        'same as above.'),
         ('', ''),
         ('Reading it back', 'This file can be brought back in, as a way of '
                             'describing a campaign without the folder.'),
-        ('', 'Only the Path column is read. Everything else is this page\'s '
-             'reading of the paths and is worked out again on import.'),
-        ('', 'A row with no path is skipped. Add rows freely; the joint and '
-             'the line are read out of the path, as they are from a folder.'),
+        ('', 'Only the Path column on the Files sheet is read. Everything '
+             'else is worked out again from the paths.'),
         ('', ''),
         ('What it cannot do', 'Filing to Merit needs the files themselves, '
-                              'and this holds only their names.'),
-        ('', 'A campaign brought in this way can be read, sorted, corrected '
-             'and exported. To file it, drop the folder so the browser has '
-             'the files in its hands.'),
+                              'and this holds only their names. A campaign '
+                              'brought in this way can be read, sorted, '
+                              'corrected and exported; to file it, drop the '
+                              'folder.'),
     ):
         notes.append(list(pair))
     for cell in notes['A']:
@@ -174,7 +245,11 @@ def read(blob: bytes) -> Read:
                        'to be a .xlsx.')
         return out
     try:
-        page = book[SHEET] if SHEET in book.sheetnames else book.worksheets[0]
+        # The file sheet by name, because the first sheet is now the
+        # overview and has no paths on it at all.
+        page = book[SHEET] if SHEET in book.sheetnames else None
+        if page is None:
+            page = _sheet_with_paths(book) or book.worksheets[0]
         lines = page.iter_rows(values_only=True)
         try:
             headings = [str(c or '').strip().lower() for c in next(lines)]
@@ -192,6 +267,9 @@ def read(blob: bytes) -> Read:
 
         seen = set()
         for line in lines:
+            # The joint and line columns are blank where they repeat, which
+            # matters not at all here: the path is on every row, and the
+            # path is the only thing read.
             path = str(_at(line, where) or '').strip().replace(chr(92), '/')
             if not path:
                 out.blank += 1
@@ -208,6 +286,22 @@ def read(blob: bytes) -> Read:
     if not out.files and out.ok:
         out.trouble = 'That workbook has a path column with nothing in it.'
     return out
+
+
+def _sheet_with_paths(book):
+    """
+    Whichever sheet has a path column, for a workbook somebody made
+    themselves and did not name Files.
+    """
+    for page in book.worksheets:
+        try:
+            first = next(page.iter_rows(values_only=True))
+        except StopIteration:
+            continue
+        headings = [str(c or '').strip().lower() for c in first]
+        if _column(headings, PATH_NAMES) is not None:
+            return page
+    return None
 
 
 def _column(headings: List[str], names: Tuple[str, ...]) -> Optional[int]:

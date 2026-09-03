@@ -215,8 +215,7 @@ def draw() -> None:
       <div class="ndt-drop ndt-well">
         <div class="ndt-well-t">Drop the campaign folder here</div>
         <div class="ndt-well-p">
-          The whole folder, subfolders and all. Nothing is uploaded: only the
-          filenames are read.
+          Subfolders and all. Nothing is uploaded: only the filenames.
         </div>
         <div class="ndt-well-acts">
           <button type="button" class="go" data-ndt-pick="folder"
@@ -226,9 +225,6 @@ def draw() -> None:
           <button type="button" class="also" data-ndt-fromxl
             >From a spreadsheet</button>
         </div>
-        <div class="ndt-well-p">A spreadsheet of paths describes a campaign
-          well enough to read and sort it. Filing to Merit needs the folder,
-          because that holds the files and a list holds their names.</div>
         <input type="file" data-ndt-input="folder" webkitdirectory directory
                multiple>
         <input type="file" data-ndt-input="files" multiple>

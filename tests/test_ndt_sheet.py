@@ -79,20 +79,78 @@ def test_a_joint_on_no_rig_still_exports_its_files():
     assert rows[0]['rig'] == '' and rows[0]['number'] == ''
 
 
-def test_the_workbook_has_the_columns_and_the_rows():
+def test_the_file_sheet_has_the_columns_and_the_rows():
     page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.SHEET]
     lines = [list(line) for line in page.iter_rows(values_only=True)]
-    assert lines[0] == ['Joint', 'Merit joint', 'Rig', 'Line', 'Kind', 'File',
-                        'Path', 'Size']
-    assert lines[1][6] == 'P/01022026/AMS-001/AMS-001-MW.scn'
-    assert lines[1][7] == 2400000, 'a number, so it can be summed'
+    assert lines[0] == ['Joint', 'Line', 'Kind', 'File', 'Path', 'Size']
+    assert lines[1][4] == 'P/01022026/AMS-001/AMS-001-MW.scn'
+    assert lines[1][5] == 2400000, 'a number, so it can be summed'
+
+
+def test_a_joint_and_a_line_are_written_once():
+    """
+    Repeated down every row it is four hundred copies of AMS-001 for the eye
+    to step over, and the shape of the thing -- this joint, these lines,
+    these files -- disappears into it. Blank means "same as above", which is
+    what a person reads it as anyway.
+    """
+    rows = grid.file_rows([placed(
+        ['AMS-001-MW.scn', 'AMS-001-MW.csv', 'AMS-001-BR.scn'])])
+    page = load_workbook(io.BytesIO(sheet.write(rows)))[sheet.SHEET]
+    got = [(line[0], line[1]) for line in page.iter_rows(min_row=2,
+                                                         values_only=True)]
+    assert got == [('AMS-001', 'Main Tube'),
+                   (None, None),
+                   (None, 'Mud Boost')]
+
+
+def test_a_new_joint_says_its_name_again():
+    rows = grid.file_rows([placed(['AMS-001-MW.scn']),
+                           placed(['AMS-002-MW.scn'], number='027')])
+    page = load_workbook(io.BytesIO(sheet.write(rows)))[sheet.SHEET]
+    assert [line[0] for line in page.iter_rows(min_row=2, values_only=True)]         == ['AMS-001', 'AMS-002']
+
+
+def test_each_joint_is_banded_so_the_eye_finds_where_one_ends():
+    rows = grid.file_rows([placed(['AMS-001-MW.scn', 'AMS-001-MW.csv']),
+                           placed(['AMS-002-MW.scn'], number='027')])
+    page = load_workbook(io.BytesIO(sheet.write(rows)))[sheet.SHEET]
+    shaded = [page.cell(at, 1).fill.fgColor.rgb.endswith('F7F9FB')
+              for at in range(2, 5)]
+    assert shaded == [True, True, False], 'one block shaded, the next not'
+
+
+def test_the_joints_sheet_answers_how_they_stand():
+    """
+    A thousand rows of paths cannot answer "how many joints are short of
+    something", which is the question somebody opens the workbook with.
+    """
+    joints = grid.joint_rows([
+        placed([f'AMS-001-{w}.{e}' for w in gather.OWED
+                for e in ('scn', 'csv')]),
+        placed(['AMS-002-MW.scn'], number='027')])
+    page = load_workbook(io.BytesIO(sheet.write([], joints=joints)))[
+        sheet.JOINTS]
+    lines = [list(line) for line in page.iter_rows(values_only=True)]
+    assert lines[0][:6] == ['Joint', 'Merit joint', 'Serial', 'Rig', 'Files',
+                            'State']
+    assert lines[1][0] == 'AMS-001' and lines[1][5] == 'complete'
+    assert lines[2][0] == 'AMS-002' and lines[2][5] == 'unfinished'
+    assert 'Mud Boost' in lines[2][6], 'and what it owes, by name'
+
+
+def test_the_joints_sheet_is_the_one_that_opens():
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    assert book.sheetnames[0] == sheet.JOINTS
+    assert sheet.SHEET in book.sheetnames
 
 
 def test_a_file_found_in_three_months_explains_itself():
     book = load_workbook(io.BytesIO(sheet.write(ROWS)))
     said = ' '.join(str(c.value or '')
                     for line in book['About'].iter_rows() for c in line)
-    assert 'Only the Path column is read' in said
+    assert 'Only the Path column' in said
+    assert 'same as above' in said, 'the blank cells are explained'
     # Including the one thing it cannot do, said before somebody finds out.
     assert 'needs the files themselves' in said
 
@@ -100,6 +158,10 @@ def test_a_file_found_in_three_months_explains_itself():
 # -- back: a campaign described by a list ----------------------------------
 
 def test_a_round_trip_gives_back_the_paths():
+    """
+    The blank joint and line cells matter not at all here: the path is on
+    every row, and the path is the only thing read.
+    """
     got = sheet.read(sheet.write(ROWS))
     assert got.ok
     assert [p for p, _s in got.files] == [

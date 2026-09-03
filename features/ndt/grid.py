@@ -169,6 +169,35 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
     return ''.join(out)
 
 
+def joint_rows(matches: List) -> List[Dict]:
+    """
+    One row per joint: how it stands, without its filenames.
+
+    The overview the file list cannot be. A thousand rows of paths answers
+    "where did this file go" and cannot answer "how many joints are short of
+    something", which is the question somebody opens the workbook with.
+    """
+    out = []
+    for placed in matches:
+        joint = placed.joint
+        on_rig = getattr(placed, 'placed', False)
+        short = [naming.LINES[w] for w in gather.OWED
+                 if not (joint.pieces.get(w) and joint.pieces[w].complete)]
+        welds = sorted({w.where for w in joint.welds if w.scan and w.where})
+        out.append({
+            'joint': joint.id,
+            'number': placed.riser.number if on_rig else '',
+            'serial': placed.riser.serial if on_rig else '',
+            'rig': placed.riser.rig if on_rig else '',
+            'files': joint.files,
+            'state': 'complete' if joint.complete else 'unfinished',
+            'owed': ', '.join(short),
+            'welds': ', '.join(welds),
+            'spellings': ', '.join(sorted(joint.spellings)),
+        })
+    return out
+
+
 def file_rows(matches: List) -> List[Dict]:
     """
     Every identified joint, its files, and where each was read from.

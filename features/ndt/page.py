@@ -1734,22 +1734,25 @@ def _to_excel(state: dict):
     work through in a browser, and "which file went where" is the question
     somebody takes away from this page and answers to somebody else.
     """
-    rows = grid.file_rows(_shown(state))
+    shown = _shown(state)
+    rows = grid.file_rows(shown)
     if not rows:
         _say(state, 'Nothing has been read yet, so there is nothing to '
                     'export.', bad=True)
         return
-    rigs = sorted({r['rig'] for r in rows if r['rig']})
+    joints = grid.joint_rows(shown)
+    rigs = sorted({r['rig'] for r in joints if r['rig']})
     when = datetime.now().strftime('%Y-%m-%d_%H%M')
     try:
-        blob = sheet.write(rows, campaign=', '.join(rigs))
+        blob = sheet.write(rows, campaign=', '.join(rigs), joints=joints)
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f'Could not write the workbook: {exc}')
         _say(state, f'Could not write the workbook: {exc}', bad=True)
         return
     ui.download(blob, f'ndt-joints-{when}.xlsx')
     _say(state, f'{len(rows)} file{"" if len(rows) == 1 else "s"} exported '
-                f'across {len({r["joint"] for r in rows})} joints.')
+                f'across {len(joints)} joint'
+                f'{"" if len(joints) == 1 else "s"}.')
 
 
 def _from_excel(state: dict, said):

@@ -616,12 +616,16 @@ CSS = """
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin-top: 5px;
 }
+/* Three buttons in a card three hundred pixels wide. They wrap as buttons,
+   never within one: "Choose a folder" broken across two lines with the words
+   stacked on top of each other read as a fault rather than as a control. */
 .ndt-well-acts {
-  display: flex; gap: 9px; justify-content: center; margin-top: 12px;
+  display: flex; gap: 8px; justify-content: center; margin-top: 12px;
+  flex-wrap: wrap;
 }
 .ndt-well-acts button {
-  height: 32px; padding: 0 15px; border-radius: 6px; font-family: inherit;
-  font-size: .8rem; cursor: pointer;
+  height: 32px; padding: 0 13px; border-radius: 6px; font-family: inherit;
+  font-size: .8rem; cursor: pointer; white-space: nowrap; flex: none;
 }
 .ndt-well-acts .go {
   border: 1px solid var(--accent); background: var(--accent); color: #fff;
