@@ -1806,14 +1806,63 @@ def _from_excel(state: dict, said):
         return
     state['from_sheet'] = True
     _take(state, got.files)
+    fixed = _sheet_corrections(state, got)
     told = (f'{got.count} path{"" if got.count == 1 else "s"} read from '
             f'{report._esc(str(said.get("name") or "the workbook"))}.')
+    if fixed:
+        told += (f' {fixed} disagreed with the filename and were taken as '
+                 f'corrections.')
     if got.blank:
         told += (f' {got.blank} row{"" if got.blank == 1 else "s"} had no '
                  'path and were skipped.')
+    if got.odd_lines:
+        told += (' Not understood as lines: '
+                 + ', '.join(got.odd_lines[:3]) + '.')
     _say(state, told + ' These can be sorted and corrected, but filing to '
                        'Merit needs the folder dropped: a workbook holds the '
                        'names and not the files.')
+
+
+def _sheet_corrections(state: dict, got) -> int:
+    """
+    Take the joint and line columns as corrections, where they disagree.
+
+    Only where they disagree. A workbook exported and brought straight back
+    carries the parser's own answer in those columns, and recording that as a
+    correction would fill the corrections list with two hundred decisions
+    nobody made. So each is read against what the path itself says, and only
+    the differences are kept.
+
+    This is the bulk version of the put-it-right dialog, which is the whole
+    reason those two columns are read at all while the rest are not: which
+    joint and which line a file belongs to is a person's judgement, and doing
+    two hundred of them in a spreadsheet beats two hundred dialogs. What
+    stays unread is Merit's answers and this page's arithmetic, because a
+    number typed over those would be a fact invented in Excel.
+    """
+    fixes = state['edits']
+    plan = state['plan']
+    made = 0
+    for path, told in (got.said or {}).items():
+        was = naming.read(path, joint_depth=plan.joint_depth,
+                          shape=plan.joint_shape or None)
+        want_joint = str(told.get('joint') or '')
+        if want_joint and want_joint != (was.joint or ''):
+            fixes.joint[path] = want_joint
+            made += 1
+        line = sheet.as_line(told.get('line'))
+        if line is None:
+            continue
+        what, where = line
+        if what and what != (was.what or ''):
+            fixes.what[path] = what
+            made += 1
+        if where and where != (was.where or ''):
+            fixes.where[path] = where
+            made += 1
+    if made:
+        _rematch(state)
+    return made
 
 
 def _say(state: dict, words: str, bad: bool = False):

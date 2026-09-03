@@ -139,10 +139,22 @@ def test_the_joints_sheet_answers_how_they_stand():
     assert 'Mud Boost' in lines[2][6], 'and what it owes, by name'
 
 
-def test_the_joints_sheet_is_the_one_that_opens():
-    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+def test_the_joints_sheet_opens_when_there_are_joints():
+    joints = grid.joint_rows([placed(['AMS-001-MW.scn'])])
+    book = load_workbook(io.BytesIO(sheet.write(ROWS, joints=joints)))
     assert book.sheetnames[0] == sheet.JOINTS
     assert sheet.SHEET in book.sheetnames
+
+
+def test_a_template_has_no_empty_joints_sheet():
+    """
+    It is worked out from the paths and cannot fill itself in a spreadsheet,
+    so an empty one is a sheet somebody waits for and then asks about. It
+    appears on the next export, once the paths have been read.
+    """
+    book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
+    assert book.sheetnames == [sheet.SHEET, 'About']
+    assert sheet.JOINTS not in book.sheetnames
 
 
 # -- back: a campaign described by a list ----------------------------------
@@ -182,7 +194,8 @@ def test_only_the_path_column_is_read():
                     kind='data export', number='999')]
     got = sheet.read(sheet.write(meddled))
     assert got.ok
-    assert vars(got).keys() == {'files', 'trouble', 'blank'}
+    assert set(vars(got)) == {'files', 'trouble', 'blank', 'said',
+                              'odd_lines'}
     again = gather.gather([p for p, _s in got.files])
     assert again.joints[0].id == 'AMS-001', 'read from the path, not the cell'
 
@@ -313,7 +326,8 @@ def test_there_are_two_sheets_and_only_one_is_read():
     what an import needs, so a second sheet holding the same paths was one
     more thing to keep in step for no answer it could give.
     """
-    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    book = load_workbook(io.BytesIO(sheet.write(
+        ROWS, joints=grid.joint_rows([placed(['AMS-001-MW.scn'])]))))
     assert book.sheetnames == [sheet.JOINTS, sheet.SHEET, 'About']
 
 
@@ -322,7 +336,8 @@ def test_the_joints_sheet_is_derived_and_never_read():
     Kept only because it is automatic: worked out from the paths, never read
     back, so it cannot fall out of step with what it summarises.
     """
-    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    book = load_workbook(io.BytesIO(sheet.write(
+        ROWS, joints=grid.joint_rows([placed(['AMS-001-MW.scn'])]))))
     # Wreck it entirely; the import does not care.
     page = book[sheet.JOINTS]
     for at in range(2, page.max_row + 1):
@@ -378,6 +393,148 @@ def test_the_about_sheet_says_how_to_fill_it_in():
     said = ' '.join(str(c.value or '')
                     for line in book['About'].iter_rows() for c in line)
     assert 'one path per row in the Path column' in said
-    assert 'Leave the other columns blank' in said
+    assert 'That is all that is needed' in said
+    # The two that are read as corrections say when to touch them.
+    assert 'only where the filename is wrong' in said
+    assert 'carries down the rows below it' in said
+    assert 'A line does not' in said
     assert 'never read back' in said, 'and that the joints sheet is derived'
     assert 'needs the files themselves' in said, 'and what it cannot do'
+
+
+# -- easier to fill in ----------------------------------------------------
+
+def test_the_line_column_offers_the_seven_it_can_be():
+    """
+    A column that only ever holds one of seven things should not be typed
+    into freehand.
+    """
+    page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.SHEET]
+    lists = [v for v in page.data_validations.dataValidation
+             if v.type == 'list']
+    said = ' '.join(str(v.formula1) for v in lists)
+    for line in sheet.LINE_CHOICES:
+        assert line in said, line
+    for kind in sheet.KIND_CHOICES:
+        assert kind in said, kind
+
+
+def test_the_dropdown_reaches_rows_nobody_has_added_yet():
+    """The point of a template is the rows somebody is about to type."""
+    page = load_workbook(io.BytesIO(sheet.write([], joints=[])))[sheet.SHEET]
+    spans = ' '.join(str(v.sqref)
+                     for v in page.data_validations.dataValidation)
+    assert 'B2:B500' in spans or 'B2:B' in spans
+    assert any(int(str(v.sqref).split(':B')[-1]) >= 400
+               for v in page.data_validations.dataValidation
+               if ':B' in str(v.sqref))
+
+
+def test_clicking_a_cell_says_what_goes_in_it():
+    """Rather than sending somebody to the About sheet to find out."""
+    page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.SHEET]
+    prompts = {v.promptTitle: (v.prompt or '')
+               for v in page.data_validations.dataValidation if v.promptTitle}
+    assert 'AMS-001-MW.scn' in prompts['Path'], 'with an example'
+    assert 'blank' in prompts['Line']
+    assert 'blank' in prompts['Joint']
+    assert 'Nothing to fill in' in prompts['Kind']
+
+
+def test_a_size_has_to_be_a_number_of_bytes():
+    page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.SHEET]
+    whole = [v for v in page.data_validations.dataValidation
+             if v.type == 'whole']
+    assert whole, 'the size column is checked'
+    assert 'F2' in str(whole[0].sqref)
+
+
+def test_a_line_label_becomes_the_codes_a_correction_uses():
+    assert sheet.as_line('Main Tube') == ('MW', '')
+    assert sheet.as_line('kill line') == ('KL', '')
+    assert sheet.as_line('Girth weld BOX') == ('GW', 'BOX')
+    assert sheet.as_line('Girth weld') == ('GW', '')
+
+
+def test_something_typed_over_the_dropdown_is_not_guessed_at():
+    """
+    Acting on half of what somebody meant is worse than telling them it was
+    not understood.
+    """
+    assert sheet.as_line('main tubes') is None
+    assert sheet.as_line('') is None
+    assert sheet.as_line(None) is None
+
+
+def test_the_joint_and_line_come_back_for_the_caller_to_judge():
+    """
+    Not applied here: the caller compares them with what the path itself says
+    and keeps only the disagreements.
+    """
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    page = book[sheet.SHEET]
+    page['A2'] = 'AMS-999'
+    page['B2'] = 'Kill Line'
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    said = got.said['P/01022026/AMS-001/AMS-001-MW.scn']
+    assert said == {'joint': 'AMS-999', 'line': 'Kill Line'}
+
+
+def test_a_joint_written_once_carries_down_the_rows_below_it():
+    """As it reads on the sheet, where blank means the same as above."""
+    rows = grid.file_rows([placed(['AMS-001-MW.scn', 'AMS-001-MW.csv',
+                                   'AMS-001-BR.scn'])])
+    book = load_workbook(io.BytesIO(sheet.write(rows)))
+    book[sheet.SHEET]['A2'] = 'AMS-777'          # written once, on row one
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    assert [v['joint'] for v in got.said.values()] == ['AMS-777'] * 3
+
+
+def test_a_line_typed_over_the_dropdown_is_reported():
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    book[sheet.SHEET]['B2'] = 'the big one'
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    assert got.ok, 'the paths still read'
+    assert got.odd_lines == ['the big one']
+
+
+def test_a_line_does_not_carry_down_to_the_row_below():
+    """
+    It reads the same way on the page as the joint does, but carrying it down
+    here turned a kill line scan into a girth weld: the row above said "Girth
+    weld BOX" and the row below said nothing, which means it has nothing to
+    say rather than the same thing again.
+    """
+    rows = grid.file_rows([placed(['AMS-001-MW.scn', 'AMS-001-KL.scn'])])
+    book = load_workbook(io.BytesIO(sheet.write(rows)))
+    page = book[sheet.SHEET]
+    page['B2'] = 'Girth weld BOX'      # said of the first row only
+    page['B3'] = None
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    lines = {k.rsplit('/', 1)[-1]: v['line'] for k, v in got.said.items()}
+    assert lines == {'AMS-001-MW.scn': 'Girth weld BOX',
+                     'AMS-001-KL.scn': ''}
+
+
+def test_an_unmodified_export_loses_nothing_by_that():
+    """
+    Its lines agree with their own paths, so they are never corrections
+    either way and carrying them down would change nothing.
+    """
+    rows = grid.file_rows([placed(
+        [f'AMS-001-{w}.{e}' for w in gather.OWED for e in ('scn', 'csv')])])
+    got = sheet.read(sheet.write(rows))
+    assert got.ok and got.count == 8
+    # Every row's line is either what the export wrote or blank, and both
+    # agree with the path.
+    for path, said in got.said.items():
+        if said['line']:
+            assert sheet.as_line(said['line']) is not None
