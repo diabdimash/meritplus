@@ -34,7 +34,7 @@ from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.ndt import (carry, filing, gather, naming, report,
-                          sending, sheet)
+                          sending)
 
 #: How far back a dated search reaches when somebody has not said. Only used
 #: for the typed window's open end; the default asks for everything and takes
@@ -497,86 +497,6 @@ async def confirm(state: dict, email: str, password: str):
             if done.inspection_id == ident:
                 done.steps.append(filing.Step('confirmed', True))
     return got, ''
-
-
-def as_rows(state: dict) -> List[Dict]:
-    """
-    The table as data, in the order it is drawn.
-
-    The same rows the page shows, from the same functions. Built once here
-    and rendered twice -- to the screen and to a workbook -- rather than
-    gathered again for the export, because an export that disagrees with the
-    page is worse than none: the two stop agreeing and nobody can say which
-    is right.
-    """
-    offered = suggest(state)
-    ticked = state.get('ticked') or set()
-    filed = state.get('filed') or {}
-    out = []
-    for placed in joints_here(state):
-        joint = placed.joint
-        picked = chosen_for(state, joint.id)
-        where = next((c for c in offered.get(joint.id, []) if c.id == picked),
-                     None)
-        on_rig = getattr(placed, 'placed', False)
-        done = filed.get(joint.id)
-        out.append({
-            'joint': joint.id,
-            'number': placed.riser.number if on_rig else '',
-            'rig': placed.riser.rig if on_rig else 'not on a chosen rig',
-            'files': joint.files,
-            'owed': _owed(joint),
-            'kind': where.kind_name if where else '',
-            'when': (where.when.strftime('%d %b %Y')
-                     if where and where.when else ''),
-            'status': where.status.title() if where else '',
-            'in_ndt': _in_ndt(state, where),
-            'send': joint.id in ticked and not done,
-            'inspection_id': where.id if where else '',
-            'filed': bool(done),
-        })
-    return out
-
-
-def _in_ndt(state: dict, where: Optional[filing.Candidate]) -> str:
-    """What the export says about the NDT section, in words a person reads."""
-    if where is None:
-        return ''
-    if not read_yet(state, where.id):
-        return 'not checked'
-    return str(where.already_here) if where.already_here else 'empty'
-
-
-def apply_sheet(state: dict, said) -> str:
-    """
-    Take a workbook's two decisions, and say what was taken.
-
-    Only what the file actually said. A row with no inspection id keeps the
-    one the tool chose rather than losing it, because a blank cell in a
-    spreadsheet means "I did not touch this" far more often than it means
-    "send this nowhere".
-
-    Ticks are replaced rather than added to. The file is the answer to "which
-    of these am I sending", and merging it with whatever was ticked on screen
-    would send joints nobody in the spreadsheet agreed to.
-    """
-    if not said.ok:
-        return said.trouble
-    known = {m.joint.id for m in joints_here(state)}
-    picks = state.setdefault('pick', {})
-    for joint_id, ident in said.picks.items():
-        picks[joint_id] = ident
-    state['ticked'] = {j for j in said.ticked if j in known}
-    out = (f'{said.count} row{"" if said.count == 1 else "s"} read: '
-           f'{len(said.ticked)} to send, {len(said.picks)} with an '
-           f'inspection named.')
-    if said.strangers:
-        odd = len(said.strangers)
-        out += (f' {odd} row{"" if odd == 1 else "s"} named a joint this '
-                f'campaign does not have and {"was" if odd == 1 else "were"} '
-                f'left alone: ' + ', '.join(said.strangers[:3])
-                + (' and others' if odd > 3 else '') + '.')
-    return out
 
 
 def rows_html(state: dict) -> str:

@@ -1317,6 +1317,9 @@ WIRING = """
        look like the buttons beside it, and a row of controls where one is a
        browser's own file widget reads as two different tools. */
     if (e.target.closest && e.target.closest('[data-ndt-fromxl]')) {
+      /* The hidden input is clicked for them: a file input cannot be made to
+         look like the buttons beside it, and a row of controls where one is
+         the browser's own file widget reads as two different tools. */
       var pick = document.querySelector('[data-ndt-xlfile]');
       if (pick) { pick.value = ''; pick.click(); }
       return;

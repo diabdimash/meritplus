@@ -169,6 +169,55 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
     return ''.join(out)
 
 
+def file_rows(matches: List) -> List[Dict]:
+    """
+    Every identified joint, its files, and where each was read from.
+
+    One row per file rather than per joint. The question somebody takes away
+    from this page is "which file went where", and a joint with its files
+    squeezed into one cell cannot be sorted, filtered or checked by anybody.
+
+    The same order the page draws: the joints as shown, and within a joint
+    the tubes in their own order and then the welds, so the workbook and the
+    screen can be read side by side.
+    """
+    out = []
+    for placed in matches:
+        joint = placed.joint
+        on_rig = getattr(placed, 'placed', False)
+        head = {
+            'joint': joint.id,
+            'number': placed.riser.number if on_rig else '',
+            'rig': placed.riser.rig if on_rig else '',
+        }
+        for what in gather.OWED:
+            piece = joint.pieces.get(what)
+            if piece is None:
+                continue
+            line = naming.LINES[what]
+            for path in ([piece.scan] if piece.scan else []) + \
+                    [f for f in piece.spares
+                     if not f.lower().endswith('.csv')]:
+                out.append({**head, 'line': line, 'kind': 'scan',
+                            'file': _leaf(path), 'path': path})
+            for path in ([piece.data] if piece.data else []) + \
+                    [f for f in piece.spares if f.lower().endswith('.csv')]:
+                out.append({**head, 'line': line, 'kind': 'data export',
+                            'file': _leaf(path), 'path': path})
+        for place in PLACES:
+            for weld in [w for w in joint.welds if w.where == place]:
+                for path in ([weld.scan] if weld.scan else []) + weld.spares:
+                    out.append({**head, 'line': f'Girth weld {place}',
+                                'kind': 'scan', 'file': _leaf(path),
+                                'path': path})
+        for weld in [w for w in joint.welds if w.where not in PLACES]:
+            for path in ([weld.scan] if weld.scan else []) + weld.spares:
+                out.append({**head, 'line': 'Girth weld, place unknown',
+                            'kind': 'scan', 'file': _leaf(path),
+                            'path': path})
+    return out
+
+
 def detail(placed, joint: gather.Joint) -> str:
     """
     One joint opened: every line once, with everything filed under it.

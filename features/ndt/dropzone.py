@@ -223,9 +223,15 @@ def draw() -> None:
             >Choose a folder</button>
           <button type="button" class="also" data-ndt-pick="files"
             >Choose files</button>
+          <button type="button" class="also" data-ndt-fromxl
+            >From a spreadsheet</button>
         </div>
+        <div class="ndt-well-p">A spreadsheet of paths describes a campaign
+          well enough to read and sort it. Filing to Merit needs the folder,
+          because that holds the files and a list holds their names.</div>
         <input type="file" data-ndt-input="folder" webkitdirectory directory
                multiple>
         <input type="file" data-ndt-input="files" multiple>
+        <input type="file" data-ndt-xlfile accept=".xlsx,.xlsm" hidden>
       </div>
     """)
