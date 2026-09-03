@@ -60,6 +60,7 @@ JOINT_COLUMNS: Tuple[Tuple[str, int], ...] = (
 
 SHEET = 'Files'
 JOINTS = 'Joints'
+PATHS = 'Paths'
 
 #: A joint's block, banded so the eye finds where one ends. Alternating
 #: rather than lined, because a rule under every joint on a two hundred joint
@@ -166,6 +167,31 @@ def write(rows: List[Dict], campaign: str = '',
         last_joint, last_line = joint, line_name
     _as_text(page)
 
+    # One column, and the one that is read back. The other two sheets are
+    # for reading -- grouped, with the joint and the line written once -- and
+    # a grouped sheet is a poor thing to type into: somebody filling this in
+    # by hand has one thing to say per file, and this asks for exactly that
+    # and nothing else. Exported empty it is the template.
+    only = book.create_sheet(PATHS)
+    only.column_dimensions['A'].width = 76
+    only.column_dimensions['B'].width = 12
+    only.column_dimensions['C'].width = 58
+    # Size travels with the path so a round trip does not lose it, and it is
+    # optional: a person typing a list has no reason to know it, and the page
+    # copes without one. Nothing else is asked for -- the joint, the line and
+    # the kind all come out of the path.
+    only.append(['Path', 'Size',
+                 'One path per row, below. Folders and all, as they sit on '
+                 'the disk. Size is optional. This column is ignored.'])
+    for name in ('A1', 'B1'):
+        only[name].fill = HEADER_FILL
+        only[name].font = HEADER_FONT
+    only['C1'].font = Font(italic=True, size=9, color='8B95A1')
+    only.freeze_panes = 'A2'
+    for row in rows:
+        only.append([row.get('path', ''), row.get('size') or None])
+    _as_text(only)
+
     notes = book.create_sheet('About')
     notes.column_dimensions['A'].width = 20
     notes.column_dimensions['B'].width = 98
@@ -180,11 +206,20 @@ def write(rows: List[Dict], campaign: str = '',
         ('Files sheet', 'One row per file. A joint and a line are written '
                         'once, on their first row; blank below means the '
                         'same as above.'),
+        ('Paths sheet', 'The same files as one column of paths. This is the '
+                        'sheet to type into, and the sheet that is read '
+                        'back.'),
         ('', ''),
         ('Reading it back', 'This file can be brought back in, as a way of '
                             'describing a campaign without the folder.'),
-        ('', 'Only the Path column on the Files sheet is read. Everything '
-             'else is worked out again from the paths.'),
+        ('', 'Put one path per row on the Paths sheet. The joint, the line '
+             'and the kind are worked out from the path, exactly as they are '
+             'from a dropped folder, so there is nothing else to fill in.'),
+        ('', 'Exported with an empty table, this file is the template: the '
+             'Paths sheet is blank and waiting.'),
+        ('An example', 'PROJECT/01022026/AMS-001/AMS-001-MW.scn'),
+        ('', 'A bare filename works too when the folders carry nothing: '
+             'AMS-001-MW.scn'),
         ('', ''),
         ('What it cannot do', 'Filing to Merit needs the files themselves, '
                               'and this holds only their names. A campaign '
@@ -245,11 +280,16 @@ def read(blob: bytes) -> Read:
                        'to be a .xlsx.')
         return out
     try:
-        # The file sheet by name, because the first sheet is now the
-        # overview and has no paths on it at all.
-        page = book[SHEET] if SHEET in book.sheetnames else None
-        if page is None:
-            page = _sheet_with_paths(book) or book.worksheets[0]
+        # The sheet meant for typing into first, then the file sheet for a
+        # workbook written before there was one, then whichever sheet has a
+        # path column at all for one somebody made themselves.
+        page = None
+        for name in (PATHS, SHEET):
+            if name in book.sheetnames:
+                page = book[name]
+                break
+        if page is None or _column(_headings(page), PATH_NAMES) is None:
+            page = _sheet_with_paths(book) or page or book.worksheets[0]
         lines = page.iter_rows(values_only=True)
         try:
             headings = [str(c or '').strip().lower() for c in next(lines)]
@@ -288,19 +328,32 @@ def read(blob: bytes) -> Read:
     return out
 
 
+def _headings(page) -> List[str]:
+    """The first row, lower cased, or nothing at all."""
+    try:
+        first = next(page.iter_rows(values_only=True))
+    except StopIteration:
+        return []
+    return [str(c or '').strip().lower() for c in first]
+
+
 def _sheet_with_paths(book):
     """
     Whichever sheet has a path column, for a workbook somebody made
     themselves and did not name Files.
     """
     for page in book.worksheets:
-        try:
-            first = next(page.iter_rows(values_only=True))
-        except StopIteration:
+        headings = _headings(page)
+        if not headings:
             continue
-        headings = [str(c or '').strip().lower() for c in first]
-        if _column(headings, PATH_NAMES) is not None:
-            return page
+        if _column(headings, PATH_NAMES) is None:
+            continue
+        # A sheet whose path column is empty is the template, not the answer.
+        # Keep looking; if nothing else has any, the caller says so.
+        for line in page.iter_rows(min_row=2, values_only=True):
+            at = _column(headings, PATH_NAMES)
+            if str(_at(line, at) or '').strip():
+                return page
     return None
 
 

@@ -666,6 +666,11 @@ CSS = """
 .ndt-skel .ndt-fig-n .ndt-bone { height: 1.1em; width: 66px; }
 .ndt-skel .ndt-fig-l .ndt-bone { width: 84px; }
 .ndt-skel .ndt-jrow { pointer-events: none; }
+/* The skeleton is a picture of the answer, except for the one thing
+   in it that works: the export, which with an empty table is the
+   template somebody is there to fetch. */
+.ndt-skel .ndt-panel-head, .ndt-skel .ndt-only { opacity: 1; }
+.ndt-skel .ndt-only { pointer-events: auto; }
 .ndt-skel .ndt-pair { border-color: var(--border); background: var(--surface); }
 .ndt-skel .ndt-b {
   background: var(--surface-sunken); border-color: var(--surface-sunken);

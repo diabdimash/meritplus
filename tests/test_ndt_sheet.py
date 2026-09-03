@@ -149,8 +149,9 @@ def test_a_file_found_in_three_months_explains_itself():
     book = load_workbook(io.BytesIO(sheet.write(ROWS)))
     said = ' '.join(str(c.value or '')
                     for line in book['About'].iter_rows() for c in line)
-    assert 'Only the Path column' in said
+    assert 'one path per row on the paths sheet' in said.lower()
     assert 'same as above' in said, 'the blank cells are explained'
+    assert 'the template' in said, 'and that an empty one is a template'
     # Including the one thing it cannot do, said before somebody finds out.
     assert 'needs the files themselves' in said
 
@@ -311,5 +312,80 @@ def test_a_path_column_with_nothing_in_it_says_so():
     out = io.BytesIO()
     book.save(out)
     got = sheet.read(out.getvalue())
+    assert not got.ok
+    assert 'nothing in it' in got.trouble
+
+
+# -- the sheet made to type into ------------------------------------------
+
+def test_the_paths_sheet_asks_for_one_thing():
+    """
+    The grouped sheets are for reading and are a poor thing to type into.
+    Somebody filling this in by hand has one thing to say per file, and this
+    asks for exactly that: the joint, the line and the kind all come out of
+    the path.
+    """
+    page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.PATHS]
+    lines = [list(line) for line in page.iter_rows(values_only=True)]
+    assert lines[0][:2] == ['Path', 'Size']
+    assert 'ignored' in str(lines[0][2]), 'and the hint says so'
+    assert [line[0] for line in lines[1:]] == [
+        'P/01022026/AMS-001/AMS-001-MW.scn',
+        'P/01022026/AMS-001/AMS-001-MW.CSV']
+
+
+def test_the_paths_sheet_is_the_one_read_back():
+    """
+    So that typing into the sheet meant for typing into is what takes effect,
+    rather than being quietly ignored in favour of the grouped one.
+    """
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    book[sheet.PATHS]['A2'] = 'TYPED/BY-HAND-MW.scn'
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    assert 'TYPED/BY-HAND-MW.scn' in [p for p, _s in got.files]
+
+
+def test_a_size_still_survives_the_round_trip():
+    """It travels beside the path, so reading the one column loses nothing."""
+    got = sheet.read(sheet.write(ROWS))
+    assert [s for _p, s in got.files] == [2400000, 51200]
+
+
+def test_an_empty_table_writes_a_template():
+    """
+    A button that only works once you already have the answer is no use to
+    somebody trying to describe a campaign they cannot drop.
+    """
+    book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
+    assert book.sheetnames == [sheet.JOINTS, sheet.SHEET, sheet.PATHS,
+                               'About']
+    page = book[sheet.PATHS]
+    assert page['A1'].value == 'Path'
+    assert page.max_row == 1, 'a header and nothing else, waiting'
+
+
+def test_a_template_filled_in_by_hand_reads_back():
+    book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
+    page = book[sheet.PATHS]
+    for at, path in enumerate(['YARD/RHI-001/RHI-001-MW.scn',
+                               'YARD/RHI-001/RHI-001-MW.CSV'], start=2):
+        page.cell(at, 1).value = path
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    assert got.ok
+    assert got.count == 2
+    again = gather.gather([p for p, _s in got.files])
+    assert [j.id for j in again.joints] == ['RHI-001']
+
+
+def test_a_template_nobody_filled_in_says_so_rather_than_reading_nothing():
+    """
+    Every sheet in it has a path column and none of them has a path. That is
+    somebody bringing back the wrong file, and it is worth saying.
+    """
+    got = sheet.read(sheet.write([], joints=[]))
     assert not got.ok
     assert 'nothing in it' in got.trouble

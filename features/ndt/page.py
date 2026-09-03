@@ -915,15 +915,30 @@ def _empty(state: dict):
                 'Nothing read yet.</div>')
 
     with ui.element('div').classes('panel w-full ndt-skel'):
-        with ui.element('div').classes('panel-header'):
-            ui.label('THE JOINTS')
-            ui.html('<span class="ndt-count">none yet</span>')
+        # The same heading as the real table, and it keeps the export: a
+        # workbook written with nothing in it is the template for filling one
+        # in by hand, and that is exactly what somebody wants at the moment
+        # there is nothing in the table. A button that appears only once you
+        # have the answer is no use to somebody trying to describe a campaign
+        # they cannot drop.
+        ui.html('<div class="ndt-panel-head">'
+                '<span class="ndt-panel-name">The joints</span>'
+                '<span class="ndt-panel-note">none yet</span>'
+                '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-toxl>'
+                'Excel template</button>'
+                '</span></div>')
         with ui.element('div').classes('panel-body'):
             ui.html('<div class="ndt-grid">'
                     + grid.heading('joint', False)
                     + report.skeleton_rows()
                     + '</div>'
                     + f'<div class="ndt-waiting">{report._esc(waiting)}</div>')
+            # Whatever just happened, said here too. The empty state is the
+            # one somebody is looking at when they fetch the template, and a
+            # result with nowhere to appear is a button that does nothing as
+            # far as anybody can tell.
+            _result_line(state)
 
 
 def _figure_bones(label: str):
@@ -1734,12 +1749,12 @@ def _to_excel(state: dict):
     work through in a browser, and "which file went where" is the question
     somebody takes away from this page and answers to somebody else.
     """
+    # An empty table exports too, and that is the point of it: the workbook
+    # with nothing in it is the template for filling one in by hand. A button
+    # that only works once you already have the answer is no use to somebody
+    # who is trying to describe a campaign they cannot drop.
     shown = _shown(state)
     rows = grid.file_rows(shown)
-    if not rows:
-        _say(state, 'Nothing has been read yet, so there is nothing to '
-                    'export.', bad=True)
-        return
     joints = grid.joint_rows(shown)
     rigs = sorted({r['rig'] for r in joints if r['rig']})
     when = datetime.now().strftime('%Y-%m-%d_%H%M')
@@ -1749,10 +1764,15 @@ def _to_excel(state: dict):
         logger.error(f'Could not write the workbook: {exc}')
         _say(state, f'Could not write the workbook: {exc}', bad=True)
         return
-    ui.download(blob, f'ndt-joints-{when}.xlsx')
-    _say(state, f'{len(rows)} file{"" if len(rows) == 1 else "s"} exported '
-                f'across {len(joints)} joint'
-                f'{"" if len(joints) == 1 else "s"}.')
+    if rows:
+        ui.download(blob, f'ndt-joints-{when}.xlsx')
+        _say(state, f'{len(rows)} file{"" if len(rows) == 1 else "s"} '
+                    f'exported across {len(joints)} joint'
+                    f'{"" if len(joints) == 1 else "s"}.')
+        return
+    ui.download(blob, 'ndt-template.xlsx')
+    _say(state, 'Template exported. Put one path per row on the Paths sheet '
+                'and bring it back through "From a spreadsheet".')
 
 
 def _from_excel(state: dict, said):
