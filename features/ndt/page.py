@@ -30,6 +30,7 @@ NiceGUI. This module draws the answer and takes the instructions.
 
 import asyncio
 import json
+import time
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Dict, List
@@ -2171,6 +2172,14 @@ def _run_on(state: dict, said):
     if not isinstance(said, dict) or not state.get('busy'):
         return
     done, whole = int(said.get('done') or 0), int(said.get('whole') or 1)
+    # Not on every file. Nine hundred files is nine hundred messages down a
+    # connection already carrying the files themselves, to move a bar a
+    # tenth of a percent. Four times a second is more than anybody reads,
+    # and the last one always goes so the bar ends where it should.
+    now = time.monotonic()
+    if done < whole and now - float(state.get('bar_at') or 0) < 0.25:
+        return
+    state['bar_at'] = now
     running = state.get('running') or {}
     running['at'] = int(done / max(whole, 1) * 100)
     if state.get('stopping'):
@@ -2220,12 +2229,57 @@ def _run_done(state: dict, said):
         return
 
     async def go():
-        await tofile.write_record(state, token)
-        # Only the list, not the whole page: the run is still going and a
-        # full redraw between joints is what used to stall it.
-        _draw_filing(state)
+        done = await tofile.write_record(state, token)
+        # This row, not the list. Redrawing the filing panel sends fifty
+        # three kilobytes of markup, and doing that once a joint put a
+        # megabyte down the same socket the uploads are saturating: the
+        # heartbeat missed and the browser called the connection lost. A row
+        # is a hundred bytes.
+        _patch_row(state, getattr(done, 'joint_id', ''), done)
 
     asyncio.create_task(go())
+
+
+def _patch_row(state: dict, joint_id: str, done):
+    """
+    Say what happened to one joint, without redrawing anything around it.
+
+    The whole panel is rebuilt once, when the run is over. While it is going
+    the only thing that has changed is one row, and the connection is busy
+    carrying the files.
+    """
+    if not joint_id or done is None:
+        return
+    if done.ok:
+        said, tone = 'filed, waiting to be confirmed', 'ok'
+    else:
+        bad = done.failed_at
+        said = (bad.said if bad else '') or (bad.what if bad else 'failed')
+        tone = 'bad'
+    try:
+        # The row is found by walking the attribute rather than by building a
+        # selector around the id: a joint id comes off somebody else's disk
+        # and can hold a quote, and a selector it breaks is a patch that
+        # silently does nothing.
+        ui.run_javascript(
+            f'var id = {json.dumps(joint_id)};'
+            f'var said = {json.dumps(said)};'
+            'var row = null;'
+            'document.querySelectorAll("[data-ndt-frow]").forEach('
+            '  function (r) { if (r.dataset.ndtFrow === id) { row = r; } });'
+            'if (row) {'
+            '  row.classList.add("done");'
+            '  var box = row.querySelector("input");'
+            '  if (box) { box.checked = false; box.disabled = true; }'
+            '  var cell = row.querySelector(".ndt-file-said");'
+            '  if (cell) {'
+            '    cell.textContent = said;'
+            '    cell.title = said;'
+            f'    cell.className = "ndt-file-said {tone}";'
+            '  }'
+            '}')
+    except Exception:                                         # noqa: BLE001
+        pass
 
 
 def _run_failed(state: dict, said):
@@ -2242,12 +2296,13 @@ def _run_failed(state: dict, said):
     run = carry.carrier.get(token)
     if run is None:
         return
-    state.setdefault('filed', {})[run.joint_id] = filing.Outcome(
+    out = filing.Outcome(
         joint_id=run.joint_id, inspection_id=run.inspection_id,
         steps=[filing.Step('send the files', False,
                            str(said.get('said') or 'The upload stopped.'))])
+    state.setdefault('filed', {})[run.joint_id] = out
     carry.carrier.close(token)
-    _draw_filing(state)
+    _patch_row(state, run.joint_id, out)
 
 
 def _ask_approver(state: dict):

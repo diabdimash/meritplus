@@ -574,7 +574,8 @@ def rows_html(state: dict) -> str:
         shown = (placed.riser.number or joint.id) if on_rig else joint.id
         owed = _owed(joint)
         out.append(
-            f'<div class="ndt-file-row{" done" if done else ""}">'
+            f'<div class="ndt-file-row{" done" if done else ""}" '
+            f'data-ndt-frow="{report._esc(joint.id)}">'
             f'<label class="ndt-file-tick">'
             f'<input type="checkbox" data-ndt-tick="{report._esc(joint.id)}"'
             f'{" checked" if joint.id in ticked else ""}'

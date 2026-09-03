@@ -679,3 +679,36 @@ def test_a_stopped_run_leaves_what_was_not_reached_ticked():
     # The first went; the other two were never reached and are still ticked.
     assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-002',
                                                            'AMS-003']
+
+
+def test_every_filing_row_can_be_found_on_its_own():
+    """
+    Redrawing the filing panel sends fifty-five kilobytes of markup. Doing
+    that once per joint put a megabyte down the same socket three uploads
+    were saturating, the heartbeat missed, and the browser called the
+    connection lost -- which is why it appeared at twenty joints and not at
+    five. A finished row is patched in place instead, and this is the handle
+    that makes that possible.
+    """
+    import re
+    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
+             'inspections': [inspection('i-1')]}
+    html = tofile.rows_html(state)
+    found = re.findall(r'data-ndt-frow="([^"]+)"', html)
+    assert found == ['AMS-001', 'AMS-002'], 'one handle per joint, in order'
+
+
+def test_a_joint_id_with_a_quote_in_it_still_gets_a_handle():
+    """
+    The ids come off somebody else's disk. The patch walks the attribute
+    rather than building a selector around the id, but the handle still has
+    to survive being written.
+    """
+    import re
+    one = placed(WHOLE)
+    one.joint.id = 'AMS-"001'
+    state = {'shown': [one], 'inspections': [inspection('i-1')]}
+    html = tofile.rows_html(state)
+    assert 'AMS-"001' not in html, 'the raw quote never reaches the markup'
+    assert 'AMS-&quot;001' in html
+    assert len(re.findall(r'data-ndt-frow="[^"]*"', html)) == 1
