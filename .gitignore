@@ -75,3 +75,7 @@ config/cos_templates/
 
 # Word writes these while a document is open. Never part of the project.
 ~$*
+
+# Joint lengths and buoyancy, cached from Merit as the page learns them.
+# Customer rig data, and rebuilt on demand, so it stays out of the repository.
+config/riser_shapes.json

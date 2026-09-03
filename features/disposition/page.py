@@ -67,9 +67,6 @@ TYPES = ('Ad hoc', 'Annual', 'Major')
 
 #: Widest the page goes. Beyond this the controls stay their own size and the
 #: card grows around them, which reads as stretched rather than roomy.
-MAX_WIDTH = 1080
-
-
 def _build_modules():
     """
     Bind the report modules to the calling browser's Merit session.
@@ -97,8 +94,7 @@ def create_disposition_page():
     if not user.disposition_module or not user.hmh_module:
         _build_modules()
 
-    with ui.column().classes('w-full gap-4') \
-            .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
+    with ui.column().classes('w-full gap-4 page-width'):
         form = _report_form()
         results = _results_panel(user.id)
 

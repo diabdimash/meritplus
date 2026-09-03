@@ -42,7 +42,6 @@ KIND = 'databook'
 #: line up without either knowing the other's widths.
 SHEET_COLS = '28px minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1.6fr) 92px 30px'
 
-MAX_WIDTH = 1180
 
 #: Where the person filing is remembered, as on the COS page.
 ISSUED_BY_KEY = 'databook_issued_by'
@@ -73,8 +72,7 @@ def create_databook_page():
         'owner': session.current().id,
     }
 
-    with ui.column().classes('w-full gap-4') \
-            .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
+    with ui.column().classes('w-full gap-4 page-width'):
         panels = _build(state)
 
     state['_panels'] = panels
@@ -487,7 +485,7 @@ def _status_cell(entry: dict):
     elif status == 'filing':
         ui.spinner(size='sm')
     else:
-        ui.label('Ready' if entry['match'].state == 'matched' else '—') \
+        ui.label('Ready' if entry['match'].state == 'matched' else '-') \
             .style('font-size: 0.75rem; color: var(--text-faint);')
 
 

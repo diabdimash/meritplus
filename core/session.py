@@ -57,6 +57,16 @@ class UserSession:
         self.hmh_module = None
         self.created_at = datetime.now()
         self.last_seen = datetime.now()
+        # Working state a feature needs to outlive a page reload, keyed by
+        # whatever that feature wants to call it.
+        #
+        # A NiceGUI page's state lives in the closure that built it, so a
+        # reconnect builds a new one and the old is gone. That is right for a
+        # form and wrong for anything a person has spent time on: the NDT
+        # loader had eight hundred filenames and a set of corrections read into
+        # it, the socket dropped once, and all of it went. Here it is memory
+        # rather than a file, held per browser and swept with the session.
+        self.notes: Dict[str, object] = {}
 
     @property
     def user_email(self) -> Optional[str]:

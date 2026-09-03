@@ -20,25 +20,57 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 
-from features.analytics import questions, stages, workflow
+from features.analytics import palette, questions, rules, stages, workflow
 
 #: What a piece of work can be, named the way Merit names things rather than
 #: with an invented verb. "Book inspection" was asked about and fairly: Merit
 #: has no booking, an inspection is performed and submitted, so the honest
 #: label is the fact rather than an instruction nobody can follow.
 RENEW = 'Certificate due'
+MAJOR = 'Major inspection due'
+ANNUAL = 'Annual inspection due'
+#: Where the riser row does not say which of the two the next date is for.
 INSPECT = 'Inspection due'
 ASSESS = 'Assessment due'
 FINISH = 'Unfinished record'
 
-KINDS = (RENEW, INSPECT, ASSESS, FINISH)
+#: Major and annual are counted apart. They are different jobs on different
+#: clocks -- a joint can owe a major while its annual is years off -- and the
+#: assessment that sets the dates sets and labels them separately. One
+#: "Inspection due" tile hid which of the two anybody actually owed.
+KINDS = (RENEW, MAJOR, ANNUAL, INSPECT, ASSESS, FINISH)
 
+#: The two typed kinds, for anything wanting to treat them together.
+INSPECTIONS = (MAJOR, ANNUAL, INSPECT)
+
+#: Derived, not invented: a kind of work is the stage it belongs to, so the
+#: tiles and the fleet map cannot disagree about what colour "assessment due"
+#: is. Major and annual share the inspection hue because they are the same
+#: job at two intervals; the list already says which.
 KIND_COLOURS = {
-    RENEW: '#8a4a5f',
-    INSPECT: '#2c5f8a',
-    ASSESS: '#3f7a5f',
-    FINISH: '#c9862f',
+    RENEW: palette.stage('certificate_due'),
+    MAJOR: palette.stage('inspection_due'),
+    ANNUAL: palette.stage('inspection_due'),
+    INSPECT: palette.stage('inspection_due'),
+    ASSESS: palette.stage('assessment_due'),
+    FINISH: palette.stage('inspecting'),
 }
+
+#: Which work kind a joint's next inspection date is, by what the row says.
+_INSPECT_KINDS = {questions.MAJOR: MAJOR, questions.ANNUAL: ANNUAL}
+
+
+def inspect_kind(joint) -> str:
+    """
+    Which inspection is due on this joint, named the way Merit names it.
+
+    The riser row carries one next date and the type that goes with it, so
+    this says which job is next rather than which jobs exist. Where the row
+    does not say, the generic kind is used rather than guessing at one:
+    reporting a major that turns out to be an annual sends somebody to do the
+    wrong job.
+    """
+    return _INSPECT_KINDS.get(joint.due_kind, INSPECT)
 
 #: Said on the row so the date is never bare. "Due" and "overdue" mean
 #: different things to somebody reading a list of forty.
@@ -59,6 +91,14 @@ class Item:
     days: Optional[int]
     account: str = ''
     detail: str = ''
+    #: Whether this is owed now rather than coming up.
+    #:
+    #: Said here rather than read off `days`, because the two disagree and
+    #: this is the one that is right. A joint that cannot go back to service
+    #: is owed an inspection today whatever its nominal next date says, and
+    #: three of those -- condition 5, next inspection months out -- were being
+    #: filed as "soon" by a reader that only had the day count to go on.
+    overdue: bool = False
 
     @property
     def urgency(self) -> str:
@@ -84,18 +124,18 @@ class Item:
         return self.joint or self.serial or self.riser_id
 
 
-def _item(kind, rig_name, joint, when, now, detail=''):
+def _item(kind, rig_name, joint, when, now, detail='', overdue=False):
     return Item(
         kind=kind, rig=rig_name, joint=joint.joint_number,
         serial=joint.serial, riser_id=joint.riser_id, account=joint.account,
         when=when, days=None if when is None else (when - now).days,
-        detail=detail,
+        detail=detail, overdue=overdue,
     )
 
 
 def gather(rigs: Sequence, records: Sequence = (),
            now: Optional[datetime] = None,
-           kinds: Sequence[str] = KINDS) -> List[Item]:
+           kinds: Sequence[str] = KINDS, soon=None) -> List[Item]:
     """
     Everything owed across the rigs given, latest first.
 
@@ -113,27 +153,37 @@ def gather(rigs: Sequence, records: Sequence = (),
     were already read for the workflow view.
     """
     now = now or datetime.now()
+    history = rules.histories(records)
     found: List[Item] = []
 
-    for placed in stages.place(rigs, records, now):
+    for placed in stages.place(rigs, records, now, soon):
         joint, rig_name = placed.joint, placed.rig
 
-        if placed.stage == stages.INSPECTION_DUE and INSPECT in kinds:
-            # A joint with no next date is due and cannot say from when: the
-            # riser row carries no assessment date and no date the joint was
-            # added, so the row says which it is rather than showing a blank.
-            detail = (joint.inspection_type if joint.inspection_date_known
-                      else 'no inspection date on file')
-            found.append(_item(INSPECT, rig_name, joint,
-                               joint.next_inspection, now, detail))
+        if placed.stage == stages.ASSESSMENT_DUE and ASSESS in kinds:
+            # Merit's rule is about the assessment, not about an inspection:
+            # none on file, or the last one over a year old. So the date shown
+            # is when the last one was and the row says which of the two it
+            # is, rather than the old wording, which described a different
+            # rule and left the reader looking for an inspection.
+            held = history.get(joint.riser_id)
+            last = held.last_confirmed_assessment if held else None
+            if last is None:
+                found.append(_item(ASSESS, rig_name, joint, None, now,
+                                   'no assessment on file', overdue=True))
+            else:
+                found.append(_item(
+                    ASSESS, rig_name, joint, last + rules.ASSESSMENT_LIFE,
+                    now, f'last assessed {(now - last).days}d ago',
+                    overdue=True))
 
-        elif placed.stage == stages.ASSESSMENT_DUE and ASSESS in kinds:
-            found.append(_item(ASSESS, rig_name, joint, joint.last_inspected,
-                               now, 'inspected, next date unset'))
-
-        elif placed.stage in (stages.INSPECTING, stages.ASSESSING)                 and FINISH in kinds:
+        elif (placed.stage in (stages.INSPECTING, stages.ASSESSING)
+                and FINISH in kinds):
+            # Every open record, however new. Merit counts them all and
+            # colours the ones past fourteen days; filtering on that threshold
+            # instead hid a draft somebody started this week, which is where
+            # three unfinished records became two.
             record = placed.record
-            if record is not None and record.stale(now):
+            if record is not None:
                 what = ('inspection' if record.kind == workflow.INSPECTIONS
                         else 'assessment')
                 who = f' · {record.raised_by}' if record.raised_by else ''
@@ -143,13 +193,47 @@ def gather(rigs: Sequence, records: Sequence = (),
                     account=joint.account, when=record.started,
                     days=None if record.started is None
                     else -(record.age(now) or 0),
-                    detail=f'{record.state.title()} {what}{who}'))
+                    detail=f'{record.state.title()} {what}{who}',
+                    overdue=True))
+
+        # An inspection is asked separately from the stage, because Merit's
+        # "due" and a planner's horizon are two different questions. Merit
+        # counts a joint due once the date has passed -- that is the stage,
+        # and it is what the fleet counts must agree with. A list somebody
+        # works from also has to show the one falling due in a fortnight, or
+        # the month wall has nothing on it until the day it is late.
+        wants = inspect_kind(joint)
+        if wants in kinds and placed.stage not in (stages.OUT,
+                                                   stages.INSPECTING):
+            if placed.stage == stages.INSPECTION_DUE:
+                # A joint with no next date is due and cannot say from when:
+                # the riser row carries no assessment date and no date the
+                # joint was added, so the row says which it is rather than
+                # showing a blank.
+                #
+                # A joint left unfit to return says so instead: it is owed for
+                # a different reason from every other row in this list, and
+                # "Major inspection · 40d overdue" would hide that the last one
+                # was done and produced an answer nobody can work with.
+                detail = (joint.why_unfit
+                          or (f'{joint.due_words} inspection'
+                              if joint.inspection_date_known
+                              else 'no inspection date on file'))
+                found.append(_item(wants, rig_name, joint,
+                                   joint.next_inspection, now, detail,
+                                   overdue=True))
+            elif joint.inspection_state(now, soon) == 'expiring':
+                found.append(_item(wants, rig_name, joint,
+                                   joint.next_inspection, now,
+                                   f'{joint.due_words} inspection scheduled'))
 
         # A certificate expires whatever else is going on, so it is asked for
         # every joint rather than only where nothing else is outstanding.
         if RENEW in kinds and placed.stage != stages.OUT:
-            if joint.certificate_state(now) in ('expired', 'expiring'):
-                found.append(_item(RENEW, rig_name, joint, joint.expires, now))
+            standing = joint.certificate_state(now, soon)
+            if standing in ('expired', 'expiring'):
+                found.append(_item(RENEW, rig_name, joint, joint.expires, now,
+                                   overdue=standing == 'expired'))
 
     # An unfinished record whose riser was not among the joints read is still
     # somebody's work. Placing joints is what removes the double counting, and
@@ -158,8 +242,10 @@ def gather(rigs: Sequence, records: Sequence = (),
     # trustworthy.
     if FINISH in kinds:
         placed_risers = {one.joint.riser_id
-                         for one in stages.place(rigs, records, now)}
-        for record in workflow.stuck(records, now):
+                         for one in stages.place(rigs, records, now, soon)}
+        for record in records or ():
+            if not workflow.unfinished(record.state):
+                continue
             if record.riser_id in placed_risers:
                 continue
             what = ('inspection' if record.kind == workflow.INSPECTIONS
@@ -170,7 +256,7 @@ def gather(rigs: Sequence, records: Sequence = (),
                 serial=record.serial, riser_id=record.riser_id,
                 account=record.account, when=record.started,
                 days=None if record.started is None else -(record.age(now) or 0),
-                detail=f'{record.state.title()} {what}{who}'))
+                detail=f'{record.state.title()} {what}{who}', overdue=True))
 
     # Latest first. Anything without a date goes last rather than pretending
     # to be urgent.
@@ -179,11 +265,18 @@ def gather(rigs: Sequence, records: Sequence = (),
     return found
 
 
-def _assess_days(joint, now: datetime) -> Optional[int]:
-    """An assessment is owed from the day the inspection was confirmed."""
-    if joint.last_inspected is None:
-        return None
-    return -(now - joint.last_inspected).days
+def shown_kinds(tally: Dict[str, int]) -> tuple:
+    """
+    Which kinds to draw.
+
+    The untyped inspection tile is a fallback for a riser row that does not say
+    which of the two is due -- a gap in the data rather than a step in anybody's
+    workflow -- so it appears only when something is in it. The real kinds are
+    named at nought, because a step missing from a count reads as one that does
+    not exist rather than one nothing is sitting at.
+    """
+    return tuple(kind for kind in KINDS
+                 if kind != INSPECT or tally.get(kind))
 
 
 def counts(items: Sequence[Item]) -> Dict[str, int]:

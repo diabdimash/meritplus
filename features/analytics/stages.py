@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 
-from features.analytics import workflow
+from features.analytics import palette, rules, workflow
 
 #: The stages, in the order a joint travels them.
 OUT = 'out'
@@ -51,22 +51,18 @@ WORDS = {
 MEANS = {
     INSPECTION_DUE: 'nobody has started one',
     INSPECTING: 'somebody has, and has not finished',
-    ASSESSMENT_DUE: 'inspected, and nothing sets the next date until it is written',
+    ASSESSMENT_DUE: 'none on file, or the last one is over a year old',
     ASSESSING: 'started, not confirmed',
     CERTIFICATE_DUE: 'expired or expiring, and nothing else is outstanding',
     SETTLED: 'in certificate, inspection scheduled',
     OUT: 'scrapped or not in programme, so nobody owes it anything',
 }
 
-COLOURS = {
-    INSPECTION_DUE: '#b4453c',
-    INSPECTING: '#c9862f',
-    ASSESSMENT_DUE: '#8a4a5f',
-    ASSESSING: '#a87fa0',
-    CERTIFICATE_DUE: '#2c5f8a',
-    SETTLED: '#3f7a5f',
-    OUT: '#9aa0a6',
-}
+#: From palette.py, so a stage is one colour everywhere it appears rather
+#: than one colour per place that draws it.
+COLOURS = {stage: palette.stage(stage) for stage in
+           (INSPECTION_DUE, INSPECTING, ASSESSMENT_DUE, ASSESSING,
+            CERTIFICATE_DUE, SETTLED, OUT)}
 
 #: Stages where somebody owes something. `settled` and `out` are not work.
 OWED = (INSPECTION_DUE, INSPECTING, ASSESSMENT_DUE, ASSESSING, CERTIFICATE_DUE)
@@ -86,59 +82,50 @@ class Placed:
         return self.joint.label
 
 
-def _open_records(records: Sequence) -> Dict[str, Dict[str, object]]:
-    """
-    The unfinished record per riser, per kind, keeping the oldest.
-
-    The oldest because that is the one that has been waiting longest and so the
-    one worth naming; a joint with three abandoned drafts has one problem, not
-    three.
-    """
-    found: Dict[str, Dict[str, object]] = {}
-    for record in records or ():
-        if not workflow.unfinished(record.state):
-            continue
-        if not record.riser_id:
-            continue
-        held = found.setdefault(record.riser_id, {})
-        current = held.get(record.kind)
-        if current is None or (record.started and current.started
-                               and record.started < current.started):
-            held[record.kind] = record
-    return found
-
-
 def place(rigs: Sequence, records: Sequence = (),
-          now: Optional[datetime] = None) -> List[Placed]:
+          now: Optional[datetime] = None, soon=None) -> List[Placed]:
     """
-    Put every joint at exactly one stage.
+    Put every joint at exactly one stage, by Merit's definitions.
 
     Work under way is checked before work that is due: a joint with an overdue
     inspection and a draft inspection already open is waiting for whoever
-    started the draft, not for an inspector, and saying both would be counting
-    one job twice.
+    started the draft, not for an inspector, and saying both would count one
+    job twice.
+
+    Every open record counts as under way, however new. Merit counts its drafts
+    all and colours the old ones; using the fourteen days to filter instead
+    hid a draft started this week.
     """
     now = now or datetime.now()
-    open_records = _open_records(records)
+    history = rules.histories(records)
+
+    # Whether anything is known about inspections and assessments at all.
+    # Merit's rules say a riser with no assessment on file is due one, which is
+    # true of every riser in the fleet if nobody read the assessments -- so
+    # with none read those rules are not applied. Absence of data is not
+    # evidence, and reporting the whole fleet as due because a request failed
+    # would be the loudest possible way to be wrong.
+    known = bool(records)
     placed: List[Placed] = []
 
     for rig in rigs:
         for joint in rig.joints:
-            held = open_records.get(joint.riser_id, {})
-            inspection = held.get(workflow.INSPECTIONS)
-            assessment = held.get(workflow.ASSESSMENTS)
+            held = history.get(joint.riser_id)
+            open_inspections = rules.open_records(held, workflow.INSPECTIONS)
+            open_assessments = rules.open_records(held, workflow.ASSESSMENTS)
 
             if not joint.counted:
                 stage, record = OUT, None
-            elif inspection is not None:
-                stage, record = INSPECTING, inspection
-            elif assessment is not None:
-                stage, record = ASSESSING, assessment
-            elif joint.inspection_state(now) == 'done':
-                stage, record = ASSESSMENT_DUE, None
-            elif joint.inspection_state(now) in ('expired', 'expiring'):
+            elif open_inspections:
+                stage, record = INSPECTING, open_inspections[0]
+            elif open_assessments:
+                stage, record = ASSESSING, open_assessments[0]
+            elif rules.inspection_due(joint, held, now, known):
                 stage, record = INSPECTION_DUE, None
-            elif joint.certificate_state(now) in ('expired', 'expiring'):
+            elif known and rules.assessment_due(held, now):
+                stage, record = ASSESSMENT_DUE, None
+            elif joint.certificate_state(now, soon) in ('expired',
+                                                         'expiring'):
                 stage, record = CERTIFICATE_DUE, None
             else:
                 stage, record = SETTLED, None

@@ -16,6 +16,7 @@ somebody can do something about.
 """
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime
 from typing import Dict, List
 
@@ -23,21 +24,24 @@ from nicegui import ui
 
 from config.settings import settings
 from core import session, sites
+from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
-from features.analytics import (documents, export, questions, stages, todo,
-                                workflow)
-from features.analytics.questions import (CERTIFICATE, CONDITION_COLOURS,
-                                          DUE_WORDS, INSPECTION,
-                                          STATE_COLOURS, STATE_WORDS)
-from domain import catalog
-from ui.controls import Segmented, group, hint, row, section
+from features.analytics import (documents, export, joint_icon, merit,
+                                palette, photos, questions, record_view,
+                                riser_facts, workflow, workspace)
+from ui.controls import Segmented, group, hint
 from ui.layout import app_shell, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
 ACCENT = '#8a4a5f'
 
-MAX_WIDTH = 1180
+#: The frame the workspace is drawn in.
+#:
+#: Wider than the app's other pages because the timeline is eighteen month
+#: columns side by side: at 1180 they came out about forty pixels each, the
+#: pips wrapped three deep, and everything else read as oversized in a frame
+#: too small for it.
 
 #: Three views, because there are three questions. There were five, and two
 #: of them drew the same facts a second time: the certificate split appeared in
@@ -81,14 +85,43 @@ def create_analytics_page():
         'records': [],     # workflow.Record, inspections and assessments
         'papers': [],      # documents.Document, the library
         'filters': {},     # customer / state / condition, applied everywhere
+        'merit': {},       # merit.Tally, Merit's own six figures
+        'merit_filters': merit.default_filters(),
         'busy': None,
         'read_at': None,
         'owner': session.current().id,
     }
 
-    with ui.column().classes('w-full gap-4') \
-            .style(f'max-width: {MAX_WIDTH}px; margin: 0 auto;'):
-        _controls(state)
+    state['redraw'] = lambda: _draw(state)
+
+    with ui.column().classes('w-full gap-4 page-width'):
+        # The workspace carries its own rig picker and Read button inside
+        # its card, so the page's own would be a second set of the same
+        # controls above it. They are still built, out of sight: `_read`
+        # works through `state['sites']`, `state['read']` and
+        # `state['note']`, and dropping the block outright left the page
+        # with no way to fetch anything at all.
+        with ui.element('div').style('display: none;'):
+            _controls(state)
+
+        # How the card reaches back for the work only the page can do: it
+        # holds the session, the busy flag and the progress note.
+        state['do_read'] = lambda: _read(state)
+        state['do_merit_rows'] = lambda key: _open_figure(state, key)
+        state['do_warm_merit'] = lambda: _warm_figures(state)
+        state['do_refresh_merit'] = lambda: _refresh_figures(state)
+        # The two things the old page did that the workspace does not: the
+        # paperwork gaps report and the workbook export. Handed over the same
+        # way, so the card can offer them without knowing how either works.
+        state['do_export'] = lambda: _export(state)
+        state['draw_paperwork'] = lambda: _paperwork(state)
+
+        # Each module's own rules, gathered here. Composed by the page
+        # rather than by one module importing another's stylesheet, which is
+        # how a cycle gets made that works only while the imports happen to
+        # fall in one particular order.
+        ui.add_head_html(joint_icon.CSS + photos.CSS + record_view.CSS
+                         + workspace.CSS)
         state['body'] = ui.element('div').classes('w-full')
 
     _draw(state)
@@ -131,18 +164,121 @@ def _controls(state: dict):
             state['note'] = ui.label().style(
                 'font-size: 0.78rem; color: var(--text-muted);')
 
+        _merit_controls(state)
+
     _cost(state)
 
 
-def _chosen(state: dict) -> List[Dict]:
-    wanted = set(state['sites'].value or [])
-    return [site for site in sites.roster() if str(site.get('id')) in wanted]
+def _merit_controls(state: dict):
+    """
+    Every filter Merit's own dashboard sends, and nothing invented.
 
+    Folded away, because the defaults are Merit's: untouched, this page asks
+    Merit exactly what Merit asks itself, and most people never need to open
+    this. It exists so that when a figure has to be narrowed -- one condition,
+    active joints only, how things stood at the end of last month -- it can be,
+    rather than the number being unarguable and unreachable.
 
-def _select_all(state: dict):
-    state['sites'].value = [str(s.get('id')) for s in sites.roster()]
-    state['sites'].update()
-    _cost(state)
+    Changing anything here changes the question put to Merit, so it takes
+    effect on the next read rather than filtering what is already on screen.
+    That distinction is said on the panel, because a control that silently did
+    nothing until you pressed something else would be worse than no control.
+    """
+    with ui.expansion('Merit filters', icon='tune').classes('w-full').props(
+            'dense expand-separator').style(
+            'border-top: 1px solid var(--border); font-size: 0.8rem;'):
+
+        def change(**fields):
+            state['merit_filters'] = replace(state['merit_filters'], **fields)
+            _merit_note(state)
+
+        def moment(text):
+            """A date box, empty meaning no limit."""
+            try:
+                return datetime.strptime(text, '%Y-%m-%d') if text else None
+            except ValueError:
+                return None
+
+        with ui.column().classes('w-full gap-3').style('padding: 6px 16px 14px;'):
+            ui.label('These are the filters Merit itself sends. They change '
+                     'the question asked of Merit, so they apply on the next '
+                     'read.').style(
+                'font-size: 0.73rem; color: var(--text-muted);')
+
+            with ui.row().classes('w-full items-start gap-3 no-wrap'):
+                ui.select(
+                    options={one: merit.STATE_WORDS[one]
+                             for one in sorted(merit.STATE_WORDS)},
+                    value=list(merit.COUNTED_STATES), multiple=True,
+                    label='Riser state',
+                    on_change=lambda e: change(states=tuple(e.value or ()))) \
+                    .props('outlined dense options-dense use-chips '
+                           'hide-bottom-space') \
+                    .style('flex: 1; min-width: 190px;') \
+                    .tooltip('Merit counts everything bar Scrapped and '
+                             'Not in Program')
+
+                ui.select(
+                    options={one: merit.CONDITION_WORDS[one]
+                             for one in sorted(merit.CONDITION_WORDS)},
+                    value=[], multiple=True, label='Condition',
+                    on_change=lambda e: change(conditions=tuple(e.value or ()))) \
+                    .props('outlined dense options-dense use-chips '
+                           'hide-bottom-space') \
+                    .style('flex: 1; min-width: 190px;') \
+                    .tooltip('Empty means every condition, which is what '
+                             'Merit asks')
+
+                ui.select(
+                    options={1: 'Major', 2: 'Annual', 3: 'Ad Hoc'},
+                    value=[], multiple=True, label='Inspection type',
+                    on_change=lambda e: change(
+                        inspection_types=tuple(e.value or ()))) \
+                    .props('outlined dense options-dense use-chips '
+                           'hide-bottom-space') \
+                    .style('flex: 1; min-width: 170px;') \
+                    .tooltip('Empty means every type')
+
+            with ui.row().classes('w-full items-center gap-3 no-wrap'):
+                ui.input(label='Submitted after',
+                         on_change=lambda e: change(
+                             submitted_after=moment(e.value))) \
+                    .props('outlined dense type=date hide-bottom-space') \
+                    .style('flex: 1; min-width: 150px;') \
+                    .tooltip('Only records submitted after this date')
+
+                ui.input(label='Certificates before',
+                         on_change=lambda e: change(
+                             cert_before=moment(e.value))) \
+                    .props('outlined dense type=date hide-bottom-space') \
+                    .style('flex: 1; min-width: 150px;') \
+                    .tooltip('Certificates expiring before this date')
+
+                ui.input(label='As at',
+                         on_change=lambda e: change(now=moment(e.value))) \
+                    .props('outlined dense type=date hide-bottom-space') \
+                    .style('flex: 1; min-width: 150px;') \
+                    .tooltip('The moment "overdue" is measured against. '
+                             'Empty means when the read runs, which is what '
+                             'Merit does')
+
+                ui.number(label='Rows per figure', value=200, min=10, max=2000,
+                          step=10,
+                          on_change=lambda e: change(
+                              rows=int(e.value or 200))) \
+                    .props('outlined dense hide-bottom-space') \
+                    .style('width: 130px;') \
+                    .tooltip('How many rows to bring back behind each figure. '
+                             'The figure itself is Merit\'s total either way')
+
+            with ui.row().classes('w-full items-center gap-4 no-wrap'):
+                ui.switch('Current assessments only',
+                          value=False,
+                          on_change=lambda e: change(
+                              current_assessments=bool(e.value))) \
+                    .props('dense').style('font-size: 0.78rem;')
+                state['merit_note'] = ui.label().style(
+                    f'font-size: 0.73rem; color: {palette.stage("inspecting")};')
 
 
 def _cost(state: dict):
@@ -151,9 +287,197 @@ def _cost(state: dict):
         state['cost'].text = 'Nothing picked yet'
         return
     count = (questions.requests_for(picked) + workflow.requests_for(picked)
-             + documents.requests_for(picked))
+             + documents.requests_for(picked) + merit.requests_for())
     rigs = 'rig' if len(picked) == 1 else 'rigs'
     state['cost'].text = f'{len(picked)} {rigs} · {count} requests to Merit'
+
+
+#: How long to wait before re-asking Merit after the selection changes.
+#: Long enough that ticking four rigs off a list is one request rather than
+#: four, short enough that nobody notices the wait.
+SETTLE = 0.7
+
+
+def trouble(state: dict, said: str, detail: str = '', again: bool = False):
+    """
+    Something went wrong, said where the reader is looking.
+
+    Errors used to go to `state['note']`, a small label the workspace hides.
+    So a read that failed left the fleet exactly as it was, with nothing to
+    say the numbers were the old ones. A failure that looks like success is
+    the worst kind.
+
+    `again` marks the ones worth offering a retry for: a read that fell over
+    can be tried again, a rig Merit will not return cannot.
+    """
+    held = state.setdefault('troubles', [])
+    if any(one['said'] == said for one in held):
+        return
+    held.append({'said': said, 'detail': (detail or '')[:200], 'again': again})
+
+
+def _clear_troubles(state: dict):
+    state['troubles'] = []
+
+
+def _refresh_figures(state: dict):
+    """
+    Ask Merit again, because the question changed.
+
+    The six figures are one request now -- the status dashboard -- so they no
+    longer have to wait for somebody to press Read. Untick a rig and the
+    numbers follow, instead of standing there describing a fleet that is no
+    longer on screen.
+
+    Debounced: unticking four rigs is four redraws, and each would otherwise
+    put its own request on the wire for a selection that is still moving.
+    """
+    previous = state.get('merit_refresher')
+    if previous is not None and not previous.done():
+        previous.cancel()
+    state['merit_refresher'] = asyncio.create_task(_refresh_soon(state))
+
+
+async def _refresh_soon(state: dict):
+    try:
+        await asyncio.sleep(SETTLE)
+        picked = _chosen(state)
+        if not picked:
+            state['merit'] = {}
+            state['read_sites'] = set()
+            state['ws_merit_dirty'] = False
+            _draw(state)
+            return
+        auth = session.get_auth()
+        asked = [str(site.get('id')) for site in picked]
+        filters = state.get('merit_filters')
+        state['merit_asking'] = True
+        _draw(state)
+        found = await asyncio.to_thread(merit.read, auth, asked, filters)
+        if found:
+            state['merit'] = found
+            state['read_sites'] = set(asked)
+            state['read_filters'] = filters
+            state['ws_merit_dirty'] = False
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f"Could not refresh Merit's figures: {exc}")
+        trouble(state, "Merit's figures could not be refreshed", str(exc))
+    finally:
+        state['merit_asking'] = False
+    _draw(state)
+
+
+def _warm_figures(state: dict):
+    """
+    Fetch the rows behind every figure, quietly, while somebody reads them.
+
+    The dashboard gives counts without rows, so the first click on a figure
+    searches for its joints -- and one of those searches is the one Merit
+    takes four seconds over. Started when the panel is opened rather than
+    when a figure is clicked: opening it is the moment somebody said they
+    were interested, and there are several seconds of reading before they
+    pick one.
+
+    Nothing is marked busy. This must never be the reason the page will not
+    take a click.
+    """
+    if state.get('merit_warming'):
+        return
+    tallies = state.get('merit') or {}
+    wanted = [key for key, tally in tallies.items()
+              if getattr(tally, 'counted_only', False) and tally.total]
+    if not wanted:
+        return
+    state['merit_warming'] = True
+    asyncio.create_task(_warm(state, wanted))
+
+
+async def _warm(state: dict, wanted: List[str]):
+    try:
+        auth = session.get_auth()
+        picked = _chosen(state)
+        asked = [str(site.get('id')) for site in picked]
+        filters = state.get('merit_filters')
+        for key in wanted:
+            held = (state.get('merit') or {}).get(key)
+            if held is None or not getattr(held, 'counted_only', False):
+                continue                     # somebody opened it first
+            tally = await asyncio.to_thread(
+                merit.rows_behind, auth, key, asked, filters)
+            if tally.known and held.known:
+                # Merit's dashboard count is the one the customer sees, so
+                # this search is used for its rows and not for its total.
+                tally = replace(tally, total=held.total)
+            if tally.known:
+                state.setdefault('merit', {})[key] = tally
+                if state.get('ws_numbers'):
+                    _draw(state)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f"Could not warm Merit's figures: {exc}")
+    finally:
+        state['merit_warming'] = False
+
+
+def _open_figure(state: dict, key: str):
+    """
+    Fetch the joints behind one of Merit's figures, because it was opened.
+
+    The status dashboard sends counts and no rows -- that is what makes it
+    one request instead of six -- so the search happens here, for the one
+    figure somebody actually wants.
+    """
+    if state.get('busy'):
+        return
+    state['busy'] = 'merit rows'
+    state['merit_opening'] = key
+    _draw(state)
+    asyncio.create_task(_fetch_figure(state, key))
+
+
+async def _fetch_figure(state: dict, key: str):
+    try:
+        auth = session.get_auth()
+        picked = _chosen(state)
+        tally = await asyncio.to_thread(
+            merit.rows_behind, auth, key,
+            [str(site.get('id')) for site in picked],
+            state.get('merit_filters'))
+        if tally.known:
+            held = (state.get('merit') or {}).get(key)
+            if held is not None and held.known:
+                tally = replace(tally, total=held.total)
+            state.setdefault('merit', {})[key] = tally
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f"Could not open {key}: {exc}")
+        trouble(state, 'That figure could not be opened', str(exc))
+    finally:
+        state['busy'] = None
+        state['merit_opening'] = None
+    _draw(state)
+
+
+def _merit_note(state: dict):
+    """Say what has been moved off Merit's defaults, and that it needs a read."""
+    label = state.get('merit_note')
+    if label is None:
+        return
+    said = merit.narrowed(state['merit_filters'])
+    label.text = ('Read again to apply · ' + ' · '.join(said)) if said else ''
+
+
+def _select_all(state: dict):
+    state['sites'].value = [str(s.get('id')) for s in sites.roster()]
+    state['sites'].update()
+    _cost(state)
+
+
+def _chosen(state: dict) -> List[Dict]:
+    wanted = set(state['sites'].value or [])
+    return [site for site in sites.roster() if str(site.get('id')) in wanted]
 
 
 def _read(state: dict):
@@ -164,145 +488,150 @@ def _read(state: dict):
     if state['busy']:
         return
     state['busy'] = 'reading'
+    _clear_troubles(state)
     state['read'].set_enabled(False)
     state['note'].text = f'Reading {len(picked)} rigs...'
     asyncio.create_task(_run(state, picked))
 
 
 async def _run(state: dict, picked: List[Dict]):
+    # One client for the whole read, so every shortfall it notices lands in
+    # one place. Four clients meant four separate accounts of what was missed
+    # and no way to ask "was any of this short?" at the end.
+    auth = session.get_auth()
+    api = MeritAPIClient(auth)
+    state['shortfalls'] = []
+    # Shared with everything that fetches afterwards -- opening a joint, a
+    # record, a photograph -- so their cost lands in the same ledger as the
+    # read's and can be seen beside it.
+    state['api'] = api
+    # What this read is actually asking for, and of which rigs. Kept so the
+    # page can say "read again" when, and only when, what is on screen has
+    # moved away from what the figures came from.
+    state['read_filters'] = state.get('merit_filters')
+    state['read_sites'] = {str(site.get('id')) for site in picked}
+    state['ws_merit_dirty'] = False
+
+    # One span around everything, drawing included. Without it the report had
+    # to add the phases up to get the whole -- which stopped being the read
+    # the moment any two of them ran at the same time.
+    with api.timing.span('The read', root=True):
+        await _fetch(state, picked, auth, api)
+
+
+async def _fetch(state: dict, picked: List[Dict], auth, api):
     try:
-        auth = session.get_auth()
+        # The reads at once. Nothing among them needs anything from another:
+        # joints, records and documents come off three different endpoints,
+        # and Merit's figures off a fourth. Waited on one after another they
+        # were 9.7 seconds of a 10.6 second read while the longest of them
+        # was 4.1 -- so the queue, not the work, was most of the wait.
+        #
+        # `apply_inspections` below does need both joints and records, which
+        # is why it stays where it is rather than joining them.
+        async def phase(name, work):
+            with api.timing.span(name):
+                return await asyncio.to_thread(work, auth, picked, None, api)
 
-        def note(done, total, name):
-            state['note'].text = f'Reading {name} ({done} of {total})'
+        state['note'].text = (f'Reading {len(picked)} '
+                              f'rig{"" if len(picked) == 1 else "s"}...')
+        state['rigs'], state['records'], state['papers'] = await asyncio.gather(
+            phase('Joints', questions.read_rigs),
+            phase('Records', workflow.read),
+            phase('Documents', documents.read))
 
-        state['rigs'] = await asyncio.to_thread(
-            questions.read_rigs, auth, picked, note)
+        # Merit's own six figures. Not awaited: measured on a real fleet they
+        # were 4.8 seconds of a 5.7 second read -- 84 per cent of it -- and
+        # they fill a panel that is closed until somebody opens it.
+        previous = state.get('merit_asker')
+        if previous is not None and not previous.done():
+            previous.cancel()
+        state['merit'] = {}
+        state['merit_asking'] = True
+        state['merit_asker'] = asyncio.create_task(
+            _ask_merit(state, auth, picked, api))
 
-        def workflow_note(done, total, name):
-            state['note'].text = f'Reading work on {name} ({done} of {total})'
-
-        state['records'] = await asyncio.to_thread(
-            workflow.read, auth, picked, workflow_note)
-
-        def paper_note(done, total, name):
-            state['note'].text = f'Reading documents on {name} ({done} of {total})'
-
-        state['papers'] = await asyncio.to_thread(
-            documents.read, auth, picked, paper_note)
+        # Anything Merit counted and did not hand over. Kept where the page
+        # can say it, because a short read makes every figure too low and a
+        # figure that is too low reads as good news.
+        state['shortfalls'] = list(api.shortfalls)
+        state['underserved'] = list(api.underserved)
 
         # What has actually been inspected, which the riser row does not know:
         # it carries the date the last assessment set, so a joint inspected
         # last week reads as overdue until somebody writes the next assessment.
-        state['rigs'] = questions.apply_inspections(state['rigs'],
-                                                    state['records'])
+        with api.timing.span('Matching inspections'):
+            state['rigs'] = questions.apply_inspections(state['rigs'],
+                                                        state['records'])
         state['read_at'] = datetime.now()
-        _build_filters(state)
+        with api.timing.span('Building filters'):
+            _build_filters(state)
+
+        # Every joint's length and buoyancy, learned in the background a
+        # batch at a time. The riser row does not carry either, and asking
+        # for a whole fleet up front is a hundred and forty requests of dead
+        # time before anything can be shown. Not awaited: the fleet is
+        # already useful, and the rack marks its pups as the answers land.
+        previous = state.get('shape_learner')
+        if previous is not None and not previous.done():
+            previous.cancel()
+        state['shape_learner'] = asyncio.create_task(
+            riser_facts.keep_learning(state, auth, lambda: _draw(state)))
+
         broken = [rig for rig in state['rigs'] if rig.error]
         joints = sum(rig.total for rig in state['rigs'])
         state['note'].text = (
             f'{joints} joints across {len(state["rigs"])} rigs'
             + (f', {len(broken)} rigs could not be read' if broken else ''))
-    except Exception as exc:
+        for rig in broken:
+            trouble(state, f'{rig.name} could not be read', rig.error)
+    except Exception as exc:                                  # noqa: BLE001
         logger.error(f"Could not read the fleet: {exc}")
         state['note'].text = f'Could not read Merit: {exc}'
+        trouble(state, 'The fleet could not be read', str(exc), again=True)
     finally:
         state['busy'] = None
         state['read'].set_enabled(True)
+    # Drawing is timed as its own phase: it is the last thing between
+    # pressing Read and seeing the fleet, and if it is the slow part then no
+    # amount of work on the fetching would ever have shown it.
+    with api.timing.span('Drawing'):
+        _draw(state)
+    state['timing'] = api.timing
+    logger.info('Read timing\n' + api.timing.report())
+    logger.info(api.timing.verdict())
+
+
+async def _ask_merit(state: dict, auth, picked: List[Dict], api):
+    """
+    Merit's six figures, fetched behind the fleet rather than in front of it.
+
+    Failure here leaves the figures unknown, which the panel says. It must
+    not take the fleet down with it: the fleet was already on screen before
+    this started.
+    """
+    try:
+        def note(done, total, words):
+            state['note'].text = f'Asking Merit for {words} ({done} of {total})'
+
+        with api.timing.span("Merit's figures"):
+            state['merit'] = await asyncio.to_thread(
+                merit.read, auth, [str(site.get('id')) for site in picked],
+                state['merit_filters'], note, None, api)
+        state['shortfalls'] = list(api.shortfalls)
+        state['underserved'] = list(api.underserved)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f"Could not ask Merit for its figures: {exc}")
+        trouble(state, "Merit's figures could not be read", str(exc))
+    finally:
+        state['merit_asking'] = False
+        state['timing'] = api.timing
     _draw(state)
 
 
 # --------------------------------------------------------- one joint
-
-def _open_joints(state: dict, title: str, joints, kind=CERTIFICATE):
-    """
-    The joints behind a number.
-
-    Every figure and every bar on this page can be opened, because a count
-    tells you there is something and the list tells you what. Merit's own
-    dashboard says "does not link to any page" of half its tiles.
-    """
-    previous = state.pop('_joints_dialog', None)
-    if previous is not None:
-        try:
-            previous.delete()
-        except Exception:
-            pass
-
-    now = datetime.now()
-    joints = list(joints)
-
-    with ui.dialog() as dialog, ui.card().classes('p-0').style(
-            'width: 940px; max-width: 96vw;'):
-        with ui.column().classes('w-full gap-0'):
-            with ui.row().classes('w-full items-center justify-between no-wrap').style(
-                    'padding: 14px 20px; border-bottom: 1px solid var(--border);'):
-                with ui.column().classes('gap-0'):
-                    ui.label(title).style(
-                        'font-size: 0.95rem; font-weight: 620;')
-                    ui.label(f'{len(joints)} '
-                             + ('joint' if len(joints) == 1 else 'joints')
-                             ).style('font-size: 0.76rem; color: var(--text-muted);')
-                ui.button(icon='close', on_click=dialog.close).props(
-                    'flat dense size=sm').style('color: var(--text-faint);')
-
-            if not joints:
-                ui.label('Nothing here.').style(
-                    'padding: 18px 20px; font-size: 0.85rem;'
-                    'color: var(--text-muted);')
-            else:
-                with ui.element('div').classes('sheet-head').style(
-                        '--sheet-cols: minmax(0,1.6fr) 110px minmax(0,1.3fr) '
-                        '104px 104px 96px 64px; padding: 8px 20px;'):
-                    for heading in ('Rig', 'Joint', 'Serial', 'Certificate',
-                                    'Inspection', 'Condition', ''):
-                        ui.label(heading)
-
-                with ui.column().classes('w-full gap-0').style(
-                        'max-height: 60vh; overflow-y: auto;'):
-                    for rig_name, joint in joints:
-                        _joint_row(rig_name, joint, now)
-
-    state['_joints_dialog'] = dialog
-    dialog.open()
-
-
-def _joint_row(rig_name: str, joint, now: datetime):
-    with ui.element('div').classes('sheet-row').style(
-            '--sheet-cols: minmax(0,1.6fr) 110px minmax(0,1.3fr) 104px 104px '
-            '96px 64px; padding: 7px 20px;'):
-        ui.label(rig_name).classes('sheet-text').style(
-            'color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(joint.label).classes('sheet-text').style('font-weight: 540;')
-        ui.label(joint.serial).classes('sheet-text').style(
-            'color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        _when(joint.expires, joint.certificate_state(now))
-        _when(joint.next_inspection, joint.inspection_state(now))
-        ui.label(joint.condition_name).classes('sheet-text').style(
-            'font-size: 0.74rem; color: var(--text-muted);')
-        ui.link('Merit', settings.MERIT_RISER_URL.format(id=joint.riser_id)) \
-            .props('target=_blank').style(
-            f'font-size: 0.75rem; color: {ACCENT}; text-decoration: none;')
-
-
-def _when(moment, standing: str):
-    ui.label(moment.strftime('%d-%b-%y') if moment else '—').style(
-        f'font-size: 0.77rem; color: {STATE_COLOURS[standing]};')
-
-
-def _all_joints(rigs, keep=None):
-    """(rig name, joint) pairs, optionally narrowed."""
-    return [(rig.name, joint) for rig in rigs for joint in rig.counted()
-            if keep is None or keep(joint)]
-
-
-def _openable(label):
-    """A figure that reads as something you can press."""
-    label.style('cursor: pointer;').classes('opens')
-    return label
-
 
 # ------------------------------------------------------------- filters
 
@@ -393,103 +722,6 @@ def _records_shown(state: dict):
     return [one for one in records if one.account in chosen['customers']]
 
 
-def _filter_bar(state: dict):
-    """
-    Filters about the work, not the metal.
-
-    The first version offered customer, riser state and condition, which is
-    what the data happened to carry rather than what anybody asks. Nothing you
-    could do with condition alone answers "what is coming in the next ninety
-    days", which is the only question this page exists for.
-    """
-    offer = state.get('offer') or {}
-    if not offer:
-        return
-    chosen = state.setdefault('filters', {})
-    on_condition = (state.get('view') or TODO) == CONDITION
-
-    def change(name, value):
-        chosen[name] = value
-        _draw(state)
-
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-center gap-3 no-wrap flex-wrap').style(
-                'padding: 10px 16px;'):
-            ui.input(placeholder='Find a joint or serial',
-                     value=chosen.get('search') or '') \
-                .props('outlined dense clearable') \
-                .style('min-width: 210px;') \
-                .on_value_change(lambda e: change('search', e.value or ''))
-
-            ui.select(options=dict(WINDOWS),
-                      value=chosen.get('within_days') or 0,
-                      label='Due within') \
-                .props('outlined dense options-dense') \
-                .style('min-width: 150px;') \
-                .on_value_change(lambda e: change('within_days', e.value or 0))
-
-            ui.select(options={name: questions.DUE_WORDS[name]
-                               for name in ('expired', 'expiring', 'valid',
-                                            'unknown')},
-                      multiple=True, value=chosen.get('standing') or [],
-                      label='Standing') \
-                .props('outlined dense options-dense use-chips') \
-                .style('min-width: 180px;') \
-                .on_value_change(lambda e: change('standing', e.value or []))
-
-            if len(offer.get('types') or []) > 1:
-                ui.select(options=offer['types'], multiple=True,
-                          value=chosen.get('types') or [],
-                          label='Inspection') \
-                    .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 160px;') \
-                    .on_value_change(lambda e: change('types', e.value or []))
-
-            if len(offer.get('customers') or []) > 1:
-                ui.select(options=offer['customers'], multiple=True,
-                          value=chosen.get('customers') or [],
-                          label='Customer') \
-                    .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 170px;') \
-                    .on_value_change(lambda e: change('customers', e.value or []))
-
-            # Where the metal is the question rather than the schedule.
-            if on_condition and len(offer.get('conditions') or []) > 1:
-                ui.select(options={code: questions.condition_words(code)
-                                   for code in offer['conditions']},
-                          multiple=True, value=chosen.get('conditions') or [],
-                          label='Condition') \
-                    .props('outlined dense options-dense use-chips') \
-                    .style('min-width: 170px;') \
-                    .on_value_change(lambda e: change('conditions', e.value or []))
-                if len(offer.get('states') or []) > 1:
-                    ui.select(options={code: catalog.riser_state_name(code)
-                                       for code in offer['states']},
-                              multiple=True, value=chosen.get('states') or [],
-                              label='Riser state') \
-                        .props('outlined dense options-dense use-chips') \
-                        .style('min-width: 170px;') \
-                        .on_value_change(lambda e: change('states', e.value or []))
-
-            ui.element('div').style('flex: 1;')
-
-            if any(chosen.values()):
-                shown = sum(len(rig.joints) for rig in _rigs_shown(state))
-                held = sum(len(rig.joints) for rig in state['rigs'])
-                ui.label(f'{shown} of {held} joints').style(
-                    'font-size: 0.78rem; color: var(--text-muted);')
-                ui.button('Clear', on_click=lambda: (chosen.clear(),
-                                                     _draw(state))) \
-                    .props('flat no-caps dense').style(f'color: {ACCENT};')
-
-            ui.button('Export to Excel', icon='table_view',
-                      on_click=lambda: _export(state)) \
-                .props('unelevated no-caps') \
-                .style('background: #1d6f42; color: white; height: 34px;'
-                       'padding: 0 16px; font-weight: 540;') \
-                .tooltip('Everything on screen, filters and all, as a workbook')
-
-
 def _export(state: dict):
     """
     Write what is on screen to a workbook and hand it over.
@@ -518,45 +750,20 @@ def _export(state: dict):
 # ------------------------------------------------------------- drawing
 
 def _draw(state: dict):
+    """
+    The page, redrawn from the top.
+
+    One view. The workspace draws its own empty state, so it is asked before
+    anything decides there is nothing to show -- the rig picker lives inside
+    its card, and behind a "nothing read yet" notice there would be no way
+    to read anything at all.
+    """
     body = state.get('body')
     if body is None:
         return
     body.clear()
-
     with body:
-        if not state['rigs']:
-            _nothing_yet()
-            return
-
-        view = Segmented({TODO: TODO, CONDITION: CONDITION,
-                          PAPERWORK: PAPERWORK},
-                         value=state.get('view') or TODO)
-
-        def switch(_chosen=None):
-            state['view'] = view.value
-            _draw(state)
-
-        view.on_change(switch)
-
-        _filter_bar(state)
-
-        chosen = state.get('view') or TODO
-        if chosen == PAPERWORK:
-            _paperwork(state)
-        elif chosen == CONDITION:
-            _condition(state)
-        else:
-            _everything_to_do(state)
-
-
-def _nothing_yet():
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-center gap-2 no-wrap') \
-                .style('padding: 18px;'):
-            ui.icon('insights').classes('text-base') \
-                .style('color: var(--text-faint);')
-            ui.label('Pick the rigs to look at and read them from Merit.') \
-                .style('font-size: 0.85rem; color: var(--text-muted);')
+        workspace.draw(state)
 
 
 # ------------------------------------------------------------- operations
@@ -565,190 +772,6 @@ def _nothing_yet():
 
 #: The work list's columns. Header and rows share one track list.
 TODO_COLS = ('4px 150px minmax(0, 1.5fr) 108px minmax(0, 1.2fr) 92px 104px 58px')
-
-
-def _everything_to_do(state: dict):
-    """
-    One list of everything owed, whatever kind it is.
-
-    A certificate expiring, an inspection falling due, an assessment nobody has
-    written and a draft somebody left are four records in Merit and one thing
-    to whoever plans the week. They were on three separate views, so seeing all
-    of it meant visiting three and adding up.
-    """
-    now = datetime.now()
-    rigs = _rigs_shown(state)
-    items = todo.gather(rigs, _records_shown(state), now)
-
-    _todo_headline(state, items, rigs, now)
-    _todo_wall(items, now)
-    _todo_list(state, items)
-
-
-def _todo_headline(state: dict, items, rigs, now: datetime):
-    """
-    How much work, of what kind. Every figure opens the list filtered to it.
-    """
-    counts = todo.counts(items)
-    urgent = todo.by_urgency(items)
-
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-stretch no-wrap'):
-            with ui.column().classes('gap-0 justify-center').style(
-                    'padding: 14px 20px; min-width: 128px;'):
-                figure = ui.label(str(len(items))).style(
-                    'font-size: 1.9rem; font-weight: 660;')
-                ui.label('things to do').style(
-                    'font-size: 0.75rem; color: var(--text-muted);')
-                if urgent[todo.LATE]:
-                    late = ui.label(f'{urgent[todo.LATE]} already late').style(
-                        f'font-size: 0.74rem; color: {STATE_COLOURS["expired"]};')
-                    _openable(late)
-                    late.on('click', lambda _e: _open_todo(
-                        state, 'Already late', todo.overdue(items)))
-
-            for kind in todo.KINDS:
-                with ui.column().classes('gap-0').style(
-                        'flex: 1; padding: 14px 18px;'
-                        'border-left: 1px solid var(--border);'):
-                    figure = ui.label(str(counts[kind])).style(
-                        f'font-size: 1.45rem; font-weight: 650;'
-                        f'color: {todo.KIND_COLOURS[kind]};')
-                    ui.label(kind).style(
-                        'font-size: 0.74rem; color: var(--text-muted);')
-                    if counts[kind]:
-                        _openable(figure)
-                        figure.on('click', lambda _e, k=kind: _open_todo(
-                            state, k, [i for i in items if i.kind == k]))
-
-
-def _todo_wall(items, now: datetime):
-    """
-    What lands each month, every kind on one axis.
-
-    A month where certificates, inspections and assessments all fall together
-    is the month to plan around, and that only shows when they share a chart.
-    """
-    wall = todo.month_wall(items, now=now)
-    if not wall['rows'] and not wall['late']:
-        return
-
-    with ui.element('div').classes('panel w-full'):
-        ui.label('What lands when').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            if wall['rows']:
-                ui.echart({
-                    'tooltip': {'trigger': 'axis',
-                                'axisPointer': {'type': 'shadow'}},
-                    'legend': {'bottom': 0, 'textStyle': {'fontSize': 11}},
-                    'grid': {'left': 46, 'right': 16, 'top': 20, 'bottom': 52},
-                    'xAxis': {'type': 'category', 'data': wall['months'],
-                              'axisLabel': {'fontSize': 11}},
-                    'yAxis': {'type': 'value', 'name': 'items',
-                              'nameTextStyle': {'fontSize': 11}},
-                    'series': [
-                        {'name': kind, 'type': 'bar', 'stack': 'work',
-                         'data': counts,
-                         'itemStyle': {'color': todo.KIND_COLOURS[kind]},
-                         'emphasis': {'focus': 'series'}}
-                        for kind, counts in wall['rows'].items()
-                    ],
-                }).style('height: 280px;')
-
-            if wall['late']:
-                said = ', '.join(f'{count} {kind.lower()}'
-                                 for kind, count in wall['late'].items())
-                hint(f'Already late and in no month above: {said}. '
-                     f'They are at the top of the list.')
-
-
-def _todo_list(state: dict, items):
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-center justify-between no-wrap').style(
-                'padding: 11px 18px; border-bottom: 1px solid var(--border);'):
-            ui.label('Everything to do').classes('panel-header').style(
-                'padding: 0; border: none;')
-            ui.label(f'{len(items)} items, latest first').style(
-                'font-size: 0.76rem; color: var(--text-muted);')
-
-        if not items:
-            with ui.row().classes('w-full items-center gap-2 no-wrap').style(
-                    'padding: 15px 18px;'):
-                ui.icon('check_circle').classes('text-base').style(
-                    'color: var(--positive);')
-                ui.label('Nothing is owed on these rigs.').style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
-            return
-
-        with ui.column().classes('w-full gap-0').style(
-                'max-height: 460px; overflow-y: auto;'):
-            _headings(TODO_COLS, ('', 'Do what', 'Rig', 'Joint', 'Serial',
-                                  'Date', 'When', ''))
-            for item in items[:LISTED]:
-                _todo_row(item)
-
-        if len(items) > LISTED:
-            hint(f'{len(items) - LISTED} more not shown. Narrow it with the '
-                 f'filters, or export the lot.')
-
-
-def _todo_row(item):
-    colour = todo.KIND_COLOURS[item.kind]
-    urgency_colour = {todo.LATE: STATE_COLOURS['expired'],
-                      todo.SOON: STATE_COLOURS['expiring'],
-                      todo.AHEAD: 'var(--text-muted)'}[item.urgency]
-    with ui.element('div').classes('sheet-row').style(
-            f'--sheet-cols: {TODO_COLS}; padding: 7px 18px;'):
-        ui.element('div').style(
-            f'align-self: stretch; border-radius: 2px; background: {colour};')
-        ui.label(item.kind).classes('sheet-text').style(
-            f'font-size: 0.78rem; font-weight: 560; color: {colour};')
-        ui.label(item.rig).classes('sheet-text').style(
-            'color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(item.label).classes('sheet-text').style('font-weight: 540;')
-        ui.label(item.detail or item.serial).classes('sheet-text').style(
-            'font-size: 0.75rem; color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(item.when.strftime('%d-%b-%y') if item.when else '—') \
-            .classes('sheet-text')
-        ui.label(item.says).classes('sheet-text').style(
-            f'font-size: 0.77rem; font-weight: 540; color: {urgency_colour};')
-        ui.link('Merit', settings.MERIT_RISER_URL.format(id=item.riser_id)) \
-            .props('target=_blank').style(
-            f'font-size: 0.75rem; color: {ACCENT}; text-decoration: none;')
-
-
-def _open_todo(state: dict, title: str, items):
-    """The same list, filtered to one figure. Reuses the work list's shape."""
-    previous = state.pop('_todo_dialog', None)
-    if previous is not None:
-        try:
-            previous.delete()
-        except Exception:
-            pass
-
-    with ui.dialog() as dialog, ui.card().classes('p-0').style(
-            'width: 980px; max-width: 96vw;'):
-        with ui.column().classes('w-full gap-0'):
-            with ui.row().classes('w-full items-center justify-between no-wrap').style(
-                    'padding: 14px 20px; border-bottom: 1px solid var(--border);'):
-                with ui.column().classes('gap-0'):
-                    ui.label(title).style('font-size: 0.95rem; font-weight: 620;')
-                    ui.label(f'{len(items)} items').style(
-                        'font-size: 0.76rem; color: var(--text-muted);')
-                ui.button(icon='close', on_click=dialog.close).props(
-                    'flat dense size=sm').style('color: var(--text-faint);')
-
-            with ui.column().classes('w-full gap-0').style(
-                    'max-height: 62vh; overflow-y: auto;'):
-                _headings(TODO_COLS, ('', 'Do what', 'Rig', 'Joint', 'Serial',
-                                      'Date', 'When', ''), '8px 20px')
-                for item in items:
-                    _todo_row(item)
-
-    state['_todo_dialog'] = dialog
-    dialog.open()
 
 
 # ------------------------------------------------------------ paperwork
@@ -897,203 +920,4 @@ def _size_of_bytes(count: int) -> str:
 # ------------------------------------------------------------- workflow
 
 # ------------------------------------------------------------- fleet
-
-def _condition(state: dict):
-    """Where the inventory stands, then how damaged it is."""
-    rigs = _rigs_shown(state)
-    placed = stages.place(rigs, _records_shown(state), datetime.now())
-
-    _pipeline(state, placed)
-    _pipeline_by_rig(placed)
-    _damage(state, rigs)
-
-
-def _pipeline(state: dict, placed):
-    """
-    Every joint at one stage of the round it goes through.
-
-    A list of exceptions says what is wrong; this says where the inventory is,
-    which is a different question. The stages add up to the fleet exactly,
-    because each joint is at one of them, and every figure opens the joints in
-    it.
-    """
-    counts = stages.counts(placed)
-    total = sum(counts.values()) or 1
-
-    with ui.element('div').classes('panel w-full'):
-        ui.label('Where every joint stands').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            for stage in stages.ORDER:
-                count = counts[stage]
-                if not count:
-                    continue
-                share = count / total
-                with ui.row().classes('w-full items-center gap-3 no-wrap') \
-                        .style('padding: 5px 0;'):
-                    figure = ui.label(str(count)).style(
-                        f'font-size: 1.05rem; font-weight: 640; width: 56px;'
-                        f'text-align: right; color: {stages.COLOURS[stage]};')
-                    ui.label(stages.WORDS[stage]).style(
-                        'font-size: 0.82rem; font-weight: 540; width: 176px;')
-                    with ui.element('div').style(
-                            'flex: 1; height: 20px; border-radius: 4px;'
-                            'background: var(--surface-sunken);'
-                            'overflow: hidden;'):
-                        ui.element('div').style(
-                            f'width: {share * 100:.1f}%; height: 100%;'
-                            f'background: {stages.COLOURS[stage]};'
-                            f'border-radius: 4px;')
-                    ui.label(f'{share:.0%}').style(
-                        'font-size: 0.75rem; color: var(--text-muted);'
-                        'width: 42px; text-align: right;')
-                    ui.label(stages.MEANS[stage]).style(
-                        'font-size: 0.74rem; color: var(--text-faint);'
-                        'width: 300px;')
-
-                    if count:
-                        _openable(figure)
-                        figure.on('click', lambda _e, st=stage: _open_joints(
-                            state, stages.WORDS[st],
-                            [(one.rig, one.joint)
-                             for one in stages.at(placed, st)]))
-
-            ui.element('div').style(
-                'width: 100%; border-top: 1px solid var(--border);'
-                'margin-top: 8px;')
-            with ui.row().classes('w-full items-center gap-3 no-wrap').style(
-                    'padding: 8px 0 0;'):
-                ui.label(str(total)).style(
-                    'font-size: 1.05rem; font-weight: 640; width: 56px;'
-                    'text-align: right;')
-                ui.label('joints in total').style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
-            hint('Each joint is at exactly one stage, so these add up to '
-                 'the fleet. Work already under way is counted there rather '
-                 'than as work still to start.')
-            hint('Scrapped and out-of-programme joints are filtered out by '
-                 'Merit before this sees them, so that row counts only what '
-                 'came back. Merit leaves them out of its own dashboard too.')
-
-
-def _pipeline_by_rig(placed):
-    """The same stages per rig, because a bad rig disappears into an average."""
-    rows = stages.by_rig(placed)
-    if len(rows) < 2:
-        return
-    names = sorted(rows, key=lambda name: -sum(
-        rows[name][stage] for stage in stages.OWED))
-
-    with ui.element('div').classes('panel w-full'):
-        ui.label('Rig by rig').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            ui.echart({
-                'tooltip': {'trigger': 'axis',
-                            'axisPointer': {'type': 'shadow'}},
-                'legend': {'bottom': 0, 'textStyle': {'fontSize': 11},
-                           'type': 'scroll'},
-                'grid': {'left': 160, 'right': 24, 'top': 12, 'bottom': 56},
-                'xAxis': {'type': 'value', 'name': 'joints',
-                          'nameTextStyle': {'fontSize': 11}},
-                'yAxis': {'type': 'category', 'data': list(reversed(names)),
-                          'axisLabel': {'fontSize': 10, 'width': 150,
-                                        'overflow': 'truncate'}},
-                'series': [
-                    {'name': stages.WORDS[stage], 'type': 'bar',
-                     'stack': 'stage',
-                     'itemStyle': {'color': stages.COLOURS[stage]},
-                     'data': [rows[name][stage] for name in reversed(names)]}
-                    for stage in stages.ORDER
-                    if any(rows[name][stage] for name in names)
-                ],
-            }).style(f'height: {max(220, 44 * len(names))}px;')
-
-
-def _damage(state: dict, rigs):
-    """
-    Every counted joint placed by where it is in its life and how damaged it is.
-
-    Merit shows this as a table of numbers. The pair is what matters: an Active
-    joint in SEVERE condition is a different problem from a Preserved one, and a
-    single count of "severe" hides which is which.
-    """
-    matrix = questions.condition_matrix(rigs)
-
-    with ui.element('div').classes('panel w-full'):
-        ui.label('How damaged the steel is').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            if not matrix['cells']:
-                ui.label('No joint on these rigs carries both a state and a '
-                         'condition.').style(
-                    'font-size: 0.82rem; color: var(--text-muted);')
-                return
-
-            states = matrix['states']
-            conditions = matrix['conditions']
-            biggest = max(matrix['cells'].values())
-            cells = matrix['cells']
-
-            # Totals down the side and along the bottom, which a grid of
-            # numbers is nearly useless without: a cell of 8 means nothing
-            # until you know whether the row holds 10 or 300.
-            per_state = {s: sum(cells.get((s, c), 0) for c in conditions)
-                         for s in states}
-            per_condition = {c: sum(cells.get((s, c), 0) for s in states)
-                             for c in conditions}
-            grand = sum(cells.values())
-
-            def opened(event):
-                value = event.value if isinstance(event.value, list) else None
-                if not value or len(value) < 2:
-                    return
-                condition = conditions[int(value[0])]
-                riser_state = states[int(value[1])]
-                _open_joints(
-                    state,
-                    f'{catalog.riser_state_name(riser_state)} · '
-                    f'{questions.condition_words(condition)}',
-                    _all_joints(rigs, lambda j, c=condition, s=riser_state:
-                                j.condition == c and j.state == s))
-
-            ui.echart({
-                'tooltip': {'position': 'top'},
-                # Room under the axis for two lines of label; the old grid
-                # cut the condition names in half.
-                'grid': {'left': 150, 'right': 30, 'top': 20, 'bottom': 96},
-                'xAxis': {'type': 'category',
-                          # The grade with its number, asked for and right:
-                          # "3 - Moderate" is what Merit's own screens say and
-                          # what somebody reading a report will look for.
-                          'data': [f'{c} - {questions.condition_words(c)}'
-                                   f'\n({per_condition[c]})'
-                                   for c in conditions],
-                          'axisLabel': {'fontSize': 11, 'lineHeight': 14,
-                                        'interval': 0},
-                          'nameTextStyle': {'fontSize': 11}},
-                'yAxis': {'type': 'category',
-                          'data': [f'{catalog.riser_state_name(s)}  '
-                                   f'({per_state[s]})' for s in states],
-                          'axisLabel': {'fontSize': 11}},
-                'visualMap': {'min': 0, 'max': biggest, 'calculable': False,
-                              'orient': 'horizontal', 'left': 'center',
-                              'bottom': 0, 'itemHeight': 90,
-                              'textStyle': {'fontSize': 11},
-                              'inRange': {'color': ['#f2ede9', ACCENT]}},
-                'series': [{
-                    'type': 'heatmap',
-                    'data': [[ci, si, matrix['cells'].get((s, c), 0)]
-                             for si, s in enumerate(states)
-                             for ci, c in enumerate(conditions)],
-                    'label': {'show': True, 'fontSize': 11},
-                    'emphasis': {'itemStyle': {'shadowBlur': 6}},
-                }],
-            }, on_point_click=opened).style(
-                f'height: {max(240, 62 * len(states))}px;')
-
-            ui.label(f'{grand} joints carry both a state and a grade.').style(
-                'font-size: 0.82rem; margin-top: 8px;')
-            hint('Row and column totals are in brackets. Any cell opens the '
-                 'joints in it. Condition is damage; state is where the joint '
-                 'is in its life -- two different scales, so a severe Active '
-                 'joint and a severe Preserved one are not the same problem.')
-
 

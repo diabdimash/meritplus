@@ -135,16 +135,20 @@ def test_finished_work_is_not_in_the_stuck_sheet(book):
     assert 'Not moving' not in book(records=[record('CONFIRMED')]).sheetnames
 
 
-def test_the_documents_sheet_names_the_kind(book):
-    page = book(found=[document()])['Documents']
-    headings = [cell.value for cell in page[1]]
-    row = [cell.value for cell in page[2]]
-    assert row[headings.index('Kind')] == 'Riser Disposition Report'
-    assert row[headings.index('Group')] == 'Disposition reports'
-
-
-def test_no_documents_read_means_no_documents_sheet(book):
+def test_the_library_is_not_written_at_all(book):
+    """
+    The library is read for the paperwork view. While that view is put away,
+    a list of every file on the fleet is not something anybody asked this
+    workbook for -- it is the one sheet whose rows say nothing about the
+    joints the other three are about.
+    """
+    assert 'Documents' not in book(found=[document()]).sheetnames
     assert 'Documents' not in book().sheetnames
+
+
+def test_the_sheets_that_are_written_are_about_joints(book):
+    made = book(found=[document()]).sheetnames
+    assert 'Joints' in made and 'Everything to do' in made
 
 
 # -- it holds what the page held, not more --------------------------------

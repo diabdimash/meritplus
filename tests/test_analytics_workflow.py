@@ -234,10 +234,31 @@ def test_both_kinds_come_back_together(monkeypatch):
     assert {r.kind for r in found} == {INSPECTIONS, ASSESSMENTS}
 
 
-def test_a_rig_that_cannot_be_read_does_not_stop_the_others(monkeypatch):
+def test_one_endpoint_failing_leaves_the_other_s_records_usable(monkeypatch):
+    """
+    Both searches used to sit inside one try, so an inspection failure took
+    that rig's assessments with it. They are separate requests and separate
+    failures.
+    """
     class Broken(FakeApi):
         def inspection_rows(self, site_ids, **kw):
             raise RuntimeError('Merit said no')
 
     monkeypatch.setattr(w, 'MeritAPIClient', lambda auth: Broken([]))
-    assert w.read(None, [{'id': 's-1', 'name': 'Brava'}]) == []
+    found = w.read(None, [{'id': 's-1', 'name': 'Brava'}])
+    assert {r.kind for r in found} == {ASSESSMENTS}
+
+
+def test_every_rig_goes_in_one_request_not_one_each(monkeypatch):
+    """
+    Both endpoints take a list of site ids, and both rows say which rig they
+    are on, so ten rigs need not be twenty round trips.
+    """
+    calls = []
+    monkeypatch.setattr(w, 'MeritAPIClient', lambda auth: FakeApi(calls))
+    sites = [{'id': f's-{n}', 'name': f'Rig {n}'} for n in range(1, 11)]
+    w.read(None, sites)
+    assert len(calls) == 2, calls
+    for _kind, asked in calls:
+        assert len(asked) == 10, 'a request left some rigs out'
+    assert w.requests_for(sites) == 2

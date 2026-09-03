@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650&display=swap">
+<style>
+  :root {
+    --surface:#ffffff; --surface-sunken:#f6f7f9; --border:#e3e6ea; --border-strong:#cfd4da;
+    --text:#1a1d21; --text-muted:#5f6b7a; --text-faint:#8b95a1;
+    --accent:#1f3a5f; --accent-soft:#eef2f7;
+    --positive:#1f6b4d; --caution:#8a6100; --critical:#a32b23;
+    --page-width:1320px;
+  }
+  body { margin:0; background:var(--surface-sunken); color:var(--text);
+         font-family:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+         font-feature-settings:"tnum" 1; -webkit-font-smoothing:antialiased; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { color:#16283f; text-decoration:underline; text-underline-offset:3px; }
+  details > summary { list-style:none; cursor:pointer; }
+  details > summary::-webkit-details-marker { display:none; }
+  .fold > summary::after { content:"▾"; margin-left:auto; font-size:.78rem; line-height:1;
+                           color:var(--text-muted); padding:1px 4px; }
+  .fold[open] > summary::after { content:"▴"; }
+  .fold > summary:hover::after { color:var(--text); }
+  .tree summary::before { content:"▸"; display:inline-block; width:14px; flex:none;
+                          font-size:.68rem; color:var(--text-muted); }
+  .tree details[open] > summary::before { content:"▾"; }
+</style>
+</helmet>
+
+<div style="min-height:100vh;padding:26px 0 70px">
+<div style="width:100%;max-width:max(var(--page-width),84%);margin:0 auto;padding:0 28px;box-sizing:border-box">
+
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:28px;flex-wrap:wrap;margin-bottom:18px">
+    <div>
+      <div style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">Non-destructive testing</div>
+      <h1 style="font-size:1.35rem;font-weight:620;letter-spacing:-.01em;line-height:1.25;margin:6px 0 0">Read a campaign folder</h1>
+      <p style="font-size:.85rem;color:var(--text-muted);margin:3px 0 0">Which joints are finished, and what is missing from the ones that are not.</p>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px">
+      <button type="button" onClick="{{ startOver }}" style="height:34px;padding:0 15px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text-muted);font-family:inherit;font-size:.82rem;cursor:pointer" style-hover="background:var(--surface-sunken);color:var(--text)">Start over</button>
+      <button type="button" style="{{ fileToMeritStyle }}">File to Merit</button>
+    </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:minmax(0,318px) minmax(0,1fr);gap:18px;align-items:start">
+
+    <div style="display:flex;flex-direction:column;gap:14px">
+
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px">
+        <div style="display:flex;align-items:center;gap:9px;padding:12px 16px;border-bottom:1px solid var(--border)">
+          <span style="{{ step1Dot }}">1</span>
+          <span style="font-size:.8rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)">Which rigs</span>
+          <span style="margin-left:auto;font-size:.74rem;color:var(--text-faint)">{{ rigNote }}</span>
+        </div>
+        <div style="padding:12px 16px 14px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <sc-for list="{{ rigChips }}" as="r" hint-placeholder-count="2">
+              <span style="display:inline-flex;align-items:center;gap:7px;max-width:100%;padding:4px 8px 4px 10px;border-radius:6px;background:var(--accent-soft);border:1px solid #c7d5e5;font-size:.78rem;color:var(--accent)">
+                <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}</span>
+                <button type="button" aria-label="Remove rig" onClick="{{ r.drop }}" style="flex:none;border:0;background:none;padding:0;color:var(--accent);font-size:.9rem;line-height:1;cursor:pointer;font-family:inherit">×</button>
+              </span>
+            </sc-for>
+            <sc-if value="{{ noRigs }}">
+              <span style="font-size:.78rem;color:var(--text-faint)">No rig chosen. Nothing can be matched.</span>
+            </sc-if>
+          </div>
+          <input type="text" placeholder="Add a rig" value="{{ rigQuery }}" onInput="{{ rigSearch }}" onFocus="{{ openRigList }}" aria-label="Add a rig" style="width:100%;box-sizing:border-box;height:32px;margin-top:10px;padding:0 11px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:inherit;font-size:.79rem;color:var(--text);outline:none">
+          <sc-if value="{{ rigListOpen }}" hint-placeholder-val="{{ true }}">
+            <div style="margin-top:8px;border:1px solid var(--border);border-radius:6px;overflow:hidden">
+              <div style="max-height:210px;overflow-y:auto">
+                <sc-for list="{{ rigOptions }}" as="o" hint-placeholder-count="10">
+                  <button type="button" onClick="{{ o.toggle }}" style="{{ o.style }}">
+                    <span style="{{ o.box }}">{{ o.tick }}</span>
+                    <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ o.name }}</span>
+                    <span style="margin-left:auto;flex:none;font-size:.71rem;color:var(--text-faint);font-variant-numeric:tabular-nums">{{ o.joints }}</span>
+                  </button>
+                </sc-for>
+                <sc-if value="{{ noRigMatch }}">
+                  <div style="padding:16px 11px;font-size:.78rem;color:var(--text-faint)">No rig matches that.</div>
+                </sc-if>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 11px;border-top:1px solid var(--border);background:var(--surface-sunken)">
+                <span style="font-size:.72rem;color:var(--text-muted)">{{ rigCountWords }}</span>
+                <button type="button" onClick="{{ closeRigList }}" style="border:0;background:none;padding:0;font-family:inherit;font-size:.74rem;color:var(--accent);cursor:pointer">Done</button>
+              </div>
+            </div>
+          </sc-if>
+          <p style="font-size:.75rem;color:var(--text-muted);line-height:1.5;margin:10px 0 0">Files are matched against the joints on these rigs, which is what settles a joint number somebody mistyped.</p>
+        </div>
+      </div>
+
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px">
+        <div style="display:flex;align-items:center;gap:9px;padding:12px 16px;border-bottom:1px solid var(--border)">
+          <span style="{{ step2Dot }}">2</span>
+          <span style="font-size:.8rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)">The files</span>
+          <span style="margin-left:auto;font-size:.74rem;color:var(--text-faint)">{{ filesNote }}</span>
+        </div>
+        <div style="padding:14px 16px 16px">
+          <sc-if value="{{ noFiles }}">
+            <div style="border:1px dashed var(--border-strong);border-radius:6px;background:var(--surface-sunken);padding:26px 14px;text-align:center">
+              <div style="font-size:.85rem;font-weight:560">Drop the campaign folder here</div>
+              <div style="font-size:.75rem;color:var(--text-muted);line-height:1.5;margin-top:5px">The whole folder, subfolders and all. Nothing is uploaded: only the filenames are read.</div>
+              <div style="display:flex;gap:9px;justify-content:center;margin-top:12px">
+                <button type="button" onClick="{{ loadDemo }}" style="height:32px;padding:0 15px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:#fff;font-family:inherit;font-size:.8rem;font-weight:500;cursor:pointer">Choose a folder</button>
+                <button type="button" onClick="{{ loadDemo }}" style="height:32px;padding:0 15px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text-muted);font-family:inherit;font-size:.8rem;cursor:pointer">Choose files</button>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{ haveFiles }}" hint-placeholder-val="{{ true }}">
+            <div style="display:flex;align-items:center;gap:11px">
+              <div style="min-width:0">
+                <div style="font-size:.95rem;font-weight:620;font-variant-numeric:tabular-nums">{{ fileCount }} files read</div>
+                <div style="font-size:.74rem;color:var(--text-muted);margin-top:2px">{{ fileSize }} · {{ folderCount }} folders · read {{ readAt }}</div>
+              </div>
+              <button type="button" onClick="{{ startOver }}" style="margin-left:auto;flex:none;height:29px;padding:0 11px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text-muted);font-family:inherit;font-size:.76rem;cursor:pointer" style-hover="background:var(--surface-sunken);color:var(--text)">Start again</button>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+
+      <details class="fold" style="background:var(--surface);border:1px solid var(--border);border-radius:8px">
+        <summary style="display:flex;align-items:center;gap:9px;padding:12px 16px">
+          <span style="{{ step3Dot }}">3</span>
+          <span style="font-size:.8rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)">How to read them</span>
+          <span style="font-size:.74rem;color:var(--text-faint);margin-left:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ readingNote }}</span>
+        </summary>
+        <div style="border-top:1px solid var(--border);padding:14px 16px 16px">
+
+          <div style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">How joints are labelled</div>
+          <input type="text" value="{{ pattern }}" onInput="{{ setPattern }}" aria-label="Label pattern" style="width:100%;box-sizing:border-box;height:32px;margin-top:8px;padding:0 11px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:ui-monospace,'SF Mono',Consolas,monospace;font-size:.79rem;color:var(--accent);font-weight:600;outline:none">
+          <div style="font-size:.74rem;color:var(--text-muted);margin-top:8px">Found in these files:</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            <sc-for list="{{ patternsFound }}" as="p" hint-placeholder-count="3">
+              <button type="button" onClick="{{ p.pick }}" style="{{ p.style }}">{{ p.label }} <span style="{{ p.countStyle }}">{{ p.count }}</span></button>
+            </sc-for>
+          </div>
+
+          <div style="margin-top:18px;padding-top:15px;border-top:1px solid var(--border)">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px">
+              <span style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">Folders to ignore</span>
+              <span style="font-size:.72rem;color:var(--text-faint)">{{ ignoredNote }}</span>
+            </div>
+            <div class="tree" style="margin-top:9px;border:1px solid var(--border);border-radius:6px;max-height:280px;overflow:auto;padding:6px">
+              <sc-for list="{{ tree }}" as="node" hint-placeholder-count="6">
+                <div style="{{ node.rowStyle }}">
+                  <span style="{{ node.caretStyle }}">{{ node.caret }}</span>
+                  <button type="button" onClick="{{ node.open }}" style="{{ node.nameStyle }}">{{ node.name }}</button>
+                  <span style="flex:none;font-size:.71rem;color:var(--text-faint);font-variant-numeric:tabular-nums">{{ node.count }}</span>
+                  <button type="button" onClick="{{ node.toggle }}" style="{{ node.skipStyle }}">{{ node.skipLabel }}</button>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+
+          <div style="margin-top:18px;padding-top:15px;border-top:1px solid var(--border)">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px">
+              <span style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">Joint number overrides</span>
+              <span style="font-size:.72rem;color:var(--text-faint)">{{ overrideNote }}</span>
+            </div>
+            <div style="font-size:.74rem;color:var(--text-muted);line-height:1.5;margin-top:7px">What the files called a joint, and the Merit joint it should count against.</div>
+            <div style="margin-top:9px;display:flex;flex-direction:column;gap:5px">
+              <sc-for list="{{ overrides }}" as="o" hint-placeholder-count="2">
+                <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-sunken)">
+                  <span style="min-width:0;flex:1;font-family:ui-monospace,Consolas,monospace;font-size:.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ o.from }}</span>
+                  <span style="flex:none;font-size:.72rem;color:var(--text-faint)">→</span>
+                  <span style="min-width:0;flex:1;font-family:ui-monospace,Consolas,monospace;font-size:.75rem;font-weight:600;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ o.to }}</span>
+                  <button type="button" aria-label="Remove override" onClick="{{ o.drop }}" style="flex:none;border:0;background:none;padding:0;color:var(--text-faint);font-size:.9rem;line-height:1;cursor:pointer;font-family:inherit">×</button>
+                </div>
+              </sc-for>
+            </div>
+            <div style="display:flex;gap:7px;margin-top:8px">
+              <input type="text" placeholder="as in the files" value="{{ draftFrom }}" onInput="{{ setDraftFrom }}" aria-label="Label in the files" style="min-width:0;flex:1;box-sizing:border-box;height:31px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:inherit;font-size:.77rem;outline:none">
+              <input type="text" placeholder="Merit joint" value="{{ draftTo }}" onInput="{{ setDraftTo }}" aria-label="Merit joint" style="min-width:0;flex:1;box-sizing:border-box;height:31px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:inherit;font-size:.77rem;outline:none">
+              <button type="button" onClick="{{ addOverride }}" style="{{ addOverrideStyle }}">Add</button>
+            </div>
+          </div>
+
+        </div>
+      </details>
+
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
+
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px">
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--border)">
+          <sc-for list="{{ figures }}" as="f" hint-placeholder-count="6">
+            <button type="button" onClick="{{ f.pick }}" style="{{ f.style }}">
+              <span style="{{ f.numStyle }}">{{ f.value }}</span>
+              <span style="font-size:.75rem;color:var(--text-muted);margin-top:3px">{{ f.label }}</span>
+              <span style="{{ f.noteStyle }}">{{ f.note }}</span>
+            </button>
+          </sc-for>
+        </div>
+        <div style="{{ accountingStyle }}">
+          <span style="{{ accountingDot }}"></span>
+          <span>{{ accountingWords }}</span>
+        </div>
+      </div>
+
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;min-width:0">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:11px 16px;border-bottom:1px solid var(--border)">
+          <span style="font-size:.8rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)">The joints</span>
+          <span style="font-size:.75rem;color:var(--text-faint)">{{ jointsNote }}</span>
+          <span style="margin-left:auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+            <input type="text" placeholder="Find a joint or a file" value="{{ query }}" onInput="{{ search }}" aria-label="Find a joint or a file" style="height:31px;width:194px;padding:0 11px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:inherit;font-size:.79rem;color:var(--text);outline:none">
+            <button type="button" onClick="{{ toggleUnfinished }}" style="{{ unfinishedStyle }}">Only unfinished</button>
+          </span>
+        </div>
+
+        <div style="overflow-x:auto">
+        <div style="min-width:900px">
+        <div style="max-height:600px;overflow-y:auto">
+          <div style="display:grid;grid-template-columns:minmax(0,1.5fr) repeat(4,minmax(0,1fr)) minmax(0,1.5fr) minmax(0,.65fr);gap:0;padding:0 16px;border-bottom:1px solid var(--border-strong);background:var(--surface-sunken);position:sticky;top:0;z-index:2">
+            <sc-for list="{{ heads }}" as="h" hint-placeholder-count="7">
+              <button type="button" onClick="{{ h.pick }}" title="{{ h.title }}" style="{{ h.style }}">
+                <span>{{ h.label }}</span>
+                <span style="{{ h.arrowStyle }}">{{ h.arrow }}</span>
+              </button>
+            </sc-for>
+          </div>
+          <sc-for list="{{ rows }}" as="row" hint-placeholder-count="12">
+            <div style="{{ row.style }}">
+              <div style="display:grid;grid-template-columns:minmax(0,1.5fr) repeat(4,minmax(0,1fr)) minmax(0,1.5fr) minmax(0,.65fr);gap:0;align-items:center;padding:0 16px;min-height:46px">
+                <button type="button" onClick="{{ row.toggle }}" style="min-width:0;padding:0 10px 0 0;border:0;background:none;text-align:left;cursor:pointer;font-family:inherit">
+                  <span style="display:flex;align-items:center;gap:6px">
+                    <span style="{{ row.caretStyle }}">{{ row.caret }}</span>
+                    <span style="{{ row.stateDot }}"></span>
+                    <span style="font-size:.84rem;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap">{{ row.joint }}</span>
+                  </span>
+                </button>
+                <sc-for list="{{ row.tubes }}" as="c" hint-placeholder-count="4">
+                  <button type="button" onClick="{{ c.pick }}" title="{{ c.title }}" style="{{ c.style }}">
+                    <span style="{{ c.scanStyle }}">{{ c.scanLabel }}</span>
+                    <span style="{{ c.csvStyle }}">{{ c.csvLabel }}</span>
+                  </button>
+                </sc-for>
+                <span style="display:flex;align-items:center;gap:5px;padding-right:10px">
+                  <sc-for list="{{ row.welds }}" as="w" hint-placeholder-count="3">
+                    <span title="{{ w.title }}" style="{{ w.style }}">{{ w.label }}</span>
+                  </sc-for>
+                </span>
+                <span style="text-align:right;font-size:.78rem;color:var(--text-faint);font-variant-numeric:tabular-nums">{{ row.files }}</span>
+              </div>
+              <sc-if value="{{ row.isOpen }}">
+                <div style="padding:12px 18px 16px 46px;background:#fbfcfd;border-top:1px dashed var(--border)">
+                  <sc-if value="{{ row.hasAlias }}">
+                    <div style="font-size:.72rem;color:var(--text-muted);margin-bottom:10px">{{ row.aliasWords }}</div>
+                  </sc-if>
+                  <div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) minmax(0,2fr);gap:0;padding-bottom:6px;border-bottom:1px solid var(--border)">
+                    <span style="{{ subHead }}">Line</span>
+                    <span style="{{ subHead }}">Scan file</span>
+                    <span style="{{ subHead }}">Data export</span>
+                  </div>
+                  <sc-for list="{{ row.lines }}" as="ln" hint-placeholder-count="7">
+                    <div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) minmax(0,2fr);gap:0;align-items:baseline;padding:7px 0;border-bottom:1px solid #f1f3f5">
+                      <span style="min-width:0;padding-right:12px;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ ln.label }}</span>
+                      <span style="min-width:0;display:flex;flex-direction:column;gap:3px;padding-right:14px">
+                        <sc-for list="{{ ln.scanFiles }}" as="f" hint-placeholder-count="1">
+                          <span title="{{ f.title }}" style="{{ f.style }}">{{ f.name }}</span>
+                        </sc-for>
+                      </span>
+                      <span style="min-width:0;display:flex;flex-direction:column;gap:3px">
+                        <sc-for list="{{ ln.csvFiles }}" as="f" hint-placeholder-count="1">
+                          <span title="{{ f.title }}" style="{{ f.style }}">{{ f.name }}</span>
+                        </sc-for>
+                      </span>
+                    </div>
+                  </sc-for>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+          <sc-if value="{{ noRows }}">
+            <div style="padding:36px 18px;text-align:center">
+              <div style="font-size:.88rem;font-weight:560">No joint matches</div>
+              <div style="font-size:.78rem;color:var(--text-muted);margin-top:5px">Clear the search, or turn off "only unfinished".</div>
+            </div>
+          </sc-if>
+        </div>
+        </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--border);background:var(--surface-sunken)">
+          <span style="font-size:.72rem;color:var(--text-faint)">A cell is one tube. S is the scan and D the data export, each with how many arrived; a dashed badge is the one that never did. Open a joint for the filenames.</span>
+          <span style="margin-left:auto;display:flex;gap:14px;flex-wrap:wrap">
+            <sc-for list="{{ legend }}" as="l" hint-placeholder-count="4">
+              <span style="display:flex;align-items:center;gap:6px">
+                <span style="{{ l.swatch }}"></span>
+                <span style="font-size:.72rem;color:var(--text-muted)">{{ l.label }}</span>
+              </span>
+            </sc-for>
+          </span>
+        </div>
+      </div>
+
+      <details class="fold" style="background:var(--surface);border:1px solid var(--border);border-radius:8px">
+        <summary style="display:flex;align-items:center;gap:11px;padding:12px 16px">
+          <span style="font-size:.8rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)">Did not count</span>
+          <span style="font-size:.75rem;color:var(--text-faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ asideNote }}</span>
+        </summary>
+        <div style="border-top:1px solid var(--border)">
+          <sc-if value="{{ anyPutRight }}">
+            <div style="display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border)">
+              <span style="font-size:.75rem;color:var(--text-muted);white-space:nowrap">{{ progressWords }}</span>
+              <span style="flex:1;min-width:80px;height:5px;border-radius:3px;background:var(--surface-sunken);overflow:hidden">
+                <span style="{{ progressFill }}"></span>
+              </span>
+            </div>
+          </sc-if>
+          <div style="display:flex;gap:7px;flex-wrap:wrap;padding:12px 16px 0">
+            <sc-for list="{{ asideTabs }}" as="t" hint-placeholder-count="3">
+              <button type="button" onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.label }} <span style="{{ t.countStyle }}">{{ t.count }}</span></button>
+            </sc-for>
+          </div>
+          <div style="padding:12px 16px 16px">
+            <div style="font-size:.75rem;color:var(--text-muted);line-height:1.5;margin-bottom:10px">{{ asideWhy }}</div>
+            <div style="max-height:320px;overflow-y:auto;border:1px solid var(--border);border-radius:6px">
+              <sc-for list="{{ asideRows }}" as="a" hint-placeholder-count="6">
+                <div style="{{ a.wrapStyle }}">
+                  <div style="display:flex;align-items:center;gap:12px;padding:8px 11px">
+                    <span style="min-width:0;flex:1 1 44%">
+                      <span style="display:block;font-family:ui-monospace,'SF Mono',Consolas,monospace;font-size:.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ a.name }}</span>
+                      <span style="display:block;font-size:.7rem;color:var(--text-faint);margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ a.path }}</span>
+                    </span>
+                    <span style="flex:none;width:56px;text-align:right;font-size:.73rem;color:var(--text-faint);font-variant-numeric:tabular-nums">{{ a.size }}</span>
+                    <span style="min-width:0;flex:1 1 42%;font-size:.73rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{ a.why }}">{{ a.why }}</span>
+                    <button type="button" onClick="{{ a.act }}" style="{{ a.actStyle }}">{{ a.actLabel }}</button>
+                  </div>
+                  <sc-if value="{{ a.assigning }}">
+                    <div style="padding:0 11px 12px;border-top:1px dashed var(--border);background:var(--surface-sunken)">
+
+                      <div style="padding-top:11px">
+                        <div style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">{{ kindHeading }}</div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">
+                          <sc-for list="{{ kindChoices }}" as="k" hint-placeholder-count="4">
+                            <button type="button" onClick="{{ k.pick }}" style="{{ k.style }}">{{ k.label }}</button>
+                          </sc-for>
+                        </div>
+                        <div style="font-size:.72rem;color:var(--text-muted);line-height:1.5;margin-top:7px">{{ kindNote }}</div>
+                      </div>
+
+                      <sc-if value="{{ kindIsScan }}">
+                        <div style="margin-top:13px;padding-top:12px;border-top:1px solid var(--border)">
+                          <div style="font-size:.62rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;color:var(--text-faint)">{{ secondHeading }}</div>
+                          <div style="display:flex;align-items:flex-end;gap:9px;flex-wrap:wrap;margin-top:8px">
+                            <label style="display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1">
+                              <span style="font-size:.68rem;color:var(--text-muted)">Joint</span>
+                              <input type="text" placeholder="Search the roster" value="{{ assignQuery }}" onInput="{{ assignSearch }}" style="box-sizing:border-box;height:31px;padding:0 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-family:inherit;font-size:.78rem;outline:none">
+                            </label>
+                            <sc-if value="{{ showLinePicker }}">
+                            <label style="display:flex;flex-direction:column;gap:4px">
+                              <span style="font-size:.68rem;color:var(--text-muted)">Line or weld</span>
+                              <span style="display:flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden">
+                                <sc-for list="{{ assignParts }}" as="p" hint-placeholder-count="7">
+                                  <button type="button" onClick="{{ p.pick }}" style="{{ p.style }}">{{ p.label }}</button>
+                                </sc-for>
+                              </span>
+                            </label>
+                            </sc-if>
+                          </div>
+                          <sc-if value="{{ assignHasMatches }}">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px">
+                              <sc-for list="{{ assignMatches }}" as="m" hint-placeholder-count="6">
+                                <button type="button" onClick="{{ m.pick }}" style="{{ m.style }}">{{ m.label }}</button>
+                              </sc-for>
+                            </div>
+                          </sc-if>
+                          <sc-if value="{{ assignChosen }}">
+                            <div style="font-size:.73rem;color:var(--text-muted);margin-top:10px">{{ assignSummary }}</div>
+                          </sc-if>
+                        </div>
+                      </sc-if>
+
+                      <div style="display:flex;gap:9px;margin-top:13px;padding-top:12px;border-top:1px solid var(--border)">
+                        <button type="button" onClick="{{ confirmAssign }}" style="{{ confirmStyle }}">{{ confirmLabel }}</button>
+                        <button type="button" onClick="{{ cancelAssign }}" style="height:31px;padding:0 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);color:var(--text-muted);font-family:inherit;font-size:.78rem;cursor:pointer">Cancel</button>
+                      </div>
+
+                    </div>
+                  </sc-if>
+                </div>
+              </sc-for>
+              <sc-if value="{{ asideEmpty }}">
+                <div style="padding:22px 14px;text-align:center;font-size:.78rem;color:var(--text-faint)">Nothing here.</div>
+              </sc-if>
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </div>
+  </div>
+
+</div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1420,&quot;height&quot;:1060}}">
+const ACCENT = '#1f3a5f';
+const POSITIVE = '#1f6b4d';
+const CAUTION = '#8a6100';
+const CRITICAL = '#a32b23';
+const FAINT = '#8b95a1';
+const BORDER = '#e3e6ea';
+
+const TUBES = [
+  { code: 'MW', label: 'Main tube' },
+  { code: 'BR', label: 'Booster' },
+  { code: 'CK', label: 'Choke' },
+  { code: 'KL', label: 'Kill' }
+];
+const WELDS = ['BOX', 'MID', 'PIN'];
+const PARTS = TUBES.map(t => ({ key: t.code, label: t.code }))
+  .concat(WELDS.map(w => ({ key: 'GW-' + w, label: w })));
+
+// The rig list is long: Merit carries every rig the client operates, and the
+// picker has to stay usable at fifty-odd.
+const RIG_NAMES = [
+  'Deepwater Corcovado', 'Deepwater Aquila', 'Deepwater Atlas', 'Deepwater Asgard',
+  'Deepwater Conqueror', 'Deepwater Invictus', 'Deepwater Poseidon', 'Deepwater Proteus',
+  'Deepwater Thalassa', 'Deepwater Titan', 'Discoverer Clear Leader', 'Discoverer Inspiration',
+  'Discoverer India', 'Discoverer Luanda', 'Development Driller III', 'Development Driller IV',
+  'Dhirubhai Deepwater KG1', 'Dhirubhai Deepwater KG2', 'Transocean Barents', 'Transocean Spitsbergen',
+  'Transocean Enabler', 'Transocean Encourage', 'Transocean Endurance', 'Transocean Equinox',
+  'Transocean Norge', 'Transocean Innovator', 'Transocean Searcher', 'Petrobras 10000',
+  'Ocean Rig Poseidon', 'Ocean Rig Athena', 'Ocean Rig Corcovado', 'Ocean Rig Mykonos',
+  'Pacific Santa Ana', 'Pacific Khamsin', 'Pacific Meltem', 'Pacific Sharav',
+  'West Capricorn', 'West Auriga', 'West Vela', 'West Neptune',
+  'Noble Globetrotter I', 'Noble Globetrotter II', 'Noble Faye Kozack', 'Noble Bob Douglas',
+  'Noble Tom Madden', 'Noble Sam Croft', 'Stena IceMAX', 'Stena Carron',
+  'Stena DrillMAX', 'Maersk Venturer', 'Maersk Voyager', 'Valaris DS-12'
+];
+const RIGS = RIG_NAMES.map((name, i) => ({ name, joints: 18 + ((i * 7) % 46) }));
+
+const PATTERNS = [['AMS-###', 332], ['ams###', 14], ['A-###', 6]];
+
+// The tree as dropped: PROJECT, three day folders, a joint folder per scan day.
+function makeTree() {
+  const days = [['01292026', 118], ['02022026', 142], ['02042026', 84]];
+  const nodes = [{ path: 'PROJECT', name: 'PROJECT', depth: 0, count: 352, kids: true }];
+  days.forEach(([day, count]) => {
+    nodes.push({ path: 'PROJECT/' + day, name: day, depth: 1, count, kids: true });
+    for (let n = 1; n <= 6; n++) {
+      const label = 'AMS-' + String(n * 3).padStart(3, '0');
+      nodes.push({ path: 'PROJECT/' + day + '/' + label, name: label, depth: 2, count: 10, kids: false });
+    }
+  });
+  nodes.push({ path: 'PROJECT/_CAL', name: '_CAL', depth: 1, count: 8, kids: false });
+  nodes.push({ path: 'PROJECT/REGATED FILES', name: 'REGATED FILES', depth: 1, count: 2, kids: false });
+  return nodes;
+}
+const TREE = makeTree();
+
+function makeJoints() {
+  let seed = 4129;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const out = [];
+  for (let n = 1; n <= 41; n++) {
+    const label = 'AMS-' + String(n).padStart(3, '0');
+    const day = ['01292026', '02022026', '02042026'][n % 3];
+    const tubes = TUBES.map(t => {
+      const roll = rnd();
+      const scan = roll > 0.055;
+      const csv = roll > 0.055 && roll < 0.93;
+      // A tube is often scanned more than once: a re-run after a bad couplant
+      // trace, or a second pass at a different gain. Every copy is kept.
+      const scans = scan ? (rnd() > 0.86 ? (rnd() > 0.6 ? 3 : 2) : 1) : 0;
+      const csvs = csv ? (rnd() > 0.93 ? 2 : 1) : 0;
+      const dir = 'PROJECT/' + day + '/' + label + '/';
+      const stem = label + '-' + t.code;
+      const scanFiles = [];
+      for (let k = 0; k < scans; k++) {
+        scanFiles.push({ name: stem + (k ? '-R' + k : '') + '.scn', path: dir + stem + (k ? '-R' + k : '') + '.scn',
+                         repeat: k > 0 });
+      }
+      const csvFiles = [];
+      for (let k = 0; k < csvs; k++) {
+        csvFiles.push({ name: stem + (k ? '-R' + k : '') + '.CSV', path: dir + stem + (k ? '-R' + k : '') + '.CSV',
+                        repeat: k > 0 });
+      }
+      return { code: t.code, label: t.label, scan, csv, scans, csvs, scanFiles, csvFiles, path: dir + stem };
+    });
+    // A girth weld is scanned, never exported: there is no CSV half to owe.
+    const weldCount = [3, 3, 3, 2, 1, 0][Math.floor(rnd() * 6)];
+    const welds = WELDS.map((w, i) => ({ where: w, have: i < weldCount,
+                                         path: 'PROJECT/' + day + '/' + label + '/' + label + '-GW-' + w + '.wld' }));
+    const alias = rnd() > 0.82 ? 'ams' + String(n).padStart(3, '0') : null;
+    out.push({ label, alias, tubes, welds,
+               files: tubes.reduce((n, t) => n + t.scans + t.csvs, 0)
+                      + welds.filter(w => w.have).length });
+  }
+  return out;
+}
+const JOINTS = makeJoints();
+
+const ASIDE = {
+  notRig: [
+    ['SPARE-014-MW.scn', '4.2 MB', 'SPARE-014 is not on the chosen rigs', 'PROJECT/01292026/SPARE-014'],
+    ['SPARE-014-MW.CSV', '0.4 MB', 'SPARE-014 is not on the chosen rigs', 'PROJECT/01292026/SPARE-014'],
+    ['TST-002-CK.scn', '3.9 MB', 'TST-002 is not on the chosen rigs', 'PROJECT/02022026/TST-002'],
+    ['AMS-119-KL.scn', '4.6 MB', 'AMS-119 is not on the roster', 'PROJECT/02042026/AMS-119']
+  ],
+  calibration: [
+    ['CAL-BLOCK-A.scn', '2.4 MB', 'calibration block', 'PROJECT/_CAL'],
+    ['CAL-BLOCK-B.scn', '2.4 MB', 'calibration block', 'PROJECT/_CAL'],
+    ['CAL-STEP-01.scn', '2.5 MB', 'step wedge', 'PROJECT/_CAL'],
+    ['CAL-STEP-02.scn', '2.5 MB', 'step wedge', 'PROJECT/_CAL'],
+    ['CAL-LINEARITY.scn', '2.4 MB', 'linearity check', 'PROJECT/_CAL'],
+    ['CAL-VELOCITY.scn', '2.3 MB', 'velocity check', 'PROJECT/_CAL'],
+    ['CAL-BLOCK-A.CSV', '0.3 MB', 'calibration block', 'PROJECT/_CAL'],
+    ['CAL-BLOCK-B.CSV', '0.3 MB', 'calibration block', 'PROJECT/_CAL']
+  ],
+  setAside: [
+    ['scan001.scn', '4.1 MB', 'no joint number in the name', 'PROJECT/02022026'],
+    ['Copy of AMS-020-BR.scn', '3.0 MB', 'duplicate of a file already counted', 'PROJECT/02042026/AMS-020'],
+    ['notes.txt', '50.0 KB', 'not a scan or a data export (.txt)', 'PROJECT'],
+    ['report.pdf', '50.0 KB', 'not a scan or a data export (.pdf)', 'PROJECT/REGATED FILES']
+  ]
+};
+
+// Two different questions. A file in "not on this rig" already looks like a
+// joint: what is unsettled is whether that name is a joint at all, and which.
+// A file in "set aside" has no joint in it, so the first question is what it is.
+const IS_JOINT = [
+  { key: 'known', label: 'It is a joint on another rig',
+    note: 'Add that rig above and the file counts there. Nothing to assign by hand.' },
+  { key: 'mislabelled', label: 'It is a joint here, misnamed',
+    note: 'The name in the file is wrong. Say which joint it really is, and the whole label is remapped.' },
+  { key: 'notJoint', label: 'It is not a joint number',
+    note: 'A spare, a test piece, a rig name that reads like a joint. It leaves the count for good.' }
+];
+
+const HEADS = [{ key: 'joint', label: 'Joint' }]
+  .concat(TUBES.map(t => ({ key: t.code, label: t.label })))
+  .concat([{ key: 'welds', label: 'Girth welds' }, { key: 'files', label: 'Files', align: 'right' }]);
+
+const KINDS = [
+  { key: 'scan', label: 'A scan or its data export',
+    note: 'It belongs to a joint. Say which joint and which line, and it joins the count.' },
+  { key: 'calibration', label: 'A calibration run',
+    note: 'Kept in the calibration list. It never counts against a joint.' },
+  { key: 'duplicate', label: 'A duplicate',
+    note: 'The same scan under another name. Left out of the count so no tube is counted twice.' },
+  { key: 'other', label: 'Not a scan at all',
+    note: 'A report, a note, a photograph. Stays set aside, and stays in the accounting line.' }
+];
+
+// The line is unambiguous in the filename, so a remap never asks for it.
+function lineFromName(name) {
+  const gw = /-GW-(BOX|MID|PIN)/i.exec(name || '');
+  if (gw) return 'girth weld ' + gw[1].toUpperCase();
+  const m = /-(MW|BR|CK|KL)\b/i.exec(name || '');
+  return m ? partLabel(m[1].toUpperCase()) : null;
+}
+
+function remapWords(key, joint) {
+  const name = (key || '').split('|')[1] || '';
+  const label = (/^([A-Za-z]+-?\d+)/.exec(name) || [])[1] || 'that label';
+  const line = lineFromName(name);
+  return 'Every file labelled ' + label + ' is remapped to ' + joint + '. This one'
+    + (line ? ' reads as its ' + line.toLowerCase()
+        + (/^(choke|kill|booster)$/i.test(line) ? ' line' : '')
+        + ', taken from the filename.' : ' keeps the line named in its filename.');
+}
+
+function partLabel(key) {
+  const tube = TUBES.filter(t => t.code === key)[0];
+  return tube ? tube.label : 'girth weld ' + key.replace('GW-', '');
+}
+
+class Component extends DCLogic {
+  state = {
+    loaded: true,
+    rigs: ['Deepwater Corcovado'],
+    rigQuery: '', rigListOpen: false,
+    pattern: 'AMS-###',
+    openFolders: { 'PROJECT': true },
+    skipped: { 'PROJECT/_CAL': true, 'PROJECT/REGATED FILES': true },
+    overrides: [['ams0##', 'AMS-0##'], ['A-041', 'AMS-041']],
+    draftFrom: '', draftTo: '',
+    query: '', unfinished: false, sort: 'joint', dir: 1,
+    aside: 'setAside', putRight: {}, opened: {},
+    assignKey: null, assignQuery: '', assignPart: 'MW', assignJoint: null, assignKind: null
+  };
+
+  tubeState(t) {
+    if (t.scan && t.csv) return 'both';
+    if (t.scan) return 'scan';
+    if (t.csv) return 'csv';
+    return 'none';
+  }
+  jointDone(j) { return j.tubes.every(t => this.tubeState(t) === 'both'); }
+
+  fileStyle(repeat) {
+    return 'font-family:ui-monospace,Consolas,monospace;font-size:.73rem;min-width:0;'
+      + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:'
+      + (repeat ? ACCENT : '#1a1d21') + ';';
+  }
+
+  missingStyle(colour) {
+    return 'font-size:.73rem;color:' + colour + ';';
+  }
+
+  fileList(files, owed) {
+    return files.length
+      ? files.map(f => ({ name: f.name, title: f.path, style: this.fileStyle(f.repeat) }))
+      : [{ name: owed, title: '', style: this.missingStyle(CRITICAL) }];
+  }
+
+  headBase(align) {
+    return 'font-size:.62rem;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:'
+      + FAINT + ';padding:8px 8px 8px 0;text-align:' + align + ';min-width:0;'
+      + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  }
+  stepDot(done) {
+    return 'display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:none;'
+      + 'border-radius:50%;font-size:.7rem;font-weight:650;'
+      + (done ? 'background:' + ACCENT + ';color:#ffffff;' : 'background:' + BORDER + ';color:' + FAINT + ';');
+  }
+  checkbox(on) {
+    return 'display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:none;'
+      + 'border-radius:3px;font-size:.6rem;color:#ffffff;border:1px solid '
+      + (on ? ACCENT : '#cfd4da') + ';background:' + (on ? ACCENT : '#ffffff') + ';';
+  }
+  segment(on) {
+    return 'height:31px;padding:0 10px;border:0;border-right:1px solid ' + BORDER + ';cursor:pointer;'
+      + 'font-family:inherit;font-size:.75rem;white-space:nowrap;'
+      + (on ? 'background:' + ACCENT + ';color:#ffffff;font-weight:600;' : 'background:#ffffff;color:#5f6b7a;');
+  }
+
+  // A folder is out if it or any folder above it was switched off.
+  isSkipped(path) {
+    return Object.keys(this.state.skipped).some(p => path === p || path.indexOf(p + '/') === 0);
+  }
+
+  renderVals() {
+    const set = patch => this.setState(patch);
+    const st = this.state;
+    const chosen = st.rigs;
+
+    const rigChips = chosen.map(name => ({
+      name,
+      drop: () => set({ rigs: chosen.filter(r => r !== name) })
+    }));
+    const q = st.rigQuery.trim().toLowerCase();
+    const rigOptions = RIGS.filter(r => !q || r.name.toLowerCase().indexOf(q) >= 0).map(r => {
+      const on = chosen.indexOf(r.name) >= 0;
+      return {
+        name: r.name,
+        joints: r.joints + ' joints',
+        tick: on ? '✓' : '',
+        box: this.checkbox(on),
+        style: 'display:flex;align-items:center;gap:9px;width:100%;box-sizing:border-box;padding:7px 10px;'
+          + 'border:0;background:' + (on ? '#eef2f7' : 'transparent') + ';cursor:pointer;'
+          + 'font-family:inherit;font-size:.78rem;text-align:left;color:#1a1d21;',
+        toggle: () => set({ rigs: on ? chosen.filter(x => x !== r.name) : chosen.concat([r.name]) })
+      };
+    });
+
+    // The tree renders as a flat list of visible nodes: one block of markup, no
+    // component per folder, and a closed branch costs nothing.
+    const tree = TREE.filter(n => {
+      if (n.depth === 0) return true;
+      const parent = n.path.slice(0, n.path.lastIndexOf('/'));
+      if (!st.openFolders[parent]) return false;
+      const grand = parent.slice(0, parent.lastIndexOf('/'));
+      return parent.indexOf('/') < 0 || !!st.openFolders[grand];
+    }).map(n => {
+      const off = this.isSkipped(n.path);
+      const directlyOff = !!st.skipped[n.path];
+      const open = !!st.openFolders[n.path];
+      return {
+        name: n.name,
+        count: String(n.count),
+        caret: n.kids ? (open ? '▾' : '▸') : '',
+        caretStyle: 'display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;'
+          + 'font-size:.9rem;line-height:1;color:' + (n.kids ? '#5f6b7a' : 'transparent')
+          + ';margin-left:' + (n.depth * 14) + 'px;',
+        rowStyle: 'display:flex;align-items:center;gap:7px;padding:4px 5px;border-radius:5px;'
+          + (off ? 'opacity:.5;' : ''),
+        nameStyle: 'flex:1;min-width:0;border:0;background:none;padding:0;text-align:left;cursor:'
+          + (n.kids ? 'pointer' : 'default') + ';font-family:ui-monospace,Consolas,monospace;font-size:.74rem;'
+          + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:'
+          + (off ? FAINT : '#1a1d21') + ';' + (off ? 'text-decoration:line-through;' : ''),
+        skipLabel: directlyOff ? 'include' : 'ignore',
+        skipStyle: 'flex:none;height:22px;padding:0 8px;border-radius:4px;cursor:pointer;font-family:inherit;'
+          + 'font-size:.68rem;border:1px solid ' + (directlyOff ? ACCENT : BORDER) + ';background:'
+          + (directlyOff ? ACCENT : '#ffffff') + ';color:' + (directlyOff ? '#ffffff' : '#5f6b7a') + ';',
+        open: n.kids ? () => {
+          const next = Object.assign({}, st.openFolders);
+          if (next[n.path]) delete next[n.path]; else next[n.path] = true;
+          set({ openFolders: next });
+        } : () => {},
+        toggle: () => {
+          const next = Object.assign({}, st.skipped);
+          if (next[n.path]) delete next[n.path]; else next[n.path] = true;
+          set({ skipped: next });
+        }
+      };
+    });
+
+    const done = JOINTS.filter(j => this.jointDone(j)).length;
+    const owedBy = {};
+    TUBES.forEach(t => { owedBy[t.code] = 0; });
+    JOINTS.forEach(j => j.tubes.forEach(t => {
+      if (this.tubeState(t) !== 'both') owedBy[t.code] += 1;
+    }));
+    const weldTotal = JOINTS.reduce((n, j) => n + j.welds.filter(w => w.have).length, 0);
+
+    const figures = [
+      { value: done + ' of ' + JOINTS.length, label: 'joints complete',
+        note: (JOINTS.length - done) + ' unfinished', bad: done < JOINTS.length,
+        go: () => set({ unfinished: true, query: '' }) }
+    ].concat(TUBES.map(t => ({
+      value: String(owedBy[t.code]), label: t.label + ' owed',
+      note: owedBy[t.code] === 0 ? 'all in' : 'scan or export',
+      bad: owedBy[t.code] > 0, go: () => set({ unfinished: true, query: '' })
+    }))).concat([
+      { value: String(weldTotal), label: 'girth welds', note: 'scans in', bad: false,
+        go: () => set({ unfinished: false, query: '' }) }
+    ]).map(f => ({
+      value: f.value, label: f.label, note: f.note,
+      numStyle: 'font-size:1.3rem;font-weight:650;letter-spacing:-.02em;line-height:1.1;'
+        + 'font-variant-numeric:tabular-nums;color:' + (f.bad ? CAUTION : '#1a1d21') + ';',
+      noteStyle: 'font-size:.7rem;margin-top:2px;color:' + (f.bad ? CAUTION : FAINT) + ';',
+      style: 'display:flex;flex-direction:column;align-items:flex-start;padding:16px 20px;border:0;'
+        + 'background:#ffffff;cursor:pointer;font-family:inherit;text-align:left;',
+      pick: f.go
+    }));
+
+    const query = st.query.trim().toLowerCase();
+    const shown = JOINTS.filter(j => {
+      if (st.unfinished && this.jointDone(j)) return false;
+      if (!query) return true;
+      return j.label.toLowerCase().indexOf(query) >= 0
+        || (j.alias || '').toLowerCase().indexOf(query) >= 0
+        || j.tubes.some(t => t.path.toLowerCase().indexOf(query) >= 0);
+    });
+    const rankOf = (j, key) => {
+      if (key === 'joint') return null;
+      if (key === 'state') return this.jointDone(j) ? 1 : 0;
+      if (key === 'welds') return j.welds.filter(w => w.have).length;
+      if (key === 'files') return j.files;
+      const tube = j.tubes.filter(t => t.code === key)[0];
+      if (!tube) return 0;
+      const state = this.tubeState(tube);
+      return state === 'none' ? 0 : state === 'both' ? 2 : 1;
+    };
+    const ordered = shown.slice().sort((a, b) => {
+      if (st.sort === 'joint') return a.label.localeCompare(b.label) * st.dir;
+      const d = (rankOf(a, st.sort) - rankOf(b, st.sort)) * st.dir;
+      return d || a.label.localeCompare(b.label);
+    });
+
+    const rows = ordered.map((j, i) => {
+      const complete = this.jointDone(j);
+      const isOpen = !!st.opened[j.label];
+      return {
+        joint: j.label,
+        isOpen,
+        caret: isOpen ? '▾' : '▸',
+        caretStyle: 'display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;'
+          + 'font-size:1.05rem;line-height:1;color:' + (isOpen ? ACCENT : '#5f6b7a') + ';',
+        toggle: () => {
+          const next = Object.assign({}, st.opened);
+          if (next[j.label]) delete next[j.label]; else next[j.label] = true;
+          set({ opened: next });
+        },
+        // The detail is the old per-line table: every line, and the filenames
+        // that were actually read for it.
+        // The detail is one table: the four lines, then the three girth welds.
+        // Every file the joint holds is listed; nothing is encoded in a badge.
+        lines: j.tubes.map(t => ({
+          label: t.label,
+          scanFiles: this.fileList(t.scanFiles, 'none'),
+          csvFiles: this.fileList(t.csvFiles, 'none')
+        })).concat(j.welds.map(w => ({
+          label: 'Girth weld ' + w.where,
+          scanFiles: w.have
+            ? [{ name: w.path.slice(w.path.lastIndexOf('/') + 1), title: w.path, style: this.fileStyle(false) }]
+            : [{ name: 'none', title: '', style: this.missingStyle(FAINT) }],
+          csvFiles: [{ name: 'not exported', title: 'girth welds are scanned, never exported',
+                       style: this.missingStyle(FAINT) }]
+        }))),
+        hasAlias: !!j.alias,
+        aliasWords: j.alias ? 'Also filed as ' + j.alias : '',
+        stateDot: 'display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:'
+          + (complete ? POSITIVE : CAUTION) + ';',
+        files: String(j.files),
+        style: 'border-bottom:1px solid #f1f3f5;background:' + (i % 2 ? '#fcfcfd' : '#ffffff') + ';',
+        tubes: j.tubes.map(t => {
+          const state = this.tubeState(t);
+          const colour = state === 'both' ? POSITIVE : state === 'none' ? CRITICAL : CAUTION;
+          const half = on => 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;'
+            + 'width:28px;height:20px;flex:none;border-radius:3px;font-size:.64rem;font-weight:650;'
+            + 'font-variant-numeric:tabular-nums;letter-spacing:.01em;'
+            + (on ? 'background:' + colour + ';border:1px solid ' + colour + ';color:#ffffff;'
+                  : 'background:#ffffff;border:1px dashed ' + CRITICAL + ';color:' + CRITICAL + ';');
+          const repeats = Math.max(t.scans, t.csvs) > 1;
+          return {
+            scanLabel: t.scans ? 'S' + t.scans : 'S',
+            csvLabel: t.csvs ? 'D' + t.csvs : 'D',
+            scanStyle: half(t.scan),
+            csvStyle: half(t.csv),
+            title: j.label + ' · ' + t.label + ' · ' + (state === 'both' ? 'scan and export in'
+              : state === 'scan' ? 'data export owed' : state === 'csv' ? 'scan owed' : 'nothing received')
+              + (repeats ? '\n' + t.scans + (t.scans === 1 ? ' scan file, ' : ' scan files, ')
+                  + t.csvs + (t.csvs === 1 ? ' data export' : ' data exports') : '')
+              + '\n' + t.path,
+            style: 'display:inline-flex;align-items:center;gap:3px;width:fit-content;margin-right:4px;padding:3px 5px;border-radius:5px;'
+              + 'border:1px solid ' + (state === 'both' ? BORDER : colour + '44')
+              + ';background:' + (state === 'both' ? '#ffffff' : colour + '0f')
+              + ';cursor:pointer;font-family:inherit;min-width:0;',
+            pick: () => set({ query: j.label })
+          };
+        }),
+        welds: j.welds.map(w => ({
+          label: w.where,
+          title: j.label + ' · girth weld ' + w.where + (w.have ? '\n' + w.path : ' · no scan received'),
+          style: 'display:inline-flex;align-items:center;justify-content:center;padding:2px 7px;border-radius:4px;'
+            + 'font-size:.66rem;font-weight:600;letter-spacing:.02em;'
+            + (w.have
+              ? 'background:' + ACCENT + '14;border:1px solid ' + ACCENT + '33;color:' + ACCENT + ';'
+              : 'background:#ffffff;border:1px dashed ' + BORDER + ';color:#c3c9d1;')
+        }))
+      };
+    });
+
+    const asideSets = {
+      notRig: { label: 'Not on this rig', rows: ASIDE.notRig, question: 'isJoint',
+                why: 'These read as joint numbers, but no chosen rig has them. The question is whether each one is a joint at all.' },
+      calibration: { label: 'Calibration runs', rows: ASIDE.calibration, question: 'kind',
+                     why: 'Recognised as calibration, so not counted against any joint. Nothing to do unless one of them is really a scan.' },
+      setAside: { label: 'Set aside', rows: ASIDE.setAside, question: 'kind',
+                  why: 'Nothing in these names matched a joint. Say what each file is; if it is a scan, say which joint and line it belongs to.' }
+    };
+    const current = asideSets[st.aside];
+    const fixed = Object.keys(st.putRight).length;
+    const asideTotal = ASIDE.notRig.length + ASIDE.calibration.length + ASIDE.setAside.length;
+
+    // A scan needs a joint before it can be confirmed; the other three kinds
+    // are a decision about the file alone and need nothing further.
+    const needsJoint = st.assignKind === 'scan' || st.assignKind === 'mislabelled';
+    const canConfirm = !!st.assignKey && !!st.assignKind && (!needsJoint || !!st.assignJoint);
+    const aq = st.assignQuery.trim().toLowerCase();
+    const assignMatches = (aq ? JOINTS.filter(j => j.label.toLowerCase().indexOf(aq) >= 0) : JOINTS)
+      .slice(0, 8).map(j => ({
+        label: j.label,
+        style: 'padding:4px 10px;border-radius:5px;cursor:pointer;font-family:ui-monospace,Consolas,monospace;'
+          + 'font-size:.74rem;border:1px solid ' + (st.assignJoint === j.label ? ACCENT : BORDER)
+          + ';background:' + (st.assignJoint === j.label ? ACCENT : '#ffffff')
+          + ';color:' + (st.assignJoint === j.label ? '#ffffff' : '#1a1d21') + ';',
+        pick: () => set({ assignJoint: j.label, assignQuery: j.label })
+      }));
+
+    return {
+      step1Dot: this.stepDot(chosen.length > 0),
+      step2Dot: this.stepDot(st.loaded),
+      step3Dot: this.stepDot(st.loaded),
+      rigNote: chosen.length + ' of ' + RIGS.length,
+      rigChips,
+      noRigs: chosen.length === 0,
+      rigQuery: st.rigQuery,
+      rigSearch: e => set({ rigQuery: e.target.value, rigListOpen: true }),
+      openRigList: () => set({ rigListOpen: true }),
+      closeRigList: () => set({ rigListOpen: false, rigQuery: '' }),
+      rigListOpen: st.rigListOpen,
+      rigOptions,
+      noRigMatch: rigOptions.length === 0,
+      rigCountWords: chosen.length + ' chosen of ' + RIGS.length + ' rigs',
+
+      loaded: st.loaded,
+      filesNote: st.loaded ? '352 read' : 'nothing yet',
+      noFiles: !st.loaded,
+      haveFiles: st.loaded,
+      fileCount: '352',
+      fileSize: '1.42 GB',
+      folderCount: '26',
+      readAt: '09:14',
+      loadDemo: () => set({ loaded: true }),
+      startOver: () => set({ loaded: false, query: '', unfinished: false, putRight: {}, assignKey: null }),
+      fileToMeritStyle: 'height:34px;padding:0 16px;border-radius:6px;font-family:inherit;font-size:.82rem;'
+        + 'font-weight:500;border:1px solid ' + (done === JOINTS.length ? ACCENT : '#cfd4da')
+        + ';background:' + (done === JOINTS.length ? ACCENT : '#f6f7f9')
+        + ';color:' + (done === JOINTS.length ? '#ffffff' : '#b9bfc6')
+        + ';cursor:' + (done === JOINTS.length ? 'pointer' : 'not-allowed') + ';',
+
+      readingNote: 'labels like ' + st.pattern + ', ' + Object.keys(st.skipped).length + ' folders ignored',
+      pattern: st.pattern,
+      setPattern: e => set({ pattern: e.target.value }),
+      patternsFound: PATTERNS.map(([label, count]) => {
+        const on = st.pattern === label;
+        return {
+          label,
+          count: String(count),
+          countStyle: 'font-variant-numeric:tabular-nums;font-size:.7rem;margin-left:3px;color:'
+            + (on ? 'rgba(255,255,255,.75)' : FAINT) + ';',
+          style: 'padding:4px 9px;border-radius:5px;cursor:pointer;font-family:ui-monospace,Consolas,monospace;'
+            + 'font-size:.73rem;border:1px solid ' + (on ? ACCENT : BORDER)
+            + ';background:' + (on ? ACCENT : '#ffffff') + ';color:' + (on ? '#ffffff' : '#5f6b7a') + ';',
+          pick: () => set({ pattern: label })
+        };
+      }),
+      ignoredNote: Object.keys(st.skipped).length + ' ignored',
+      tree,
+
+      overrideNote: st.overrides.length + ' set',
+      overrides: st.overrides.map(([from, to], i) => ({
+        from, to,
+        drop: () => set({ overrides: st.overrides.filter((_, k) => k !== i) })
+      })),
+      draftFrom: st.draftFrom,
+      draftTo: st.draftTo,
+      setDraftFrom: e => set({ draftFrom: e.target.value }),
+      setDraftTo: e => set({ draftTo: e.target.value }),
+      addOverrideStyle: 'flex:none;height:31px;padding:0 13px;border-radius:6px;font-family:inherit;font-size:.77rem;'
+        + 'border:1px solid ' + (st.draftFrom && st.draftTo ? ACCENT : '#cfd4da')
+        + ';background:' + (st.draftFrom && st.draftTo ? ACCENT : '#f6f7f9')
+        + ';color:' + (st.draftFrom && st.draftTo ? '#ffffff' : '#b9bfc6')
+        + ';cursor:' + (st.draftFrom && st.draftTo ? 'pointer' : 'not-allowed') + ';',
+      addOverride: () => {
+        if (!st.draftFrom || !st.draftTo) return;
+        set({ overrides: st.overrides.concat([[st.draftFrom, st.draftTo]]), draftFrom: '', draftTo: '' });
+      },
+
+      figures,
+      accountingStyle: 'display:flex;align-items:center;gap:9px;padding:9px 16px;border-top:1px solid ' + BORDER
+        + ';font-size:.78rem;background:#f6f7f9;color:#5f6b7a;',
+      accountingDot: 'display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:' + POSITIVE + ';',
+      accountingWords: '352 of 352 files accounted for. Every one is against a joint, in the calibration list, or set aside.',
+
+      jointsNote: rows.length === JOINTS.length
+        ? JOINTS.length + ' joints'
+        : rows.length + ' of ' + JOINTS.length + ' joints',
+      query: st.query,
+      search: e => set({ query: e.target.value }),
+      toggleUnfinished: () => set({ unfinished: !st.unfinished }),
+      unfinishedStyle: 'height:31px;padding:0 12px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:.78rem;'
+        + 'border:1px solid ' + (st.unfinished ? ACCENT : '#cfd4da') + ';background:' + (st.unfinished ? ACCENT : '#ffffff')
+        + ';color:' + (st.unfinished ? '#ffffff' : '#5f6b7a') + ';',
+
+      subHead: 'font-size:.6rem;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:' + FAINT
+        + ';padding:7px 10px 7px 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+      subHeadRight: 'font-size:.6rem;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:' + FAINT
+        + ';padding:7px 0;text-align:right;white-space:nowrap;',
+      headStyle: this.headBase('left'),
+      headStyleRight: this.headBase('right'),
+      heads: HEADS.map(h => {
+        const on = st.sort === h.key;
+        return {
+          label: h.label,
+          title: on ? 'Sorted by ' + h.label.toLowerCase() + ', click to reverse' : 'Sort by ' + h.label.toLowerCase(),
+          arrow: on ? (st.dir > 0 ? '▲' : '▼') : '',
+          arrowStyle: 'font-size:.5rem;color:' + (on ? ACCENT : 'transparent') + ';',
+          style: 'display:flex;align-items:center;gap:4px;min-width:0;padding:8px 8px 8px 0;border:0;background:none;'
+            + 'cursor:pointer;font-family:inherit;font-size:.62rem;font-weight:650;letter-spacing:.07em;'
+            + 'text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
+            + 'justify-content:' + (h.align === 'right' ? 'flex-end' : 'flex-start') + ';'
+            + 'color:' + (on ? ACCENT : FAINT) + ';',
+          pick: () => set(on ? { dir: -st.dir } : { sort: h.key, dir: 1 })
+        };
+      }),
+      rows,
+      noRows: rows.length === 0,
+      legend: [
+        ['scan and export in', POSITIVE],
+        ['one half owed', CAUTION],
+        ['nothing received', CRITICAL],
+        ['weld scan in', ACCENT]
+      ].map(([label, colour]) => ({
+        label, swatch: 'display:inline-block;width:9px;height:9px;border-radius:2px;background:' + colour + ';'
+      })),
+
+      asideNote: asideTotal + ' files did not count' + (fixed ? ' · ' + fixed + ' put right' : ''),
+      anyPutRight: fixed > 0,
+      progressWords: fixed + ' of ' + asideTotal + ' put right',
+      progressFill: 'display:block;height:100%;border-radius:3px;background:' + ACCENT + ';width:'
+        + Math.round((fixed / asideTotal) * 100) + '%;',
+      asideTabs: Object.keys(asideSets).map(key => ({
+        label: asideSets[key].label,
+        count: String(asideSets[key].rows.length),
+        countStyle: 'font-variant-numeric:tabular-nums;font-size:.72rem;margin-left:4px;color:'
+          + (st.aside === key ? 'rgba(255,255,255,.75)' : FAINT) + ';',
+        style: 'padding:5px 11px;border-radius:999px;cursor:pointer;font-family:inherit;font-size:.77rem;'
+          + 'border:1px solid ' + (st.aside === key ? ACCENT : BORDER)
+          + ';background:' + (st.aside === key ? ACCENT : '#ffffff')
+          + ';color:' + (st.aside === key ? '#ffffff' : '#5f6b7a') + ';',
+        pick: () => set({ aside: key, assignKey: null })
+      })),
+      asideWhy: current.why,
+      asideEmpty: current.rows.length === 0,
+      asideRows: current.rows.map(([name, size, why, path]) => {
+        const key = st.aside + '|' + name;
+        const isFixed = !!st.putRight[key];
+        const open = st.assignKey === key;
+        return {
+          name, size, why, path,
+          wrapStyle: 'border-bottom:1px solid #f1f3f5;' + (isFixed ? 'opacity:.55;' : '')
+            + (open ? 'background:#fbfcfd;' : ''),
+          assigning: open,
+          actLabel: isFixed ? 'Undo' : (open ? 'Close' : 'Put it right'),
+          actStyle: 'flex:none;height:27px;padding:0 11px;border-radius:5px;cursor:pointer;font-family:inherit;'
+            + 'font-size:.75rem;border:1px solid ' + (open ? ACCENT : '#cfd4da')
+            + ';background:' + (open ? ACCENT : '#ffffff') + ';color:'
+            + (open ? '#ffffff' : isFixed ? FAINT : ACCENT) + ';',
+          act: () => {
+            if (isFixed) {
+              const next = Object.assign({}, st.putRight);
+              delete next[key];
+              set({ putRight: next, assignKey: null });
+              return;
+            }
+            set({ assignKey: open ? null : key, assignQuery: '', assignJoint: null,
+                   assignPart: 'MW', assignKind: null });
+          }
+        };
+      }),
+      isJointSet: current.question === 'isJoint',
+      isRemap: st.assignKind === 'mislabelled',
+      showLinePicker: st.assignKind === 'scan',
+      secondHeading: st.assignKind === 'mislabelled' ? 'Then, which joint it really is' : 'Then, which joint and line',
+      kindHeading: current.question === 'isJoint' ? 'First, is this a joint?' : 'First, what is this file?',
+      kindChoices: (current.question === 'isJoint' ? IS_JOINT : KINDS).map(k => {
+        const on = st.assignKind === k.key;
+        return {
+          label: k.label,
+          style: 'padding:5px 11px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:.77rem;'
+            + 'border:1px solid ' + (on ? ACCENT : BORDER) + ';background:' + (on ? ACCENT : '#ffffff')
+            + ';color:' + (on ? '#ffffff' : '#5f6b7a') + ';',
+          pick: () => set({ assignKind: k.key,
+                            assignJoint: (k.key === 'scan' || k.key === 'mislabelled') ? st.assignJoint : null })
+        };
+      }),
+      kindNote: st.assignKind
+        ? ((current.question === 'isJoint' ? IS_JOINT : KINDS).filter(k => k.key === st.assignKind)[0] || {}).note
+        : (current.question === 'isJoint'
+          ? 'Until this is settled the file cannot count anywhere.'
+          : 'A file that is not a scan never reaches a joint, so this comes first.'),
+      kindIsScan: st.assignKind === 'scan' || st.assignKind === 'mislabelled',
+      assignChosen: !!st.assignJoint,
+      assignSummary: !st.assignJoint ? ''
+        : st.assignKind === 'mislabelled'
+          ? remapWords(st.assignKey, st.assignJoint)
+          : 'Counts against ' + st.assignJoint + ', ' + partLabel(st.assignPart)
+            + '. If that line already has a scan, this is kept as a repeat rather than replacing it.',
+      confirmLabel: st.assignKind === 'mislabelled' ? 'Remap to this joint'
+        : st.assignKind === 'scan' ? 'Assign to joint'
+        : st.assignKind ? 'Save' : 'Choose one',
+      assignQuery: st.assignQuery,
+      assignSearch: e => set({ assignQuery: e.target.value, assignJoint: null }),
+      assignMatches,
+      assignHasMatches: assignMatches.length > 0,
+      assignParts: PARTS.map(p => ({
+        label: p.label,
+        style: this.segment(st.assignPart === p.key),
+        pick: () => set({ assignPart: p.key })
+      })),
+      confirmStyle: 'height:31px;padding:0 14px;border-radius:6px;font-family:inherit;font-size:.78rem;font-weight:500;'
+        + 'border:1px solid ' + (canConfirm ? ACCENT : '#cfd4da')
+        + ';background:' + (canConfirm ? ACCENT : '#f6f7f9')
+        + ';color:' + (canConfirm ? '#ffffff' : '#b9bfc6')
+        + ';cursor:' + (canConfirm ? 'pointer' : 'not-allowed') + ';',
+      confirmAssign: () => {
+        if (!canConfirm) return;
+        set({ putRight: Object.assign({}, st.putRight, { [st.assignKey]: true }),
+              assignKey: null, assignKind: null, assignJoint: null, assignQuery: '' });
+      },
+      cancelAssign: () => set({ assignKey: null, assignKind: null, assignJoint: null, assignQuery: '' })
+    };
+  }
+}
+
+</script>
+</body>
+</html>

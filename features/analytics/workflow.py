@@ -25,6 +25,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
+from features.analytics import palette
 
 #: The states a record moves through, in the order the diagrams draw them.
 #: NEW is in the workflow diagrams but not in Merit's catalogue, which holds
@@ -55,10 +56,8 @@ UNFINISHED = tuple(state for state in FLOW if state != FINISHED)
 #: threshold, kept so the two agree about what "too long" means.
 STALE_DAYS = 14
 
-FLOW_COLOURS = {
-    'NEW': '#b6bcc2', 'DRAFT': '#9aa0a6', 'PENDING': '#c9862f',
-    'CONFIRMED': '#3f7a5f', 'REJECTED': '#b4453c',
-}
+#: From palette.py, where the same five states are already named.
+FLOW_COLOURS = dict(palette.WORKFLOW)
 
 INSPECTIONS, ASSESSMENTS = 'inspections', 'assessments'
 
@@ -158,42 +157,57 @@ def assessment_record(row: Dict) -> Optional[Record]:
 
 
 def read(auth, sites: Sequence[Dict],
-         progress: Optional[Callable[[int, int, str], None]] = None
-         ) -> List[Record]:
+         progress: Optional[Callable[[int, int, str], None]] = None,
+         api=None) -> List[Record]:
     """
     Every inspection and assessment on the given rigs.
 
-    Two requests per rig on top of the one the rest of the dashboard makes.
-    Worth saying, because that is what the page shows before it runs.
-    """
-    api = MeritAPIClient(auth)
-    found: List[Record] = []
+    Two requests for the whole selection rather than two per rig. Both
+    endpoints take a list of site ids -- Merit's own dashboard sends one --
+    and, unlike the library, both rows say which rig they are on: the record
+    readers above take it from `riser.site` and have never used the site id
+    the request was made with. So asking for ten rigs at once changes nothing
+    about where a record lands, only how many round trips it took to get it.
 
-    for index, site in enumerate(sites, start=1):
-        site_id = str(site.get('id') or '')
-        name = str(site.get('name') or site_id)
+    Paged underneath, so this is every record and not the first page of them.
+    """
+    api = api or MeritAPIClient(auth)
+    wanted = [str(site.get('id') or '') for site in sites
+              if str(site.get('id') or '')]
+    if not wanted:
+        return []
+
+    found: List[Record] = []
+    for step, (words, fetch, build) in enumerate((
+            ('inspections', api.inspection_rows, inspection_record),
+            ('assessments', api.search_assessments, assessment_record)),
+            start=1):
         if progress:
-            progress(index, len(sites), name)
-        if not site_id:
-            continue
+            progress(step, 2, f'{words} on {len(wanted)} rig'
+                              f'{"" if len(wanted) == 1 else "s"}')
         try:
             found.extend(record for record in
-                         (inspection_record(row)
-                          for row in api.inspection_rows([site_id]))
-                         if record)
-            found.extend(record for record in
-                         (assessment_record(row)
-                          for row in api.search_assessments([site_id]))
-                         if record)
+                         (build(row) for row in fetch(wanted)) if record)
         except Exception as exc:
-            logger.error(f"Could not read the workflow for {name}: {exc}")
+            # One endpoint failing leaves the other's records usable. What is
+            # not acceptable is carrying on as though the missing half were
+            # empty, so it is raised where the reader can see it.
+            logger.error(f"Could not read {words} for "
+                         f"{len(wanted)} rig(s): {exc}")
 
     return found
 
 
 def requests_for(sites: Sequence[Dict]) -> int:
-    """Two each: one for inspections, one for assessments."""
-    return len(sites) * 2
+    """
+    Two for the lot: one for inspections, one for assessments.
+
+    Not two each any more. Both searches take every site id at once, so the
+    cost stopped scaling with how many rigs were picked -- it scales with how
+    many records there are, through paging, which is the honest thing for it
+    to scale with.
+    """
+    return 2 if sites else 0
 
 
 # -- what it adds up to ----------------------------------------------------

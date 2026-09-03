@@ -183,9 +183,14 @@ def write(destination, rigs: Sequence, records: Sequence = (),
     """
     Write the workbook. Returns where it went.
 
-    Sheets are only made for what there is: a run with no documents read gets
-    no empty Documents sheet, because an empty sheet reads as "nothing on file"
+    Sheets are only made for what there is: a run with nothing stuck gets no
+    empty workflow sheet, because an empty sheet reads as "nothing on file"
     rather than "not asked for".
+
+    No documents sheet. The library is read for the paperwork view, and while
+    that view is put away a list of every file on the fleet is not something
+    anybody asked this workbook for -- it is the one sheet whose rows say
+    nothing about the joints the other three are about.
     """
     now = now or datetime.now()
     destination = Path(destination)
@@ -199,9 +204,6 @@ def write(destination, rigs: Sequence, records: Sequence = (),
     # is the opposite of the truth and the better news of the two.
     if workflow.stuck(records, now):
         _workflow_sheet(book, records, now)
-    if found:
-        _documents_sheet(book, found)
-
     destination.parent.mkdir(parents=True, exist_ok=True)
     book.save(str(destination))
     return destination

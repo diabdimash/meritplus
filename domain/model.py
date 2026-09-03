@@ -21,6 +21,22 @@ from typing import Any, Dict, List, Optional
 from domain import catalog
 
 
+def _number(value) -> Optional[float]:
+    """
+    A measurement, or None where Merit sent nothing usable.
+
+    Merit sends these as numbers, as numeric strings, and as null. None means
+    nobody recorded it, which is not nought -- a riser of length nought would
+    read as the shortest pup on the rig.
+    """
+    if value in (None, ''):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _first(source: Dict, *names: str, default=None):
     """First present, non-empty value among `names`. Merit's spelling varies."""
     for name in names:
@@ -105,6 +121,15 @@ class SubComponent:
     condition: Optional[Condition] = None
     attachments: List[Dict] = field(default_factory=list)
     notes: str = ''
+    #: Everything else Merit recorded about this part, as sent: surface finish
+    #: per zone, dimensional readings at nought and ninety degrees, seal
+    #: dimensions, thread and cam conditions, whether a repair was done.
+    #:
+    #: Kept whole rather than parsed field by field because the shape differs
+    #: by part -- a main tube box carries a locking dog profile a choke line
+    #: has never heard of -- and because parsing only the known fields is how
+    #: everything else came to be silently dropped.
+    recorded: Dict = field(default_factory=dict)
 
     IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 
@@ -120,6 +145,10 @@ class SubComponent:
             condition=condition,
             attachments=list(source.get('attachments') or []),
             notes=str(source.get('notes') or '').strip(),
+            recorded={key: value for key, value in (source or {}).items()
+                      if key not in ('name', 'notes', 'attachments',
+                                     'condition', 'generalCondition',
+                                     'filesToSave')},
         )
 
     @property
@@ -184,6 +213,13 @@ class Riser:
     account: str = ''
     #: Severity of the riser's condition -- NONE..SEVERE, not a lifecycle state.
     status: str = ''
+    #: Overall length in feet. A joint shorter than about ninety feet is a
+    #: pup -- a short filler joint, carrying no buoyancy -- and length is the
+    #: only field that says so outright. Not on the riser search row, so it is
+    #: None until a detail has been read.
+    length: Optional[float] = None
+    #: Nominal bore in inches, e.g. 21.
+    nominal_diameter: Optional[float] = None
     #: Present on getRiser, null in every sample seen so far.
     water_depth: str = ''
     material: str = ''
@@ -204,6 +240,8 @@ class Riser:
             serial_number=str(_first(source, 'serialNumber', 'serialnumber',
                                      default='')).strip(),
             has_buoyancy=source.get('buoyancy') == 1,
+            length=_number(source.get('length')),
+            nominal_diameter=_number(source.get('nominalDiameter')),
             site_name=_named(_first(source, 'site', 'rig')),
             account=_named(source.get('account')),
             # A riser's status is a severity code, not an object with a name.

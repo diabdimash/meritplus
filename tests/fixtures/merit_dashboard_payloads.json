@@ -1,0 +1,121 @@
+{
+  "_note": "Captured verbatim from Merit's own dashboard, one per figure. The filters block is the part that decides the number; sortCol and sortDir decide the order of the rows and are not compared. `now` and `submittedAfter` are moments and are compared against the moment the test asks for.",
+
+  "assessments_new_draft": {
+    "endpoint": "searchAssessments",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "status",
+      "filters": {
+        "status": [0, 1],
+        "submittedAfter": null,
+        "riserCondition": [],
+        "riserState": [3, 1, 2, 0],
+        "currentAssessments": false,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"]
+      }
+    }
+  },
+
+  "assessments_pending": {
+    "endpoint": "searchAssessments",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "status",
+      "filters": {
+        "status": [2],
+        "submittedAfter": null,
+        "riserCondition": [],
+        "riserState": [3, 1, 2, 0],
+        "currentAssessments": false,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"]
+      }
+    }
+  },
+
+  "assessments_due": {
+    "endpoint": "searchRisers",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "jointnumber",
+      "filters": {
+        "status": [],
+        "state": ["3", "1", "2", "0"],
+        "certBefore": null,
+        "inspectionBefore": null,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"],
+        "assessmentDue": true,
+        "overdue": false,
+        "valid": false,
+        "expired": false,
+        "now": 1787601761
+      }
+    }
+  },
+
+  "inspections_draft": {
+    "endpoint": "searchInspections",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "date",
+      "filters": {
+        "status": [1],
+        "type": [],
+        "submittedAfter": null,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"]
+      }
+    }
+  },
+
+  "inspections_pending": {
+    "endpoint": "searchInspections",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "date",
+      "filters": {
+        "status": [2],
+        "type": [],
+        "submittedAfter": null,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"]
+      }
+    }
+  },
+
+  "inspections_due": {
+    "endpoint": "searchRisers",
+    "data": {
+      "term": "",
+      "count": 100,
+      "page": 1,
+      "sortDir": "desc",
+      "sortCol": "jointnumber",
+      "filters": {
+        "status": [],
+        "state": ["3", "1", "2", "0"],
+        "certBefore": null,
+        "inspectionBefore": 1787601871,
+        "siteids": ["7fe0acc0-d999-11ef-9c44-0242ac120003"],
+        "assessmentDue": false,
+        "overdue": true,
+        "valid": false,
+        "expired": false,
+        "now": 1787601871
+      }
+    }
+  }
+}

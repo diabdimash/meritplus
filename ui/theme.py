@@ -60,6 +60,20 @@ CSS = """
 
     --sidebar-width:  248px;
     --radius:         6px;
+
+    /* Every page's body is this wide, and so is the heading above it. One
+       number because four were four: 1080 on disposition, 1180 on databook,
+       1320 on analytics, 1360 on COS, none of them written down as a reason
+       and none of them shared with the heading, so on a wide screen the title
+       sat as much as 204px left of the card it named.
+
+       1320 rather than an average. The analytics rack and its 300px rail are
+       the only content here that cannot be narrowed, so they set it; the form
+       pages take the extra without stretching because a field caps itself at
+       400px (see .form-row below). It is the width below which a page will
+       not be squeezed -- see .page-width, which grows past it on a screen
+       with the room. */
+    --page-width:    1320px;
 }
 
 body, .q-page, .nicegui-content {
@@ -94,6 +108,31 @@ body, .q-page, .nicegui-content {
     margin-right: auto;
     padding: 26px 32px;
     width: 100%;
+}
+
+/* The padding is a margin on a laptop and a sixth of the screen on a phone. */
+@media (max-width: 900px) {
+    .nicegui-content { padding: 20px 18px; }
+}
+@media (max-width: 600px) {
+    .nicegui-content { padding: 16px 12px; }
+}
+
+/* Applied to a page's body and to the heading above it, so the two are the
+   same block and cannot come apart. A page that needs its own width overrides
+   --page-width on itself rather than styling a second container.
+
+   --page-width is a floor, not a ceiling. As a flat cap it was the thing
+   making the margin on a large monitor rather than the content: 1320px inside
+   1608px of room at 1920 is 144px of nothing down each side, and it got worse
+   the wider the screen. Above the floor the block takes a share of whatever
+   room there is, so a bigger monitor is used instead of framed. The ultrawide
+   guard is .nicegui-content's own max-width above, not this. */
+.page-width {
+    width: 100%;
+    max-width: max(var(--page-width), 84%);
+    margin-left: auto;
+    margin-right: auto;
 }
 
 /* Cards keep a readable width and the row grows a column instead. Three fat
@@ -167,7 +206,8 @@ body, .q-page, .nicegui-content {
 
 /* Page furniture -------------------------------------------------------- */
 
-.page-title    { font-size: 1.35rem; font-weight: 620; letter-spacing: -0.01em; }
+.page-title    { font-size: 1.35rem; font-weight: 620; letter-spacing: -0.01em;
+                 margin: 0; line-height: 1.25; }
 .page-subtitle { font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; }
 
 .panel {
@@ -690,8 +730,23 @@ def apply():
               positive='#1f6b4d', negative='#a32b23', warning='#8a6100',
               accent=PRIMARY, dark='#1a1d21')
     ui.add_head_html(f'<style>{CSS}</style>')
+    # The stylesheet has always asked for Inter and the page has always
+    # preconnected to Google's font host -- and never asked it for anything,
+    # so every page in this app has been drawn in the Segoe UI fallback. The
+    # link below is the request that was missing.
+    #
+    # IBM Plex Mono is here for measured readings. A column of 6.006, 6.009
+    # and 6.010 differs in the third decimal, and in a proportional face the
+    # digits do not line up to be compared.
+    #
+    # Both degrade to the fallbacks in the stack if this host cannot be
+    # reached, which is the behaviour wanted on a rig with no line out.
     ui.add_head_html(
         '<link rel="preconnect" href="https://fonts.googleapis.com">'
+        '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2'
+        '?family=Inter:wght@400..700'
+        '&family=IBM+Plex+Mono:wght@400;500&display=swap">'
     )
 
 

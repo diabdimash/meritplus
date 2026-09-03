@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence
 
-from core.api_client import MeritAPIClient
+from core.api_client import MeritAPIClient, all_at_once
 from core.logger import logger
 from domain import catalog
+from features.analytics import palette
 
 CERTIFICATES, DATA_BOOKS, DISPOSITIONS, OTHER = (
     'certificates', 'data books', 'dispositions', 'other')
@@ -34,9 +35,13 @@ GROUP_WORDS = {
     OTHER: 'Everything else',
 }
 
+#: From palette.py: a kind of paperwork borrows the stage it belongs to, so a
+#: certificate is the same colour wherever it appears.
 GROUP_COLOURS = {
-    CERTIFICATES: '#3f7a5f', DATA_BOOKS: '#2c5f8a',
-    DISPOSITIONS: '#8a4a5f', OTHER: '#9aa0a6',
+    CERTIFICATES: palette.stage('certificate_due'),
+    DATA_BOOKS: palette.stage('assessment_due'),
+    DISPOSITIONS: palette.stage('inspecting'),
+    OTHER: palette.stage('out'),
 }
 
 
@@ -132,27 +137,45 @@ def document_from(row: Dict, rig: str = '') -> Optional[Document]:
 
 
 def read(auth, sites: Sequence[Dict],
-         progress: Optional[Callable[[int, int, str], None]] = None
-         ) -> List[Document]:
-    """Every library document on the given rigs. One request each."""
-    api = MeritAPIClient(auth)
-    found: List[Document] = []
+         progress: Optional[Callable[[int, int, str], None]] = None,
+         api=None) -> List[Document]:
+    """
+    Every library document on the given rigs. One request each.
 
-    for index, site in enumerate(sites, start=1):
-        site_id = str(site.get('id') or '')
-        name = str(site.get('name') or site_id)
-        if progress:
-            progress(index, len(sites), name)
-        if not site_id:
-            continue
+    The one read that stays per rig. searchLibrary takes a list of site ids
+    like the others, but its rows carry no riser, no site and no account --
+    checked against every row of the captured fixture -- so the request is
+    the only thing that says which rig a document belongs to, and
+    `document.rig` is used by the rig breakdown, the export and the gaps
+    report. Asked for ten rigs at once, every document would come back
+    unattributed.
+    """
+    api = api or MeritAPIClient(auth)
+    wanted = [site for site in sites if str(site.get('id') or '')]
+    if not wanted:
+        return []
+
+    if progress:
+        progress(1, 1, f'{len(wanted)} rig{"" if len(wanted) == 1 else "s"}')
+
+    def one(site):
+        name = str(site.get('name') or site['id'])
         try:
-            for row in api.search_library([site_id]):
-                document = document_from(row, name)
-                if document:
-                    found.append(document)
+            return [document_from(row, name)
+                    for row in api.search_library([str(site['id'])])]
         except Exception as exc:
             logger.error(f"Could not read the library for {name}: {exc}")
+            return []
 
+    # Asked at once rather than one after another. Fifty-two rigs were
+    # fifty-two waits of about a hundred milliseconds each -- 5.15 seconds of
+    # a twenty second read, and none of it work this process was doing. They
+    # have to stay one request per rig, because the rows carry no rig; they
+    # do not have to be one at a time.
+    found: List[Document] = []
+    for lot in all_at_once([lambda site=site: one(site)
+                            for site in wanted]):
+        found.extend(paper for paper in lot if paper)
     return found
 
 

@@ -22,6 +22,7 @@ from features.cos.page import create_cos_page
 from features.analytics.page import create_analytics_page
 from features.databook.page import create_databook_page
 from features.disposition.page import create_disposition_page
+from features.ndt.page import create_ndt_page
 
 
 @dataclass(frozen=True)
@@ -104,12 +105,14 @@ FEATURES = [
         status='coming_soon',
     ),
     Feature(
-        title='Inspection Scheduler',
-        description='Schedule and track upcoming inspections with automated '
-                    'reminders and notifications',
-        icon='event',
+        title='NDT File Loader',
+        description='Sort a campaign of scan files onto the joints they '
+                    'belong to, and file them against the inspection',
+        icon='troubleshoot',
         colour='#2b7a8c',
-        status='planned',
+        slug='ndt',
+        build=create_ndt_page,
+        status='active',
     ),
     Feature(
         title='Analytics Dashboard',

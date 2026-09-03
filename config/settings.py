@@ -115,6 +115,25 @@ class Settings:
     # or a job would still be offering a download for a file that had gone.
     TEMP_RETENTION_HOURS = _env_hours('TEMP_RETENTION_HOURS', 0)
     OUTPUT_RETENTION_HOURS = _env_hours('OUTPUT_RETENTION_HOURS', 0)
+
+    # How long a browser's storage file in .nicegui/ is kept, in hours.
+    #
+    # This one defaults to sweeping rather than keeping, which the two above
+    # deliberately do not, because the files are not anybody's work: NiceGUI
+    # writes one per browser session and never removes it, so they accumulate
+    # for the life of the checkout -- a hundred of them here after one
+    # afternoon of restarts.
+    #
+    # Nor is being signed in among what they hold. The Merit cookies live in
+    # core.session, in memory, and are dropped after SESSION_IDLE_TIMEOUT or
+    # whenever the process restarts. What is left on disk is a remembered
+    # email address and a remembered document type, so the cost of sweeping
+    # one early is that somebody types their address again.
+    #
+    # Thirty days is NiceGUI's own default for the tab storage it does prune,
+    # and twice the fourteen-day life of the session cookie that reaches this.
+    USER_STORAGE_RETENTION_HOURS = _env_hours('USER_STORAGE_RETENTION_HOURS',
+                                              30 * 24)
     POLL_INTERVAL = 1.0  # seconds
     
     # Disposition Module Defaults

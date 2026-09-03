@@ -1,0 +1,186 @@
+{
+ "inspection": {
+  "components": {
+   "box": {
+    "name": "Box-End",
+    "subComponents": {
+     "ariserHardware": {
+      "attachments": [
+       {
+        "generatedFilename": "b9be6f6a.jpg",
+        "generatedThumbnailFilename": "b9be7172.jpg",
+        "id": "6a2a5134",
+        "originalFilename": "P8033162.jpg",
+        "sizeInBytes": 5621146
+       }
+      ],
+      "condition": {
+       "id": "3"
+      },
+      "name": "Riser Hardware",
+      "notes": "Condition 3: Thrust Collar - Corrosion on fasteners.\nRFID present",
+      "postRepairCondition": {
+       "id": null
+      },
+      "repairPerformed": false
+     },
+     "zndt": {
+      "attachments": [],
+      "name": "NDT",
+      "notes": null
+     },
+     "chokeLine": {
+      "attachments": [
+       {
+        "generatedFilename": "a.jpg",
+        "generatedThumbnailFilename": "a-thumb.jpg",
+        "id": "att-1",
+        "originalFilename": "P6160129.jpg",
+        "sizeInBytes": 5815968
+       }
+      ],
+      "condition": {
+       "id": "4"
+      },
+      "name": "Choke Line",
+      "notes": "Connector previously polished.\nCondition 4: Galling and scoring on through bore zone A,B,C,D",
+      "innerSealDepth": "6.500",
+      "innerSealWidth": "6.500",
+      "innerThirdSeal1": "6.749",
+      "innerThirdSeal2": "6.497",
+      "outerSealDepth": "6.499",
+      "outerSealWidth": "6.499",
+      "wallThickness": "0",
+      "lP": true,
+      "repairPerformed": false,
+      "preRepair": {
+       "A": {
+        "id": "4"
+       },
+       "B1": {
+        "id": "4"
+       },
+       "B2": {
+        "id": "4"
+       },
+       "C": {
+        "id": "4"
+       }
+      },
+      "preRepairSurfaceFinish": {
+       "pitting": {
+        "A": {
+         "id": "2"
+        },
+        "B": {
+         "id": "2"
+        },
+        "C1": {
+         "id": "2"
+        },
+        "C2": {
+         "id": "2"
+        }
+       },
+       "scoring": {
+        "A": {
+         "id": "3"
+        },
+        "B": {
+         "id": "3"
+        },
+        "C1": {
+         "id": "2"
+        },
+        "C2": {
+         "id": "2"
+        }
+       }
+      },
+      "preRepairReading": {
+       "degree0": {
+        "A": "6.006",
+        "B1": "6.009",
+        "B2": "6.010",
+        "C": "6.011"
+       },
+       "degree90": {
+        "A": "6.008",
+        "B1": "6.008",
+        "B2": "6.009",
+        "C": "6.009"
+       }
+      }
+     }
+    }
+   },
+   "mainTube": {
+    "name": "Main Tube",
+    "subComponents": {
+     "buoyancy": {
+      "attachments": [],
+      "condition": {
+       "id": "3"
+      },
+      "name": "Buoyancy Module",
+      "notes": "Pin:\nCondition 3: Mechanical damage."
+     }
+    }
+   },
+   "pin": {
+    "name": "Pin-End",
+    "subComponents": {
+     "killLine": {
+      "attachments": [],
+      "condition": {
+       "id": "3"
+      },
+      "name": "Kill Line",
+      "notes": "Condition 3: Galling and scoring found in zone C.",
+      "preRepairThreadCondition": {
+       "id": {
+        "id": {
+         "id": {
+          "id": null
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "createdBy": "Dinmukhammed Abdimash",
+  "dateCreated": 1786053600,
+  "id": "cbe05260-927a-11f1-a0e6-0242ac120002",
+  "preserved": false,
+  "riser": {
+   "account": {
+    "id": "08476b3c",
+    "name": "Transocean"
+   },
+   "buoyancy": 1,
+   "id": "62894587-7fef-11ee-9829-0e6ba5b74c62",
+   "manufacturer": {
+    "id": 7
+   },
+   "riserType": 2,
+   "riserdatecreated": 1699637671,
+   "serialnumber": "11053607-001-76192",
+   "site": {
+    "id": "b5033df3",
+    "name": "Deepwater Aquila",
+    "type": 2
+   },
+   "tag1": null
+  },
+  "status": {
+   "id": 2,
+   "name": "PENDING"
+  },
+  "type": {
+   "id": 2,
+   "name": "Annual"
+  }
+ }
+}
