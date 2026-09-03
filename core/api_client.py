@@ -5,6 +5,8 @@ Handles all API interactions with proper error handling and retries
 
 import contextvars
 import requests
+import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -47,6 +49,58 @@ def _weigh(response) -> int:
 def _stamp(moment: Optional[datetime]) -> Optional[int]:
     """A date as Merit takes it, or nothing. Merit accepts null for no expiry."""
     return int(moment.timestamp()) if moment else None
+
+
+def _multipart(name: str, blob):
+    """
+    One file as a multipart body, on disk, ready to be streamed.
+
+    Assembled here rather than handed to requests because requests encodes a
+    multipart body in memory, twice over for a file: once reading it and once
+    holding the encoded result. On a forty megabyte scan that is eighty
+    megabytes of process, and three uploads at once is what takes a small
+    container down.
+
+    Gives back an open temporary file positioned at the start, and the
+    Content-Type carrying its boundary. The caller closes it, which deletes
+    it.
+    """
+    line = uuid.uuid4().hex
+    said = str(name or 'file')
+    for bad in ('"', '\r', '\n'):
+        said = said.replace(bad, '')
+    head = (
+        f'--{line}\r\n'
+        f'Content-Disposition: form-data; name="file"; filename="{said}"\r\n'
+        f'Content-Type: application/octet-stream\r\n\r\n'
+    ).encode()
+    tail = f'\r\n--{line}--\r\n'.encode()
+
+    # Disk above a megabyte, memory below it: a small .csv never touches the
+    # filesystem and a large .scn never sits in the heap.
+    envelope = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    envelope.write(head)
+    if isinstance(blob, (bytes, bytearray)):
+        if not blob:
+            envelope.close()
+            return None
+        envelope.write(blob)
+    elif hasattr(blob, 'read'):
+        try:
+            blob.seek(0)
+        except (OSError, AttributeError):
+            pass
+        shutil.copyfileobj(blob, envelope, 1024 * 1024)
+    else:
+        envelope.close()
+        return None
+    envelope.write(tail)
+
+    if envelope.tell() <= len(head) + len(tail):
+        envelope.close()
+        return None            # nothing between the wrappers
+    envelope.seek(0)
+    return envelope, f'multipart/form-data; boundary={line}'
 
 
 def _status_name(code) -> str:
@@ -376,32 +430,47 @@ class MeritAPIClient:
         logger.info(f"{len(out)} inspections can take files, of {len(rows)} read")
         return out
 
-    def upload_inspection_file(self, name: str, blob: bytes) -> Optional[str]:
+    def upload_inspection_file(self, name: str, blob) -> Optional[str]:
         """
         Put one file on Merit and give back the name it stored it under.
 
         That name is the whole point: the inspection record points at it, so
-        an attachment saved without one points at nothing. The bytes are
-        passed in rather than read from disk, because they come from the
-        browser that dropped them and were never on this machine.
+        an attachment saved without one points at nothing.
+
+        `blob` is bytes or an open file. A file is preferred and is what the
+        upload route passes, because of how the body gets built:
+
+        requests reads any file it is handed straight into memory to encode
+        the multipart body, and then holds the encoded body too. A forty
+        megabyte scan therefore cost eighty megabytes of process, three
+        uploads at once cost two hundred and forty, and a small container
+        does not have that. So the envelope is assembled into a temporary
+        file on disk instead, and requests streams it from there with a
+        length it can measure. Peak memory becomes a copy buffer.
 
         Content-Type is left off the headers deliberately, as it is for the
-        library upload: the session sets application/json, and requests has to
-        set multipart itself so that it carries the boundary.
+        library upload: the session sets application/json, and the boundary
+        has to travel with the multipart type or Merit cannot read the body.
         """
-        if not blob:
-            logger.error(f"Nothing to upload for {name}")
-            return None
         headers = {
             'Accept': '*/*',
             'User-Agent': self.auth.get_session_headers().get('User-Agent', ''),
             'X-Requested-With': 'XMLHttpRequest',
         }
-        response = self._make_request(
-            'POST', f"{self.base_url}/inspectionFiles",
-            headers=headers,
-            files={'file': (name, blob, 'application/octet-stream')})
-        # `is None` again: a 500 response is falsy, so the old reading logged
+        body = _multipart(name, blob)
+        if body is None:
+            logger.error(f"Nothing to upload for {name}")
+            return None
+        envelope, kind = body
+        try:
+            response = self._make_request(
+                'POST', f"{self.base_url}/inspectionFiles",
+                headers={**headers, 'Content-Type': kind},
+                data=envelope)
+        finally:
+            envelope.close()
+
+        # `is None`: a 500 response is falsy, so the old reading logged
         # "no response" for a refusal Merit had explained.
         if response is None or response.status_code not in (200, 201):
             logger.error(

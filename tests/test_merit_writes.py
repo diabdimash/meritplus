@@ -83,7 +83,13 @@ def client(monkeypatch):
     api.timing = _NoTiming()
 
     def _make_request(method, url, **kwargs):
-        api.sent.append({'method': method, 'url': url, **kwargs})
+        one = {'method': method, 'url': url, **kwargs}
+        # A streamed body is read here, as the real request would, because
+        # the caller closes it the moment the call returns.
+        body = one.get('data')
+        if hasattr(body, 'read'):
+            one['body'] = body.read()
+        api.sent.append(one)
         return api.reply
 
     api._make_request = _make_request
@@ -143,11 +149,16 @@ def test_the_stored_name_comes_back(client):
     assert client.upload_inspection_file('a.CSV', b'x,y') == '314bd53e.CSV'
     sent = client.sent[0]
     assert sent['url'].endswith('/inspectionFiles')
-    assert sent['files']['file'][0] == 'a.CSV'
-    # The session sets application/json and requests has to set multipart
-    # itself so that it carries the boundary. Sending both uploads a file
-    # Merit cannot read.
-    assert 'Content-Type' not in sent['headers']
+    # The body is built here and streamed, rather than handed to requests to
+    # encode: requests reads a file whole and then holds the encoded copy
+    # beside it, which is eighty megabytes for a forty megabyte scan.
+    kind = sent['headers']['Content-Type']
+    assert kind.startswith('multipart/form-data; boundary=')
+    body = sent['body']
+    assert kind.split('boundary=')[1].encode() in body, 'the boundary matches'
+    assert b'name="file"; filename="a.CSV"' in body
+    assert body.endswith(b'--\r\n')
+    assert b'\r\n\r\nx,y\r\n' in body, 'the bytes, between the wrappers'
 
 
 def test_a_refusal_dressed_as_a_success_is_caught(client):
@@ -307,3 +318,58 @@ def test_a_refused_upload_is_not_logged_as_silence(client, caplog):
     assert client.upload_inspection_file('a.CSV', b'x') is None
     assert 'no response' not in caplog.text
     assert '500' in caplog.text
+
+
+def test_a_file_is_streamed_rather_than_read_into_memory(client):
+    """
+    requests encodes a multipart body in memory, twice over for a file: once
+    reading it and once holding the result. Forty megabytes became eighty,
+    three uploads at once became two hundred and forty, and a small container
+    has not got that. The body is built on disk and streamed from there.
+    """
+    import io
+    client.reply = Reply(code=201, body={'data': {'Success': True,
+                                                  'GeneratedFilename': 'x'}})
+    handle = io.BytesIO(b'a' * 5000)
+    assert client.upload_inspection_file('big.scn', handle) == 'x'
+    sent = client.sent[0]
+    assert 'files' not in sent, 'requests is never asked to encode it'
+    # What goes to requests is a file it can stream and measure.
+    assert hasattr(sent['data'], 'read'), 'a file requests can stream'
+    assert len(sent['body']) > 5000, 'and the whole scan is in it'
+
+
+def test_the_body_is_read_from_the_start_wherever_the_handle_was(client):
+    """A spooled upload arrives already read to its end."""
+    import io
+    client.reply = Reply(code=201, body={'data': {'Success': True,
+                                                  'GeneratedFilename': 'x'}})
+    handle = io.BytesIO(b'hello')
+    handle.read()                      # as FastAPI leaves it
+    client.upload_inspection_file('a.scn', handle)
+    assert b'hello' in client.sent[0]['body']
+
+
+def test_an_empty_file_is_refused_before_merit_is_asked(client):
+    import io
+    assert client.upload_inspection_file('a.CSV', b'') is None
+    assert client.upload_inspection_file('a.CSV', io.BytesIO(b'')) is None
+    assert client.sent == [], 'it should not have asked Merit at all'
+
+
+def test_a_filename_cannot_break_out_of_the_body(client):
+    """
+    The names come off somebody else's disk. A quote or a newline in one
+    would end the header early and put whatever followed into the envelope.
+    """
+    client.reply = Reply(code=201, body={'data': {'Success': True,
+                                                  'GeneratedFilename': 'x'}})
+    client.upload_inspection_file('a"; name="other\r\nX: y.scn', b'z')
+    body = client.sent[0]['body']
+    header = body.split(b'\r\n\r\n')[0]
+    # One part, one disposition, and the whole name inside its quotes:
+    # the quote that would have closed it early and the newline that
+    # would have started a header of its own are both gone.
+    assert header.count(b'Content-Disposition') == 1
+    assert b'filename="a; name=otherX: y.scn"' in header
+    assert b'\r\nX: y' not in body, 'nothing became a header'

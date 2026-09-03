@@ -80,8 +80,13 @@ async def receive(request: Request):
     if upload is None or not hasattr(upload, 'read'):
         return _no(400, 'No file arrived with that.')
 
-    blob = await upload.read()
-    if not blob:
+    # Not read into memory. FastAPI has already spooled anything over a
+    # megabyte to disk, and the client streams the body from there: reading
+    # it here put the whole scan in the heap, and requests then held the
+    # encoded copy beside it. Forty megabytes became eighty, three at a time
+    # became two hundred and forty, and a small container has not got that.
+    handle = getattr(upload, 'file', None)
+    if handle is None:
         return _no(400, 'That file came through empty.')
 
     try:
@@ -94,13 +99,13 @@ async def receive(request: Request):
         api = MeritAPIClient(auth)
         name = getattr(upload, 'filename', None) or _leaf(path)
         stored = await asyncio.to_thread(
-            lambda: api.upload_inspection_file(name, blob))
+            lambda: api.upload_inspection_file(name, handle))
     finally:
-        # The bytes are let go of here whatever happened, so a refusal by
-        # Merit does not leave a scan sitting in this process.
-        del blob
+        # Closed here whatever happened, so a refusal by Merit does not leave
+        # a spooled scan behind on the way out.
+        await upload.close()
     if not stored:
-        return _no(502, 'Merit would not take the file.')
+        return _no(502, 'Merit would not take the file, or it was empty.')
 
     run.took(path, stored, int(form.get('size') or 0) or 0)
     return _yes(run)
