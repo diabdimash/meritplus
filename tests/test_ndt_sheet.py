@@ -145,17 +145,6 @@ def test_the_joints_sheet_is_the_one_that_opens():
     assert sheet.SHEET in book.sheetnames
 
 
-def test_a_file_found_in_three_months_explains_itself():
-    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
-    said = ' '.join(str(c.value or '')
-                    for line in book['About'].iter_rows() for c in line)
-    assert 'one path per row on the paths sheet' in said.lower()
-    assert 'same as above' in said, 'the blank cells are explained'
-    assert 'the template' in said, 'and that an empty one is a template'
-    # Including the one thing it cannot do, said before somebody finds out.
-    assert 'needs the files themselves' in said
-
-
 # -- back: a campaign described by a list ----------------------------------
 
 def test_a_round_trip_gives_back_the_paths():
@@ -316,41 +305,54 @@ def test_a_path_column_with_nothing_in_it_says_so():
     assert 'nothing in it' in got.trouble
 
 
-# -- the sheet made to type into ------------------------------------------
+# -- one sheet read, one derived ------------------------------------------
 
-def test_the_paths_sheet_asks_for_one_thing():
+def test_there_are_two_sheets_and_only_one_is_read():
     """
-    The grouped sheets are for reading and are a poor thing to type into.
-    Somebody filling this in by hand has one thing to say per file, and this
-    asks for exactly that: the joint, the line and the kind all come out of
-    the path.
-    """
-    page = load_workbook(io.BytesIO(sheet.write(ROWS)))[sheet.PATHS]
-    lines = [list(line) for line in page.iter_rows(values_only=True)]
-    assert lines[0][:2] == ['Path', 'Size']
-    assert 'ignored' in str(lines[0][2]), 'and the hint says so'
-    assert [line[0] for line in lines[1:]] == [
-        'P/01022026/AMS-001/AMS-001-MW.scn',
-        'P/01022026/AMS-001/AMS-001-MW.CSV']
-
-
-def test_the_paths_sheet_is_the_one_read_back():
-    """
-    So that typing into the sheet meant for typing into is what takes effect,
-    rather than being quietly ignored in favour of the grouped one.
+    Three was too many. The path column on the file sheet is the whole of
+    what an import needs, so a second sheet holding the same paths was one
+    more thing to keep in step for no answer it could give.
     """
     book = load_workbook(io.BytesIO(sheet.write(ROWS)))
-    book[sheet.PATHS]['A2'] = 'TYPED/BY-HAND-MW.scn'
+    assert book.sheetnames == [sheet.JOINTS, sheet.SHEET, 'About']
+
+
+def test_the_joints_sheet_is_derived_and_never_read():
+    """
+    Kept only because it is automatic: worked out from the paths, never read
+    back, so it cannot fall out of step with what it summarises.
+    """
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    # Wreck it entirely; the import does not care.
+    page = book[sheet.JOINTS]
+    for at in range(2, page.max_row + 1):
+        for col in range(1, 10):
+            page.cell(at, col).value = 'NONSENSE'
     out = io.BytesIO()
     book.save(out)
     got = sheet.read(out.getvalue())
-    assert 'TYPED/BY-HAND-MW.scn' in [p for p, _s in got.files]
+    assert got.ok
+    assert [p for p, _s in got.files] == [r['path'] for r in ROWS]
 
 
-def test_a_size_still_survives_the_round_trip():
-    """It travels beside the path, so reading the one column loses nothing."""
-    got = sheet.read(sheet.write(ROWS))
-    assert [s for _p, s in got.files] == [2400000, 51200]
+def test_the_file_sheet_is_what_gets_typed_into():
+    """
+    Put paths in the Path column and leave the rest blank: everything beside
+    it is worked out again from the path.
+    """
+    book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
+    page = book[sheet.SHEET]
+    at = page.max_row + 1
+    for path in ('YARD/RHI-001/RHI-001-MW.scn', 'YARD/RHI-001/RHI-001-MW.CSV'):
+        page.cell(at, 5).value = path          # the Path column, nothing else
+        at += 1
+    out = io.BytesIO()
+    book.save(out)
+    got = sheet.read(out.getvalue())
+    assert got.ok and got.count == 2
+    again = gather.gather([p for p, _s in got.files])
+    assert [j.id for j in again.joints] == ['RHI-001']
+    assert again.joints[0].pieces['MW'].complete, 'the line read off the path'
 
 
 def test_an_empty_table_writes_a_template():
@@ -359,33 +361,23 @@ def test_an_empty_table_writes_a_template():
     somebody trying to describe a campaign they cannot drop.
     """
     book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
-    assert book.sheetnames == [sheet.JOINTS, sheet.SHEET, sheet.PATHS,
-                               'About']
-    page = book[sheet.PATHS]
-    assert page['A1'].value == 'Path'
-    assert page.max_row == 1, 'a header and nothing else, waiting'
+    page = book[sheet.SHEET]
+    assert [c.value for c in page[1]] == ['Joint', 'Line', 'Kind', 'File',
+                                          'Path', 'Size']
+    assert page.max_row == 1, 'the columns and nothing under them'
 
 
-def test_a_template_filled_in_by_hand_reads_back():
-    book = load_workbook(io.BytesIO(sheet.write([], joints=[])))
-    page = book[sheet.PATHS]
-    for at, path in enumerate(['YARD/RHI-001/RHI-001-MW.scn',
-                               'YARD/RHI-001/RHI-001-MW.CSV'], start=2):
-        page.cell(at, 1).value = path
-    out = io.BytesIO()
-    book.save(out)
-    got = sheet.read(out.getvalue())
-    assert got.ok
-    assert got.count == 2
-    again = gather.gather([p for p, _s in got.files])
-    assert [j.id for j in again.joints] == ['RHI-001']
-
-
-def test_a_template_nobody_filled_in_says_so_rather_than_reading_nothing():
-    """
-    Every sheet in it has a path column and none of them has a path. That is
-    somebody bringing back the wrong file, and it is worth saying.
-    """
+def test_a_template_nobody_filled_in_says_so():
     got = sheet.read(sheet.write([], joints=[]))
     assert not got.ok
     assert 'nothing in it' in got.trouble
+
+
+def test_the_about_sheet_says_how_to_fill_it_in():
+    book = load_workbook(io.BytesIO(sheet.write(ROWS)))
+    said = ' '.join(str(c.value or '')
+                    for line in book['About'].iter_rows() for c in line)
+    assert 'one path per row in the Path column' in said
+    assert 'Leave the other columns blank' in said
+    assert 'never read back' in said, 'and that the joints sheet is derived'
+    assert 'needs the files themselves' in said, 'and what it cannot do'

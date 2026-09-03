@@ -1771,8 +1771,9 @@ def _to_excel(state: dict):
                     f'{"" if len(joints) == 1 else "s"}.')
         return
     ui.download(blob, 'ndt-template.xlsx')
-    _say(state, 'Template exported. Put one path per row on the Paths sheet '
-                'and bring it back through "From a spreadsheet".')
+    _say(state, 'Template exported. Put one path per row in the Path column '
+                'of the Files sheet, leave the rest blank, and bring it back '
+                'through "From a spreadsheet".')
 
 
 def _from_excel(state: dict, said):

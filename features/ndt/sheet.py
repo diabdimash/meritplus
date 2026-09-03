@@ -9,10 +9,16 @@ somebody takes away from this page is "which file went where", and a joint
 with its files squeezed into one cell cannot be sorted, filtered or checked
 by anybody.
 
-In: the same shape read back, as a way of describing a campaign without
-having the folder to hand. It is the alternative to dropping the folder in
-step two: the module only ever reads names, so a list of names is a complete
-description of a campaign as far as the reading, sorting and counting go.
+In: the same file back, as a way of describing a campaign without having the
+folder to hand. It is the alternative to dropping the folder in step two: the
+module only ever reads names, so a list of names is a complete description of
+a campaign as far as the reading, sorting and counting go.
+
+One sheet is read and one column of it: Path. Everything beside it is this
+page's reading of that path and is worked out again, which is what makes the
+same sheet serve for reading and for filling in by hand -- put paths in the
+column, leave the rest blank. The joints sheet is a summary, derived and
+never read, so it cannot fall out of step with what it summarises.
 
 One thing it is not. Filing to Merit needs the files themselves, and a
 workbook holds names. A campaign that arrived this way can be read,
@@ -60,7 +66,6 @@ JOINT_COLUMNS: Tuple[Tuple[str, int], ...] = (
 
 SHEET = 'Files'
 JOINTS = 'Joints'
-PATHS = 'Paths'
 
 #: A joint's block, banded so the eye finds where one ends. Alternating
 #: rather than lined, because a rule under every joint on a two hundred joint
@@ -167,31 +172,6 @@ def write(rows: List[Dict], campaign: str = '',
         last_joint, last_line = joint, line_name
     _as_text(page)
 
-    # One column, and the one that is read back. The other two sheets are
-    # for reading -- grouped, with the joint and the line written once -- and
-    # a grouped sheet is a poor thing to type into: somebody filling this in
-    # by hand has one thing to say per file, and this asks for exactly that
-    # and nothing else. Exported empty it is the template.
-    only = book.create_sheet(PATHS)
-    only.column_dimensions['A'].width = 76
-    only.column_dimensions['B'].width = 12
-    only.column_dimensions['C'].width = 58
-    # Size travels with the path so a round trip does not lose it, and it is
-    # optional: a person typing a list has no reason to know it, and the page
-    # copes without one. Nothing else is asked for -- the joint, the line and
-    # the kind all come out of the path.
-    only.append(['Path', 'Size',
-                 'One path per row, below. Folders and all, as they sit on '
-                 'the disk. Size is optional. This column is ignored.'])
-    for name in ('A1', 'B1'):
-        only[name].fill = HEADER_FILL
-        only[name].font = HEADER_FONT
-    only['C1'].font = Font(italic=True, size=9, color='8B95A1')
-    only.freeze_panes = 'A2'
-    for row in rows:
-        only.append([row.get('path', ''), row.get('size') or None])
-    _as_text(only)
-
     notes = book.create_sheet('About')
     notes.column_dimensions['A'].width = 20
     notes.column_dimensions['B'].width = 98
@@ -202,24 +182,23 @@ def write(rows: List[Dict], campaign: str = '',
         ('Files', str(len(rows))),
         ('', ''),
         ('Joints sheet', 'One row per joint: how it stands, what it owes, '
-                         'and what the files called it.'),
-        ('Files sheet', 'One row per file. A joint and a line are written '
-                        'once, on their first row; blank below means the '
-                        'same as above.'),
-        ('Paths sheet', 'The same files as one column of paths. This is the '
-                        'sheet to type into, and the sheet that is read '
-                        'back.'),
+                         'and what the files called it. Worked out from the '
+                         'paths and never read back, so nothing on it needs '
+                         'filling in or keeping up to date.'),
+        ('Files sheet', 'One row per file, and the sheet that is read back. '
+                        'A joint and a line are written once, on their first '
+                        'row; blank below means the same as above.'),
         ('', ''),
-        ('Reading it back', 'This file can be brought back in, as a way of '
-                            'describing a campaign without the folder.'),
-        ('', 'Put one path per row on the Paths sheet. The joint, the line '
-             'and the kind are worked out from the path, exactly as they are '
-             'from a dropped folder, so there is nothing else to fill in.'),
-        ('', 'Exported with an empty table, this file is the template: the '
-             'Paths sheet is blank and waiting.'),
+        ('Filling it in', 'Put one path per row in the Path column of the '
+                          'Files sheet. Leave the other columns blank: the '
+                          'joint, the line and the kind are worked out from '
+                          'the path, exactly as they are from a dropped '
+                          'folder. Nothing else is read.'),
         ('An example', 'PROJECT/01022026/AMS-001/AMS-001-MW.scn'),
         ('', 'A bare filename works too when the folders carry nothing: '
              'AMS-001-MW.scn'),
+        ('', 'Exported with an empty table this file is the template, with '
+             'the columns and nothing under them.'),
         ('', ''),
         ('What it cannot do', 'Filing to Merit needs the files themselves, '
                               'and this holds only their names. A campaign '
@@ -280,15 +259,12 @@ def read(blob: bytes) -> Read:
                        'to be a .xlsx.')
         return out
     try:
-        # The sheet meant for typing into first, then the file sheet for a
-        # workbook written before there was one, then whichever sheet has a
-        # path column at all for one somebody made themselves.
-        page = None
-        for name in (PATHS, SHEET):
-            if name in book.sheetnames:
-                page = book[name]
-                break
+        # The file sheet by name: the first sheet is the overview and has
+        # no paths on it at all.
+        page = book[SHEET] if SHEET in book.sheetnames else None
         if page is None or _column(_headings(page), PATH_NAMES) is None:
+            # A workbook somebody made themselves, or one from before this
+            # sheet had its name.
             page = _sheet_with_paths(book) or page or book.worksheets[0]
         lines = page.iter_rows(values_only=True)
         try:
