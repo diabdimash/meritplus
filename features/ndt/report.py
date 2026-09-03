@@ -681,17 +681,11 @@ CSS = """
    it. File to Merit is the half that is not built; it is shown disabled
    rather than hidden, because a tool that does not say where it stops is one
    people assume has already done it. */
-.ndt-top { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
 .ndt-eyebrow {
   font-size: .64rem; font-weight: 640; letter-spacing: .09em;
   text-transform: uppercase; color: var(--text-faint);
 }
-/* The acts are emitted through ui.html, which wraps them in a div of its
-   own; without this that wrapper is the flex item and the margin that
-   pushes them to the right edge has nothing to push. They sat left. */
-.ndt-top > div { display: contents; }
-.ndt-top-acts { margin-left: auto; display: flex; align-items: center;
-                gap: 10px; }
+
 
 /* One section for everything that did not count, with a tab per reason.
    Three lists competing with each other and with the answer was three
@@ -1315,9 +1309,6 @@ WIRING = """
     }
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
-    }
-    if (e.target.closest && e.target.closest('[data-ndt-check]')) {
-      emitEvent('ndt_check', 1); return;
     }
     var where = e.target.closest && e.target.closest('[data-ndt-where]');
     if (where) { emitEvent('ndt_where', where.dataset.ndtWhere); return; }

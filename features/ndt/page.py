@@ -107,7 +107,6 @@ def create_ndt_page():
     _fix_wiring(state)
 
     with ui.column().classes('w-full gap-0 page-width'):
-        _top(state)
         with ui.element('div').classes('ndt-shell w-full'):
             with ui.element('div').classes('ndt-rail'):
                 with _card(state, '1', 'WHICH RIGS', 'rigs',
@@ -124,32 +123,6 @@ def create_ndt_page():
 
     # Whatever was read before the reload is still here; put it back on screen.
     _rematch(state) if state['filenames'] else _draw(state)
-
-
-def _top(state: dict):
-    """
-    The page's own heading, and the two things that can be done to all of it.
-
-    "File to Merit" is the half that is not built. It is shown disabled rather
-    than hidden, because a tool that does not say where it stops is one people
-    assume has already done the rest.
-    """
-    # No heading of its own. The design put one here, and it would be the
-    # second on the page: app_shell already draws "NDT File Loader", which is
-    # the name in the sidebar and the one every sibling page uses. Two
-    # headings for one page is the thing that was fixed a fortnight ago, and
-    # a nicer wording is not worth having it back.
-    with ui.element('div').classes('ndt-top w-full'):
-        # Markup, at the size the design gives them. As Quasar buttons they
-        # were a flat link and a filled one, which read as a suggestion and a
-        # command rather than as two things that can be done to the campaign.
-        ui.html('<div class="ndt-top-acts">'
-                '<button type="button" class="ndt-top-btn" data-ndt-forget>'
-                'Start over</button>'
-                '<button type="button" class="ndt-top-btn" disabled '
-                'title="Not built yet. The page reads and organises; '
-                'nothing is sent to Merit.">File to Merit</button>'
-                '</div>')
 
 
 def _card(state: dict, step: str, name: str, key: str, done: bool = False):
@@ -1455,10 +1428,6 @@ def _to_merit(state: dict):
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
-                '<button type="button" class="ndt-only" data-ndt-check'
-                + (' disabled' if busy else '') + '>'
-                + ('Checking...' if busy == 'checking'
-                   else 'Check what is on them') + '</button>'
                 '<button type="button" class="ndt-only" data-ndt-look-insp'
                 + (' disabled' if busy else '') + '>'
                 + ('Looking...' if busy == 'inspections'
@@ -1502,20 +1471,27 @@ def _to_merit(state: dict):
 
 def _unread_note(state: dict):
     """
-    Say when the ticked joints are headed somewhere nobody has looked inside.
+    How far the background reading has got, while it is still going.
 
     The search does not say what an inspection holds; only reading the record
-    does. So "nothing in NDT" and "nobody has checked" are opposite answers
-    that look identical on a screen that only counts, and the difference is
-    exactly what somebody wants before sending.
+    does, one at a time. So it is read without being asked for, in the
+    background, and this says so rather than leaving the rows saying "not
+    checked" with nothing explaining why or for how long.
     """
-    blind = tofile.unchecked(state)
-    if not blind or state.get('busy'):
+    left = len(tofile.still_to_read(state))
+    if not left:
+        return
+    if state.get('reading'):
+        whole = len(tofile.headed_for(state))
+        ui.html('<div class="ndt-busy" style="margin-bottom:12px">'
+                '<span class="ndt-spinner"></span><span>Reading what is '
+                f'already on these inspections... {whole - left} of {whole}'
+                '</span></div>')
         return
     ui.html('<div class="ndt-warn quiet">'
-            f'{len(blind)} of the inspections these are headed for have not '
-            'been read, so what is already in their NDT sections is not '
-            'known. Check them, or open one to look.</div>')
+            f'{left} of the inspections these are headed for could not be '
+            'read, so what is in their NDT sections is not known. Open one '
+            'to look.</div>')
 
 
 def _occupied_note(state: dict):
@@ -1724,6 +1700,11 @@ def _look_for_inspections(state: dict, again: bool = True,
         finally:
             state['busy'] = ''
         _draw(state)
+        # Now that there are candidates, find out what is on them. Nobody
+        # asked, and nobody should have to: it is part of deciding what to
+        # tick, and a check that waits to be asked for is a check somebody
+        # does after they have decided.
+        _read_them(state)
 
     asyncio.create_task(go())
 
@@ -1736,30 +1717,49 @@ def _dates(state: dict, said):
     state['to'] = str(said.get('to') or '')
 
 
-def _check_them(state: dict, only: str = ''):
-    """
-    Read what is actually on the inspections these joints are headed for.
+#: How many inspections to read at once. Merit takes one per request and a
+#: rig can be two hundred joints; a handful at a time keeps the page moving
+#: without turning somebody else's API into the thing that falls over.
+AT_A_TIME = 8
 
-    One request each, which is why it is asked for rather than done on every
-    draw. Only the ones not already read, so pressing it twice costs nothing.
+
+def _read_them(state: dict, only: str = ''):
     """
-    if state.get('busy'):
+    Read what is on these inspections, without being asked to.
+
+    In the background and a handful at a time, updating the rows as each
+    handful lands, so the answer arrives while somebody is still deciding
+    what to tick rather than after they have decided.
+
+    Guarded against starting twice: a draw happens for all sorts of reasons
+    and every one of them would otherwise start another loop.
+    """
+    if state.get('reading'):
         return
-    ids = [only] if only else tofile.unchecked(state)
+    ids = [only] if only else tofile.still_to_read(state)
     if not ids:
-        state['result'] = 'Every inspection these are headed for has been read.'
-        state['result_bad'] = False
-        _draw_filing(state)
         return
-    state['busy'] = 'checking'
+    state['reading'] = True
     _draw_filing(state)
 
     async def go():
-        wrong = await tofile.look_at(state, ids)
-        state['busy'] = ''
-        state['result'] = wrong or ''
-        state['result_bad'] = bool(wrong)
-        _draw(state)
+        try:
+            while True:
+                batch = ([only] if only
+                         else tofile.still_to_read(state)[:AT_A_TIME])
+                if not batch:
+                    break
+                wrong = await tofile.read_some(state, batch)
+                if wrong:
+                    state['result'], state['result_bad'] = wrong, True
+                # After each handful, so the rows fill in as they come rather
+                # than all at the end.
+                _draw_filing(state)
+                if only:
+                    break
+        finally:
+            state['reading'] = False
+        _draw_filing(state)
 
     asyncio.create_task(go())
 
@@ -1777,14 +1777,10 @@ def _look_inside(state: dict, joint_id):
         return
     picked = tofile.chosen_for(state, joint_id)
     if picked and not tofile.read_yet(state, picked):
-        state['busy'] = 'checking'
-        state['look_at'] = joint_id
-        _draw_filing(state)
-
+        # Ahead of the queue: this is the one somebody is looking at.
         async def go():
-            await tofile.look_at(state, [picked])
-            state['busy'] = ''
-            _draw(state)
+            await tofile.read_some(state, [picked])
+            _draw_filing(state)
             _show_where(state, joint_id)
 
         asyncio.create_task(go())
@@ -1854,11 +1850,10 @@ def _pick_inspection(state: dict, inspection_id):
     if not joint_id or not ident:
         return
     state.setdefault('pick', {})[joint_id] = ident
-    if not tofile.read_yet(state, ident):
-        _shut_approver(state)
-        _check_them(state, only=ident)
-        return
     _shut_approver(state)
+    if not tofile.read_yet(state, ident):
+        _read_them(state, only=ident)
+        return
     _draw_filing(state)
 
 
@@ -2172,7 +2167,6 @@ def _fix_wiring(state: dict):
     ui.on('ndt_noapprove', lambda _event: _shut_approver(state))
     ui.on('ndt_confirmme', lambda _event: _confirm_as_me(state))
     ui.on('ndt_undoall', lambda _event: _undo_all(state))
-    ui.on('ndt_check', lambda _event: _check_them(state))
     ui.on('ndt_where',
           lambda event: _look_inside(state, getattr(event, 'args', None)))
     ui.on('ndt_pickinsp',

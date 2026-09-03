@@ -139,38 +139,6 @@ def read_yet(state: dict, inspection_id: str) -> bool:
     return detail_of(state, inspection_id) is not None
 
 
-async def look_at(state: dict, inspection_ids: List[str]) -> str:
-    """
-    Read what is actually on these inspections.
-
-    One request each, because getInspection takes one. Only the ones not
-    already read, so pressing it twice costs nothing.
-    """
-    import asyncio
-    held = state.setdefault('detail', {})
-    wanted = [i for i in dict.fromkeys(inspection_ids) if i and i not in held]
-    if not wanted:
-        return ''
-    try:
-        auth = session.get_auth()
-        api = MeritAPIClient(auth)
-        got = await asyncio.to_thread(
-            lambda: [(i, api.get_inspection_detail(i)) for i in wanted])
-    except Exception as exc:                                  # noqa: BLE001
-        logger.error(f'Could not read inspections: {exc}')
-        return f'Could not read those inspections: {exc}'
-    short = []
-    for ident, body in got:
-        if body:
-            held[ident] = body
-        else:
-            short.append(ident)
-    if short:
-        return (f'{len(short)} inspection'
-                f'{"" if len(short) == 1 else "s"} could not be read.')
-    return ''
-
-
 def chosen_for(state: dict, joint_id: str) -> Optional[str]:
     """
     Which inspection a joint is going on: what somebody picked, else the best
@@ -302,6 +270,67 @@ def unchecked(state: dict) -> List[str]:
         if picked and not read_yet(state, picked) and picked not in out:
             out.append(picked)
     return out
+
+
+def headed_for(state: dict) -> List[str]:
+    """
+    Every inspection any joint here is headed for, ticked or not.
+
+    What the background reading works through. Not only the ticked ones,
+    because what is already in an inspection is part of deciding whether to
+    tick it, and a check that waits to be asked for is a check somebody does
+    after they have decided.
+    """
+    out = []
+    for placed in joints_here(state):
+        picked = chosen_for(state, placed.joint.id)
+        if picked and picked not in out:
+            out.append(picked)
+    return out
+
+
+def still_to_read(state: dict) -> List[str]:
+    """Of those, the ones nobody has read yet."""
+    return [i for i in headed_for(state) if not read_yet(state, i)]
+
+
+async def read_some(state: dict, ids: List[str]) -> str:
+    """
+    Read a handful of inspections at once.
+
+    Several at once because getInspection takes one at a time and a rig of
+    two hundred joints is two hundred of them; a few at a time because this
+    is somebody else's API and it is running behind a page they are still
+    using.
+    """
+    import asyncio
+    held = state.setdefault('detail', {})
+    wanted = [i for i in dict.fromkeys(ids) if i and i not in held]
+    if not wanted:
+        return ''
+    try:
+        auth = session.get_auth()
+        api = MeritAPIClient(auth)
+        got = await asyncio.to_thread(
+            lambda: api.spread([_reader(api, i) for i in wanted]))
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f'Could not read inspections: {exc}')
+        return f'Could not read those inspections: {exc}'
+    short = 0
+    for ident, body in zip(wanted, got):
+        if body:
+            held[ident] = body
+        else:
+            short += 1
+            # Remembered as read-and-unreadable, so the loop does not come
+            # back to it for ever.
+            held[ident] = held.get(ident) or {}
+    return (f'{short} inspection{"" if short == 1 else "s"} could not be read.'
+            if short else '')
+
+
+def _reader(api, ident: str):
+    return lambda: api.get_inspection_detail(ident)
 
 
 def to_send(state: dict) -> List:

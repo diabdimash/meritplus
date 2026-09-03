@@ -496,3 +496,48 @@ def test_one_that_failed_to_file_is_neither_waiting_nor_done():
     state = {'filed': {'AMS-001': bad}}
     assert tofile.awaiting(state) == []
     assert tofile.confirmed(state) == []
+
+
+# -- reading them without being asked --------------------------------------
+
+def test_every_inspection_a_joint_is_headed_for_is_read_not_just_ticked():
+    """
+    What is already in an inspection is part of deciding whether to tick it,
+    so waiting for the tick means the answer arrives after the decision.
+    """
+    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
+             'inspections': [inspection('i-1')]}
+    assert tofile.headed_for(state) == ['i-1']
+    assert tofile.still_to_read(state) == ['i-1']
+    # No ticking involved.
+    assert state.get('ticked') is None
+
+
+def test_one_inspection_shared_by_two_joints_is_read_once():
+    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
+             'inspections': [inspection('i-1')]}
+    assert len(tofile.headed_for(state)) == 1
+
+
+def test_a_joint_with_nowhere_to_go_adds_nothing_to_read():
+    loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
+                            placed=False, riser=None)
+    assert tofile.headed_for({'shown': [loose], 'inspections': []}) == []
+
+
+def test_once_read_it_is_not_read_again():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1')}}
+    assert tofile.headed_for(state) == ['i-1']
+    assert tofile.still_to_read(state) == []
+
+
+def test_one_that_could_not_be_read_is_not_asked_for_for_ever():
+    """
+    Remembered as read-and-empty rather than left unread, or the background
+    loop would come back to it until the tab was closed.
+    """
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': {}}}
+    assert tofile.still_to_read(state) == []
+    assert tofile.read_yet(state, 'i-1') is True
