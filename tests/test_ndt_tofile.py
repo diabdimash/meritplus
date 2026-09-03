@@ -616,3 +616,66 @@ def test_the_worked_out_set_notices_when_it_is_out_of_date():
     assert tofile.chosen_for(state, 'AMS-001') == 'i-1'
     state['detail'] = {'i-1': detail('i-1', ['old.scn'])}
     assert '1 file already in NDT' in tofile.rows_html(state)
+
+
+# -- the run, as a whole plan ---------------------------------------------
+
+def test_a_run_opens_a_door_for_every_ticked_joint_at_once():
+    """
+    All of them up front, so nothing has to reach the browser between joints
+    for the run to continue. A run holds paths and no bytes, so a hundred
+    open at once is a few hundred bytes.
+    """
+    from features.ndt import carry
+    joints = []
+    for n in range(1, 6):
+        one = placed(WHOLE, number=f'{n:03d}')
+        one.joint.id = f'AMS-{n:03d}'
+        one.riser = match.Riser(id='r-1', number=f'{n:03d}', serial='s',
+                                rig='Rig')
+        joints.append(one)
+    state = {'shown': joints, 'inspections': [inspection('i-1')],
+             'ticked': {j.joint.id for j in joints}}
+
+    opened = [tofile.open_run(state, j) for j in tofile.to_send(state)]
+    assert len(opened) == 5
+    assert len({r.token for r in opened}) == 5, 'a token each'
+    for run in opened:
+        assert len(run.wanted) == 8
+        assert carry.carrier.get(run.token) is run
+        assert not any(isinstance(v, (bytes, bytearray))
+                       for v in vars(run).values())
+
+
+def test_a_joint_that_fails_is_recorded_against_the_joint_it_failed_on():
+    """
+    The browser has already moved on. The token is what says which joint it
+    was, because by then `running` is describing a different one.
+    """
+    from features.ndt import carry
+    run = carry.carrier.open('AMS-007', 'i-1', ['a.scn'])
+    got = carry.carrier.get(run.token)
+    assert got.joint_id == 'AMS-007'
+    assert got.inspection_id == 'i-1'
+
+
+def test_a_stopped_run_leaves_what_was_not_reached_ticked():
+    """
+    So sending again carries on from where it stopped rather than starting
+    over or skipping what it never tried.
+    """
+    joints = []
+    for n in range(1, 4):
+        one = placed(WHOLE, number=f'{n:03d}')
+        one.joint.id = f'AMS-{n:03d}'
+        one.riser = match.Riser(id='r-1', number=f'{n:03d}', serial='s',
+                                rig='Rig')
+        joints.append(one)
+    state = {'shown': joints, 'inspections': [inspection('i-1')],
+             'ticked': {j.joint.id for j in joints},
+             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1',
+                                                 steps=[filing.Step('x',
+                                                                    True)])}}
+    # The first went; the other two were never reached and are still ticked.
+    assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-002',
+                                                           'AMS-003']

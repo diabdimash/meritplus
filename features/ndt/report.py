@@ -1043,6 +1043,13 @@ CSS = """
   display: block; height: 100%; border-radius: 3px; background: var(--accent);
   transition: width .2s ease;
 }
+.ndt-run-stop {
+  flex: none; height: 26px; padding: 0 11px; border-radius: 5px;
+  cursor: pointer; font-family: inherit; font-size: .74rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted); white-space: nowrap;
+}
+.ndt-run-stop:hover { border-color: #a32b23; color: #a32b23; }
 .ndt-when { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ndt-when input[type="date"] {
   height: 30px; padding: 0 8px; border: 1px solid var(--border-strong);
@@ -1325,6 +1332,13 @@ WIRING = """
     if (e.target.closest && e.target.closest('[data-ndt-send]')) {
       emitEvent('ndt_send', 1); return;
     }
+    /* Stopped in the browser first, so the loop breaks at the next file
+       rather than after the server has been round to hear about it. */
+    if (e.target.closest && e.target.closest('[data-ndt-stop]')) {
+      window.ndtStopRun();
+      emitEvent('ndt_stop', 1);
+      return;
+    }
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
     }
@@ -1515,45 +1529,137 @@ WIRING = """
      slow upload into a failed one. One at a time because a campaign is up to
      seventy gigabytes and the point of the whole arrangement is that none of
      it is ever held anywhere. */
-  window.ndtFileRun = async function (token, paths) {
-    var files = window.ndtFiles || new Map();
-    var sent = 0;
-    for (var i = 0; i < paths.length; i++) {
-      var path = paths[i];
-      var file = files.get(path);
-      if (!file) {
-        emitEvent('ndt_run_failed',
-                  {token: token, said: 'This file is no longer in the '
-                   + 'browser: ' + path + '. Drop the folder again.'});
-        return;
-      }
-      var form = new FormData();
-      form.append('token', token);
-      form.append('path', path);
-      form.append('size', String(file.size || 0));
-      form.append('file', file, file.name);
-      var answer;
-      try {
-        answer = await fetch('/ndt/file', {method: 'POST', body: form});
-      } catch (err) {
-        emitEvent('ndt_run_failed',
-                  {token: token, said: 'The upload was cut off at ' + path});
-        return;
-      }
-      var said = await answer.json().catch(function () { return {}; });
-      if (!answer.ok || !said.ok) {
-        emitEvent('ndt_run_failed',
-                  {token: token,
-                   said: (said && said.said) || ('Merit refused ' + path)});
-        return;
-      }
-      sent += 1;
-      emitEvent('ndt_run_on', {token: token, sent: sent, of: paths.length});
-    }
-    emitEvent('ndt_run_done', {token: token});
+  /* Sending a campaign to Merit.
+
+     The browser drives the whole run, not one joint at a time. It used to:
+     the server told the browser to do a joint, waited for it to say it was
+     done, wrote the record, then told it to do the next. Two things wrong
+     with that. Every joint cost a round trip through the server before the
+     next byte moved, on a run that is already minutes long. And the loop
+     depended on the server reaching the browser between joints -- if that
+     one call did not land, the queue stopped with the bar showing a joint
+     that would never start, and nothing said so.
+
+     Now the whole plan goes over once and the browser works through it. The
+     server writes each record as the "done" for that joint arrives, which
+     happens while the next joint's files are already going up. Nothing has
+     to reach the browser for the run to continue. */
+
+  //: Files in flight at once, within one joint. Three rather than one
+  //: because eight files of forty megabytes end to end is most of a minute
+  //: of waiting on latency rather than bandwidth; three rather than eight
+  //: because each is read whole on the far side and somebody else's API is
+  //: on the other end of it.
+  var AT_ONCE = 3;
+
+  //: How long one file may take before it is called stuck. Generous: a
+  //: forty megabyte scan on a poor line is slow, not broken.
+  var PATIENCE = 10 * 60 * 1000;
+
+  window.ndtStop = false;
+
+  window.ndtStopRun = function () {
+    window.ndtStop = true;
   };
 
-  var lookTimer = null;
+  async function sendOne(token, path, whole) {
+    var files = window.ndtFiles || new Map();
+    var file = files.get(path);
+    if (!file) {
+      return {ok: false, said: 'This file is no longer in the browser: '
+              + path + '. Drop the folder again.'};
+    }
+    var form = new FormData();
+    form.append('token', token);
+    form.append('path', path);
+    form.append('size', String(file.size || 0));
+    form.append('file', file, file.name);
+
+    /* A stuck request is answered rather than waited on for ever, which is
+       what left a run looking hung with nothing to read. */
+    var giveUp = new AbortController();
+    var timer = setTimeout(function () { giveUp.abort(); }, PATIENCE);
+    try {
+      var answer = await fetch('/ndt/file',
+                               {method: 'POST', body: form,
+                                signal: giveUp.signal});
+      var said = await answer.json().catch(function () { return {}; });
+      if (!answer.ok || !said.ok) {
+        return {ok: false, said: (said && said.said)
+                || ('Merit refused ' + path)};
+      }
+      return {ok: true};
+    } catch (err) {
+      return {ok: false, said: (err && err.name === 'AbortError')
+              ? ('Gave up on ' + path + ' after ten minutes.')
+              : ('The upload was cut off at ' + path)};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  window.ndtFileAll = async function (plan) {
+    window.ndtStop = false;
+    var whole = plan.reduce(function (n, j) { return n + j.paths.length; }, 0);
+    var done = 0, filed = 0;
+
+    for (var at = 0; at < plan.length; at++) {
+      var joint = plan[at];
+      if (window.ndtStop) {
+        emitEvent('ndt_run_stopped', {joints: filed, files: done});
+        return;
+      }
+      emitEvent('ndt_run_on', {joint: joint.joint, jointAt: at + 1,
+                               joints: plan.length, sent: 0,
+                               of: joint.paths.length, done: done,
+                               whole: whole});
+
+      /* Three at a time, by handing one queue to three workers: they take
+         the next path each time they finish, so a small file never waits
+         behind a large one. */
+      var next = 0, trouble = null, landed = 0;
+      var workers = [];
+      for (var w = 0; w < Math.min(AT_ONCE, joint.paths.length); w++) {
+        workers.push((async function () {
+          while (true) {
+            if (window.ndtStop || trouble) { return; }
+            var mine = next++;
+            if (mine >= joint.paths.length) { return; }
+            var got = await sendOne(joint.token, joint.paths[mine], whole);
+            if (!got.ok) { trouble = got.said; return; }
+            landed += 1;
+            done += 1;
+            emitEvent('ndt_run_on',
+                      {joint: joint.joint, jointAt: at + 1,
+                       joints: plan.length, sent: mine + 1,
+                       of: joint.paths.length, done: done, whole: whole});
+          }
+        })());
+      }
+      await Promise.all(workers);
+
+      /* Said before the stop is acted on. A joint whose files all arrived
+         is written even if Stop was pressed a moment later: they are on
+         Merit either way, and leaving them there attached to nothing is the
+         one outcome worse than carrying on for another second. */
+      if (landed === joint.paths.length && !trouble) {
+        emitEvent('ndt_run_done', {token: joint.token});
+        filed += 1;
+      } else if (trouble) {
+        /* Not written, and the run carries on to the next: a hundred joints
+           should not go unfiled because one had a file somebody had moved. */
+        emitEvent('ndt_run_failed', {token: joint.token, said: trouble});
+      }
+
+      if (window.ndtStop) {
+        emitEvent('ndt_run_stopped', {joints: filed, files: done});
+        return;
+      }
+    }
+    emitEvent('ndt_run_all', {joints: filed, files: done});
+  };
+
+  var lookTimer = null;  var lookTimer = null;
   document.addEventListener('input', function (e) {
     if (!e.target.matches || !e.target.matches('[data-ndt-look]')) { return; }
     ndtFilter();

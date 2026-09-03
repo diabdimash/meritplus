@@ -1484,7 +1484,9 @@ def _to_merit(state: dict):
             f'<div class="ndt-run"{"" if running else " hidden"}>'
             '<span>' + report._esc(running.get('said', ''))
             + '</span><span class="ndt-run-bar"><i style="width:'
-            + str(running.get('at', 0)) + '%"></i></span></div>')
+            + str(running.get('at', 0)) + '%"></i></span>'
+            '<button type="button" class="ndt-run-stop" data-ndt-stop>'
+            'Stop</button></div>')
 
         # Its own element, because a run redraws this and nothing else. It
         # used to redraw the page between joints: the whole answer column,
@@ -2060,52 +2062,88 @@ def _tick_all(state: dict, on: bool):
 
 def _send_ticked(state: dict):
     """
-    Start the run: one joint, then the next, browser to Merit.
+    Open a door for every ticked joint, and hand the browser the lot.
 
-    One at a time on purpose. A campaign is up to seventy gigabytes, and the
-    machine that would try all of it at once is the one that finishes none of
-    it.
+    All of them up front rather than one at a time. A run used to cost a
+    round trip through this server between every joint before the next byte
+    moved, and worse, it depended on this server reaching the browser to
+    start each one: if that call did not land the queue stopped, with the bar
+    showing a joint that would never begin and nothing saying so.
+
+    A run holds paths and no bytes, so a hundred of them open at once is a
+    few hundred bytes. The browser works through the plan; each joint's
+    record is written here as its "done" arrives, while the next joint's
+    files are already going up.
     """
     waiting = tofile.to_send(state)
     if not waiting:
-        state['file_note'] = ('Nothing is ticked that has somewhere to go.')
-        _draw(state)
+        _say(state, 'Nothing is ticked that has somewhere to go.', bad=True)
         return
-    state['queue'] = [m.joint.id for m in waiting]
+
+    plan = []
+    for placed in waiting:
+        run = tofile.open_run(state, placed)
+        if run is None:
+            continue
+        plan.append({'token': run.token, 'joint': placed.joint.id,
+                     'paths': run.wanted})
+    if not plan:
+        _say(state, 'Nothing is ticked that has any files to send.', bad=True)
+        return
+
     state['busy'] = 'send'
     state['result'] = ''
-    _next_joint(state)
+    state['stopping'] = False
+    files = sum(len(one['paths']) for one in plan)
+    state['running'] = {
+        'at': 0,
+        'said': f'Starting: {len(plan)} joint'
+                f'{"" if len(plan) == 1 else "s"}, {files} files'}
+    _draw(state)
+    ui.run_javascript(f'window.ndtFileAll({json.dumps(plan)})')
 
 
-def _next_joint(state: dict):
-    queue = state.get('queue') or []
-    if not queue:
-        state['running'] = None
-        state['busy'] = ''
-        state['file_note'] = _run_over(state)
-        # The whole page, once, at the end. The counts above it have changed
-        # by then and this is the moment there is nothing in flight to stall.
-        _draw(state)
+def _stop_run(state: dict):
+    """
+    Stop after the file in flight.
+
+    The browser has already been told and breaks at the next one; this is so
+    the page says what is happening rather than looking as though the button
+    did nothing while the last file finishes.
+    """
+    if not state.get('busy'):
         return
-    joint_id = queue[0]
-    placed = next((m for m in tofile.joints_here(state)
-                   if m.joint.id == joint_id), None)
-    if placed is None:
-        state['queue'] = queue[1:]
-        _next_joint(state)
-        return
-    run = tofile.open_run(state, placed)
-    if run is None:
-        state['queue'] = queue[1:]
-        _next_joint(state)
-        return
-    state['running'] = {'token': run.token, 'joint': joint_id, 'at': 0,
-                        'said': f'{joint_id}: sending 0 of {len(run.wanted)}'}
-    _draw_filing(state)
+    state['stopping'] = True
+    running = state.get('running') or {}
+    running['said'] = 'Stopping after the file that is going now...'
+    state['running'] = running
     _run_bar(state)
-    ui.run_javascript(
-        f'window.ndtFileRun({json.dumps(run.token)}, '
-        f'{json.dumps(run.wanted)})')
+
+
+def _run_stopped(state: dict, said):
+    """The browser stopped where it was told to."""
+    if not isinstance(said, dict):
+        said = {}
+    state['busy'] = ''
+    state['running'] = None
+    state['stopping'] = False
+    joints = int(said.get('joints') or 0)
+    files = int(said.get('files') or 0)
+    state['file_note'] = (
+        f'Stopped after {joints} joint{"" if joints == 1 else "s"} and '
+        f'{files} file{"" if files == 1 else "s"}. What went up is on Merit; '
+        'the joints not reached are still ticked, so sending again carries '
+        'on from here.')
+    _draw(state)
+
+
+def _run_all(state: dict, said):
+    """The browser worked through the whole plan."""
+    state['busy'] = ''
+    state['running'] = None
+    state['stopping'] = False
+    state['file_note'] = _run_over(state)
+    _draw(state)
 
 
 def _run_over(state: dict) -> str:
@@ -2123,15 +2161,26 @@ def _run_over(state: dict) -> str:
 
 
 def _run_on(state: dict, said):
-    """One file through. The bar moves; the page is not rebuilt."""
-    if not isinstance(said, dict):
+    """
+    Where the run has got to. The bar moves; the page is not rebuilt.
+
+    Counted over the whole run rather than the joint in hand, because "four
+    of eight" says nothing about a campaign of nine hundred files, and the
+    question somebody watching this asks is how long it has left.
+    """
+    if not isinstance(said, dict) or not state.get('busy'):
         return
-    running = state.get('running')
-    if not running or running['token'] != str(said.get('token') or ''):
-        return
-    sent, of = int(said.get('sent') or 0), int(said.get('of') or 1)
-    running['at'] = int(sent / max(of, 1) * 100)
-    running['said'] = f'{running["joint"]}: sent {sent} of {of}'
+    done, whole = int(said.get('done') or 0), int(said.get('whole') or 1)
+    running = state.get('running') or {}
+    running['at'] = int(done / max(whole, 1) * 100)
+    if state.get('stopping'):
+        running['said'] = 'Stopping after the file that is going now...'
+    else:
+        running['said'] = (
+            f'{said.get("joint", "")} '
+            f'(joint {said.get("jointAt", "?")} of {said.get("joints", "?")})'
+            f' - {done} of {whole} files sent')
+    state['running'] = running
     _run_bar(state)
 
 
@@ -2158,18 +2207,23 @@ def _run_bar(state: dict):
 
 
 def _run_done(state: dict, said):
-    """Every file is on Merit. Write the record, then take the next joint."""
+    """
+    One joint's files are all on Merit. Write its record.
+
+    Nothing here starts the next joint: the browser is already sending it.
+    This writes the record for the one that finished, alongside.
+    """
     if not isinstance(said, dict):
         return
     token = str(said.get('token') or '')
-    running = state.get('running')
-    if not running or running['token'] != token:
+    if not token:
         return
 
     async def go():
         await tofile.write_record(state, token)
-        state['queue'] = (state.get('queue') or [])[1:]
-        _next_joint(state)
+        # Only the list, not the whole page: the run is still going and a
+        # full redraw between joints is what used to stall it.
+        _draw_filing(state)
 
     asyncio.create_task(go())
 
@@ -2178,24 +2232,22 @@ def _run_failed(state: dict, said):
     """
     A file did not get there, so nothing is written for this joint.
 
-    The run carries on to the next joint rather than stopping: nineteen
-    joints should not go unfiled because the twentieth had a file somebody
-    had moved.
+    The browser has already moved on to the next one: a hundred joints should
+    not go unfiled because one had a file somebody had moved. This records
+    what stopped it, against the joint it stopped on.
     """
     if not isinstance(said, dict):
         return
     token = str(said.get('token') or '')
-    running = state.get('running')
-    if not running or running['token'] != token:
+    run = carry.carrier.get(token)
+    if run is None:
         return
-    joint_id = running['joint']
-    state.setdefault('filed', {})[joint_id] = filing.Outcome(
-        joint_id=joint_id, inspection_id='',
+    state.setdefault('filed', {})[run.joint_id] = filing.Outcome(
+        joint_id=run.joint_id, inspection_id=run.inspection_id,
         steps=[filing.Step('send the files', False,
                            str(said.get('said') or 'The upload stopped.'))])
     carry.carrier.close(token)
-    state['queue'] = (state.get('queue') or [])[1:]
-    _next_joint(state)
+    _draw_filing(state)
 
 
 def _ask_approver(state: dict):
@@ -2321,6 +2373,11 @@ def _fix_wiring(state: dict):
           lambda event: _run_done(state, getattr(event, 'args', None)))
     ui.on('ndt_run_failed',
           lambda event: _run_failed(state, getattr(event, 'args', None)))
+    ui.on('ndt_run_stopped',
+          lambda event: _run_stopped(state, getattr(event, 'args', None)))
+    ui.on('ndt_run_all',
+          lambda event: _run_all(state, getattr(event, 'args', None)))
+    ui.on('ndt_stop', lambda _event: _stop_run(state))
     ui.on('ndt_approve', lambda _event: _ask_approver(state))
     ui.on('ndt_doapprove',
           lambda event: _do_approve(state, getattr(event, 'args', None)))
