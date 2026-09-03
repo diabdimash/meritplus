@@ -985,7 +985,13 @@ def _headline(state: dict, found: gather.Gathering):
                     f'on {tally["welded"]} joint'
                     f'{"" if tally["welded"] == 1 else "s"}')
 
-        skipped = len(state['filenames']) - found.seen
+        # What the folder rules left out, and nothing else. `seen` is the
+        # pile after both the ignored folders and the files dropped by hand
+        # have gone, so subtracting it alone counted the hand-dropped ones
+        # here and again in the clause below: three files with one dropped
+        # read "2 of 2 accounted for, 1 in folders you left out, 1 left out
+        # by hand", which is one file twice and a folder rule nobody made.
+        skipped = len(state['filenames']) - found.seen - found.dropped
         note = (f'{out} of {found.seen} files accounted for'
                 + (f', {skipped} in folders you left out' if skipped else '')
                 + (f', {found.dropped} left out by hand'
@@ -1131,7 +1137,7 @@ def _did_not_count(state: dict, found: gather.Gathering):
                         f'<span>{len(piles[key])}</span></button>')
 
         with ui.element('div').classes('ndt-aside-body'):
-            ui.html(f'<p class="ndt-aside-why">{report._esc(WHY[tab])}</p>')
+            ui.html(f'<p class="ndt-aside-said">{report._esc(WHY[tab])}</p>')
             if not piles[tab]:
                 ui.html('<div class="ndt-aside-list"><div class="ndt-aside-'
                         'none">Nothing left here. Every one has been put '
@@ -1202,7 +1208,7 @@ def _picks(choices: Dict[str, str], chosen: str, field: str,
     return (f'<div class="ndt-picks{" rows" if rows else ""}" '
             f'data-ndt-field="{field}">') + ''.join(
         f'<button type="button" class="ndt-pick{" word" if word else ""}'
-        f'{" on" if key == chosen else ""}" data-ndt-pick="{report._esc(key)}" '
+        f'{" on" if key == chosen else ""}" data-ndt-chip="{report._esc(key)}" '
         f'data-name="{report._esc(str(label).lower())}" '
         f'title="{report._esc(label)}">{report._esc(label)}</button>'
         for key, label in choices.items()) + \

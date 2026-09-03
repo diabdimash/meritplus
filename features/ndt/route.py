@@ -11,6 +11,8 @@ streams it on from there. The high-water mark for a seventy gigabyte campaign
 is therefore one scan.
 """
 
+import asyncio
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from nicegui import app
@@ -83,9 +85,16 @@ async def receive(request: Request):
         return _no(400, 'That file came through empty.')
 
     try:
-        api = MeritAPIClient(session.get_auth())
-        stored = api.upload_inspection_file(
-            getattr(upload, 'filename', None) or _leaf(path), blob)
+        # Off the event loop. upload_inspection_file is requests, with retries
+        # and a sleeping backoff, and awaiting nothing: run here it held the
+        # whole server for the length of every file, on the one path a
+        # seventy gigabyte campaign goes through. The auth is read first,
+        # because that wants the request context this is still inside.
+        auth = session.get_auth()
+        api = MeritAPIClient(auth)
+        name = getattr(upload, 'filename', None) or _leaf(path)
+        stored = await asyncio.to_thread(
+            lambda: api.upload_inspection_file(name, blob))
     finally:
         # The bytes are let go of here whatever happened, so a refusal by
         # Merit does not leave a scan sitting in this process.

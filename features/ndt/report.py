@@ -720,7 +720,10 @@ CSS = """
 }
 .ndt-tab.on span { color: rgba(255, 255, 255, .75); }
 .ndt-aside-body { padding: 12px 16px 16px; }
-.ndt-aside-why {
+/* The line above the list saying why these did not count. Named apart from
+   the reason on a row: they were both `.ndt-aside-why`, and the row's rule
+   -- one line, ellipsised -- won and truncated this paragraph. */
+.ndt-aside-said {
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin: 0 0 10px;
 }
@@ -1274,7 +1277,13 @@ WIRING = """
     /* A chip in one of the forms. Lit here and remembered on the server,
        which draws nothing back: a redraw would rebuild the dialog around
        the click that opened it and lose whatever else had been chosen. */
-    var pick = e.target.closest && e.target.closest('[data-ndt-pick]');
+    /* `data-ndt-chip`, not `data-ndt-pick`: the drop well's own script
+       claims that one for its file inputs, and both listeners are on the
+       document, so choosing a folder fired this too -- emitting a pick with
+       no field and toggling an `on` class onto the well's button. Nothing
+       styled it and the server ignored the blank field, so it did no harm
+       yet, which is the worst kind of collision to leave lying. */
+    var pick = e.target.closest && e.target.closest('[data-ndt-chip]');
     if (pick) {
       var group = pick.parentNode;
       var was = pick.classList.contains('on');
@@ -1284,7 +1293,7 @@ WIRING = """
       if (!was) { pick.classList.add('on'); }
       emitEvent('ndt_pick', {
         field: group.dataset.ndtField,
-        value: was ? '' : pick.dataset.ndtPick
+        value: was ? '' : pick.dataset.ndtChip
       });
       return;
     }

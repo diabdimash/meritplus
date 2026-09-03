@@ -908,6 +908,35 @@ def test_a_chip_is_remembered_without_redrawing_the_form():
 
 # -- hidden has to mean hidden --------------------------------------------
 
+def _no_media(css: str) -> str:
+    """
+    The stylesheet without its media blocks.
+
+    A class restated inside one is an override at a width, which is the point
+    of it. Only two rules at the same level are the accident worth catching.
+    """
+    out, at = [], 0
+    while at < len(css):
+        found = css.find('@media', at)
+        if found < 0:
+            out.append(css[at:])
+            break
+        out.append(css[at:found])
+        depth, scan = 0, css.find('{', found)
+        if scan < 0:
+            break
+        while scan < len(css):
+            if css[scan] == '{':
+                depth += 1
+            elif css[scan] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            scan += 1
+        at = scan + 1
+    return ''.join(out)
+
+
 def _bare_css(css: str) -> str:
     """
     The stylesheet alone: no comments, no tags.
@@ -966,3 +995,90 @@ def test_the_rule_is_not_a_blanket_one():
                 continue
             assert one.startswith('.'), \
                 f'{one!r} reaches past this page'
+
+
+# -- what the code review turned up ---------------------------------------
+
+def test_the_accounting_line_counts_each_file_once():
+    """
+    `seen` is the pile after both the ignored folders and the files dropped
+    by hand have gone, so subtracting it alone counted the hand-dropped ones
+    twice: three files with one dropped read "2 of 2 accounted for, 1 in
+    folders you left out, 1 left out by hand" -- one file twice, and a folder
+    rule nobody made. The brief calls this line load bearing and it had no
+    test at all.
+    """
+    from features.ndt import gather
+    from features.ndt import edits as corrections
+
+    fixes = corrections.Edits()
+    fixes.dropped.add('P/JUNK/notes.txt')
+    names = ['P/A/AMS-001-MW.scn', 'P/A/AMS-001-MW.csv', 'P/JUNK/notes.txt']
+    found = gather.gather(names, fixes)
+
+    assert found.seen == 2, 'the pile after both kinds of leaving out'
+    assert found.dropped == 1
+    skipped = len(names) - found.seen - found.dropped
+    assert skipped == 0, 'no folder rule was made, so none is reported'
+
+
+def test_a_folder_left_out_is_still_counted_as_one():
+    """The other half: the fix must not lose the folder count."""
+    from features.ndt import gather, layout
+    from features.ndt import edits as corrections
+
+    plan = layout.Plan()
+    plan.skip.add('P/JUNK')
+    fixes = corrections.Edits()
+    fixes.dropped.add('P/A/AMS-001-MW.csv')
+    names = ['P/A/AMS-001-MW.scn', 'P/A/AMS-001-MW.csv',
+             'P/JUNK/a.txt', 'P/JUNK/b.txt']
+    found = gather.gather(names, fixes, plan)
+
+    skipped = len(names) - found.seen - found.dropped
+    assert skipped == 2, 'both files in the ignored folder'
+    assert found.dropped == 1, 'and the one dropped by hand, said once'
+
+
+def test_the_chips_and_the_drop_well_do_not_share_an_attribute():
+    """
+    Both listeners are on the document, so choosing a folder fired the chip
+    handler too: a pick with no field, and an `on` class toggled onto the
+    well's own button. Nothing styled it and the server ignored the blank
+    field, so it did no harm yet, which is the worst kind of collision to
+    leave lying.
+    """
+    from features.ndt import dropzone, page, report
+
+    well = dropzone._SCRIPT + dropzone.CSS
+    chips = page._picks({'a': 'AMS-001'}, '', 'joint')
+
+    assert 'data-ndt-pick' in well, 'the well still claims its own'
+    assert 'data-ndt-pick' not in chips
+    assert 'data-ndt-chip' in chips
+    # And the shared handler reads the chips by the name only they carry.
+    assert "closest('[data-ndt-chip]')" in report.WIRING
+    assert "closest('[data-ndt-pick]')" not in report.WIRING
+
+
+def test_no_class_is_defined_twice_with_different_rules():
+    """
+    `.ndt-aside-why` was the paragraph above the list and the reason on a
+    row. The row's rule -- one line, ellipsised -- won, and truncated the
+    paragraph.
+    """
+    import re
+    from features.ndt import report
+
+    css = _no_media(_bare_css(report.CSS))
+    seen = {}
+    for rule in re.findall(r'([^{}]*)\{([^{}]*)\}', css):
+        selector, body = rule[0].strip(), rule[1]
+        # Single-class rules only: the compound ones are deliberate overrides.
+        if not re.fullmatch(r'\.[\w-]+', selector):
+            continue
+        if selector in seen and seen[selector] != body.strip():
+            raise AssertionError(
+                f'{selector} is defined twice with different rules; the '
+                f'second silently wins')
+        seen[selector] = body.strip()
