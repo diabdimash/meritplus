@@ -541,3 +541,106 @@ def test_one_that_could_not_be_read_is_not_asked_for_for_ever():
              'detail': {'i-1': {}}}
     assert tofile.still_to_read(state) == []
     assert tofile.read_yet(state, 'i-1') is True
+
+
+# -- the table as data, for the workbook ----------------------------------
+
+def test_the_export_rows_are_the_rows_on_screen():
+    """
+    Built once and rendered twice, to the screen and to a workbook. Gathered
+    again for the export they would eventually disagree, and then nobody can
+    say which is right.
+    """
+    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
+             'inspections': [inspection('i-1', kind=filing.MAJOR)],
+             'detail': {'i-1': detail('i-1', ['old.scn'])},
+             'ticked': {'AMS-001'}}
+    rows = tofile.as_rows(state)
+    assert [r['joint'] for r in rows] == ['AMS-001', 'AMS-002']
+    first = rows[0]
+    assert first['number'] == '026' and first['rig'] == 'Rig'
+    assert first['files'] == 8 and first['owed'] == ''
+    assert first['kind'] == 'Major' and first['inspection_id'] == 'i-1'
+    assert first['in_ndt'] == '1'
+    assert first['send'] is True
+    assert rows[1]['send'] is False
+    assert rows[1]['owed'] == '4 lines owed'
+
+
+def test_an_unread_inspection_says_so_in_the_export_too():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    assert tofile.as_rows(state)[0]['in_ndt'] == 'not checked'
+
+
+def test_a_joint_on_no_rig_exports_saying_so():
+    loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
+                            placed=False, riser=None)
+    row = tofile.as_rows({'shown': [loose], 'inspections': []})[0]
+    assert row['rig'] == 'not on a chosen rig'
+    assert row['inspection_id'] == ''
+
+
+def test_a_filed_joint_is_not_exported_as_one_to_send():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'},
+             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    row = tofile.as_rows(state)[0]
+    assert row['filed'] is True
+    assert row['send'] is False, 'it has gone; it is not going again'
+
+
+# -- and the decisions coming back ----------------------------------------
+
+def test_a_workbook_replaces_the_ticks_rather_than_adding_to_them():
+    """
+    The file is the answer to "which of these am I sending". Merged with
+    whatever was ticked on screen it would send joints nobody in the
+    spreadsheet agreed to.
+    """
+    from features.ndt import sheet
+    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
+             'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'}}
+    said = sheet.Read()
+    said.ticked = {'AMS-002'}
+    tofile.apply_sheet(state, said)
+    assert state['ticked'] == {'AMS-002'}
+
+
+def test_a_workbook_naming_no_inspection_keeps_the_one_chosen():
+    from features.ndt import sheet
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'pick': {'AMS-001': 'i-9'}}
+    said = sheet.Read()
+    said.ticked = {'AMS-001'}
+    tofile.apply_sheet(state, said)
+    assert state['pick'] == {'AMS-001': 'i-9'}, 'nothing said, nothing changed'
+
+
+def test_strangers_are_reported_back_in_words():
+    from features.ndt import sheet
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    said = sheet.Read()
+    said.strangers = ['ZZZ-1', 'ZZZ-2']
+    told = tofile.apply_sheet(state, said)
+    assert 'ZZZ-1' in told and 'does not have' in told
+
+
+def test_a_workbook_that_could_not_be_read_changes_nothing():
+    from features.ndt import sheet
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'ticked': {'AMS-001'}}
+    said = sheet.Read()
+    said.trouble = 'That file could not be opened as a workbook.'
+    told = tofile.apply_sheet(state, said)
+    assert told == said.trouble
+    assert state['ticked'] == {'AMS-001'}, 'left exactly as it was'
+
+
+def test_a_tick_for_a_joint_that_is_not_here_is_dropped():
+    from features.ndt import sheet
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    said = sheet.Read()
+    said.ticked = {'AMS-001', 'ZZZ-9'}
+    tofile.apply_sheet(state, said)
+    assert state['ticked'] == {'AMS-001'}

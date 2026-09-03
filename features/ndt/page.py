@@ -43,6 +43,7 @@ from features.ndt import (carry, dropzone, filing, gather, grid, layout, match, 
                           report)
 from features.ndt import edits as corrections
 from features.ndt import route as file_route
+from features.ndt import sheet
 from features.ndt import tofile
 from ui.controls import group, hint, row, section
 from ui.layout import app_shell, require_sign_in
@@ -1428,6 +1429,12 @@ def _to_merit(state: dict):
                 f'<span class="ndt-panel-note">{report._esc(tofile.note(state))}'
                 '</span>'
                 '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-toxl'
+                + (' disabled' if busy else '') + '>To Excel</button>'
+                '<button type="button" class="ndt-only" data-ndt-fromxl'
+                + (' disabled' if busy else '') + '>From Excel</button>'
+                '<input type="file" data-ndt-xlfile hidden '
+                'accept=".xlsx,.xlsm">'
                 '<button type="button" class="ndt-only" data-ndt-look-insp'
                 + (' disabled' if busy else '') + '>'
                 + ('Looking...' if busy == 'inspections'
@@ -1721,6 +1728,69 @@ def _dates(state: dict, said):
 #: rig can be two hundred joints; a handful at a time keeps the page moving
 #: without turning somebody else's API into the thing that falls over.
 AT_A_TIME = 8
+
+
+def _to_excel(state: dict):
+    """
+    The table as it stands, as a workbook.
+
+    Two hundred and twenty-five joints is not a thing to work through in a
+    browser, and a spreadsheet can be checked by somebody who is not the
+    person holding the mouse.
+    """
+    rows = tofile.as_rows(state)
+    if not rows:
+        state['result'] = 'There is nothing in the table to export yet.'
+        state['result_bad'] = True
+        _draw_filing(state)
+        return
+    rigs = sorted({r['rig'] for r in rows if r['rig']})
+    when = datetime.now().strftime('%Y-%m-%d_%H%M')
+    try:
+        blob = sheet.write(rows, campaign=', '.join(rigs))
+    except Exception as exc:                                  # noqa: BLE001
+        logger.error(f'Could not write the workbook: {exc}')
+        state['result'] = f'Could not write the workbook: {exc}'
+        state['result_bad'] = True
+        _draw_filing(state)
+        return
+    ui.download(blob, f'ndt-filing-{when}.xlsx')
+    state['result'] = (f'{len(rows)} row{"" if len(rows) == 1 else "s"} '
+                       'exported. Edit the Send and Inspection id columns, '
+                       'and bring it back.')
+    state['result_bad'] = False
+    _draw_filing(state)
+
+
+def _from_excel(state: dict, said):
+    """
+    A workbook back, read for the two columns that are decisions.
+
+    It arrives base64 over the socket rather than through a route. A filing
+    workbook is a few hundred kilobytes -- it holds one line per joint and no
+    files -- so it is not worth a second door into this page, and the door
+    that exists is for scans and should keep only taking those.
+    """
+    if not isinstance(said, dict):
+        return
+    import base64
+    raw = str(said.get('data') or '')
+    if not raw:
+        return
+    try:
+        blob = base64.b64decode(raw.split(',', 1)[-1])
+    except Exception as exc:                                  # noqa: BLE001
+        state['result'] = f'That file could not be read: {exc}'
+        state['result_bad'] = True
+        _draw_filing(state)
+        return
+    known = {m.joint.id for m in tofile.joints_here(state)}
+    got = sheet.read(blob, known)
+    state['result'] = tofile.apply_sheet(state, got)
+    state['result_bad'] = not got.ok
+    _draw(state)
+    # Whatever the file pointed at may not have been read yet.
+    _read_them(state)
 
 
 def _read_them(state: dict, only: str = ''):
@@ -2167,6 +2237,9 @@ def _fix_wiring(state: dict):
     ui.on('ndt_noapprove', lambda _event: _shut_approver(state))
     ui.on('ndt_confirmme', lambda _event: _confirm_as_me(state))
     ui.on('ndt_undoall', lambda _event: _undo_all(state))
+    ui.on('ndt_toxl', lambda _event: _to_excel(state))
+    ui.on('ndt_fromxl',
+          lambda event: _from_excel(state, getattr(event, 'args', None)))
     ui.on('ndt_where',
           lambda event: _look_inside(state, getattr(event, 'args', None)))
     ui.on('ndt_pickinsp',

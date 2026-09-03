@@ -1310,6 +1310,18 @@ WIRING = """
     if (e.target.closest && e.target.closest('[data-ndt-approve]')) {
       emitEvent('ndt_approve', 1); return;
     }
+    if (e.target.closest && e.target.closest('[data-ndt-toxl]')) {
+      emitEvent('ndt_toxl', 1); return;
+    }
+    /* The hidden input is clicked for them: a file input cannot be made to
+       look like the buttons beside it, and a row of controls where one is a
+       browser's own file widget reads as two different tools. */
+    if (e.target.closest && e.target.closest('[data-ndt-fromxl]')) {
+      var pick = document.querySelector('[data-ndt-xlfile]');
+      if (pick) { pick.value = ''; pick.click(); }
+      return;
+    }
+
     var where = e.target.closest && e.target.closest('[data-ndt-where]');
     if (where) { emitEvent('ndt_where', where.dataset.ndtWhere); return; }
 
@@ -1565,6 +1577,20 @@ WIRING = """
     }
     /* A joint ticked for filing. Remembered on the server without anything
        being drawn again: rebuilding the list would take the tick with it. */
+    /* A workbook coming back. Read here and sent as text: it is one line
+       per joint and no files, a few hundred kilobytes, so it does not want
+       the upload route -- and that route is for scans and should go on
+       taking only those. */
+    if (e.target.matches && e.target.matches('[data-ndt-xlfile]')) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) { return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        emitEvent('ndt_fromxl', {name: file.name, data: reader.result});
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
     if (e.target.matches && e.target.matches('[data-ndt-tick]')) {
       emitEvent('ndt_tick', {id: e.target.dataset.ndtTick,
                              on: e.target.checked});
