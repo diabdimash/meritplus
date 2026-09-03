@@ -541,3 +541,78 @@ def test_one_that_could_not_be_read_is_not_asked_for_for_ever():
              'detail': {'i-1': {}}}
     assert tofile.still_to_read(state) == []
     assert tofile.read_yet(state, 'i-1') is True
+
+
+# -- what it costs to draw -------------------------------------------------
+
+def test_the_roster_is_walked_once_a_draw_not_once_a_row():
+    """
+    `chosen_for` asked `suggest` for the whole map, and every row asked
+    `chosen_for`. A hundred and fifteen joints asking a hundred and fifteen
+    times each is thirteen thousand passes over the roster: nine seconds to
+    draw the filing table, three more for the box in its heading, three more
+    to see what still wanted reading, all on the thread answering the
+    browser. That was the "trying to reconnect".
+
+    Counted rather than timed, so this cannot pass on a fast machine and fail
+    on a slow one.
+    """
+    from features.ndt import filing as filing_mod
+    joints = [placed(WHOLE if n % 2 else HALF, number=f'{n:03d}')
+              for n in range(1, 21)]
+    for n, one in enumerate(joints):
+        one.joint.id = f'AMS-{n:03d}'
+        one.riser = match.Riser(id=f'r-{n}', number=f'{n:03d}', serial='s',
+                                rig='Rig')
+    state = {'shown': joints,
+             'inspections': [inspection(f'i-{n}', riser=f'r-{n}')
+                             for n in range(len(joints))]}
+
+    calls = []
+    real = filing_mod.candidates
+    filing_mod.candidates = lambda *a, **k: (calls.append(1), real(*a, **k))[1]
+    try:
+        tofile.forget_suggestions(state)
+        tofile.rows_html(state)
+        drawing = len(calls)
+        calls.clear()
+        tofile.tickable(state)
+        tofile.still_to_read(state)
+        tofile.already_filed(state)
+        after = len(calls)
+    finally:
+        filing_mod.candidates = real
+
+    # Once per joint for the draw, and nothing at all for the rest of it.
+    assert drawing == len(joints), f'{drawing} passes for {len(joints)} joints'
+    assert after == 0, 'the rest of a draw reuses what the first one worked out'
+
+
+def test_new_inspections_are_not_answered_from_the_old_ones():
+    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    assert tofile.chosen_for(state, 'AMS-001') is None
+    state['inspections'] = [inspection('i-1')]
+    tofile.forget_suggestions(state)
+    assert tofile.chosen_for(state, 'AMS-001') == 'i-1'
+
+
+def test_reading_an_inspection_is_not_answered_from_before_it_was_read():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    assert tofile.rows_html(state).count('not checked') == 1
+    state['detail'] = {'i-1': detail('i-1', ['old.scn'])}
+    tofile.forget_suggestions(state)
+    assert '1 file already in NDT' in tofile.rows_html(state)
+
+
+def test_the_worked_out_set_notices_when_it_is_out_of_date():
+    """
+    The explicit clearing is the honest half. This catches the case where
+    somebody adds an inspection or reads one and forgets to say so, which
+    shows as an answer quietly one step behind rather than as a failure.
+    """
+    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    assert tofile.chosen_for(state, 'AMS-001') is None
+    state['inspections'] = [inspection('i-1')]        # and nobody says so
+    assert tofile.chosen_for(state, 'AMS-001') == 'i-1'
+    state['detail'] = {'i-1': detail('i-1', ['old.scn'])}
+    assert '1 file already in NDT' in tofile.rows_html(state)

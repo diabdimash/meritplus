@@ -822,6 +822,10 @@ def _rematch(state: dict):
     the work somebody has done on it.
     """
     names = state['filenames']
+    # The joints are about to change, so anything worked out from them is
+    # stale. Cleared here as well as at the top of a draw, because a caller
+    # may read the new joints before the draw that follows.
+    tofile.forget_suggestions(state)
     fixes, plan = state['edits'], state['plan']
     # Twice, and the order is the point. Everything, so a folder that has
     # been left out is still offered to put back; then only what is kept, so
@@ -862,6 +866,7 @@ def _draw(state: dict):
     # the same list. Filing offers exactly what the answer shows, so a joint
     # somebody can see is a joint somebody can file.
     state['shown'] = _shown(state)
+    tofile.forget_suggestions(state)
     _rail_notes(state)
     setup = state.get('setup')
     if setup is not None:
@@ -1552,6 +1557,7 @@ def _draw_filing(state: dict):
         # Nothing to refresh yet. Not a reason to draw the whole page: the
         # only way to get here is from inside one.
         return
+    tofile.forget_suggestions(state)
     body.clear()
     with body:
         _filing_body(state)

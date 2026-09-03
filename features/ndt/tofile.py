@@ -81,6 +81,17 @@ def joints_here(state: dict) -> List:
     return [m for m in (state.get('shown') or []) if not m.joint.absorbed]
 
 
+def forget_suggestions(state: dict) -> None:
+    """
+    Throw away the worked-out suggestions.
+
+    Called at the top of a draw and wherever the things they are worked out
+    from change. Everything that changes them redraws, so this is enough.
+    """
+    state.pop('_suggest', None)
+    state.pop('_suggest_at', None)
+
+
 def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
     """
     For each joint, the inspections it could go on, best first.
@@ -88,8 +99,32 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
     Narrowed to that joint's own riser. An inspection belongs to one riser,
     so offering a rig's whole list against every joint would be offering the
     wrong answer two hundred times over.
+
+    Worked out once per draw and kept. It used to be worked out again for
+    every row that asked, through `chosen_for`, and a hundred and fifteen
+    joints asking a hundred and fifteen times each is thirteen thousand
+    passes over the roster: nine seconds to draw the filing table, three more
+    to tick the box in its heading, three more to see what still wanted
+    reading, all of it on the thread that answers the browser. That is what
+    "trying to reconnect" was.
     """
     found = state.get('inspections') or []
+    # Kept against a stamp as well as thrown away by hand. The explicit
+    # clearing says when the answer is stale and is the honest half; this
+    # catches the case where somebody adds an inspection or reads one and
+    # forgets to say so, which is a bug that shows as an answer quietly one
+    # step behind rather than as anything failing.
+    # The stored objects themselves, not `or {}` copies of them: a default
+    # built here is a new object every call, so its identity never matches
+    # and the answer is worked out again every time. That cost twice over
+    # what it should have until it was measured.
+    held = (state.get('shown'), state.get('inspections'), state.get('detail'),
+            state.get('pick'))
+    stamp = tuple(len(one or ()) for one in held) + tuple(id(one)
+                                                          for one in held)
+    cached = state.get('_suggest')
+    if cached is not None and state.get('_suggest_at') == stamp:
+        return cached
     out = {}
     for placed in joints_here(state):
         riser = getattr(placed, 'riser', None) if \
@@ -102,6 +137,8 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
         out[placed.joint.id] = [_with_detail(state, c)
                                 for c in filing.candidates(found,
                                                            riser_id=riser.id)]
+    state['_suggest'] = out
+    state['_suggest_at'] = stamp
     return out
 
 
@@ -198,6 +235,7 @@ async def look_for_inspections(state: dict) -> None:
         state['file_note'] = f'Could not read inspections: {exc}'
         return
     state['inspections'] = rows or []
+    forget_suggestions(state)
     state['file_note'] = _found_note(state, rows or [])
 
 
@@ -316,6 +354,9 @@ async def read_some(state: dict, ids: List[str]) -> str:
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f'Could not read inspections: {exc}')
         return f'Could not read those inspections: {exc}'
+    # What each inspection holds is part of a suggestion, so reading one
+    # makes the worked-out set stale.
+    forget_suggestions(state)
     short = 0
     for ident, body in zip(wanted, got):
         if body:
