@@ -253,7 +253,7 @@ def _placed_joint(number='109', serial='SN-9', on_rig=True):
     return SimpleNamespace(joint=joint, placed=on_rig, riser=riser), joint
 
 
-def test_an_opened_joint_says_which_merit_joint_it_is_and_offers_to_move():
+def test_the_joint_number_is_the_way_to_say_it_is_the_wrong_joint():
     """
     The only way to move a joint used to be on the list of joints the roster
     could not place. A joint placed confidently and wrongly -- the filenames
@@ -261,39 +261,32 @@ def test_an_opened_joint_says_which_merit_joint_it_is_and_offers_to_move():
     went onto the wrong inspection with nothing to be done.
     """
     placed, joint = _placed_joint()
-    html = grid.detail(placed, joint)
-    assert 'On Merit joint <b>109' in html
-    assert '(SN-9)' in html
-    assert 'data-ndt-riser="AMS-001"' in html
-    assert 'Not this joint? Change it' in html
+    html = grid.rows([placed])
+    assert ('<button type="button" class="ndt-jid" data-ndt-riser="AMS-001" '
+            'title="Change which Merit joint this is">109</button>') in html
 
 
-def test_an_unplaced_joint_says_so_and_asks_which():
+def test_a_joint_off_the_rig_keeps_a_plain_name():
+    """Its way to be placed is on the list of joints the roster could not."""
     placed, joint = _placed_joint(on_rig=False)
-    html = grid.detail(placed, joint)
-    assert 'Not on a chosen rig' in html
-    assert 'data-ndt-riser="AMS-001"' in html
-    assert 'Which joint is it?' in html
+    html = grid.rows([placed])
+    assert 'data-ndt-riser' not in html
+    assert '<span class="ndt-jid">AMS-001</span>' in html
 
 
-def test_the_move_is_offered_in_the_opened_joint_and_not_on_the_closed_row():
-    """
-    On every closed row it would be two hundred buttons saying the same
-    thing. It is in the joint somebody has opened to look at.
-    """
+def test_the_opened_joint_carries_no_footer_about_it():
     placed, joint = _placed_joint()
-    shut = grid.rows([placed], opened=set())
-    assert 'data-ndt-riser' not in shut
-    opened = grid.rows([placed], opened={joint.id})
-    assert opened.count('data-ndt-riser') == 1
+    assert 'ndt-jfoot' not in grid.detail(placed, joint)
+    assert 'Not this joint' not in grid.detail(placed, joint)
 
 
-def test_the_move_button_is_not_inside_the_thing_that_opens_the_row():
+def test_the_browser_looks_for_the_number_before_the_row_around_it():
     """
-    The browser answers whichever it finds first, and a button inside the
-    row's name would open and shut the joint instead of moving it.
+    The number sits inside the element that opens the row. Found the other
+    way round, clicking it opened and shut the joint and never asked which
+    joint it is.
     """
-    placed, joint = _placed_joint()
-    html = grid.rows([placed], opened={joint.id})
-    name_ends = html.index('</div>', html.index('data-ndt-open='))
-    assert html.index('data-ndt-riser') > name_ends
+    from features.ndt import report
+    wiring = report.WIRING
+    assert wiring.index("closest('[data-ndt-riser]')") \
+        < wiring.index("closest('[data-ndt-open]')")

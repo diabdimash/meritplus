@@ -316,17 +316,6 @@ CSS = """
 .ndt-jrow:hover { background: var(--surface-sunken); }
 
 /* The joint's own cell: a caret, a dot for how it stands, and the name. */
-/* The opened joint's last line: which Merit joint it is filed against and
-   the way to say it is the wrong one. Plain, with the button at the end,
-   because it is a fact first and a correction second. */
-.ndt-jfoot {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  margin-top: 10px; padding-top: 9px;
-  border-top: 1px solid var(--border-soft, #f1f3f5);
-  font-size: .74rem; color: var(--text-muted);
-}
-.ndt-jfoot b { color: var(--text); font-weight: 650; }
-.ndt-jfoot .ndt-act { margin-left: auto; }
 .ndt-jname {
   display: flex; align-items: center; gap: 8px; cursor: pointer;
   font-weight: 600; font-size: .84rem; min-width: 0;
@@ -343,6 +332,17 @@ CSS = """
 .ndt-dot.part { background: #8a6100; }
 .ndt-dot.none { background: #a32b23; }
 .ndt-jid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The number as a button, where the joint is on a rig: the way to say it
+   is the wrong joint. Dotted, not boxed, because it is a name first. */
+button.ndt-jid {
+  background: none; border: 0; padding: 0; margin: 0; color: inherit;
+  font: inherit; cursor: pointer; text-align: left;
+  text-decoration: underline dotted var(--text-faint);
+  text-underline-offset: 3px;
+}
+button.ndt-jid:hover {
+  color: var(--accent); text-decoration-color: var(--accent);
+}
 
 /* A tube: one button holding the scan badge and the export badge. One button
    rather than two, because the pair is the unit of evidence -- a scan with no
@@ -1290,6 +1290,12 @@ WIRING = """
       return;
     }
 
+    /* The joint number is a button inside the thing that opens the row, so
+       it is looked for first: found the other way round, clicking the
+       number opened and shut the joint and never asked which joint it is. */
+    var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
+    if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
+
     var open = e.target.closest && e.target.closest('[data-ndt-open]');
     if (open) {
       ndtKeepPlace(); emitEvent('ndt_open', open.dataset.ndtOpen); return; }
@@ -1383,8 +1389,6 @@ WIRING = """
     var undo = e.target.closest && e.target.closest('[data-ndt-undo]');
     if (undo) { emitEvent('ndt_undo', undo.dataset.ndtUndo); return; }
 
-    var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
-    if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
 
     if (e.target.closest && e.target.closest('[data-ndt-all]')) {
       emitEvent('ndt_all', 1); return;

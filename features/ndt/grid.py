@@ -158,8 +158,8 @@ def rows(matches: List, opened: Optional[Set[str]] = None) -> str:
             f'<div class="ndt-jname" data-ndt-open="{_esc(joint.id)}">'
             f'<span class="ndt-caret"></span>'
             f'<span class="ndt-dot {_dot(joint)}"></span>'
-            f'<span class="ndt-jid">{_esc(_head_of(placed, joint))}</span>'
-            f'</div>'
+            + _jid(placed, joint)
+            + '</div>'
             + ''.join(_tube(joint, what, naming.LINES[what])
                       for what in gather.OWED)
             + _welds(joint)
@@ -287,35 +287,29 @@ def detail(placed, joint: gather.Joint) -> str:
     return ('<div class="ndt-jopen"><table>'
             '<thead><tr><th>Line</th><th>Scan file</th>'
             '<th>Data export</th></tr></thead><tbody>'
-            + ''.join(lines) + '</tbody></table>' + typed
-            + _on_merit(placed, joint) + '</div>')
+            + ''.join(lines) + '</tbody></table>' + typed + '</div>')
 
 
-def _on_merit(placed, joint: gather.Joint) -> str:
+def _jid(placed, joint: gather.Joint) -> str:
     """
-    Which Merit joint this pile is filed against, and the way to say it is
-    the wrong one.
+    The joint's name on its row, and -- where it is on a rig -- the way to
+    say it is the wrong joint.
 
-    In the opened joint, because that is where somebody is looking at what
-    the files say and can see the name does not fit. The only way to move a
-    joint used to be on the list of joints the roster could not place, so a
-    joint placed confidently and wrongly -- the filenames said 083, Merit
-    meant 109 -- had nowhere to be corrected, and its files went onto the
-    wrong inspection with nothing to be done.
+    The number itself, because that is what is wrong when it is wrong. The
+    only way to move a joint used to be on the list of joints the roster
+    could not place, so one placed confidently and wrongly -- the filenames
+    said 083, Merit meant 109 -- had nowhere to be corrected, and its files
+    went onto the wrong inspection with nothing to be done.
+
+    It sits inside the thing that opens the row, so the browser is told to
+    look for it first.
     """
+    name = _esc(_head_of(placed, joint))
     if getattr(placed, 'placed', False) and placed.riser is not None:
-        riser = placed.riser
-        who = _esc(riser.number or riser.id)
-        if riser.serial:
-            who += f' <span class="ndt-dim">({_esc(riser.serial)})</span>'
-        said = f'On Merit joint <b>{who}</b>.'
-        ask = 'Not this joint? Change it'
-    else:
-        said = 'Not on a chosen rig, so it has nowhere to be filed.'
-        ask = 'Which joint is it?'
-    return (f'<div class="ndt-jfoot"><span>{said}</span>'
-            f'<button type="button" class="ndt-act" '
-            f'data-ndt-riser="{_esc(joint.id)}">{ask}</button></div>')
+        return (f'<button type="button" class="ndt-jid" '
+                f'data-ndt-riser="{_esc(joint.id)}" '
+                f'title="Change which Merit joint this is">{name}</button>')
+    return f'<span class="ndt-jid">{name}</span>'
 
 
 def _scans_of(piece) -> List[str]:
