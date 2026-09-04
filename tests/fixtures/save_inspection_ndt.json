@@ -1,0 +1,162 @@
+{
+    "data": {
+        "inspection": {
+            "id": "f4aeacec-b0f3-11ef-b866-0242ac120002",
+            "type": 1,
+            "action": "update",
+            "riser": {
+                "account": {
+                    "id": "4dea34f6-897b-11e6-8b69-02bad5eb3a69",
+                    "name": "Merton Riser Team"
+                },
+                "buoyancy": 1,
+                "id": "cd760dc8-b0f3-11ef-b866-0242ac120002",
+                "manufacturer": {
+                    "id": 5
+                },
+                "riserType": 0,
+                "riserdatecreated": "2024-12-02",
+                "serialnumber": "1",
+                "site": {
+                    "id": "0a596264-8fd1-11e6-8af5-02bad5eb3a69",
+                    "name": "Test Facility ",
+                    "type": 2
+                },
+                "tag1": null
+            },
+            "status": {
+                "id": 1,
+                "name": "DRAFT"
+            },
+            "preserved": false,
+            "dateCreated": 1733119200,
+            "components": {
+                "box": {
+                    "name": "Box-End",
+                    "subComponents": {
+                        "ariserHardware": {
+                            "name": "Riser Hardware",
+                            "condition": {
+                                "id": "2"
+                            },
+                            "repairPerformed": false,
+                            "postRepairCondition": {
+                                "id": ""
+                            },
+                            "notes": "The hardware was found in good working condition ",
+                            "repairNotes": "",
+                            "attachments": []
+                        },
+                        "zndt": {
+                            "name": "NDT",
+                            "notes": "were",
+                            "attachments": [
+                                {
+                                    "generatedFilename": "314bd53e-a702-11f1-82ac-0242ac120003.CSV",
+                                    "generatedThumbnailFilename": null,
+                                    "id": "49380b18-a702-11f1-85a6-0242ac120003",
+                                    "originalFilename": "NOB-VAK-DDS1-017-BR.CSV",
+                                    "sizeInBytes": 1460714
+                                }
+                            ],
+                            "filesToSave": []
+                        }
+                    }
+                },
+                "pin": {
+                    "name": "Pin-End",
+                    "subComponents": {
+                        "ariserHardware": {
+                            "name": "Riser Hardware",
+                            "condition": {
+                                "id": "2"
+                            },
+                            "repairPerformed": false,
+                            "postRepairCondition": {
+                                "id": ""
+                            },
+                            "notes": "The hardware was found in good working condition ",
+                            "repairNotes": "",
+                            "attachments": []
+                        },
+                        "zndt": {
+                            "name": "NDT",
+                            "notes": "",
+                            "attachments": [],
+                            "filesToSave": []
+                        }
+                    }
+                },
+                "mainTube": {
+                    "name": "Main-Tube",
+                    "subComponents": {
+                        "buoyancy": {
+                            "name": "Buoyancy Module",
+                            "condition": {
+                                "id": "4"
+                            },
+                            "repairPerformed": false,
+                            "postRepairCondition": {
+                                "id": ""
+                            },
+                            "notes": "Observed major delamination on modules ",
+                            "repairNotes": "",
+                            "attachments": []
+                        },
+                        "weldA": {
+                            "name": "Weld A Pin-End",
+                            "repairPerformed": false,
+                            "postRepairCondition": {
+                                "id": ""
+                            },
+                            "notes": "",
+                            "repairNotes": "",
+                            "attachments": []
+                        },
+                        "zndt": {
+                            "name": "NDT",
+                            "notes": "",
+                            "attachments": [
+                                {
+                                    "generatedFilename": "cdcf3a70-a70e-11f1-9440-0242ac120003.scn",
+                                    "generatedThumbnailFilename": null,
+                                    "id": "cf0f88d6-a70e-11f1-bca1-0242ac120003",
+                                    "originalFilename": "LIO-DODI-44673-CK.scn",
+                                    "sizeInBytes": 153761722
+                                },
+                                {
+                                    "generatedFilename": "a3716d7e-a70f-11f1-bca1-0242ac120003.scn",
+                                    "generatedThumbnailFilename": null,
+                                    "id": "a4a4ff6c-a70f-11f1-85a6-0242ac120003",
+                                    "originalFilename": "LIO-DODI-44673-KL.scn",
+                                    "sizeInBytes": 154146742
+                                },
+                                {
+                                    "generatedFilename": "c72125dc-a711-11f1-bca1-0242ac120003.CSV",
+                                    "generatedThumbnailFilename": null,
+                                    "id": "c7905128-a711-11f1-85a6-0242ac120003",
+                                    "originalFilename": "LIO-DODI-44673-MW.CSV",
+                                    "sizeInBytes": 2329609
+                                },
+                                {
+                                    "originalFilename": "NOB-VIK-DDS1-042-MW.scn",
+                                    "generatedFilename": "c2710fae-a881-11f1-abcb-0242ac120003.scn",
+                                    "generatedThumbnailFilename": null,
+                                    "sizeInBytes": 252215498
+                                }
+                            ],
+                            "filesToSave": [
+                                {
+                                    "originalFilename": "NOB-VIK-DDS1-042-MW.scn",
+                                    "generatedFilename": "c2710fae-a881-11f1-abcb-0242ac120003.scn",
+                                    "generatedThumbnailFilename": null,
+                                    "sizeInBytes": 252215498
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
