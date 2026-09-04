@@ -151,25 +151,50 @@ def _card(state: dict, step: str, name: str, key: str, done: bool = False):
         return ui.element('div').classes('ndt-card-body')
 
 
+def _alive(element) -> bool:
+    """
+    Whether an element still has a page to be drawn on.
+
+    The work is held on the session so a reconnect finds it, and the
+    elements to draw it into are held beside it. That is what lets a redraw
+    arrive for a page that has gone: a second tab on the same session that
+    was since closed, a run's ending or the reader loop finishing after the
+    tab did, a handler on one page drawing into elements the other page
+    made. NiceGUI answers that with "the client this element belongs to has
+    been deleted", from wherever the element was first touched -- and
+    everything after it on the page stopped.
+
+    Asked here rather than caught there, so a draw for a page that is gone
+    is a draw that quietly does not happen.
+    """
+    if element is None:
+        return False
+    try:
+        element.client
+    except RuntimeError:
+        return False
+    return True
+
+
 def _rail_notes(state: dict):
     """Bring the rail up to date. Cheap, and called on every draw."""
     for key, said, done in (('rigs', _rig_note(state), bool(state['sites'])),
                            ('files', _files_note(state),
                             bool(state['filenames']))):
         spot = state.get(f'note_{key}')
-        if spot is not None:
+        if _alive(spot):
             spot.text = said
         step = state.get(f'step_{key}')
-        if step is not None:
+        if _alive(step):
             step.content = (f'<span class="ndt-step{"" if done else " todo"}">'
                             f'{"1" if key == "rigs" else "2"}</span>')
 
     read = state['filenames']
     spot = state.get('drop_zone')
-    if spot is not None:
+    if _alive(spot):
         spot.set_visibility(not read)
     done = state.get('file_done')
-    if done is not None:
+    if _alive(done):
         done.clear()
         if read:
             with done:
@@ -864,6 +889,12 @@ def _shown(state: dict) -> List:
 
 
 def _draw(state: dict):
+    # For a page that is still there. The answer column is the last thing a
+    # build makes, so it is the one to ask; a build that has not got that far
+    # has nothing to draw into yet either.
+    if not _alive(state.get('answer')):
+        logger.info('Skipped a redraw: the page it was for is gone.')
+        return
     # The joints as the tables show them, kept where every section can read
     # the same list. Filing offers exactly what the answer shows, so a joint
     # somebody can see is a joint somebody can file.
@@ -1765,9 +1796,10 @@ def _draw_filing(state: dict):
     rebuilding it all between joints is what made the socket time out.
     """
     body = state.get('file_body')
-    if body is None:
-        # Nothing to refresh yet. Not a reason to draw the whole page: the
-        # only way to get here is from inside one.
+    if not _alive(body):
+        # Nothing to refresh yet, or nothing to refresh into: a body that
+        # was never made, or one whose page has gone. Not a reason to draw
+        # the whole page either way.
         return
     tofile.forget_suggestions(state)
     body.clear()
