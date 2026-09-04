@@ -1164,3 +1164,93 @@ def test_the_unread_note_says_unread_rather_than_unreadable():
     body = inspect.getsource(page._unread_note)
     assert 'not been read yet' in body
     assert 'could not be' not in body.split('"""')[-1]
+
+
+# -- the order a person counts in --------------------------------------------
+
+def test_the_filing_rows_count_the_way_a_person_does():
+    """
+    The matches arrive in the order the gathered ids sort as text, and the
+    rows show Merit's numbers, so the list read 1, 10, 100, 101, 102, 11.
+    """
+    rows = [placed([f'AMS-{i:03d}-MW.scn'], number=str(n))
+            for i, n in enumerate((100, 11, 2, 1, 10, 101), start=1)]
+    state = {'shown': rows}
+    assert [tofile.shown_as(m) for m in tofile.joints_here(state)] == [
+        '1', '2', '10', '11', '100', '101']
+
+
+def test_the_riser_chips_count_the_way_a_person_does():
+    from features.ndt import page
+    state = {'risers': [{'id': f'r{n}', 'jointNumber': str(n),
+                         'serialNumber': 's'} for n in (100, 11, 2, 1, 10)]}
+    assert list(page._riser_choices(state).values()) == [
+        '1 - s', '2 - s', '10 - s', '11 - s', '100 - s']
+
+
+# -- saying a joint is not one -----------------------------------------------
+
+def test_the_unplaced_list_shows_what_each_joint_holds_and_offers_to_disown():
+    """
+    Whether NOB-VAK-DDS2-083 is Merit's 083 or a typo for 038 is answered by
+    what its files are called, and the row gave a count.
+    """
+    from features.ndt import page
+    loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
+                            placed=False, riser=None, how='no such joint')
+    drawn = []
+    was = page.ui.html
+    page.ui.html = drawn.append
+    try:
+        page._unplaced_list({'edits': __import__(
+            'features.ndt.edits', fromlist=['Edits']).Edits(),
+            'risers': []}, [loose])
+    finally:
+        page.ui.html = was
+    html = drawn[0]
+    assert 'data-ndt-disown="AMS-001"' in html
+    assert 'Not a joint' in html
+    assert 'AMS-001-MW.scn, AMS-001-MW.csv' in html
+    assert 'and 2 more' in html, 'eight files: six shown, two in the tooltip'
+
+
+def test_disowning_sends_the_files_to_set_aside_and_undo_brings_them_back():
+    from features.ndt import edits as fixes_mod
+    fixes = fixes_mod.Edits()
+    fixes.not_a_joint.add('AMS-001')
+    found = gather.gather(WHOLE, fixes)
+    assert found.joints == []
+    assert all(a.why == 'AMS-001 is not a joint' for a in found.review)
+    assert all(a.joint == 'AMS-001' for a in found.review)
+    assert fixes.touched(found.review[0].filename, found.review[0].joint)
+
+    fixes.own('AMS-001')
+    again = gather.gather(WHOLE, fixes)
+    assert [j.id for j in again.joints] == ['AMS-001']
+
+
+def test_undoing_one_set_aside_file_owns_the_joint_again():
+    """
+    The decision was about the joint. Undoing it for one file while the joint
+    stayed disowned would be no undo at all.
+    """
+    from features.ndt import edits as fixes_mod, page
+    fixes = fixes_mod.Edits()
+    fixes.not_a_joint.add('AMS-001')
+    found = gather.gather(WHOLE, fixes)
+    state = {'edits': fixes, 'asides': list(found.review)}
+    was = page._rematch
+    page._rematch = lambda st: None
+    try:
+        page._undo_one(state, 0)
+    finally:
+        page._rematch = was
+    assert 'AMS-001' not in fixes.not_a_joint
+
+
+def test_the_disown_button_is_listened_for_at_both_ends():
+    import pathlib
+    from features.ndt import page, report as look
+    where = pathlib.Path(page.__file__).read_text('utf-8')
+    assert "ui.on('ndt_disown'" in where
+    assert "closest('[data-ndt-disown]')" in look.WIRING

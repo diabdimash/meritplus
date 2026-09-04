@@ -77,10 +77,23 @@ class Edits:
         self.kept.discard(filename)
         self.weld_report.pop(filename, None)
 
-    def touched(self, filename: str) -> bool:
+    def touched(self, filename: str, joint: str = '') -> bool:
+        """
+        Whether somebody has decided something about this file.
+
+        `joint` is the gathered joint a set-aside file came from, where it
+        came from one: a file whose joint was disowned has been decided
+        about, though the decision was made about the joint rather than the
+        file.
+        """
         return (filename in self.joint or filename in self.what
                 or filename in self.where or filename in self.dropped
-                or filename in self.kept or filename in self.weld_report)
+                or filename in self.kept or filename in self.weld_report
+                or bool(joint and joint in self.not_a_joint))
+
+    def own(self, joint_id: str) -> None:
+        """Take back "not a joint": it is one after all."""
+        self.not_a_joint.discard(joint_id)
 
 
 def apply(name: naming.Name, edits: Optional[Edits]) -> Optional[naming.Name]:

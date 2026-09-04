@@ -78,7 +78,11 @@ def joints_here(state: dict) -> List:
     Absorbed joints are left out. They hold no files, having given them to
     the joint they turned out to be.
     """
-    return [m for m in (state.get('shown') or []) if not m.joint.absorbed]
+    here = [m for m in (state.get('shown') or []) if not m.joint.absorbed]
+    # In the order a person counts, by the name the row shows. The matches
+    # arrive in the order the gathered ids sort as text, and the rows show
+    # Merit's numbers, so the list read 1, 10, 100, 101, 102, 11.
+    return sorted(here, key=lambda m: report._natural(shown_as(m)))
 
 
 def forget_suggestions(state: dict) -> None:

@@ -1108,8 +1108,10 @@ def _did_not_count(state: dict, found: gather.Gathering):
     "put it right" button carries means the same thing from one draw to the
     next. Only the chosen one is drawn.
     """
-    lost = [m for m in _shown(state)
-            if not getattr(m, 'placed', False)] if state['matches'] else []
+    lost = sorted((m for m in _shown(state)
+                   if not getattr(m, 'placed', False)),
+                  key=lambda m: report._natural(m.joint.id)) \
+        if state['matches'] else []
     # A file left out by hand is gone from the piles, because leaving it out
     # is exactly what the correction did. It is put back here so it can be
     # seen and taken back: a decision you cannot find is a decision you
@@ -1150,7 +1152,8 @@ def _did_not_count(state: dict, found: gather.Gathering):
 
     # Everything that ever needed a decision: what is still waiting, plus
     # what has been dealt with and left.
-    waiting = sum(1 for a in held if not state['edits'].touched(a.filename))
+    waiting = sum(1 for a in held
+                  if not state['edits'].touched(a.filename, a.joint))
     waiting += sum(1 for m in lost
                    if m.joint.id not in state['edits'].riser)
     asked = done + waiting
@@ -1226,12 +1229,33 @@ def _unplaced_list(state: dict, lost) -> None:
             f'<span class="ndt-aside-size"></span>'
             f'<span class="ndt-aside-why" title="{report._esc(said)}">'
             f'{report._esc(said)}</span>'
+            f'<button type="button" class="ndt-act quiet" '
+            f'data-ndt-disown="{report._esc(joint.id)}" '
+            f'title="Its files go to the set-aside list, where this can be '
+            f'undone">Not a joint</button>'
             f'<button type="button" class="ndt-act'
             f'{" undo" if chosen else ""}" '
             f'data-ndt-riser="{report._esc(joint.id)}">'
             f'{"Change it" if chosen else "Which joint is it?"}</button>'
-            f'</div></div>')
+            f'</div>' + _files_of(joint) + '</div>')
     ui.html('<div class="ndt-aside-list">' + ''.join(rows) + '</div>')
+
+
+def _files_of(joint, at_most: int = 6) -> str:
+    """
+    What a joint that could not be placed actually holds, under its row.
+
+    Before assigning, not after: whether NOB-VAK-DDS2-083 is Merit's 083 or
+    a typo for 038 is answered by what its files are called, and that was
+    a count. The first few are shown and the rest are in the tooltip.
+    """
+    names = [n for _p, n in filing.to_file(joint, '').files]
+    if not names:
+        return ''
+    shown = ', '.join(report._esc(n) for n in names[:at_most])
+    more = len(names) - at_most
+    return (f'<div class="ndt-aside-files" title="{report._esc(", ".join(names))}">'
+            + shown + (f' and {more} more' if more > 0 else '') + '</div>')
 
 
 def _picks(choices: Dict[str, str], chosen: str, field: str,
@@ -1274,6 +1298,7 @@ def _choose_riser(state: dict, joint_id: str):
             '<p class="ndt-dlg-said">Every joint on the chosen rigs. '
             'Choosing one files this pile against it, whatever the '
             'filenames suggested. The lit one is where it is now.</p>'
+            + _holds_line(state, joint_id)
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(choices) > 8 else '')
@@ -1287,6 +1312,17 @@ def _choose_riser(state: dict, joint_id: str):
     state['riser_for'] = joint_id
     state['riser_dialog'] = dialog
     dialog.open()
+
+
+def _holds_line(state: dict, joint_id: str) -> str:
+    """The files behind the name, in the chooser, so the choice is informed."""
+    for placed in state.get('shown') or []:
+        if placed.joint.id == joint_id:
+            names = [n for _p, n in filing.to_file(placed.joint, '').files]
+            if names:
+                return ('<p class="ndt-dlg-said ndt-dlg-files">It holds '
+                        + report._esc(', '.join(names)) + '</p>')
+    return ''
 
 
 def _placed_on(state: dict, joint_id: str) -> str:
@@ -1339,7 +1375,9 @@ def _riser_choices(state: dict) -> Dict[str, str]:
         if several:
             label = f'{label}   ({_rig_of(row)})'
         out[rid] = label
-    return out
+    # By the number, as a person counts. Merit's roster comes in whatever
+    # order it comes, and under the find box it read 1, 10, 100, 101, 102.
+    return dict(sorted(out.items(), key=lambda kv: report._natural(kv[1])))
 
 
 def _rig_of(row: dict) -> str:
@@ -1348,6 +1386,17 @@ def _rig_of(row: dict) -> str:
 
 
 def _disown(state: dict, joint_id: str):
+    """
+    Somebody said this is not a joint.
+
+    Its files are not thrown away: they go to the set-aside list saying
+    "X is not a joint", where an undo owns the joint again. A name read
+    wrongly can invent a joint -- B0X read as a joint number until a zero
+    typed for an O was understood -- and somebody who can see that should
+    be able to say so without hunting down each of its files.
+    """
+    if not joint_id:
+        return
     state['edits'].not_a_joint.add(joint_id)
     _rematch(state)
 
@@ -1652,6 +1701,11 @@ def _undo_one(state: dict, at):
     except (TypeError, ValueError, IndexError):
         return
     state['edits'].clear(which.filename)
+    # A file set aside because its joint was disowned is put back by owning
+    # the joint again: the decision was about the joint, and undoing it for
+    # one file while the joint stays disowned would be no undo at all.
+    if getattr(which, 'joint', ''):
+        state['edits'].own(which.joint)
     _rematch(state)
 
 
@@ -2926,6 +2980,8 @@ def _fix_wiring(state: dict):
           lambda event: _weld_off(state, getattr(event, 'args', None)))
     ui.on('ndt_riserdo',
           lambda event: _riser_done(state, getattr(event, 'args', None)))
+    ui.on('ndt_disown',
+          lambda event: _disown(state, str(getattr(event, 'args', '') or '')))
     ui.on('ndt_look',
           lambda event: _noted(state, 'look',
                                str(getattr(event, 'args', '') or '')))

@@ -904,6 +904,19 @@ button.ndt-jid:hover {
 }
 .ndt-weld-off:hover { color: #a32b23; border-color: #a32b23; }
 
+/* What an unplaced joint holds, under its row: the names are what say
+   whether it is Merit's 083 or a typo for 038, and a count did not. */
+.ndt-aside-files {
+  margin: 4px 0 0 18px; font-size: .7rem; color: var(--text-faint);
+  font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
+}
+.ndt-act.quiet { color: var(--text-muted); }
+.ndt-act.quiet:hover { color: #a32b23; border-color: #a32b23; }
+.ndt-dlg-files {
+  font-family: ui-monospace, Consolas, monospace; font-size: .72rem;
+  overflow-wrap: anywhere;
+}
+
 /* The filing table's heading row, which carries the box that ticks the lot.
    It replaced two buttons: a heading with a box in it is where anybody looks
    for select-all, and it says what the columns are at the same time. */
@@ -1295,6 +1308,9 @@ WIRING = """
        number opened and shut the joint and never asked which joint it is. */
     var riser = e.target.closest && e.target.closest('[data-ndt-riser]');
     if (riser) { emitEvent('ndt_riser', riser.dataset.ndtRiser); return; }
+
+    var disown = e.target.closest && e.target.closest('[data-ndt-disown]');
+    if (disown) { emitEvent('ndt_disown', disown.dataset.ndtDisown); return; }
 
     var open = e.target.closest && e.target.closest('[data-ndt-open]');
     if (open) {
