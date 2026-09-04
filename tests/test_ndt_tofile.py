@@ -789,52 +789,100 @@ def test_a_confirmed_row_says_confirmed_rather_than_waiting():
 
 # -- and where somebody can see it -----------------------------------------
 
-def a_line(reports, welded, joints):
-    """The dashboard line, as drawn."""
+def slot_note(reports, welded, joints):
     from features.ndt import page
-    drawn = []
-    was, page.ui.html = page.ui.html, drawn.append
-    try:
-        found = gather.Gathering()
-        found.weld_reports = [gather.Aside(r, 'girth weld report')
-                              for r in reports]
-        page._weld_report_line(found, {'welded': welded, 'joints': joints})
-    finally:
-        page.ui.html = was
-    return drawn[0] if drawn else ''
+    return page._weld_note([gather.Aside(r, 'girth weld report')
+                            for r in reports], welded, joints)
 
 
-def test_the_line_names_the_report_and_says_where_it_goes():
+def test_the_slot_says_how_many_joints_it_goes_on():
     """
-    Named, because "a girth weld report was found" does not tell somebody
-    whether it is the right one. Counted, because it is the one file in the
-    drop that is filed more than once.
+    It is the one file in the drop that is filed more than once, so how many
+    times is the thing worth saying on the head of its own slot.
     """
-    said = a_line(['P/YARD/HMH-Girth Weld Report REV4.xls'], 14, 18)
-    assert 'HMH-Girth Weld Report REV4.xls' in said
-    assert 'P/YARD' not in said, 'the name, not the path'
-    assert '14 of 18' in said
+    assert slot_note(['Girth Weld Report.xls'], 14, 18) == 'on 14 of 18 joints'
 
 
-def test_the_line_says_when_the_report_goes_nowhere():
+def test_the_slot_says_when_it_would_go_nowhere():
     """
-    A report with no welded joint to go on is the thing worth knowing before
-    a campaign is filed, not after.
+    A report with no welded joint to go on is worth knowing before a campaign
+    is filed, not after. "on 0 of 12 joints" is a number, not an answer.
     """
-    said = a_line(['Girth Weld Report.xls'], 0, 12)
-    assert 'goes nowhere' in said
-    assert '0 of 12' not in said, 'nought of twelve is not an explanation'
+    assert slot_note(['Girth Weld Report.xls'], 0, 12) == 'no joint has a weld'
 
 
-def test_two_reports_are_both_named():
+def test_the_slot_says_when_it_is_empty():
+    assert slot_note([], 4, 9) == 'none found'
+
+
+def test_two_reports_are_counted_as_two():
     """A campaign that ran over two yards arrives with one from each."""
-    said = a_line(['A/Girth Weld Report.xls', 'B/GW Report rev2.pdf'], 3, 3)
-    assert 'Girth Weld Report.xls' in said and 'GW Report rev2.pdf' in said
-    assert 'each goes' in said
+    said = slot_note(['A/Girth Weld Report.xls', 'B/GW Report.pdf'], 3, 3)
+    assert said == '2 files, each on 3 of 3 joints'
 
 
-def test_no_line_at_all_when_the_campaign_has_no_report():
-    assert a_line([], 4, 9) == ''
+def test_the_slot_says_which_folder_each_came_out_of():
+    """
+    Two reports from two yards are often the same filename. The folder is the
+    only thing that tells them apart.
+    """
+    from features.ndt import page
+    assert page._weld_where(gather.Aside(
+        'YARD B/reports/Girth Weld Report.xls', '')) == 'YARD B/reports'
+    assert page._weld_where(
+        gather.Aside('Girth Weld Report.xls', '')) == 'the top of the drop'
+
+
+def test_only_the_unreadable_files_may_be_named_as_the_report():
+    """
+    A scan named as the report would be taken off its joint and the joint
+    reported unfinished, which is worse than the mistake this fixes. And a
+    report named like a scan would have been read as one.
+    """
+    from features.ndt import page
+    found = gather.gather(WHOLE + ['Weld Summary REV2.xls', 'snaps.jpg'])
+    offered = page._weld_choices({'gathering': found})
+    assert sorted(offered.values()) == ['Weld Summary REV2.xls', 'snaps.jpg']
+    assert not any(one.endswith('.scn') for one in offered)
+
+
+def test_a_file_somebody_named_becomes_the_report():
+    """
+    The crew called it a weld summary. Nothing about that name says girth
+    weld report, and no rule was ever going to guess it.
+    """
+    from features.ndt import edits as fixes_mod
+    fixes = fixes_mod.Edits()
+    fixes.weld_report['Weld Summary REV2.xls'] = True
+    found = gather.gather(WHOLE + ['Weld Summary REV2.xls'], fixes)
+    assert [a.shown for a in found.weld_reports] == ['Weld Summary REV2.xls']
+    assert found.review == []
+    assert tofile.weld_reports({'gathering': found}) ==         ['Weld Summary REV2.xls']
+
+
+def test_a_file_the_tool_claimed_can_be_given_back():
+    """
+    "Not it" puts it back among the set-aside files rather than dropping it:
+    it is still a file that came in, and the accounting still has to balance.
+    """
+    from features.ndt import edits as fixes_mod
+    names = WHOLE + ['Girth Weld Report REV4.xls']
+    fixes = fixes_mod.Edits()
+    fixes.weld_report['Girth Weld Report REV4.xls'] = False
+    found = gather.gather(names, fixes)
+    assert found.weld_reports == []
+    assert [a.shown for a in found.review] == ['Girth Weld Report REV4.xls']
+    ok, out = found.accounted
+    assert ok and out == len(names)
+
+
+def test_a_report_chosen_by_hand_says_so():
+    """So the row does not claim the tool worked it out."""
+    from features.ndt import edits as fixes_mod
+    fixes = fixes_mod.Edits()
+    fixes.weld_report['Weld Summary.xls'] = True
+    found = gather.gather(['Weld Summary.xls'], fixes)
+    assert 'chosen by hand' in found.weld_reports[0].why
 
 
 def test_a_report_in_a_folder_left_out_is_not_filed_anyway():
@@ -852,3 +900,127 @@ def test_a_report_in_a_folder_left_out_is_not_filed_anyway():
 def test_it_is_still_read_off_the_pile_before_anything_is_gathered():
     report = 'Girth Weld Report REV4.xls'
     assert tofile.weld_reports({'filenames': WHOLE + [report]}) == [report]
+
+
+def test_two_reports_named_the_same_are_told_apart_in_the_chooser():
+    """
+    Two yards send two reports and they are usually the same filename. Two
+    identical choices is a choice nobody can make.
+    """
+    from features.ndt import page
+    found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls',
+                                   'YARD B/Girth Weld Report.xls'])
+    shown = sorted(page._weld_choices({'gathering': found}).values())
+    assert shown == ['YARD A/Girth Weld Report.xls',
+                     'YARD B/Girth Weld Report.xls']
+
+
+def test_a_name_that_stands_alone_keeps_its_short_form():
+    from features.ndt import page
+    found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls'])
+    assert list(page._weld_choices(
+        {'gathering': found}).values()) == ['Girth Weld Report.xls']
+
+
+def a_page(names, fixes=None):
+    """Enough page state to work the slot's buttons, without drawing."""
+    from features.ndt import edits as fixes_mod, page
+    state = {'filenames': list(names), 'edits': fixes or fixes_mod.Edits(),
+             'plan': None, 'risers': [], 'picking': {}}
+    was, page._draw = page._draw, lambda st: None
+    try:
+        page._rematch(state)
+    finally:
+        page._draw = was
+    return state
+
+
+def test_choosing_a_file_puts_it_in_the_slot_and_sends_it():
+    """
+    The whole point: a report the parser could not name still goes onto every
+    welded joint.
+    """
+    from features.ndt import page
+    odd = 'Weld Summary REV2.xls'
+    state = a_page(WHOLE + ['AMS-001-BOX-GW.scn', odd])
+    assert state['gathering'].weld_reports == [], 'nothing found by name'
+
+    state['picking'] = {'weld': odd}
+    was, page._draw = page._draw, lambda st: None
+    try:
+        page._weld_done(state, 'use')
+    finally:
+        page._draw = was
+    assert [a.shown for a in state['gathering'].weld_reports] == [odd]
+    assert tofile.weld_reports(state) == [odd]
+
+
+def test_choosing_a_second_replaces_the_first():
+    """
+    Two reports on a campaign that has one is two files filed against every
+    welded joint. The one being replaced goes back to the set-aside pile
+    rather than being dropped.
+    """
+    from features.ndt import page
+    first, second = 'Girth Weld Report.xls', 'Weld Summary REV2.xls'
+    state = a_page(WHOLE + [first, second])
+    assert [a.shown for a in state['gathering'].weld_reports] == [first]
+
+    state['picking'] = {'weld': second}
+    was, page._draw = page._draw, lambda st: None
+    try:
+        page._weld_done(state, 'use')
+    finally:
+        page._draw = was
+    assert [a.shown for a in state['gathering'].weld_reports] == [second]
+    assert first in [a.shown for a in state['gathering'].review]
+
+
+def test_not_it_gives_the_file_back():
+    from features.ndt import page
+    report_file = 'Girth Weld Report.xls'
+    state = a_page(WHOLE + [report_file])
+    was, page._draw = page._draw, lambda st: None
+    try:
+        page._weld_off(state, report_file)
+    finally:
+        page._draw = was
+    assert state['gathering'].weld_reports == []
+    assert report_file in [a.shown for a in state['gathering'].review]
+
+
+def test_cancelling_changes_nothing():
+    from features.ndt import page
+    state = a_page(WHOLE + ['Girth Weld Report.xls'])
+    state['picking'] = {'weld': 'Girth Weld Report.xls'}
+    page._weld_done(state, 'cancel')
+    assert state['edits'].weld_report == {}
+
+
+def test_the_decision_survives_the_same_folder_dropped_again():
+    """
+    Corrections are kept apart from the parse and re-applied to a fresh read,
+    which is what makes them survive a re-drop. This one has to as well.
+    """
+    from features.ndt import edits as fixes_mod
+    odd = 'Weld Summary REV2.xls'
+    fixes = fixes_mod.Edits()
+    fixes.weld_report[odd] = True
+    again = a_page(WHOLE + [odd], fixes)
+    assert [a.shown for a in again['gathering'].weld_reports] == [odd]
+
+
+def test_every_button_the_slot_draws_is_listened_for():
+    """
+    A button wired at one end only does nothing, and nothing is exactly what
+    it looks like when the parser missed the report in the first place.
+    """
+    import pathlib
+    import re
+    from features.ndt import page, report as look
+    where = pathlib.Path(page.__file__).read_text('utf-8')
+    drawn = set(re.findall(r'data-ndt-(weld\w+)', where))
+    assert drawn == {'weldpick', 'weldoff', 'welddo'}
+    for name in drawn:
+        assert f"ndt_{name}'" in where, name
+        assert f'data-ndt-{name}' in look.WIRING, name

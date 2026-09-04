@@ -29,6 +29,7 @@ NiceGUI. This module draws the answer and takes the instructions.
 """
 
 import asyncio
+from collections import Counter
 import json
 import time
 from datetime import datetime
@@ -900,6 +901,7 @@ def _draw(state: dict):
             return
         _headline(state, found)
         _tables(state, found)
+        _weld_slot(state, found)
         _did_not_count(state, found)
         _to_merit(state)
 
@@ -1005,43 +1007,6 @@ def _headline(state: dict, found: gather.Gathering):
             ui.html(f'<div class="ndt-acct bad">{report._esc(note)} '
                     f'{found.seen - out} went missing, which is a bug in this '
                     f'tool. Do not trust the counts above.</div>')
-
-        _weld_report_line(found, tally)
-
-
-def _weld_report_line(found: gather.Gathering, tally: dict):
-    """
-    The campaign's girth weld report, named, and where it is going.
-
-    Its own line because it is the one file in the drop that is filed more
-    than once: it goes on every joint that has a weld, so a campaign with
-    fourteen welded joints sends it fourteen times. It used to be visible
-    only in "set aside", which is the list of files nothing could read, and
-    somebody looking for it there would reasonably conclude it had been
-    thrown out.
-
-    Said in full when there are no welded joints to put it on, because a
-    report that goes nowhere is exactly the thing worth knowing before a
-    campaign is filed.
-    """
-    if not found.weld_reports:
-        return
-    names = ', '.join(report._esc(a.shown) for a in found.weld_reports)
-    welded, joints = tally['welded'], tally['joints']
-    if not welded:
-        ui.html(f'<div class="ndt-weldrep none"><b>{_weld_head(found)}</b>'
-                f'{names} &mdash; no joint here has a girth weld, so it goes '
-                f'nowhere.</div>')
-        return
-    ui.html(f'<div class="ndt-weldrep"><b>{_weld_head(found)}</b>{names} '
-            f'&mdash; {"each goes" if len(found.weld_reports) > 1 else "goes"}'
-            f' with every joint that has a weld, {welded} of {joints}.</div>')
-
-
-def _weld_head(found: gather.Gathering) -> str:
-    many = len(found.weld_reports)
-    return ('Girth weld report: ' if many == 1
-            else f'{many} girth weld reports: ')
 
 
 def _corrections_note(state: dict):
@@ -1377,6 +1342,171 @@ def _tables(state: dict, found: gather.Gathering):
                          'listed twice, because only the roster can say they '
                          'are one.')
             _grid(state, shown)
+
+
+def _weld_slot(state: dict, found: gather.Gathering):
+    """
+    The campaign's girth weld report: which file it is, and a way to say so.
+
+    Under the table because that is what it is about. It is the one file in
+    the drop that is filed more than once -- it goes onto every joint that
+    has a weld, so a campaign with fourteen welded joints sends it fourteen
+    times -- and it belongs to all of them rather than to any one, which is
+    why it cannot be a row in the table itself.
+
+    Always drawn, even with nothing in it. A slot standing empty says the
+    tool looked and found nothing, and offers the fix; no slot at all says
+    the tool never thought about it, and leaves somebody wondering whether
+    the report went up.
+    """
+    shown = _shown(state)
+    welded = sum(1 for m in shown if m.joint.welds)
+    reports = found.weld_reports
+
+    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+        ui.html('<div class="ndt-panel-head">'
+                '<span class="ndt-panel-name">Girth weld report</span>'
+                f'<span class="ndt-panel-note">'
+                f'{report._esc(_weld_note(reports, welded, len(shown)))}'
+                '</span>'
+                '<span class="ndt-panel-acts">'
+                '<button type="button" class="ndt-only" data-ndt-weldpick>'
+                + ('Change' if reports else 'Choose a file')
+                + '</button></span></div>')
+
+        with ui.element('div').style('padding: 12px 16px 16px'):
+            if not reports:
+                hint('Nothing in the drop is named like a girth weld report. '
+                     'If the campaign has one, choose it and it goes on every '
+                     'joint that has a weld. Files nothing else could read '
+                     'are what you can choose from.')
+                return
+            ui.html(''.join(
+                f'<div class="ndt-weld-row">'
+                f'<span class="ndt-weld-name">{report._esc(a.shown)}</span>'
+                f'<span class="ndt-weld-where">{report._esc(_weld_where(a))}'
+                f'</span>'
+                f'<button type="button" class="ndt-weld-off" '
+                f'data-ndt-weldoff="{report._esc(a.filename)}">Not it</button>'
+                f'</div>' for a in reports))
+            if not welded:
+                hint('No joint here has a girth weld, so this goes nowhere '
+                     'as things stand.')
+
+
+def _weld_note(reports, welded: int, joints: int) -> str:
+    """What the slot says on its own head, shut or open."""
+    if not reports:
+        return 'none found'
+    if not welded:
+        return 'no joint has a weld'
+    many = f'{len(reports)} files, each ' if len(reports) > 1 else ''
+    return f'{many}on {welded} of {joints} joints'
+
+
+def _weld_where(one) -> str:
+    """The folder it came out of, which is how two of them are told apart."""
+    path = one.filename.replace(chr(92), '/')
+    head = path.rpartition('/')[0]
+    return head or 'the top of the drop'
+
+
+def _weld_choices(state: dict) -> Dict[str, str]:
+    """
+    What may be named as the report: the files nothing else could read.
+
+    Not every file in the drop. A scan named as the report would be taken off
+    its joint and the joint reported unfinished, which is a worse mistake
+    than the one this is here to fix -- and a report that was named like a
+    scan would have been read as one, so it would not be missing in the
+    first place.
+    """
+    found = state.get('gathering')
+    if not found:
+        return {}
+    offer = sorted(found.review + found.weld_reports,
+                   key=lambda x: x.shown.lower())
+    # Two yards send two reports and they are usually the same filename. The
+    # leaf alone would draw the choice twice with nothing to tell the two
+    # apart, so where a name is not its own the path stands in for it.
+    seen = Counter(a.shown for a in offer)
+    return {a.filename: (a.shown if seen[a.shown] == 1
+                         else a.filename.replace(chr(92), '/'))
+            for a in offer}
+
+
+def _ask_weld(state: dict):
+    """Which of the set-aside files is the report."""
+    choices = _weld_choices(state)
+    found = state.get('gathering')
+    now = ([a.filename for a in found.weld_reports] if found else [])
+    state['picking'] = {'weld': now[0] if len(now) == 1 else ''}
+
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            '<div class="ndt-dlg-title">Which file is the girth weld '
+            'report</div>'
+            '<p class="ndt-dlg-said">It goes on every joint that has a girth '
+            'weld. Only files nothing else could read are offered: a scan '
+            'named as the report would be taken off its joint.</p>'
+            + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
+               'placeholder="Find a file" aria-label="Find a file">'
+               if len(choices) > 8 else '')
+            + (_picks(choices, state['picking']['weld'], 'weld', rows=True)
+               if choices else
+               '<p class="ndt-dlg-said">There is nothing to choose from: '
+               'every file in the drop was read as a scan or an export.</p>')
+            + '<div class="ndt-dlg-acts">'
+            + ('<button type="button" class="ndt-top-btn apart" '
+               'data-ndt-welddo="none">Take the current one off</button>'
+               if now else '')
+            + '<button type="button" class="ndt-top-btn" '
+            'data-ndt-welddo="cancel">Cancel</button>'
+            + ('<button type="button" class="ndt-top-btn go" '
+               'data-ndt-welddo="use">Use this file</button>'
+               if choices else '')
+            + '</div>')
+    state['weld_dialog'] = dialog
+    dialog.open()
+
+
+def _weld_done(state: dict, what):
+    """Apply what the dialog was told, and shut it."""
+    dialog = state.get('weld_dialog')
+    if dialog is not None:
+        dialog.close()
+        state['weld_dialog'] = None
+    said = str(what or '')
+    if said == 'cancel':
+        return
+    fixes = state['edits']
+    if said == 'none':
+        for one in list((state.get('gathering') or gather.Gathering())
+                        .weld_reports):
+            fixes.weld_report[one.filename] = False
+        _rematch(state)
+        return
+    picked = str((state.get('picking') or {}).get('weld') or '')
+    if not picked:
+        return
+    # One report unless somebody says otherwise: choosing a second while a
+    # first stands is how a campaign ends up filing two reports it does not
+    # have. The one being replaced is given back to the set-aside pile.
+    for one in list((state.get('gathering') or gather.Gathering())
+                    .weld_reports):
+        if one.filename != picked:
+            fixes.weld_report[one.filename] = False
+    fixes.weld_report[picked] = True
+    _rematch(state)
+
+
+def _weld_off(state: dict, filename):
+    """Take one file back off the slot."""
+    name = str(filename or '')
+    if not name:
+        return
+    state['edits'].weld_report[name] = False
+    _rematch(state)
 
 
 def _grid(state: dict, shown):
@@ -2638,6 +2768,11 @@ def _fix_wiring(state: dict):
           lambda event: _picked(state, getattr(event, 'args', None)))
     ui.on('ndt_fixdo',
           lambda event: _fix_done(state, getattr(event, 'args', None)))
+    ui.on('ndt_weldpick', lambda _event: _ask_weld(state))
+    ui.on('ndt_welddo',
+          lambda event: _weld_done(state, getattr(event, 'args', None)))
+    ui.on('ndt_weldoff',
+          lambda event: _weld_off(state, getattr(event, 'args', None)))
     ui.on('ndt_riserdo',
           lambda event: _riser_done(state, getattr(event, 'args', None)))
     ui.on('ndt_look',

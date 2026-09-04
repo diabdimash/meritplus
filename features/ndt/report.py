@@ -870,16 +870,28 @@ CSS = """
 .ndt-said-quiet { color: var(--text-faint); font-size: .72rem; }
 .ndt-said-bad { color: #a32b23; }
 
-/* The campaign's girth weld report. Under the accounting rather than in a
-   list, because it is one file that concerns every welded joint and a list
-   would file it under whichever joint came first. Green-ish: it is a thing
-   found, not a thing to deal with. */
-.ndt-weldrep {
-  padding: 9px 16px 11px; font-size: .74rem; color: var(--text-muted);
-  border-top: 1px solid var(--border-soft, #f1f3f5);
+/* The campaign's girth weld report, in its slot under the table. One row
+   per file: the name, the folder it came out of (which is how two of them
+   are told apart), and a way to say it is not the one. */
+.ndt-weld-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+  border: 1px solid var(--border); border-radius: 6px; background: #f6fbf8;
 }
-.ndt-weldrep b { color: #1f6b4d; font-weight: 650; }
-.ndt-weldrep.none b { color: #8a6100; }
+.ndt-weld-row + .ndt-weld-row { margin-top: 7px; }
+.ndt-weld-name {
+  font-size: .78rem; color: var(--text); font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ndt-weld-where {
+  font-size: .72rem; color: var(--text-faint); margin-left: auto;
+  font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
+}
+.ndt-weld-off {
+  flex: none; border: 1px solid var(--border-strong); border-radius: 5px;
+  background: var(--surface); color: var(--text-muted); cursor: pointer;
+  font: inherit; font-size: .7rem; padding: 3px 9px;
+}
+.ndt-weld-off:hover { color: #a32b23; border-color: #a32b23; }
 
 /* The filing table's heading row, which carries the box that ticks the lot.
    It replaced two buttons: a heading with a box in it is where anybody looks
@@ -1337,6 +1349,19 @@ WIRING = """
 
     var fixdo = e.target.closest && e.target.closest('[data-ndt-fixdo]');
     if (fixdo) { emitEvent('ndt_fixdo', fixdo.dataset.ndtFixdo); return; }
+
+    var welddo = e.target.closest && e.target.closest('[data-ndt-welddo]');
+    if (welddo) { emitEvent('ndt_welddo', welddo.dataset.ndtWelddo); return; }
+
+    var weldoff = e.target.closest && e.target.closest('[data-ndt-weldoff]');
+    if (weldoff) {
+      emitEvent('ndt_weldoff', weldoff.dataset.ndtWeldoff);
+      return;
+    }
+
+    if (e.target.closest && e.target.closest('[data-ndt-weldpick]')) {
+      emitEvent('ndt_weldpick', 1); return;
+    }
 
     var riserdo = e.target.closest && e.target.closest('[data-ndt-riserdo]');
     if (riserdo) {

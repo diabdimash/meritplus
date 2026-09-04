@@ -45,6 +45,12 @@ class Edits:
     #: gathered joint id -> the Merit riser somebody picked for it, for the
     #: joints where the roster offered more than one or offered none.
     riser: Dict[str, str] = field(default_factory=dict)
+    #: filename -> whether this is the campaign's girth weld report, said by
+    #: hand. True names one the parser missed, which happens whenever a crew
+    #: called it something other than a girth weld report; False takes back
+    #: one it claimed wrongly. Only files nothing could read are offered, so
+    #: a scan can never be moved off its joint this way.
+    weld_report: Dict[str, bool] = field(default_factory=dict)
     #: Gathered joints that are not joints at all. A name read wrongly can
     #: invent one -- B0X was read as a joint number until a zero typed for a
     #: letter O was understood -- and somebody who can see that should be able
@@ -53,12 +59,13 @@ class Edits:
 
     def __bool__(self) -> bool:
         return bool(self.joint or self.what or self.where or self.dropped
-                    or self.kept or self.riser or self.not_a_joint)
+                    or self.kept or self.riser or self.not_a_joint
+                    or self.weld_report)
 
     @property
     def count(self) -> int:
         touched = (set(self.joint) | set(self.what) | set(self.where)
-                   | self.dropped | self.kept)
+                   | self.dropped | self.kept | set(self.weld_report))
         return len(touched) + len(self.riser) + len(self.not_a_joint)
 
     def clear(self, filename: str) -> None:
@@ -68,11 +75,12 @@ class Edits:
         self.where.pop(filename, None)
         self.dropped.discard(filename)
         self.kept.discard(filename)
+        self.weld_report.pop(filename, None)
 
     def touched(self, filename: str) -> bool:
         return (filename in self.joint or filename in self.what
                 or filename in self.where or filename in self.dropped
-                or filename in self.kept)
+                or filename in self.kept or filename in self.weld_report)
 
 
 def apply(name: naming.Name, edits: Optional[Edits]) -> Optional[naming.Name]:

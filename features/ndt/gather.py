@@ -260,6 +260,14 @@ class Gathering:
                 f' · {whole} complete · {part} unfinished')
 
 
+def _why(said: Optional[bool]) -> str:
+    """What the weld report row says about itself."""
+    return ('chosen by hand as the girth weld report; filed with every joint '
+            'that has a weld' if said else
+            'girth weld report for the campaign; filed with every joint that '
+            'has a weld')
+
+
 def _key(name: naming.Name) -> str:
     return naming.tidy(name.joint)
 
@@ -303,9 +311,13 @@ def gather(filenames: Iterable[str], edits=None, plan=None) -> Gathering:
     for name in names:
         if not name.understood:
             # Understood well enough to know what it is for, which is why it
-            # is not in the pile of things nothing could read.
-            if naming.is_weld_report(name.filename):
-                out.weld_reports.append(Aside(name.filename, name.trouble))
+            # is not in the pile of things nothing could read. What somebody
+            # said beats the guess, in both directions: a crew that called it
+            # a weld summary gets to say so, and a file wrongly claimed gets
+            # to be given back.
+            said = edits.weld_report.get(name.filename) if edits else None
+            if naming.is_weld_report(name.filename) if said is None else said:
+                out.weld_reports.append(Aside(name.filename, _why(said)))
             else:
                 out.review.append(Aside(name.filename, name.trouble))
             continue
