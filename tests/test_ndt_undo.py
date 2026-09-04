@@ -563,3 +563,61 @@ def test_filing_does_not_ask_for_any_deletion(held):
     added = filing.with_attachments(held, [filing.attachment(
         'AMS-001-BR.scn', 'fresh-1.scn', 40)])
     assert 'attachmentsToDelete' not in added
+
+
+# ------------------------------------------------ and it can be aimed
+
+def a_campaign(**more):
+    """Three joints, each on an inspection that holds NDT files."""
+    from datetime import datetime, timedelta
+    from features.ndt import gather, match
+    shown, inspections, detail = [], [], {}
+    for n, ident in (('001', 'i-1'), ('002', 'i-2'), ('003', 'i-3')):
+        names = [f'AMS-{n}-{w}.{e}'
+                 for w in gather.OWED for e in ('scn', 'csv')]
+        joint = gather.gather(names).joints[0]
+        shown.append(SimpleNamespace(
+            joint=joint, placed=True,
+            riser=match.Riser(id=f'r-{n}', number=n, serial='s', rig='Rig')))
+        inspections.append({
+            'id': ident, 'type': {'id': filing.ADHOC},
+            'riser': {'id': f'r-{n}'},
+            'dateCreated': (datetime.now() - timedelta(days=1)).timestamp(),
+            'status': {'name': 'CONFIRMED'}})
+        detail[ident] = copy.deepcopy(HELD)
+    state = {'shown': shown, 'inspections': inspections, 'detail': detail}
+    state.update(more)
+    return state
+
+
+def test_a_removal_is_aimed_at_the_ticked_joints():
+    """
+    The whole point of a first live run: take the files off one joint and
+    look at what happened before trusting it with eighteen.
+    """
+    jobs = tofile.to_remove(a_campaign(ticked={'AMS-002'}), mine_only=False)
+    assert [one['joint'] for one in jobs] == ['AMS-002']
+
+
+def test_several_ticked_joints_are_all_covered():
+    jobs = tofile.to_remove(a_campaign(ticked={'AMS-001', 'AMS-003'}),
+                            mine_only=False)
+    assert [one['joint'] for one in jobs] == ['AMS-001', 'AMS-003']
+
+
+def test_nothing_ticked_still_covers_the_campaign():
+    """The clear-out case, which is what the wide scope is for."""
+    jobs = tofile.to_remove(a_campaign(), mine_only=False)
+    assert [one['joint'] for one in jobs] == ['AMS-001', 'AMS-002', 'AMS-003']
+
+
+def test_the_dialog_says_which_of_the_two_it_is():
+    """
+    Eighteen joints and one joint look much the same at a glance when the
+    list scrolls, so it is said above the list rather than left to be worked
+    out from it.
+    """
+    from features.ndt import page
+    assert '1 joint you have ticked' in page._remove_aim(1)
+    assert '3 joints you have ticked' in page._remove_aim(3)
+    assert 'every joint here' in page._remove_aim(0)

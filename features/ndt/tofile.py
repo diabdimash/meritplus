@@ -551,10 +551,20 @@ def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
     session filed, or everything in the section whoever put it there. It is
     asked rather than assumed, and the narrow one is what the screen offers
     first.
+
+    Aimed at the ticked joints when any are ticked, like the sending. It used
+    to sweep the whole campaign whichever joints were ticked, so there was no
+    way to take the files off one joint that had gone wrong -- and no way to
+    try the thing on one joint before trusting it with eighteen. With nothing
+    ticked it still covers everything, which is the clear-the-campaign case,
+    and the screen says which of the two it is.
     """
+    ticked = state.get('ticked') or set()
     ours = filed_here(state)
     out = []
     for placed in joints_here(state):
+        if ticked and placed.joint.id not in ticked:
+            continue
         picked = chosen_for(state, placed.joint.id)
         body = detail_of(state, picked) if picked else None
         if not picked or body is None:

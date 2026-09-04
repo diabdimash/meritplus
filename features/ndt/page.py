@@ -2299,11 +2299,13 @@ def _ask_remove(state: dict, wide: bool = False):
     state['removing'] = jobs
     state['remove_wide'] = wide
     files = sum(len(one['names']) for one in jobs)
+    ticked = len(state.get('ticked') or set())
 
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
             '<div class="ndt-dlg-title">Remove NDT files from Merit</div>'
             + f'<p class="ndt-dlg-said">{_remove_words(jobs, files, wide)}</p>'
+            + f'<p class="ndt-dlg-said">{_remove_aim(ticked)}</p>'
             + _remove_list(jobs)
             + '<div class="ndt-dlg-acts">'
             + ('<button type="button" class="ndt-top-btn apart" '
@@ -2354,6 +2356,23 @@ def _remove_words(jobs, files: int, wide: bool) -> str:
             'person has to confirm it: they come back to the confirming '
             'buttons on this panel when the removal is done. It cannot be '
             'undone from here.')
+
+
+def _remove_aim(ticked: int) -> str:
+    """
+    Which joints this is pointed at, said before the list rather than left to
+    be worked out from it.
+
+    Somebody opening this with nothing ticked is looking at the whole
+    campaign, and eighteen joints and one joint look much the same at a
+    glance when the list scrolls.
+    """
+    if ticked:
+        return (f'Pointed at the <b>{ticked} joint'
+                f'{"" if ticked == 1 else "s"} you have ticked</b>. Untick '
+                'to cover fewer, tick more to cover more.')
+    return ('Nothing is ticked, so this covers <b>every joint here</b>. '
+            'Tick the joints you mean and open this again to aim it.')
 
 
 def _remove_list(jobs) -> str:
