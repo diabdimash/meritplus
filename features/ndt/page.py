@@ -2492,28 +2492,54 @@ def _stop_run(state: dict):
 
 def _run_stopped(state: dict, said):
     """The browser stopped where it was told to."""
-    if not isinstance(said, dict):
-        said = {}
-    state['busy'] = ''
-    state['running'] = None
-    state['stopping'] = False
-    joints = int(said.get('joints') or 0)
-    files = int(said.get('files') or 0)
-    state['file_note'] = (
-        f'Stopped after {joints} joint{"" if joints == 1 else "s"} and '
-        f'{files} file{"" if files == 1 else "s"}. What went up is on Merit; '
-        'the joints not reached are still ticked, so sending again carries '
-        'on from here.')
-    _draw(state)
-    _read_them(state)
+    asyncio.create_task(_finish_run(state, said, stopped=True))
 
 
 def _run_all(state: dict, said):
     """The browser worked through the whole plan."""
+    asyncio.create_task(_finish_run(state, said, stopped=False))
+
+
+async def _finish_run(state: dict, said, stopped: bool):
+    """
+    The end of a run: once the files are up and the records are written.
+
+    Two ends, and the browser only knows the first. It says "all done" the
+    instant its last byte lands, and the last joint's record is still being
+    written here for some seconds after -- four calls to Merit. Drawn at
+    the browser's word, the panel came from an empty filed pile: it said
+    "Nothing was sent", left the joint ticked, and showed the inspection
+    as it was before the run. The row patch that followed was the only
+    thing saying otherwise, and a patch is not a page.
+
+    So this waits for the writes, and says so while it does.
+    """
+    if not isinstance(said, dict):
+        said = {}
+    pending = [t for t in (state.get('writing') or set()) if not t.done()]
+    if pending:
+        running = state.get('running') or {}
+        running['at'] = 100
+        running['said'] = (
+            f'Files are up. Writing the last inspection record'
+            f'{"" if len(pending) == 1 else "s"}...')
+        state['running'] = running
+        _draw_filing(state)
+        await asyncio.gather(*pending, return_exceptions=True)
+
     state['busy'] = ''
     state['running'] = None
     state['stopping'] = False
-    state['file_note'] = _run_over(state)
+    if stopped:
+        joints = int(said.get('joints') or 0)
+        files = int(said.get('files') or 0)
+        state['file_note'] = (
+            f'Stopped after {joints} joint{"" if joints == 1 else "s"} and '
+            f'{files} file{"" if files == 1 else "s"}. What went up is on '
+            'Merit; the joints not reached are still ticked, so sending '
+            'again carries on from here.')
+    else:
+        state['file_note'] = _run_over(state)
     _draw(state)
     # The inspections just written to were dropped from the read pile, being
     # no longer what we last read. Read again, so the rows say what is on
@@ -2618,7 +2644,15 @@ def _run_done(state: dict, said):
         # is a hundred bytes.
         _patch_row(state, getattr(done, 'joint_id', ''), done)
 
-    asyncio.create_task(go())
+    # Kept, so the end of the run can wait for it. The browser says "all
+    # done" the instant its last byte lands, which is seconds before this
+    # has written the record: the panel drew itself from an empty filed
+    # pile and said "Nothing was sent" over a joint that was, at that
+    # moment, being filed.
+    task = asyncio.create_task(go())
+    writing = state.setdefault('writing', set())
+    writing.add(task)
+    task.add_done_callback(writing.discard)
 
 
 def _patch_row(state: dict, joint_id: str, done):
@@ -2659,8 +2693,11 @@ def _patch_row(state: dict, joint_id: str, done):
             f'    cell.className = "ndt-file-said {tone}";'
             '  }'
             '}')
-    except Exception:                                         # noqa: BLE001
-        pass
+    except Exception as exc:                                  # noqa: BLE001
+        # Not fatal -- the panel is redrawn whole when the run ends -- but
+        # not silent either. Swallowed, a patch that never landed looked
+        # exactly like a joint that was never filed.
+        logger.warning(f'Could not patch the row for {joint_id}: {exc}')
 
 
 def _run_failed(state: dict, said):

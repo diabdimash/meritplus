@@ -702,3 +702,133 @@ def test_a_filing_merit_refused_keeps_what_was_read():
          tofile.session.get_auth, sending_mod.finish) = was
 
     assert 'i-1' in state['detail']
+
+
+# ------------------------------------------ the end of a run waits
+
+def _quiet_page():
+    """page with its drawing and reading stubbed, restored by the caller."""
+    from features.ndt import page
+    was = (page._draw, page._draw_filing, page._read_them)
+    drew = []
+    page._draw = lambda st: drew.append('draw')
+    page._draw_filing = lambda st: drew.append('filing')
+    page._read_them = lambda st, **k: drew.append('read')
+    return page, was, drew
+
+
+def test_the_end_of_a_run_waits_for_the_record_being_written():
+    """
+    The browser says "all done" the instant its last byte lands; the record
+    is written here for some seconds after. Drawn at the browser's word, the
+    panel said "Nothing was sent" over a joint that was being filed.
+    """
+    import asyncio
+    page, was, drew = _quiet_page()
+    try:
+        async def run():
+            state = {'filed': {}, 'writing': set(), 'running': {'at': 40}}
+
+            async def writing():
+                await asyncio.sleep(0.01)
+                good = filing.Outcome('AMS-001', 'i-1')
+                good.steps.append(filing.Step('saved the inspection', True))
+                state['filed']['AMS-001'] = good
+
+            task = asyncio.create_task(writing())
+            state['writing'].add(task)
+            await page._finish_run(state, {}, stopped=False)
+            return state
+
+        state = asyncio.run(run())
+    finally:
+        page._draw, page._draw_filing, page._read_them = was
+    assert state['file_note'].startswith('1 joint filed and submitted')
+    assert state['busy'] == '' and state['running'] is None
+    assert drew == ['filing', 'draw', 'read'], 'said it was writing, then drew'
+
+
+def test_the_end_of_a_run_says_it_is_writing_while_it_waits():
+    import asyncio
+    page, was, drew = _quiet_page()
+    lines = []
+    try:
+        async def run():
+            state = {'filed': {}, 'writing': set(), 'running': {'at': 40}}
+            gate = asyncio.Event()
+
+            async def writing():
+                await gate.wait()
+
+            state['writing'].add(asyncio.create_task(writing()))
+            finish = asyncio.create_task(
+                page._finish_run(state, {}, stopped=False))
+            await asyncio.sleep(0)
+            lines.append(dict(state['running'] or {}))
+            gate.set()
+            await finish
+
+        asyncio.run(run())
+    finally:
+        page._draw, page._draw_filing, page._read_them = was
+    assert lines[0]['said'].startswith('Files are up. Writing the last')
+    assert lines[0]['at'] == 100
+
+
+def test_a_run_with_nothing_left_to_write_ends_at_once():
+    import asyncio
+    page, was, drew = _quiet_page()
+    try:
+        state = {'filed': {}, 'writing': set(), 'running': {'at': 100}}
+        asyncio.run(page._finish_run(state, {'joints': 2, 'files': 9},
+                                     stopped=True))
+    finally:
+        page._draw, page._draw_filing, page._read_them = was
+    assert state['file_note'].startswith('Stopped after 2 joints and 9 files')
+    assert drew == ['draw', 'read']
+
+
+def test_a_record_write_that_failed_does_not_hold_the_run_open():
+    """The wait is for the write to end, whichever way it ends."""
+    import asyncio
+    page, was, drew = _quiet_page()
+    try:
+        async def run():
+            state = {'filed': {}, 'writing': set(), 'running': {}}
+
+            async def breaking():
+                raise RuntimeError('Merit hung up')
+
+            state['writing'].add(asyncio.create_task(breaking()))
+            await page._finish_run(state, {}, stopped=False)
+            return state
+
+        state = asyncio.run(run())
+    finally:
+        page._draw, page._draw_filing, page._read_them = was
+    assert state['busy'] == ''
+    assert state['file_note'] == 'Nothing was sent.'
+
+
+def test_a_row_patch_that_cannot_land_is_said_in_the_log(caplog):
+    """
+    Swallowed, a patch that never landed looked exactly like a joint that
+    was never filed.
+    """
+    import logging
+    from features.ndt import page
+    was = page.ui.run_javascript
+
+    def refuse(_js):
+        raise RuntimeError('no client')
+
+    page.ui.run_javascript = refuse
+    try:
+        done = filing.Outcome('AMS-001', 'i-1')
+        done.steps.append(filing.Step('saved the inspection', True))
+        with caplog.at_level(logging.WARNING, logger='RiserSuite'):
+            page._patch_row({}, 'AMS-001', done)
+    finally:
+        page.ui.run_javascript = was
+    assert any('Could not patch the row for AMS-001' in r.getMessage()
+               for r in caplog.records)
