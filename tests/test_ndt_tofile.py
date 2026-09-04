@@ -302,20 +302,17 @@ def test_an_inspection_read_and_holding_files_says_how_many():
     assert 'ndt-file-where holds' in html
 
 
-def test_a_file_under_another_end_is_in_ndt_and_the_row_says_where():
+def test_files_elsewhere_on_the_record_are_not_the_same_warning():
     """
-    This used to read "NDT empty, 1 elsewhere on it", which a person reads
-    as "not detected": a CSV filed under the box end through Merit's own
-    screen is in the NDT section as they see it. It counts now, the row
-    holds, and it says which end so the next filing is known to sit beside
-    it rather than join it.
+    A scan under the box end was put there by somebody working differently
+    and is not about to be joined. Worth mentioning, not worth warning about.
     """
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
              'detail': {'i-1': detail('i-1', elsewhere=1)}}
     html = tofile.rows_html(state)
-    assert '1 file already in NDT, 1 of it under the box or pin end' in html
-    assert 'NDT empty' not in html
-    assert 'ndt-file-where holds' in html
+    assert '1 elsewhere on it' in html
+    assert 'already in NDT' not in html
+    assert 'ndt-file-where holds' not in html
 
 
 def test_the_ticked_joints_nobody_has_checked_are_named():
@@ -1122,57 +1119,3 @@ def test_the_unread_note_says_unread_rather_than_unreadable():
     body = inspect.getsource(page._unread_note)
     assert 'not been read yet' in body
     assert 'could not be' not in body.split('"""')[-1]
-
-
-# -- saying a joint is the wrong joint --------------------------------------
-
-def test_a_placed_joint_can_be_moved_to_another_merit_joint():
-    """
-    The only way to say "this is the wrong joint" was on the list of joints
-    the roster could not place. A joint placed confidently and wrongly --
-    the filenames said 083, Merit meant 109 -- had nowhere to be corrected,
-    and its files went onto the wrong inspection with nothing to be done.
-    """
-    state = {'shown': [placed(WHOLE, number='109')],
-             'inspections': [inspection('i-1')], 'risers': [{'id': 'r-1'}]}
-    rows = tofile.rows_html(state)
-    assert 'data-ndt-riser="AMS-001"' in rows
-    assert 'title="Change which Merit joint this is"' in rows
-
-
-def test_a_joint_with_no_rig_to_move_on_keeps_a_plain_name():
-    state = {'shown': [placed(WHOLE, number='109')],
-             'inspections': [inspection('i-1')]}
-    assert 'data-ndt-riser' not in tofile.rows_html(state)
-
-
-def test_the_chooser_lights_where_the_joint_is_now():
-    """
-    Opened for a placed joint it showed no choice made, and somebody could
-    not tell whether the match had happened at all.
-    """
-    from features.ndt import edits as fixes_mod, page
-
-    class Quiet:
-        def __init__(self, *a, **k): pass
-        def classes(self, *a): return self
-        def style(self, *a): return self
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def open(self): pass
-
-    drawn = []
-    was = page.ui.dialog, page.ui.element, page.ui.html
-    page.ui.dialog = page.ui.element = Quiet
-    page.ui.html = drawn.append
-    try:
-        state = {'shown': [placed(WHOLE, riser_id='r-9', number='109')],
-                 'risers': [{'id': 'r-9', 'jointNumber': '109',
-                             'serialNumber': 's'}],
-                 'edits': fixes_mod.Edits()}
-        page._choose_riser(state, 'AMS-001')
-    finally:
-        page.ui.dialog, page.ui.element, page.ui.html = was
-    assert state['picking'] == {'riser': 'r-9'}
-    assert 'data-ndt-chip="r-9"' in drawn[0]
-    assert 'class="ndt-pick on"' in drawn[0]

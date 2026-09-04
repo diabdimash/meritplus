@@ -47,14 +47,6 @@ from features.ndt import gather
 COMPONENT = 'mainTube'
 NDT = 'zndt'
 
-#: Each of Merit's three components carries an NDT sub-component of its own.
-#: This tool writes to the main tube's; it reads and removes across all three.
-#: A CSV somebody filed under the box end through Merit's own screen is still
-#: an NDT file on that inspection, and a check that could not see it said
-#: "NDT empty" over a section that was not -- and the removal, looking in the
-#: same one place, could not offer it at all.
-HOMES = {'box': 'box end', 'mainTube': 'main tube', 'pin': 'pin end'}
-
 #: Merit's own numbering. Repeated from the catalog rather than imported so
 #: that this module can be read on its own, and pinned by a test against the
 #: catalog so the two cannot drift.
@@ -197,42 +189,16 @@ def _when(row: Dict) -> Optional[datetime]:
     return None
 
 
-def _ndt_of(body: Dict, home: str) -> Optional[Dict]:
-    """One component's NDT sub-component, if the record has it."""
-    part = (body.get('components') or {}).get(home)
-    if not isinstance(part, dict):
-        return None
-    ndt = (part.get('subComponents') or {}).get(NDT)
-    return ndt if isinstance(ndt, dict) else None
-
-
-def held_in(inspection: Dict) -> List[Tuple[str, Dict]]:
-    """
-    Every NDT file on the inspection, with which end it is under.
-
-    All three ends, in Merit's order. The end travels with the file because
-    it is the one thing a name does not say, and it is the difference
-    between "this tool put it there" and "somebody else did".
-    """
-    body = _body(inspection)
-    out: List[Tuple[str, Dict]] = []
-    for home in HOMES:
-        ndt = _ndt_of(body, home)
-        if ndt is None:
-            continue
-        out.extend((home, a) for a in (ndt.get('attachments') or [])
-                   if isinstance(a, dict))
-    return out
-
-
-def said_where(home: str) -> str:
-    """The end, as a person would say it."""
-    return HOMES.get(home, home)
-
-
 def count_attachments(inspection: Dict) -> int:
-    """How many NDT files an inspection already holds, across all three ends."""
-    return len(held_in(inspection))
+    """How many NDT files an inspection already holds, across every component."""
+    total = 0
+    for part in (_body(inspection).get('components') or {}).values():
+        if not isinstance(part, dict):
+            continue
+        ndt = (part.get('subComponents') or {}).get(NDT)
+        if isinstance(ndt, dict):
+            total += len(ndt.get('attachments') or [])
+    return total
 
 
 def count_here(inspection: Dict) -> int:
@@ -260,14 +226,14 @@ def names_here(inspection: Dict) -> List[str]:
     "AMS-001-MW.scn already" is an answer: it says at a glance whether this
     is the same campaign going up twice or a different one being joined.
     """
-    return [_name_of(a) + ('' if home == COMPONENT
-                           else f' ({said_where(home)})')
-            for home, a in held_in(inspection)]
-
-
-def _name_of(attachment: Dict) -> str:
-    return str(attachment.get('originalFilename')
-               or attachment.get('generatedFilename') or '')
+    part = (_body(inspection).get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return []
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return []
+    return [str(a.get('originalFilename') or a.get('generatedFilename') or '')
+            for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
 
 
 def to_file(joint: gather.Joint, inspection_id: str,
@@ -375,10 +341,10 @@ def without_attachments(inspection: Dict,
     goes -- which is a different and much larger thing, and the screen makes
     somebody say which they mean rather than defaulting to the wide one.
 
-    All three ends. This tool writes only to the main tube's NDT, but a
-    removal asked for by name reaches wherever that name is, and a clear-out
-    means the whole NDT section as a person sees it -- which a CSV filed
-    under the box end through Merit's own screen is part of.
+    Only the main tube's NDT is touched, because that is the only place this
+    tool ever writes. A scan under the box or pin end was put there by
+    somebody working differently and is none of this tool's business to
+    remove.
 
     Built the same way as the adding: a deep copy of what Merit gave us with
     one node changed, so nothing else on the record is disturbed by the
@@ -392,23 +358,23 @@ def without_attachments(inspection: Dict,
     nothing removes it, which is not what anybody pressing "remove" means.
     """
     out = copy.deepcopy(_body(inspection))
-    going: List[Dict] = []
-    for home in HOMES:
-        ndt = _ndt_of(out, home)
-        if ndt is None:
-            continue
-        have = [a for a in (ndt.get('attachments') or [])
-                if isinstance(a, dict)]
-        if stored is None:
-            keep, gone = [], have
-        else:
-            named = set(stored)
-            keep = [a for a in have if a.get('generatedFilename') not in named]
-            gone = [a for a in have if a.get('generatedFilename') in named]
-        ndt['attachments'] = keep
-        # Nothing is being added, and Merit reads this as what is new.
-        ndt['filesToSave'] = []
-        going.extend(gone)
+    part = (out.get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return _as_update(out)
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return _as_update(out)
+
+    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
+    if stored is None:
+        keep, going = [], list(have)
+    else:
+        named = set(stored)
+        keep = [a for a in have if a.get('generatedFilename') not in named]
+        going = [a for a in have if a.get('generatedFilename') in named]
+    ndt['attachments'] = keep
+    # Nothing is being added, and Merit reads this as what is new.
+    ndt['filesToSave'] = []
     _also_delete(out, going)
     return _as_update(out)
 
@@ -443,20 +409,25 @@ def _as_update(body: Dict) -> Dict:
 
 
 def would_go(inspection: Dict,
-             stored: Optional[List[str]] = None) -> List[Tuple[str, Dict]]:
+             stored: Optional[List[str]] = None) -> List[Dict]:
     """
-    Which attachments a removal would take off, by name, and from which end.
+    Which attachments a removal would take off, by name.
 
     Worked out before anything is sent, so the screen can show exactly what
     is about to be lost. A count is not enough for this: taking a file off
     somebody's inspection is not undone by pressing something else.
     """
-    have = held_in(inspection)
+    part = (_body(inspection).get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return []
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return []
+    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
     if stored is None:
         return have
     going = set(stored)
-    return [(home, a) for home, a in have
-            if a.get('generatedFilename') in going]
+    return [a for a in have if a.get('generatedFilename') in going]
 
 
 def attachment(original: str, generated: str, size: int) -> Dict:

@@ -592,11 +592,9 @@ def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
             'joint': placed.joint.id,
             'inspection': picked,
             'stored': stored,
-            'names': [(str(a.get('originalFilename')
-                           or a.get('generatedFilename') or '?')
-                       + ('' if home == filing.COMPONENT
-                          else f' ({filing.said_where(home)})'))
-                      for home, a in going],
+            'names': [str(a.get('originalFilename')
+                          or a.get('generatedFilename') or '?')
+                      for a in going],
         })
     return out
 
@@ -751,13 +749,7 @@ def rows_html(state: dict) -> str:
             f'{" disabled" if done or where is None else ""}>'
             f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
             f'</span>'
-            + (f'<button type="button" class="ndt-file-id" '
-               f'data-ndt-riser="{report._esc(joint.id)}" '
-               f'title="Change which Merit joint this is">'
-               f'{report._esc(shown)}</button>'
-               if on_rig and state.get('risers') else
-               f'<span class="ndt-file-id">{report._esc(shown)}</span>')
-            + '</label>'
+            f'<span class="ndt-file-id">{report._esc(shown)}</span></label>'
             f'<span class="ndt-file-n">{joint.files} '
             f'file{"" if joint.files == 1 else "s"}</span>'
             f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
@@ -786,6 +778,8 @@ def _where(state: dict, where: Optional[filing.Candidate],
     said = {'unread': ' · not checked',
             'empty': ' · NDT empty',
             'holds': _holds(where)}[tone]
+    if tone == 'empty' and where.already:
+        said += f' · {where.already} elsewhere on it'
     return (f'<button type="button" class="ndt-file-where {tone}" '
             f'data-ndt-where="{report._esc(joint_id)}" '
             f'title="Click to see what is on this inspection">'
@@ -802,18 +796,12 @@ def _holds(where: filing.Candidate) -> str:
     campaign going up twice, and the difference is not knowable from a count
     of files elsewhere on the record.
     """
-    if not where.already:
-        return ''
-    said = (f' · {where.already} file'
-            f'{"" if where.already == 1 else "s"} already in NDT')
-    # Where "in NDT" means any of the three ends. The ones not under the
-    # main tube are said, because that is where this tool writes and the
-    # difference is whether the next filing joins them or sits beside them.
-    other = where.already - where.already_here
-    if other:
-        said += (f', {other} of {"it" if where.already == 1 else "them"} '
-                 'under the box or pin end')
-    return said
+    if where.already_here:
+        return (f' · {where.already_here} file'
+                f'{"" if where.already_here == 1 else "s"} already in NDT')
+    if where.already:
+        return f' · {where.already} elsewhere on it'
+    return ''
 
 
 def _looked(state: dict, where: Optional[filing.Candidate]) -> str:
@@ -828,9 +816,7 @@ def _looked(state: dict, where: Optional[filing.Candidate]) -> str:
         return ''
     if not read_yet(state, where.id):
         return 'unread'
-    # Any end. "NDT empty" over a CSV filed under the box end was the tool
-    # answering a narrower question than the one being asked.
-    return 'holds' if where.already else 'empty'
+    return 'holds' if where.already_here else 'empty'
 
 
 def _said(done: Optional[filing.Outcome]) -> str:

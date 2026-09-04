@@ -287,7 +287,35 @@ def detail(placed, joint: gather.Joint) -> str:
     return ('<div class="ndt-jopen"><table>'
             '<thead><tr><th>Line</th><th>Scan file</th>'
             '<th>Data export</th></tr></thead><tbody>'
-            + ''.join(lines) + '</tbody></table>' + typed + '</div>')
+            + ''.join(lines) + '</tbody></table>' + typed
+            + _on_merit(placed, joint) + '</div>')
+
+
+def _on_merit(placed, joint: gather.Joint) -> str:
+    """
+    Which Merit joint this pile is filed against, and the way to say it is
+    the wrong one.
+
+    In the opened joint, because that is where somebody is looking at what
+    the files say and can see the name does not fit. The only way to move a
+    joint used to be on the list of joints the roster could not place, so a
+    joint placed confidently and wrongly -- the filenames said 083, Merit
+    meant 109 -- had nowhere to be corrected, and its files went onto the
+    wrong inspection with nothing to be done.
+    """
+    if getattr(placed, 'placed', False) and placed.riser is not None:
+        riser = placed.riser
+        who = _esc(riser.number or riser.id)
+        if riser.serial:
+            who += f' <span class="ndt-dim">({_esc(riser.serial)})</span>'
+        said = f'On Merit joint <b>{who}</b>.'
+        ask = 'Not this joint? Change it'
+    else:
+        said = 'Not on a chosen rig, so it has nowhere to be filed.'
+        ask = 'Which joint is it?'
+    return (f'<div class="ndt-jfoot"><span>{said}</span>'
+            f'<button type="button" class="ndt-act" '
+            f'data-ndt-riser="{_esc(joint.id)}">{ask}</button></div>')
 
 
 def _scans_of(piece) -> List[str]:
