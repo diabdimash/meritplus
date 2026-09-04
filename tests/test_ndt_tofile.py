@@ -1024,3 +1024,98 @@ def test_every_button_the_slot_draws_is_listened_for():
     for name in drawn:
         assert f"ndt_{name}'" in where, name
         assert f'data-ndt-{name}' in look.WIRING, name
+
+
+# -- what a joint is called, and whether it has been looked at -------------
+
+def test_the_run_line_names_a_joint_as_the_row_does():
+    """
+    The row said 109 and the run line said NOB-VAK-DDS2-083, and somebody
+    reading both had to work out they were the same joint. One rule now,
+    and this is it.
+    """
+    on_rig = placed(WHOLE, number='109')
+    assert tofile.shown_as(on_rig) == '109'
+    loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
+                            placed=False, riser=None)
+    assert tofile.shown_as(loose) == 'AMS-001'
+
+
+def test_a_rig_joint_with_no_number_falls_back_to_its_id():
+    bare = placed(WHOLE, number='')
+    assert tofile.shown_as(bare) == 'AMS-001'
+
+
+def test_a_picked_inspection_counts_as_somewhere_to_go():
+    """
+    It said "0 of 2 joints have somewhere to go" above two rows that each
+    named where they were going, because it counted suggestions and the
+    inspections had been picked by hand.
+    """
+    joint = placed(WHOLE)
+    state = {'shown': [joint], 'inspections': [inspection('i-1')],
+             'pick': {'AMS-001': 'i-1'}}
+    said = tofile._found_note(state, state['inspections'])
+    assert '1 of 1 joints have somewhere to go' in said
+
+
+def test_the_reader_does_not_start_while_a_run_is_writing():
+    """
+    It would fetch an inspection the run is about to change and store the
+    old shape after the run has dropped it, and the row would be wrong in
+    exactly the way it was wrong before.
+    """
+    from features.ndt import page
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'busy': 'send'}
+    page._read_them(state)
+    assert not state.get('reading')
+
+
+def test_the_reader_started_from_a_draw_does_not_draw_back():
+    """
+    Drawing the filing panel from inside the draw that is building it
+    re-enters it. Quiet, it sets the reading state and leaves the draw under
+    way to render it.
+    """
+    from features.ndt import page
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    drew = []
+    was_draw, was_task = page._draw_filing, page.asyncio.create_task
+    page._draw_filing = lambda st: drew.append(1)
+    page.asyncio.create_task = lambda coro: coro.close()
+    try:
+        page._read_them(state, quiet=True)
+    finally:
+        page._draw_filing, page.asyncio.create_task = was_draw, was_task
+    assert state.get('reading') is True
+    assert drew == []
+
+
+def test_the_reader_is_asked_from_every_draw():
+    """
+    It used to run once, after the search, and never again: a joint placed
+    afterwards or an inspection picked afterwards sat at "not checked" until
+    somebody clicked it. The guard makes asking cheap, so every draw asks.
+    """
+    import inspect
+    from features.ndt import page
+    body = inspect.getsource(page._draw)
+    assert '_read_them(state, quiet=True)' in body
+    # And before the panels, so the reading state is set when they draw it.
+    assert body.index('_read_them(state, quiet=True)') \
+        < body.index('_headline(state, found)')
+
+
+def test_the_unread_note_says_unread_rather_than_unreadable():
+    """
+    It counts the ones nobody has read. A read that fails is remembered as
+    read so the loop does not come back to it for ever, so "could not be
+    read" was never what this measured, and it sent somebody looking for a
+    fault in Merit.
+    """
+    import inspect
+    from features.ndt import page
+    body = inspect.getsource(page._unread_note)
+    assert 'not been read yet' in body
+    assert 'could not be' not in body.split('"""')[-1]

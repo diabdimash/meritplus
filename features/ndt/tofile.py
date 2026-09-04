@@ -243,8 +243,13 @@ def _found_note(state: dict, rows: List) -> str:
     if not rows:
         return ('No ad hoc or major inspections found. Only those two kinds '
                 'take NDT files.')
-    placed = sum(1 for j in suggest(state).values() if j)
+    # Counted by what each joint is actually headed for, which includes an
+    # inspection somebody picked by hand. Counting suggestions alone said
+    # "0 of 2 joints have somewhere to go" above two rows that each named
+    # where they were going.
     here = len(joints_here(state))
+    placed = sum(1 for m in joints_here(state)
+                 if chosen_for(state, m.joint.id))
     return (f'{len(rows)} inspection{"" if len(rows) == 1 else "s"} found. '
             f'{placed} of {here} joints have somewhere to go.')
 
@@ -688,6 +693,20 @@ async def confirm(state: dict, email: str, password: str):
     return got, ''
 
 
+def shown_as(placed) -> str:
+    """
+    What a joint is called on the screen: the Merit number where it is on a
+    rig, the gathered id where it is not.
+
+    One rule, because there were two. The row said 109 and the run line said
+    NOB-VAK-DDS2-083, and somebody reading both had to work out they were
+    the same joint.
+    """
+    if getattr(placed, 'placed', False) and placed.riser is not None:
+        return str(placed.riser.number or placed.joint.id)
+    return str(placed.joint.id)
+
+
 def rows_html(state: dict) -> str:
     """
     The joints, where each is going, and what happened to it.
@@ -719,7 +738,7 @@ def rows_html(state: dict) -> str:
         where = next((c for c in offered.get(joint.id, []) if c.id == picked),
                      None)
         on_rig = getattr(placed, 'placed', False)
-        shown = (placed.riser.number or joint.id) if on_rig else joint.id
+        shown = shown_as(placed)
         owed = _owed(joint)
         out.append(
             f'<div class="ndt-file-row{" done" if done else ""}" '

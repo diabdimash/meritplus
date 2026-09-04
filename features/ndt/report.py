@@ -1749,6 +1749,35 @@ WIRING = """
       var one = files.get(job.path);
       heft += (one && one.size) || 0;
     });
+
+    /* What each worker has in the air, so the line adds them up. Six files
+       going at once and each reporting only itself made the figure flick
+       between them and sit at one file's size after both had left. */
+    var flying = {};
+    /* Files the browser has finished sending that Merit has not yet taken.
+       The browser can see its own leg and nothing of the next one: the file
+       goes to this server, is spooled, and only then goes up to Merit, and
+       that second leg is where the time goes. Without a word for it the line
+       froze at "176 MB of 350 MB" for a minute and read as stuck. */
+    var handed = 0;
+
+    function lineSoFar(job) {
+      var inAir = 0;
+      Object.keys(flying).forEach(function (k) { inAir += flying[k]; });
+      var far = bytes + inAir;
+      var secs = (Date.now() - began) / 1000;
+      var words = job.joint.joint + ' (joint ' + (job.at + 1) + ' of '
+        + plan.length + ') - ' + done + ' of ' + whole + ' files, '
+        + megabytes(far) + (heft ? ' of ' + megabytes(heft) : '')
+        + (secs > 2 ? ' at ' + (far / 1048576 / secs).toFixed(1) + ' MB/s'
+                    : '');
+      if (handed > 0) {
+        words += ' - ' + handed + ' sent, waiting for Merit to take '
+          + (handed === 1 ? 'it' : 'them');
+      }
+      saySoFar(words, heft ? far / heft * 100
+                           : done / Math.max(whole, 1) * 100);
+    }
     function rate() {
       var secs = (Date.now() - began) / 1000;
       return {mb: Math.round(bytes / 1048576),
@@ -1766,18 +1795,18 @@ WIRING = """
         /* Bytes across the whole run, not this file, so the bar keeps
            meaning the same thing whether it is moving between files or
            inside one. */
+        var size = (files.get(job.path) || {}).size || 0;
+        var wasHanded = false;
         var got = await sendOne(job.joint.token, job.path, function (up) {
-          var far = bytes + up;
-          var secs = (Date.now() - began) / 1000;
-          saySoFar(
-            job.joint.joint + ' (joint ' + (job.at + 1) + ' of '
-            + plan.length + ') - ' + done + ' of ' + whole + ' files, '
-            + megabytes(far) + (heft ? ' of ' + megabytes(heft) : '')
-            + (secs > 2
-               ? ' at ' + (far / 1048576 / secs).toFixed(1) + ' MB/s'
-               : ''),
-            heft ? far / heft * 100 : done / Math.max(whole, 1) * 100);
+          flying[job.path] = up;
+          if (!wasHanded && size && up >= size) {
+            wasHanded = true;
+            handed += 1;
+          }
+          lineSoFar(job);
         });
+        delete flying[job.path];
+        if (wasHanded) { handed -= 1; }
         if (!got.ok) {
           if (!trouble[job.at]) {
             trouble[job.at] = got.said;

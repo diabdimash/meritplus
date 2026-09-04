@@ -77,3 +77,23 @@ def test_the_bar_is_weighed_by_bytes_rather_than_counted_by_files():
     """
     assert 'var heft = 0;' in report.WIRING
     assert 'heft ? far / heft * 100' in report.WIRING
+
+
+def test_the_line_adds_up_every_file_in_the_air():
+    """
+    Six files going at once and each reporting only itself made the figure
+    flick between them and sit at one file's size after both had left.
+    """
+    assert 'var flying = {};' in report.WIRING
+    assert 'flying[job.path] = up;' in report.WIRING
+    assert 'delete flying[job.path];' in report.WIRING
+
+
+def test_the_merit_leg_has_a_name():
+    """
+    The browser can see its own leg and nothing of the next one. Without a
+    word for it the line froze at "176 MB of 350 MB" for a minute and read
+    as stuck, when the file was on its way from this server to Merit.
+    """
+    assert 'waiting for Merit to take' in report.WIRING
+    assert 'var handed = 0;' in report.WIRING

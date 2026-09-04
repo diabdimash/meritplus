@@ -885,6 +885,11 @@ def _draw(state: dict):
             and (state.get('window') or 'latest') != 'range':
         _look_for_inspections(state, again=False, quiet=True)
 
+    # Before the panels are drawn, so the reading state is already set when
+    # the filing panel says whether it is reading. After them, the panel
+    # would say "not read yet" for the length of the first batch.
+    _read_them(state, quiet=True)
+
     holder = state.get('answer')
     if holder is None:
         return
@@ -1697,10 +1702,14 @@ def _unread_note(state: dict):
                 f'already on these inspections... {whole - left} of {whole}'
                 '</span></div>')
         return
+    # "Could not be read" was wrong: this counts the ones nobody has read,
+    # and a read that fails is remembered as read so the loop does not come
+    # back to it for ever. The two are different, and the wrong one sent
+    # somebody looking for a fault in Merit.
     ui.html('<div class="ndt-warn quiet">'
-            f'{left} of the inspections these are headed for could not be '
-            'read, so what is in their NDT sections is not known. Open one '
-            'to look.</div>')
+            f'{left} of the inspections these are headed for '
+            f'{"has" if left == 1 else "have"} not been read yet, so what is '
+            'in their NDT sections is not known. Open one to look.</div>')
 
 
 def _occupied_note(state: dict):
@@ -2063,7 +2072,7 @@ def _say(state: dict, words: str, bad: bool = False):
     _draw(state)
 
 
-def _read_them(state: dict, only: str = ''):
+def _read_them(state: dict, only: str = '', quiet: bool = False):
     """
     Read what is on these inspections, without being asked to.
 
@@ -2073,14 +2082,29 @@ def _read_them(state: dict, only: str = ''):
 
     Guarded against starting twice: a draw happens for all sorts of reasons
     and every one of them would otherwise start another loop.
+
+    Started from every draw, not only after a search. It used to run once,
+    when the inspections came back, and never again -- so a joint placed on
+    a rig afterwards, or an inspection picked by hand afterwards, sat at
+    "not checked" until somebody clicked it. The guard makes this cheap:
+    with nothing new to read it returns at once.
+
+    Not while a run is writing. The reader would fetch an inspection the run
+    is about to change and store the old shape after the run has dropped it,
+    and the row would be wrong in the way it was wrong before.
+
+    `quiet` when the caller is a draw already in progress: drawing the
+    filing panel from inside the draw that is building it re-enters it. The
+    draw under way renders the reading state anyway, having just been told.
     """
-    if state.get('reading'):
+    if state.get('reading') or state.get('busy'):
         return
     ids = [only] if only else tofile.still_to_read(state)
     if not ids:
         return
     state['reading'] = True
-    _draw_filing(state)
+    if not quiet:
+        _draw_filing(state)
 
     async def go():
         try:
@@ -2263,7 +2287,11 @@ def _send_ticked(state: dict):
         run = tofile.open_run(state, placed)
         if run is None:
             continue
-        plan.append({'token': run.token, 'joint': placed.joint.id,
+        # Named as the row names it: the Merit number where the joint is on
+        # a rig, the gathered id where it is not. The run line said
+        # NOB-VAK-DDS2-083 while the row above it said 109, and somebody
+        # reading both had to work out they were the same joint.
+        plan.append({'token': run.token, 'joint': tofile.shown_as(placed),
                      'paths': run.wanted})
     if not plan:
         _say(state, 'Nothing is ticked that has any files to send.', bad=True)
