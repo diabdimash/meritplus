@@ -478,6 +478,14 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
     finally:
         carry.carrier.close(token)
     state.setdefault('filed', {})[run.joint_id] = out
+    if out.ok:
+        # What was on that inspection is not what is on it now. Kept, the
+        # copy read before the filing had the row still saying "NDT empty"
+        # about an inspection the file had just gone onto, and the removal
+        # tool reading the same stale copy could not see the files it had
+        # itself just put there -- so the undo did not offer the joint it
+        # was written for.
+        (state.get('detail') or {}).pop(run.inspection_id, None)
     return out
 
 

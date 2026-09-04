@@ -1632,40 +1632,82 @@ WIRING = """
     window.ndtStop = true;
   };
 
-  async function sendOne(token, path) {
-    var files = window.ndtFiles || new Map();
-    var file = files.get(path);
-    if (!file) {
-      return {ok: false, said: 'This file is no longer in the browser: '
-              + path + '. Drop the folder again.'};
-    }
-    var form = new FormData();
-    form.append('token', token);
-    form.append('path', path);
-    form.append('size', String(file.size || 0));
-    form.append('file', file, file.name);
+  /* What the run line says while a file is in the air.
 
-    /* A stuck request is answered rather than waited on for ever, which is
-       what left a run looking hung with nothing to read. */
-    var giveUp = new AbortController();
-    var timer = setTimeout(function () { giveUp.abort(); }, PATIENCE);
-    try {
-      var answer = await fetch('/ndt/file',
-                               {method: 'POST', body: form,
-                                signal: giveUp.signal});
-      var said = await answer.json().catch(function () { return {}; });
-      if (!answer.ok || !said.ok) {
-        return {ok: false, said: (said && said.said)
-                || ('Merit refused ' + path)};
+     Written straight into the element rather than sent to the server. The
+     server owns this line between files and the browser owns it during one,
+     which costs no round trip: progress ticks down the same connection the
+     files are going up is how a run reported itself to a standstill once
+     already. */
+  function saySoFar(words, per) {
+    var run = document.querySelector('.ndt-run');
+    if (!run) { return; }
+    var said = run.querySelector('span');
+    if (said) { said.textContent = words; }
+    var bar = run.querySelector('.ndt-run-bar > i');
+    if (bar) { bar.style.width = Math.max(0, Math.min(100, per)) + '%'; }
+  }
+
+  function megabytes(n) {
+    return n >= 1048576 ? (n / 1048576).toFixed(0) + ' MB'
+                        : Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+
+  /* XHR rather than fetch, for one reason: fetch cannot say how much of a
+     request body has gone.
+
+     A campaign of one file therefore had no progress at all. The line read
+     "Starting: 1 joint, 1 file" for the whole upload and then jumped to
+     done, which reads as a tool that has hung -- and a 250 MB scan is
+     minutes of it. `xhr.upload.onprogress` gives the bytes as they go, so
+     the line moves inside a file as well as between them. */
+  function sendOne(token, path, watch) {
+    return new Promise(function (done) {
+      var files = window.ndtFiles || new Map();
+      var file = files.get(path);
+      if (!file) {
+        done({ok: false, said: 'This file is no longer in the browser: '
+              + path + '. Drop the folder again.'});
+        return;
       }
-      return {ok: true};
-    } catch (err) {
-      return {ok: false, said: (err && err.name === 'AbortError')
-              ? ('Gave up on ' + path + ' after ten minutes.')
-              : ('The upload was cut off at ' + path)};
-    } finally {
-      clearTimeout(timer);
-    }
+      if (window.ndtStop) { done({ok: false, said: 'Stopped'}); return; }
+
+      var form = new FormData();
+      form.append('token', token);
+      form.append('path', path);
+      form.append('size', String(file.size || 0));
+      form.append('file', file, file.name);
+
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', '/ndt/file', true);
+      /* A stuck request is answered rather than waited on for ever, which is
+         what left a run looking hung with nothing to read. */
+      xhr.timeout = PATIENCE;
+      if (watch) {
+        xhr.upload.onprogress = function (e) {
+          if (e.lengthComputable) { watch(e.loaded); }
+        };
+      }
+      xhr.onload = function () {
+        var said = {};
+        try { said = JSON.parse(xhr.responseText || '{}'); } catch (err) { }
+        if (xhr.status < 200 || xhr.status >= 300 || !said.ok) {
+          done({ok: false, said: said.said || ('Merit refused ' + path)});
+          return;
+        }
+        done({ok: true});
+      };
+      xhr.ontimeout = function () {
+        done({ok: false, said: 'Gave up on ' + path + ' after ten minutes.'});
+      };
+      xhr.onerror = function () {
+        done({ok: false, said: 'The upload was cut off at ' + path});
+      };
+      xhr.onabort = function () {
+        done({ok: false, said: 'Stopped at ' + path});
+      };
+      xhr.send(form);
+    });
   }
 
   window.ndtFileAll = async function (plan) {
@@ -1699,6 +1741,14 @@ WIRING = """
        screen settles it rather than another guess. */
     var began = Date.now(), bytes = 0;
     var files = window.ndtFiles || new Map();
+    /* Weighed up front. Counting files makes a bar that sits still through a
+       250 MB scan and then jumps a third, which is worse than no bar: it
+       says the run is stuck at the moment it is working hardest. */
+    var heft = 0;
+    jobs.forEach(function (job) {
+      var one = files.get(job.path);
+      heft += (one && one.size) || 0;
+    });
     function rate() {
       var secs = (Date.now() - began) / 1000;
       return {mb: Math.round(bytes / 1048576),
@@ -1713,7 +1763,21 @@ WIRING = """
         var job = jobs[mine];
         if (trouble[job.at]) { continue; }   // this joint is already lost
 
-        var got = await sendOne(job.joint.token, job.path);
+        /* Bytes across the whole run, not this file, so the bar keeps
+           meaning the same thing whether it is moving between files or
+           inside one. */
+        var got = await sendOne(job.joint.token, job.path, function (up) {
+          var far = bytes + up;
+          var secs = (Date.now() - began) / 1000;
+          saySoFar(
+            job.joint.joint + ' (joint ' + (job.at + 1) + ' of '
+            + plan.length + ') - ' + done + ' of ' + whole + ' files, '
+            + megabytes(far) + (heft ? ' of ' + megabytes(heft) : '')
+            + (secs > 2
+               ? ' at ' + (far / 1048576 / secs).toFixed(1) + ' MB/s'
+               : ''),
+            heft ? far / heft * 100 : done / Math.max(whole, 1) * 100);
+        });
         if (!got.ok) {
           if (!trouble[job.at]) {
             trouble[job.at] = got.said;
@@ -1731,7 +1795,9 @@ WIRING = """
         emitEvent('ndt_run_on',
                   {joint: job.joint.joint, jointAt: job.at + 1,
                    joints: plan.length, done: done, whole: whole,
-                   mb: how.mb, rate: how.rate});
+                   mb: how.mb, rate: how.rate,
+                   at: heft ? Math.round(bytes / heft * 100)
+                            : Math.round(done / Math.max(whole, 1) * 100)});
 
         /* The moment a joint's last file lands, wherever the run has got
            to. Its record is written while the rest is still going up. */

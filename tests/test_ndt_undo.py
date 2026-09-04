@@ -621,3 +621,84 @@ def test_the_dialog_says_which_of_the_two_it_is():
     assert '1 joint you have ticked' in page._remove_aim(1)
     assert '3 joints you have ticked' in page._remove_aim(3)
     assert 'every joint here' in page._remove_aim(0)
+
+
+# ------------------------------- what is on an inspection after a filing
+
+def test_a_filed_inspection_is_read_again_rather_than_remembered_wrong():
+    """
+    The row said "NDT empty" about an inspection a file had just gone onto,
+    and the removal tool reading the same stale copy could not see the files
+    it had itself just put there -- so the undo did not offer the joint it
+    was written for.
+
+    Both were one cache: what was read before the filing, kept after it.
+    """
+    import asyncio
+    from features.ndt import carry, sending as sending_mod
+
+    run = carry.Run('tok', 'AMS-001', 'i-1', ['a.scn'])
+    run.stored = {'a.scn': 'stored-1.scn'}
+
+    class Api:
+        def __init__(self, auth): pass
+        def get_inspection_detail(self, ident): return copy.deepcopy(HELD)
+
+    state = {'detail': {'i-1': copy.deepcopy(HELD)},
+             'ready': {'AMS-001': SimpleNamespace(
+                 joint_id='AMS-001', inspection_id='i-1',
+                 files=[('a.scn', 'AMS-001-MW.scn')])},
+             'sizes': {'a.scn': 10}}
+
+    was_get, was_api = carry.carrier.get, tofile.MeritAPIClient
+    was_close, was_auth = carry.carrier.close, tofile.session.get_auth
+    was_finish = sending_mod.finish
+    good = filing.Outcome('AMS-001', 'i-1', stored=['stored-1.scn'])
+    good.steps.append(filing.Step('saved the inspection', True))
+    carry.carrier.get = lambda t: run
+    carry.carrier.close = lambda t: None
+    tofile.MeritAPIClient = Api
+    tofile.session.get_auth = lambda: None
+    sending_mod.finish = lambda api, held, r, ready, sizes: good
+    try:
+        out = asyncio.run(tofile.write_record(state, 'tok'))
+    finally:
+        carry.carrier.get, carry.carrier.close = was_get, was_close
+        tofile.MeritAPIClient, tofile.session.get_auth = was_api, was_auth
+        sending_mod.finish = was_finish
+
+    assert out.ok
+    assert 'i-1' not in state['detail'], 'what was on it is stale now'
+    assert not tofile.read_yet(state, 'i-1'), 'so the rows look again'
+
+
+def test_a_filing_merit_refused_keeps_what_was_read():
+    """Nothing changed on Merit, so nothing is stale. Re-reading it would be
+    one more call for the same answer."""
+    import asyncio
+    from features.ndt import carry, sending as sending_mod
+
+    run = carry.Run('tok', 'AMS-001', 'i-1', ['a.scn'])
+    run.stored = {'a.scn': 'stored-1.scn'}
+    state = {'detail': {'i-1': copy.deepcopy(HELD)},
+             'ready': {'AMS-001': SimpleNamespace(
+                 joint_id='AMS-001', inspection_id='i-1',
+                 files=[('a.scn', 'AMS-001-MW.scn')])}}
+
+    bad = filing.Outcome('AMS-001', 'i-1')
+    bad.steps.append(filing.Step('saved the inspection', False, 'refused'))
+    was = (carry.carrier.get, carry.carrier.close, tofile.MeritAPIClient,
+           tofile.session.get_auth, sending_mod.finish)
+    carry.carrier.get = lambda t: run
+    carry.carrier.close = lambda t: None
+    tofile.MeritAPIClient = lambda auth: SimpleNamespace(
+        get_inspection_detail=lambda i: copy.deepcopy(HELD))
+    tofile.session.get_auth = lambda: None
+    sending_mod.finish = lambda *a, **k: bad
+    try:
+        asyncio.run(tofile.write_record(state, 'tok'))
+    finally:
+        (carry.carrier.get, carry.carrier.close, tofile.MeritAPIClient,
+         tofile.session.get_auth, sending_mod.finish) = was
+
+    assert 'i-1' in state['detail']

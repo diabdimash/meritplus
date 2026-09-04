@@ -2423,6 +2423,9 @@ def _do_remove(state: dict):
             said += (f' {len(bad)} did not go: '
                      + (first.said if first else 'no reason given'))
         _say(state, said, bad=bool(bad))
+        # Same reason as a filing: what was on those inspections is not what
+        # is on them now, so the rows are told to look again.
+        _read_them(state)
 
     asyncio.create_task(go())
 
@@ -2459,6 +2462,7 @@ def _run_stopped(state: dict, said):
         'the joints not reached are still ticked, so sending again carries '
         'on from here.')
     _draw(state)
+    _read_them(state)
 
 
 def _run_all(state: dict, said):
@@ -2468,6 +2472,10 @@ def _run_all(state: dict, said):
     state['stopping'] = False
     state['file_note'] = _run_over(state)
     _draw(state)
+    # The inspections just written to were dropped from the read pile, being
+    # no longer what we last read. Read again, so the rows say what is on
+    # them now rather than what was on them before the run.
+    _read_them(state)
 
 
 def _run_over(state: dict) -> str:
@@ -2504,7 +2512,10 @@ def _run_on(state: dict, said):
         return
     state['bar_at'] = now
     running = state.get('running') or {}
-    running['at'] = int(done / max(whole, 1) * 100)
+    # By weight where the browser could weigh it. Files counted equally makes
+    # a bar that sits still through a 250 MB scan and then jumps a third.
+    running['at'] = int(said.get('at') if said.get('at') is not None
+                        else done / max(whole, 1) * 100)
     if state.get('stopping'):
         running['said'] = 'Stopping after the file that is going now...'
     else:
