@@ -1775,8 +1775,13 @@ WIRING = """
        that second leg is where the time goes. Without a word for it the line
        froze at "176 MB of 350 MB" for a minute and read as stuck. */
     var handed = 0;
+    /* Seconds on the clock while Merit has a file, ticking in the browser.
+       "Waiting for Merit to take it" said the same thing at five seconds and
+       at five minutes, and only the number tells slow from stuck. */
+    var handedAt = 0, ticking = null, lastJob = null;
 
     function lineSoFar(job) {
+      lastJob = job;
       var inAir = 0;
       Object.keys(flying).forEach(function (k) { inAir += flying[k]; });
       var far = bytes + inAir;
@@ -1788,7 +1793,8 @@ WIRING = """
                     : '');
       if (handed > 0) {
         words += ' - ' + handed + ' sent, waiting for Merit to take '
-          + (handed === 1 ? 'it' : 'them');
+          + (handed === 1 ? 'it' : 'them')
+          + ' (' + Math.round((Date.now() - handedAt) / 1000) + ' s)';
       }
       saySoFar(words, heft ? far / heft * 100
                            : done / Math.max(whole, 1) * 100);
@@ -1817,11 +1823,22 @@ WIRING = """
           if (!wasHanded && size && up >= size) {
             wasHanded = true;
             handed += 1;
+            if (handed === 1) {
+              handedAt = Date.now();
+              ticking = setInterval(function () {
+                if (lastJob) { lineSoFar(lastJob); }
+              }, 1000);
+            }
           }
           lineSoFar(job);
         });
         delete flying[job.path];
-        if (wasHanded) { handed -= 1; }
+        if (wasHanded) {
+          handed -= 1;
+          if (handed === 0 && ticking) {
+            clearInterval(ticking); ticking = null;
+          }
+        }
         if (!got.ok) {
           if (!trouble[job.at]) {
             trouble[job.at] = got.said;
@@ -1857,6 +1874,7 @@ WIRING = """
       crew.push(worker());
     }
     await Promise.all(crew);
+    if (ticking) { clearInterval(ticking); ticking = null; }
 
     if (window.ndtStop) {
       emitEvent('ndt_run_stopped', {joints: filed, files: done});

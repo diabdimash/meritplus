@@ -51,6 +51,20 @@ def _stamp(moment: Optional[datetime]) -> Optional[int]:
     return int(moment.timestamp()) if moment else None
 
 
+def _patience_for(weight: int) -> int:
+    """
+    How long to wait for Merit to answer an upload of this many bytes.
+
+    A flat thirty seconds is the read timeout for everything else and it is
+    wrong for this: Merit takes a 175 MB scan at whatever rate its storage
+    allows and answers only once it has the lot. Half a megabyte a second is
+    allowed for, plus a minute for the answer itself. Generous on purpose,
+    because a timeout here does not fail the file -- it sends the whole
+    thing again.
+    """
+    return max(120, 60 + int(weight) // (512 * 1024))
+
+
 def _multipart(name: str, blob):
     """
     One file as a multipart body, on disk, ready to be streamed.
@@ -462,19 +476,30 @@ class MeritAPIClient:
             logger.error(f"Nothing to upload for {name}")
             return None
         envelope, kind = body
+        envelope.seek(0, 2)
+        weight = envelope.tell()
+        envelope.seek(0)
+        # Said at both ends, with the size and the time, because this is the
+        # leg nothing else can see. The browser watches its own bytes reach
+        # this server and then waits; whether Merit is slow or stuck is only
+        # knowable from here.
+        began = time.monotonic()
+        logger.info(f"Sending {name} to Merit, {weight / 1048576:.0f} MB")
         try:
             response = self._make_request(
                 'POST', f"{self.base_url}/inspectionFiles",
                 headers={**headers, 'Content-Type': kind},
-                data=envelope)
+                data=envelope,
+                timeout=(settings.REQUEST_TIMEOUT, _patience_for(weight)))
         finally:
             envelope.close()
+        took = time.monotonic() - began
 
         # `is None`: a 500 response is falsy, so the old reading logged
         # "no response" for a refusal Merit had explained.
         if response is None or response.status_code not in (200, 201):
             logger.error(
-                f"Upload of {name} failed: "
+                f"Upload of {name} failed after {took:.0f} s: "
                 + ('no response' if response is None else
                    f'{response.status_code} {_reason(response)}'.strip()))
             return None
@@ -494,6 +519,8 @@ class MeritAPIClient:
         if not stored:
             logger.error(f"Merit took {name} but named no stored copy")
             return None
+        logger.info(f"Merit took {name} in {took:.0f} s, "
+                    f"{weight / 1048576 / max(took, 0.001):.1f} MB/s")
         return str(stored)
 
     def save_inspection(self, inspection: Dict) -> Tuple[bool, str]:
@@ -760,6 +787,14 @@ class MeritAPIClient:
 
         for attempt in range(tries):
             try:
+                # A body that is a file is rewound for every attempt after
+                # the first. A retry used to send it from wherever the last
+                # attempt had left it, which for a scan was the end: a
+                # timeout on a 175 MB upload was followed by two more
+                # attempts that each sent nothing at all.
+                body = kwargs.get('data')
+                if attempt and hasattr(body, 'seek'):
+                    body.seek(0)
                 # Timed around the request only. Retries are timed with it,
                 # on purpose: three attempts at a sick endpoint really did
                 # cost that, and averaging it away would hide the reason a
