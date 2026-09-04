@@ -504,6 +504,98 @@ def confirmed(state: dict) -> List[str]:
     return out
 
 
+def filed_here(state: dict) -> Dict[str, List[str]]:
+    """
+    What this session put on each inspection, by the name Merit stored it
+    under.
+
+    Kept from the run itself rather than worked out from the record, because
+    only the run knows which of an inspection's files it was responsible for.
+    That is what makes an undo precise instead of a clear-out.
+    """
+    out: Dict[str, List[str]] = {}
+    for done in (state.get('filed') or {}).values():
+        if done.ok and done.stored:
+            out.setdefault(done.inspection_id, []).extend(done.stored)
+    return out
+
+
+def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
+    """
+    Every joint whose inspection has NDT files, and which files would go.
+
+    Named rather than counted. Taking a file off somebody's inspection is not
+    undone by pressing something else, so the screen has to say exactly what
+    is about to be lost before anybody presses anything.
+
+    `mine_only` is the difference between an undo and a clear-out: what this
+    session filed, or everything in the section whoever put it there. It is
+    asked rather than assumed, and the narrow one is what the screen offers
+    first.
+    """
+    ours = filed_here(state)
+    out = []
+    for placed in joints_here(state):
+        picked = chosen_for(state, placed.joint.id)
+        body = detail_of(state, picked) if picked else None
+        if not picked or body is None:
+            continue
+        stored = ours.get(picked) if mine_only else None
+        if mine_only and not stored:
+            continue
+        going = filing.would_go(body, stored)
+        if not going:
+            continue
+        out.append({
+            'joint': placed.joint.id,
+            'inspection': picked,
+            'stored': stored,
+            'names': [str(a.get('originalFilename')
+                          or a.get('generatedFilename') or '?')
+                      for a in going],
+        })
+    return out
+
+
+async def remove_from(state: dict, jobs: List[Dict]):
+    """
+    Take the named files off, one inspection at a time.
+
+    Fresh each time, like the filing: the record is read again at the moment
+    of writing, because writing back a copy read ten minutes ago would undo
+    whatever anyone else changed in between -- and that matters more here,
+    where the change is a removal.
+    """
+    import asyncio
+    auth = session.get_auth()
+    api = MeritAPIClient(auth)
+    out = []
+    for job in jobs:
+        ident = job['inspection']
+        try:
+            held = await asyncio.to_thread(
+                lambda i=ident: api.get_inspection_detail(i))
+            if not held:
+                raise RuntimeError('Merit would not give the inspection back')
+            done = await asyncio.to_thread(
+                lambda h=held, i=ident, st=job.get('stored'):
+                sending.take_off(api, h, i, st))
+        except Exception as exc:                              # noqa: BLE001
+            logger.error(f'Removing from {ident} failed: {exc}')
+            done = filing.Outcome(joint_id=job['joint'], inspection_id=ident,
+                                  steps=[filing.Step('remove', False,
+                                                     str(exc))])
+        done.joint_id = job['joint']
+        out.append(done)
+        # What was on it is no longer what we last read.
+        (state.get('detail') or {}).pop(ident, None)
+        # And the joint is no longer filed, so it can be sent again.
+        if done.ok:
+            (state.get('filed') or {}).pop(job['joint'], None)
+    forget_suggestions(state)
+    return out
+
+
 async def confirm_here(state: dict, ids: List[str]):
     """Confirm under the sign-in already in use."""
     import asyncio

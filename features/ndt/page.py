@@ -1462,6 +1462,8 @@ def _to_merit(state: dict):
                 + (' disabled' if busy else '') + '>'
                 + ('Looking...' if busy == 'inspections'
                    else 'Find inspections') + '</button>'
+                '<button type="button" class="ndt-only" data-ndt-takeoff'
+                + (' disabled' if busy else '') + '>Remove NDT files</button>'
                 '<button type="button" class="ndt-top-btn go" data-ndt-send'
                 + (' disabled' if busy else '') + '>'
                 + ('Sending...' if busy == 'send' else 'Send ticked joints')
@@ -1474,6 +1476,13 @@ def _to_merit(state: dict):
                 ui.html('<div class="ndt-busy"><span class="ndt-spinner">'
                         '</span><span>Asking Merit which inspections these '
                         'can go on...</span></div>')
+            elif busy == 'removing':
+                # No bytes move, but three calls an inspection over seventy of
+                # them is a long quiet minute, and a removal is not something
+                # to leave somebody wondering about.
+                ui.html('<div class="ndt-busy"><span class="ndt-spinner">'
+                        '</span><span>Taking files off the inspections and '
+                        'submitting them again...</span></div>')
             else:
                 said = state.get('file_note') or (
                     'Only ad hoc and major inspections take NDT files. Tick '
@@ -2104,6 +2113,126 @@ def _send_ticked(state: dict):
     ui.run_javascript(f'window.ndtFileAll({json.dumps(plan)})')
 
 
+def _ask_remove(state: dict, wide: bool = False):
+    """
+    What a removal would take off, named, before anything is taken.
+
+    Two scopes and the screen makes somebody choose: what this session filed,
+    which is the undo, or everything in the NDT section whoever put it there,
+    which is a clear-out. They are offered separately because they are
+    different things, and the narrow one is offered first.
+
+    A removal cannot be undone by pressing something else, so nothing here
+    happens on opening: it lists, and waits.
+    """
+    if state.get('busy'):
+        return
+    jobs = tofile.to_remove(state, mine_only=not wide)
+    state['removing'] = jobs
+    state['remove_wide'] = wide
+    files = sum(len(one['names']) for one in jobs)
+
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html(
+            '<div class="ndt-dlg-title">Remove NDT files from Merit</div>'
+            + f'<p class="ndt-dlg-said">{_remove_words(jobs, files, wide)}</p>'
+            + ('<p class="ndt-dlg-said ndt-said-bad">Everything in the NDT '
+               'section, including files this session did not put there.</p>'
+               if wide and jobs else '')
+            + _remove_list(jobs)
+            + '<div class="ndt-dlg-acts">'
+            + ('<button type="button" class="ndt-top-btn apart" '
+               'data-ndt-widen>Show everything in NDT</button>'
+               if not wide else
+               '<button type="button" class="ndt-top-btn apart" '
+               'data-ndt-narrow>Only what this session filed</button>')
+            + '<button type="button" class="ndt-top-btn" data-ndt-noapprove>'
+            'Cancel</button>'
+            + (f'<button type="button" class="ndt-top-btn go" '
+               f'data-ndt-doremove>Remove {files} file'
+               f'{"" if files == 1 else "s"}</button>' if jobs else '')
+            + '</div>')
+    state['approve_dialog'] = dialog
+    dialog.open()
+
+
+def _remove_words(jobs, files: int, wide: bool) -> str:
+    """
+    What this is about to do, in a sentence, before it does it.
+
+    Two ways of having nothing to remove, and they mean opposite things: an
+    empty narrow scope says this session has not filed anything here yet, and
+    an empty wide one says the inspections are bare. Saying "nothing to
+    remove" for both would leave somebody thinking the wide scope had already
+    been checked.
+    """
+    if not jobs and not wide:
+        return ('Nothing to remove: no inspection these joints are on has '
+                'NDT files this session put there. Files somebody else put '
+                'there are left alone unless you ask for them below.')
+    if not jobs:
+        return ('Nothing to remove: no inspection these joints are on has '
+                'anything in its NDT section.')
+    many = '' if files == 1 else 's'
+    those = '' if len(jobs) == 1 else 's'
+    return (f'This takes <b>{files} file{many}</b> off <b>{len(jobs)} '
+            f'inspection{those}</b>. Each is saved and submitted again '
+            'afterwards, so it wants confirming like any other change. It '
+            'cannot be undone from here.')
+
+
+def _remove_list(jobs) -> str:
+    """Every file that would go, under the joint it would go from."""
+    if not jobs:
+        return ''
+    out = []
+    for one in jobs:
+        out.append(
+            '<div class="ndt-where-row">'
+            f'<span class="ndt-where-head"><b>{report._esc(one["joint"])}</b>'
+            f' - {len(one["names"])} file'
+            f'{"" if len(one["names"]) == 1 else "s"}</span>'
+            '<ul class="ndt-where-files">'
+            + ''.join(f'<li>{report._esc(n)}</li>' for n in one['names'])
+            + '</ul></div>')
+    return '<div class="ndt-where-list gone">' + ''.join(out) + '</div>'
+
+
+def _do_remove(state: dict):
+    """Take them off, having said exactly which."""
+    jobs = state.get('removing') or []
+    if not jobs or state.get('busy'):
+        return
+    _shut_approver(state)
+    state['busy'] = 'removing'
+    state['result'] = ''
+    _draw(state)
+
+    async def go():
+        try:
+            got = await tofile.remove_from(state, jobs)
+        except Exception as exc:                              # noqa: BLE001
+            logger.error(f'Removing failed: {exc}')
+            state['busy'] = ''
+            _say(state, f'Could not remove: {exc}', bad=True)
+            return
+        state['busy'] = ''
+        state['removing'] = []
+        bad = [d for d in got if not d.ok]
+        gone = sum(len(job['names'])
+                   for job, done in zip(jobs, got) if done.ok)
+        said = (f'{gone} file(s) taken off {len(got) - len(bad)} '
+                'inspection(s). They are submitted again and want '
+                'confirming.')
+        if bad:
+            first = bad[0].failed_at
+            said += (f' {len(bad)} did not go: '
+                     + (first.said if first else 'no reason given'))
+        _say(state, said, bad=bool(bad))
+
+    asyncio.create_task(go())
+
+
 def _stop_run(state: dict):
     """
     Stop after the file in flight.
@@ -2385,6 +2514,12 @@ def _do_approve(state: dict, said):
     asyncio.create_task(go())
 
 
+def _reopen_remove(state: dict, wide: bool):
+    """Show the other scope, in place of this one."""
+    _shut_approver(state)
+    _ask_remove(state, wide=wide)
+
+
 def _shut_approver(state: dict):
     dialog = state.get('approve_dialog')
     if dialog is not None:
@@ -2437,6 +2572,10 @@ def _fix_wiring(state: dict):
     ui.on('ndt_run_all',
           lambda event: _run_all(state, getattr(event, 'args', None)))
     ui.on('ndt_stop', lambda _event: _stop_run(state))
+    ui.on('ndt_takeoff', lambda _event: _ask_remove(state))
+    ui.on('ndt_widen', lambda _event: _reopen_remove(state, True))
+    ui.on('ndt_narrow', lambda _event: _reopen_remove(state, False))
+    ui.on('ndt_doremove', lambda _event: _do_remove(state))
     ui.on('ndt_approve', lambda _event: _ask_approver(state))
     ui.on('ndt_doapprove',
           lambda event: _do_approve(state, getattr(event, 'args', None)))

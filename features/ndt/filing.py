@@ -331,6 +331,74 @@ def with_attachments(inspection: Dict, stored: List[Dict]) -> Dict:
     return out
 
 
+def without_attachments(inspection: Dict,
+                        stored: Optional[List[str]] = None) -> Dict:
+    """
+    The inspection with NDT files taken off it, by the name Merit stored them
+    under.
+
+    `stored` names which to remove. Given none, every file in the NDT section
+    goes -- which is a different and much larger thing, and the screen makes
+    somebody say which they mean rather than defaulting to the wide one.
+
+    Only the main tube's NDT is touched, because that is the only place this
+    tool ever writes. A scan under the box or pin end was put there by
+    somebody working differently and is none of this tool's business to
+    remove.
+
+    Built the same way as the adding: a deep copy of what Merit gave us with
+    one node changed, so nothing else on the record is disturbed by the
+    round trip.
+    """
+    out = copy.deepcopy(_body(inspection))
+    part = (out.get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return _as_update(out)
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return _as_update(out)
+
+    have = ndt.get('attachments') or []
+    if stored is None:
+        keep = []
+    else:
+        going = set(stored)
+        keep = [a for a in have
+                if isinstance(a, dict)
+                and a.get('generatedFilename') not in going]
+    ndt['attachments'] = keep
+    # Nothing is being added, and Merit reads this as what is new.
+    ndt['filesToSave'] = []
+    return _as_update(out)
+
+
+def _as_update(body: Dict) -> Dict:
+    body['action'] = 'update'
+    return body
+
+
+def would_go(inspection: Dict,
+             stored: Optional[List[str]] = None) -> List[Dict]:
+    """
+    Which attachments a removal would take off, by name.
+
+    Worked out before anything is sent, so the screen can show exactly what
+    is about to be lost. A count is not enough for this: taking a file off
+    somebody's inspection is not undone by pressing something else.
+    """
+    part = (_body(inspection).get('components') or {}).get(COMPONENT)
+    if not isinstance(part, dict):
+        return []
+    ndt = (part.get('subComponents') or {}).get(NDT)
+    if not isinstance(ndt, dict):
+        return []
+    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
+    if stored is None:
+        return have
+    going = set(stored)
+    return [a for a in have if a.get('generatedFilename') in going]
+
+
 def attachment(original: str, generated: str, size: int) -> Dict:
     """One attachment, in the shape Merit's own screen sends."""
     return {

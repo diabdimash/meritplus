@@ -126,7 +126,8 @@ def _status_of(api, inspection_id: str) -> Optional[int]:
     except Exception:                                         # noqa: BLE001
         return None
     body = held.get('data') if isinstance(held.get('data'), dict) else held
-    body = body.get('inspection') if isinstance(body.get('inspection'), dict)         else body
+    if isinstance(body.get('inspection'), dict):
+        body = body['inspection']
     raw = (body or {}).get('status')
     if isinstance(raw, dict):
         raw = raw.get('id')
@@ -149,6 +150,47 @@ def confirm_now(api, inspection_ids: List[str]) -> List[Tuple[str, bool, str]]:
     for one in inspection_ids:
         ok, said = api.change_inspection_status(one, filing.CONFIRMED)
         out.append((one, ok, said))
+    return out
+
+
+def take_off(api, inspection: Dict, inspection_id: str,
+             stored: Optional[List[str]] = None) -> filing.Outcome:
+    """
+    Take NDT files off an inspection, and leave it where filing leaves it.
+
+    The same three calls as filing, in the same order and for the same
+    reasons: the whole record goes back with one node changed, saving drops
+    it to DRAFT, and it is submitted for somebody else to confirm. A removal
+    is a change to the record like any other and gets the same second pair of
+    eyes.
+
+    What it does not do is delete anything from Merit's file store. The
+    attachment stops being on the inspection; whether the bytes are reachable
+    afterwards is Merit's business and not something this can promise.
+    """
+    out = filing.Outcome(joint_id='', inspection_id=inspection_id)
+    going = filing.would_go(inspection, stored)
+    if not going:
+        out.steps.append(filing.Step(
+            'remove', False, 'There is nothing in this inspection\'s NDT '
+                             'section to remove.'))
+        return out
+
+    payload = filing.without_attachments(inspection, stored)
+    ok, said = api.save_inspection(payload)
+    out.steps.append(filing.Step(
+        f'took off {len(going)} file{"" if len(going) == 1 else "s"}',
+        ok, said))
+    if not ok:
+        return out
+
+    now = _status_of(api, inspection_id)
+    out.steps.append(filing.Step(
+        f'saved as {filing.NAMES.get(now, now or "unknown")}', True))
+    if now in (filing.PENDING, filing.CONFIRMED):
+        return out
+    ok, said = api.change_inspection_status(inspection_id, filing.PENDING)
+    out.steps.append(filing.Step('submitted for confirming', ok, said))
     return out
 
 

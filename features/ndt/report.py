@@ -1013,6 +1013,14 @@ CSS = """
   font-family: ui-monospace, Consolas, monospace;
 }
 
+/* The same list, read rather than chosen from. These rows were built for
+   picking an inspection, where a pointer and a hover are the truth; in a
+   removal nothing is clickable and saying otherwise invites a click that does
+   nothing. The filenames go red because that is what is about to be lost. */
+.ndt-where-list.gone .ndt-where-row { cursor: default; }
+.ndt-where-list.gone .ndt-where-row:hover { background: none; }
+.ndt-where-list.gone .ndt-where-files { color: #a32b23; }
+
 /* Read, and holding something. Read and empty is worth saying too: it is
    the answer somebody wanted, not the absence of one. */
 .ndt-file-where.unread { border-style: dashed; color: var(--text-faint); }
@@ -1375,6 +1383,16 @@ WIRING = """
     if (insp) {
       emitEvent('ndt_pickinsp', insp.dataset.ndtPickinsp);
       return;
+    }
+
+    /* Taking filed files back off. Named apart from the [data-ndt-undo] above
+       it, which undoes a correction and is a different thing entirely. */
+    var offs = ['takeoff', 'widen', 'narrow', 'doremove'];
+    for (var o = 0; o < offs.length; o++) {
+      if (e.target.closest && e.target.closest('[data-ndt-' + offs[o] + ']')) {
+        emitEvent('ndt_' + offs[o], 1);
+        return;
+      }
     }
 
     if (e.target.closest && e.target.closest('[data-ndt-confirmme]')) {
