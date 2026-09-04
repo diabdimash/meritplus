@@ -236,7 +236,8 @@ def names_here(inspection: Dict) -> List[str]:
             for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
 
 
-def to_file(joint: gather.Joint, inspection_id: str) -> Ready:
+def to_file(joint: gather.Joint, inspection_id: str,
+            extras: Optional[List[str]] = None) -> Ready:
     """
     Every file a joint holds, in the order somebody would read them.
 
@@ -258,6 +259,14 @@ def to_file(joint: gather.Joint, inspection_id: str) -> Ready:
                 paths.append(one)
     for weld in joint.welds:
         for one in (weld.scan, weld.data, *weld.spares):
+            if one and one not in paths:
+                paths.append(one)
+    # The campaign's girth weld report, on every joint that has a weld. It
+    # is one file for the whole campaign and evidence for every weld in it,
+    # so a joint's welds are not fully evidenced without it. Only where there
+    # is a weld: a joint with none has nothing for it to be about.
+    if extras and joint.welds:
+        for one in extras:
             if one and one not in paths:
                 paths.append(one)
     return Ready(joint_id=joint.id, inspection_id=inspection_id,

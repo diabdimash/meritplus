@@ -1027,6 +1027,17 @@ CSS = """
 }
 .ndt-file-said.ok { color: #1f6b4d; }
 .ndt-file-said.bad { color: #a32b23; }
+/* Confirmed is the end of the road for a row, and reads as one: filled
+   rather than coloured, so a list part way through shows at a glance which
+   joints are finished with and which are still waiting on somebody. */
+.ndt-file-said.done {
+  color: #1f6b4d; font-weight: 600;
+}
+.ndt-file-said.done::before {
+  content: ''; display: inline-block; width: 6px; height: 6px;
+  border-radius: 50%; background: #1f6b4d; margin-right: 6px;
+  vertical-align: middle;
+}
 
 /* What the run is doing right now. A campaign is seventy gigabytes, so this
    is on screen for a long time and has to say more than "working". */
@@ -1545,12 +1556,17 @@ WIRING = """
      happens while the next joint's files are already going up. Nothing has
      to reach the browser for the run to continue. */
 
-  //: Files in flight at once, within one joint. Three rather than one
-  //: because eight files of forty megabytes end to end is most of a minute
-  //: of waiting on latency rather than bandwidth; three rather than eight
-  //: because each is read whole on the far side and somebody else's API is
-  //: on the other end of it.
-  var AT_ONCE = 3;
+  //: Files in flight at once, across the whole run rather than within one
+  //: joint: the last two files of a joint used to leave one worker idle
+  //: while the next joint waited to start.
+  //:
+  //: Six rather than three because the reason for three is gone. Three was a
+  //: memory limit -- each file was read whole on the server and encoded
+  //: again beside it, so three was two hundred and forty megabytes. It is
+  //: streamed now and costs two megabytes a file, so the limit is what
+  //: somebody else's API should be asked to take at once, not what this can
+  //: hold.
+  var AT_ONCE = 6;
 
   //: How long one file may take before it is called stuck. Generous: a
   //: forty megabyte scan on a poor line is slow, not broken.
@@ -1562,7 +1578,7 @@ WIRING = """
     window.ndtStop = true;
   };
 
-  async function sendOne(token, path, whole) {
+  async function sendOne(token, path) {
     var files = window.ndtFiles || new Map();
     var file = files.get(path);
     if (!file) {
@@ -1600,61 +1616,87 @@ WIRING = """
 
   window.ndtFileAll = async function (plan) {
     window.ndtStop = false;
-    var whole = plan.reduce(function (n, j) { return n + j.paths.length; }, 0);
-    var done = 0, filed = 0;
 
-    for (var at = 0; at < plan.length; at++) {
-      var joint = plan[at];
-      if (window.ndtStop) {
-        emitEvent('ndt_run_stopped', {joints: filed, files: done});
-        return;
-      }
-      emitEvent('ndt_run_on', {joint: joint.joint, jointAt: at + 1,
-                               joints: plan.length, sent: 0,
-                               of: joint.paths.length, done: done,
-                               whole: whole});
+    /* One queue for the whole run, not one per joint.
 
-      /* Three at a time, by handing one queue to three workers: they take
-         the next path each time they finish, so a small file never waits
-         behind a large one. */
-      var next = 0, trouble = null, landed = 0;
-      var workers = [];
-      for (var w = 0; w < Math.min(AT_ONCE, joint.paths.length); w++) {
-        workers.push((async function () {
-          while (true) {
-            if (window.ndtStop || trouble) { return; }
-            var mine = next++;
-            if (mine >= joint.paths.length) { return; }
-            var got = await sendOne(joint.token, joint.paths[mine], whole);
-            if (!got.ok) { trouble = got.said; return; }
-            landed += 1;
-            done += 1;
-            emitEvent('ndt_run_on',
-                      {joint: joint.joint, jointAt: at + 1,
-                       joints: plan.length, sent: mine + 1,
-                       of: joint.paths.length, done: done, whole: whole});
+       Six workers took a joint's files together and then waited for its
+       slowest before touching the next joint: eight files and six workers is
+       two rounds, the second of them a quarter full, eighteen times over. The
+       queue is flat now and a worker takes the next file wherever it is, so
+       nothing idles until the campaign is done.
+
+       A joint is still written as a unit: its files are counted as they land
+       and its "done" goes the moment the last of them arrives, which is now
+       while later joints are still going up. */
+    var jobs = [];
+    plan.forEach(function (joint, at) {
+      joint.paths.forEach(function (path) {
+        jobs.push({at: at, joint: joint, path: path});
+      });
+    });
+
+    var whole = jobs.length, done = 0, filed = 0, next = 0;
+    var landed = plan.map(function () { return 0; });
+    var trouble = plan.map(function () { return null; });
+
+    /* Bytes and seconds, so the line can say megabytes a second. Thirty
+       minutes for eighteen joints is either the connection or this tool
+       getting in the way, and those want opposite fixes: a number on the
+       screen settles it rather than another guess. */
+    var began = Date.now(), bytes = 0;
+    var files = window.ndtFiles || new Map();
+    function rate() {
+      var secs = (Date.now() - began) / 1000;
+      return {mb: Math.round(bytes / 1048576),
+              rate: secs > 1 ? (bytes / 1048576 / secs).toFixed(1) : ''};
+    }
+
+    async function worker() {
+      while (true) {
+        if (window.ndtStop) { return; }
+        var mine = next++;
+        if (mine >= jobs.length) { return; }
+        var job = jobs[mine];
+        if (trouble[job.at]) { continue; }   // this joint is already lost
+
+        var got = await sendOne(job.joint.token, job.path);
+        if (!got.ok) {
+          if (!trouble[job.at]) {
+            trouble[job.at] = got.said;
+            emitEvent('ndt_run_failed',
+                      {token: job.joint.token, said: got.said});
           }
-        })());
-      }
-      await Promise.all(workers);
+          continue;
+        }
 
-      /* Said before the stop is acted on. A joint whose files all arrived
-         is written even if Stop was pressed a moment later: they are on
-         Merit either way, and leaving them there attached to nothing is the
-         one outcome worse than carrying on for another second. */
-      if (landed === joint.paths.length && !trouble) {
-        emitEvent('ndt_run_done', {token: joint.token});
-        filed += 1;
-      } else if (trouble) {
-        /* Not written, and the run carries on to the next: a hundred joints
-           should not go unfiled because one had a file somebody had moved. */
-        emitEvent('ndt_run_failed', {token: joint.token, said: trouble});
-      }
+        landed[job.at] += 1;
+        done += 1;
+        var one = files.get(job.path);
+        bytes += (one && one.size) || 0;
+        var how = rate();
+        emitEvent('ndt_run_on',
+                  {joint: job.joint.joint, jointAt: job.at + 1,
+                   joints: plan.length, done: done, whole: whole,
+                   mb: how.mb, rate: how.rate});
 
-      if (window.ndtStop) {
-        emitEvent('ndt_run_stopped', {joints: filed, files: done});
-        return;
+        /* The moment a joint's last file lands, wherever the run has got
+           to. Its record is written while the rest is still going up. */
+        if (landed[job.at] === job.joint.paths.length && !trouble[job.at]) {
+          emitEvent('ndt_run_done', {token: job.joint.token});
+          filed += 1;
+        }
       }
+    }
+
+    var crew = [];
+    for (var w = 0; w < Math.min(AT_ONCE, jobs.length); w++) {
+      crew.push(worker());
+    }
+    await Promise.all(crew);
+
+    if (window.ndtStop) {
+      emitEvent('ndt_run_stopped', {joints: filed, files: done});
+      return;
     }
     emitEvent('ndt_run_all', {joints: filed, files: done});
   };

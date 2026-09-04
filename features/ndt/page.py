@@ -2185,10 +2185,14 @@ def _run_on(state: dict, said):
     if state.get('stopping'):
         running['said'] = 'Stopping after the file that is going now...'
     else:
+        rate = str(said.get('rate') or '')
+        mb = said.get('mb')
         running['said'] = (
             f'{said.get("joint", "")} '
             f'(joint {said.get("jointAt", "?")} of {said.get("joints", "?")})'
-            f' - {done} of {whole} files sent')
+            f' - {done} of {whole} files'
+            + (f', {mb} MB' if mb else '')
+            + (f' at {rate} MB/s' if rate else ''))
     state['running'] = running
     _run_bar(state)
 

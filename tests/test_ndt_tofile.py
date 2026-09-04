@@ -712,3 +712,76 @@ def test_a_joint_id_with_a_quote_in_it_still_gets_a_handle():
     assert 'AMS-"001' not in html, 'the raw quote never reaches the markup'
     assert 'AMS-&quot;001' in html
     assert len(re.findall(r'data-ndt-frow="[^"]*"', html)) == 1
+
+
+# -- the girth weld report, and the end of a row's life --------------------
+
+def test_the_campaigns_girth_weld_report_is_found_by_its_name():
+    """
+    It has no scan type and no joint in it, so its name is all there is to go
+    on. Read loosely, because spaces, underscores and hyphens all read the
+    same and the rest of the name is a client, a rig and a revision.
+    """
+    from features.ndt import naming
+    for one in ('HMH-NOB-VIK-Girth Weld Report REV4.xls',
+                'YARD/GW/Girth_Weld_Report_rev2.pdf',
+                'GIRTHWELD REPORT.xlsx', 'gw-report-final.docx'):
+        assert naming.is_weld_report(one), one
+    for one in ('AMS-001-MW.scn', 'notes.txt', 'weld report.xls'):
+        assert not naming.is_weld_report(one), one
+
+
+def test_the_report_goes_on_every_joint_that_has_a_weld():
+    """
+    One file for the whole campaign and evidence for every weld in it, so a
+    joint's welds are not fully evidenced without it.
+    """
+    report = 'P/YARD/HMH-Girth Weld Report REV4.xls'
+    welded = placed(WHOLE + ['AMS-001-BOX-GW.scn'])
+    state = {'shown': [welded], 'filenames': WHOLE + [report],
+             'inspections': [inspection('i-1')]}
+    assert tofile.weld_reports(state) == [report]
+    ready = filing.to_file(welded.joint, 'i-1', tofile.weld_reports(state))
+    assert report in [p for p, _n in ready.files]
+
+
+def test_a_joint_with_no_weld_does_not_get_it():
+    """It has nothing for the report to be about."""
+    report = 'P/YARD/HMH-Girth Weld Report REV4.xls'
+    bare = placed(WHOLE)
+    ready = filing.to_file(bare.joint, 'i-1', [report])
+    assert report not in [p for p, _n in ready.files]
+    assert ready.count == 8, 'its own eight and nothing else'
+
+
+def test_the_report_is_named_rather_than_called_unreadable():
+    """
+    It used to sit in "set aside" reading "not a scan or a data export",
+    which is true and unhelpful: it is a known thing with a job to do.
+    """
+    from features.ndt import naming
+    said = naming.read('P/HMH-Girth Weld Report REV4.xls')
+    assert 'girth weld report' in said.trouble
+    assert 'every joint that has a weld' in said.trouble
+
+
+def test_a_confirmed_row_says_confirmed_rather_than_waiting():
+    """
+    It said "filed, waiting to be confirmed" after it had been, which is the
+    one thing somebody looks at the list to find out.
+    """
+    import re
+    done = filing.Outcome('AMS-001', 'i-1',
+                          steps=[filing.Step('saved the inspection', True)])
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'filed': {'AMS-001': done}}
+
+    def status(html):
+        return re.findall(r'class="(ndt-file-said[^"]*)"[^>]*>([^<]*)<',
+                          html)[1]
+
+    assert status(tofile.rows_html(state)) == ('ndt-file-said ok',
+                                               'filed, waiting to be confirmed')
+    done.steps.append(filing.Step('confirmed', True))
+    assert status(tofile.rows_html(state)) == ('ndt-file-said done',
+                                               'confirmed')

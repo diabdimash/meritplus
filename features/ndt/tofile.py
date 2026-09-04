@@ -402,6 +402,18 @@ def _owed(joint) -> str:
     return f'{" and ".join(short)} owed'
 
 
+def weld_reports(state: dict) -> List[str]:
+    """
+    The campaign's girth weld reports, if it has any.
+
+    One file for the whole drop rather than one per joint, so it is found
+    here and handed to every joint that has a weld. Plural because a campaign
+    that ran over two yards can arrive with one from each.
+    """
+    return [one for one in (state.get('filenames') or [])
+            if naming.is_weld_report(one)]
+
+
 def open_run(state: dict, placed) -> Optional[carry.Run]:
     """
     Open the door for one joint's files and say what will come through it.
@@ -413,7 +425,7 @@ def open_run(state: dict, placed) -> Optional[carry.Run]:
     inspection_id = chosen_for(state, placed.joint.id)
     if not inspection_id:
         return None
-    ready = filing.to_file(placed.joint, inspection_id)
+    ready = filing.to_file(placed.joint, inspection_id, weld_reports(state))
     if not ready.files:
         return None
     state.setdefault('ready', {})[placed.joint.id] = ready
@@ -663,6 +675,11 @@ def _said(done: Optional[filing.Outcome]) -> str:
     if done is None:
         return '<span class="ndt-file-said"></span>'
     if done.ok:
+        # Confirmed is its own answer, not a shade of filed. The row said
+        # "waiting to be confirmed" after it had been, which is the one thing
+        # somebody looks at the list to find out.
+        if any(step.what == 'confirmed' for step in done.steps):
+            return ('<span class="ndt-file-said done">confirmed</span>')
         return ('<span class="ndt-file-said ok">filed, waiting to be '
                 'confirmed</span>')
     bad = done.failed_at

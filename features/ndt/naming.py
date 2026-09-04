@@ -65,6 +65,30 @@ FIRST_SCAN = 'S1'
 #: recoverable in a way that silently counting a practice scan is not.
 PRACTICE = ('TEST', 'ELEM')
 
+#: What a campaign's girth weld report is called. A crew writes it as a
+#: workbook or a document rather than a scan, one per campaign, and it is
+#: evidence for every weld in that campaign rather than for any one joint.
+#: Matched on the words rather than the whole name, because the rest of it is
+#: the client, the rig and a revision, and none of those are the same twice.
+WELD_REPORT = ('girth weld report', 'girthweld report', 'gw report')
+
+
+def is_weld_report(filename: str) -> bool:
+    """
+    Whether this is a campaign's girth weld report.
+
+    By its name, which is all there is to go on: it has no scan type and no
+    joint in it, so nothing else about it says what it is. Read loosely --
+    spaces, underscores and hyphens all read the same -- because the one
+    thing that is constant across the names is the words.
+    """
+    said = str(filename or '').replace(chr(92), '/').rpartition('/')[2].lower()
+    for ch in ('_', '-', '.'):
+        said = said.replace(ch, ' ')
+    said = ' '.join(said.split())
+    return any(word in said for word in WELD_REPORT)
+
+
 #: What a scanner writes and what its export is.
 #:
 #: .wld stands beside .scn rather than under it: it is what the weld scanner
@@ -336,6 +360,9 @@ def read(filename: str, practice: bool = True,
                     kind=KINDS.get(ext, ''), trouble=why)
 
     if ext not in KINDS:
+        if is_weld_report(filename):
+            return bad('girth weld report for the campaign; filed with every '
+                       'joint that has a weld')
         return bad(f'not a scan or a data export ({ext or "no extension"}); '
                    f'expected ' + ', '.join(sorted(KINDS)))
 
