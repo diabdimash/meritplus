@@ -164,9 +164,14 @@ def take_off(api, inspection: Dict, inspection_id: str,
     is a change to the record like any other and gets the same second pair of
     eyes.
 
-    What it does not do is delete anything from Merit's file store. The
-    attachment stops being on the inspection; whether the bytes are reachable
-    afterwards is Merit's business and not something this can promise.
+    It is a deletion, not an unlinking. The record goes back with the
+    attachment out of its component and its id in `attachmentsToDelete`,
+    which is both halves of what Merit's own screen sends when somebody
+    removes a file there.
+
+    The record is read again immediately before this, which matters more here
+    than it does for a filing: an attachment is asked for by the id Merit
+    gave it, and this session only has those ids because it read them back.
     """
     out = filing.Outcome(joint_id='', inspection_id=inspection_id)
     going = filing.would_go(inspection, stored)

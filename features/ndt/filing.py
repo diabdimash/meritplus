@@ -349,6 +349,13 @@ def without_attachments(inspection: Dict,
     Built the same way as the adding: a deep copy of what Merit gave us with
     one node changed, so nothing else on the record is disturbed by the
     round trip.
+
+    Two things are said, because Merit's own screen says both. The
+    attachment comes out of the component's list, which is what stops it
+    being shown; and its id goes into `attachmentsToDelete` at the top of the
+    record, which is what actually deletes it. Dropping it from the list
+    alone leaves the file in Merit -- the inspection stops pointing at it and
+    nothing removes it, which is not what anybody pressing "remove" means.
     """
     out = copy.deepcopy(_body(inspection))
     part = (out.get('components') or {}).get(COMPONENT)
@@ -358,18 +365,42 @@ def without_attachments(inspection: Dict,
     if not isinstance(ndt, dict):
         return _as_update(out)
 
-    have = ndt.get('attachments') or []
+    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
     if stored is None:
-        keep = []
+        keep, going = [], list(have)
     else:
-        going = set(stored)
-        keep = [a for a in have
-                if isinstance(a, dict)
-                and a.get('generatedFilename') not in going]
+        named = set(stored)
+        keep = [a for a in have if a.get('generatedFilename') not in named]
+        going = [a for a in have if a.get('generatedFilename') in named]
     ndt['attachments'] = keep
     # Nothing is being added, and Merit reads this as what is new.
     ndt['filesToSave'] = []
+    _also_delete(out, going)
     return _as_update(out)
+
+
+def _also_delete(body: Dict, going: List[Dict]) -> None:
+    """
+    Ask Merit to delete these attachments, by the id it knows them by.
+
+    A list at the top of the record rather than per component: that is where
+    Merit's own screen puts it, and it is flat across the whole inspection.
+    Anything already on it is kept -- it would be somebody else's deletion
+    read off the record we were handed, and dropping it would quietly undo
+    their work.
+
+    An attachment with no id cannot be asked for. It still comes out of the
+    component's list, so it stops being shown, and the caller is not told a
+    file was deleted when only the pointer to it was.
+    """
+    asked = [a for a in (body.get('attachmentsToDelete') or [])
+             if isinstance(a, str)]
+    for one in going:
+        ident = one.get('id')
+        if isinstance(ident, str) and ident and ident not in asked:
+            asked.append(ident)
+    if asked:
+        body['attachmentsToDelete'] = asked
 
 
 def _as_update(body: Dict) -> Dict:

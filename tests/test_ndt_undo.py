@@ -39,16 +39,22 @@ HELD = {
                             'name': 'NDT',
                             'condition': {'id': '3'},
                             'notes': 'Wall loss at 4 o clock',
+                            # The shape Merit really answers with, taken
+                            # off a live saveInspection: an id of its own,
+                            # which is the handle a deletion is asked by.
                             'attachments': [
                                 {'originalFilename': 'LAST-YEAR.scn',
                                  'generatedFilename': 'old-1.scn',
-                                 'fileSize': 900},
+                                 'generatedThumbnailFilename': None,
+                                 'id': 'id-old-1', 'sizeInBytes': 900},
                                 {'originalFilename': 'AMS-001-MW.scn',
                                  'generatedFilename': 'mine-1.scn',
-                                 'fileSize': 1200},
+                                 'generatedThumbnailFilename': None,
+                                 'id': 'id-mine-1', 'sizeInBytes': 1200},
                                 {'originalFilename': 'AMS-001-MW.CSV',
                                  'generatedFilename': 'mine-2.csv',
-                                 'fileSize': 300},
+                                 'generatedThumbnailFilename': None,
+                                 'id': 'id-mine-2', 'sizeInBytes': 300},
                             ],
                         },
                         'buoyancy': {'name': 'Buoyancy', 'notes': 'Intact'},
@@ -61,7 +67,8 @@ HELD = {
                             'name': 'NDT',
                             'attachments': [
                                 {'originalFilename': 'BOX-END.scn',
-                                 'generatedFilename': 'box-1.scn'},
+                                 'generatedFilename': 'box-1.scn',
+                                 'id': 'id-box-1'},
                             ],
                         },
                     },
@@ -489,3 +496,70 @@ def test_the_removal_run_leaves_the_inspection_where_confirming_finds_it():
     assert 'AMS-001' not in state['filed'], 'it can be sent again'
     assert tofile.awaiting(state) == ['i-1'], 'and it wants confirming'
     assert 'i-1' not in state['detail'], 'what was on it is stale now'
+
+
+# ------------------------------------- and Merit is asked to delete them
+
+def test_the_files_are_asked_to_be_deleted_by_id(held):
+    """
+    Merit's own screen says two things when somebody removes an attachment:
+    it drops the entry out of the component's list, and it puts the
+    attachment's id in `attachmentsToDelete` at the top of the record. Only
+    the second one deletes anything. Doing the first alone leaves the file in
+    Merit with nothing pointing at it, which is not what "remove" means.
+    """
+    out = filing.without_attachments(held, MINE)
+    assert out['attachmentsToDelete'] == ['id-mine-1', 'id-mine-2']
+
+
+def test_clearing_the_section_asks_for_all_of_them(held):
+    out = filing.without_attachments(held, None)
+    assert out['attachmentsToDelete'] == ['id-old-1', 'id-mine-1',
+                                          'id-mine-2']
+
+
+def test_it_never_asks_to_delete_what_it_is_keeping(held):
+    """
+    The one that stays has to stay. An id swept in here would delete a file
+    the inspection still lists, which is the worst outcome available.
+    """
+    out = filing.without_attachments(held, MINE)
+    assert 'id-old-1' not in out['attachmentsToDelete']
+    assert 'id-box-1' not in out['attachmentsToDelete'], 'nor the box end'
+
+
+def test_a_deletion_somebody_else_asked_for_is_left_alone(held):
+    """
+    It would have come off the record we were handed. Dropping it would
+    quietly undo their work on the way past.
+    """
+    held['data']['inspection']['attachmentsToDelete'] = ['id-theirs']
+    out = filing.without_attachments(held, MINE)
+    assert out['attachmentsToDelete'] == ['id-theirs', 'id-mine-1',
+                                          'id-mine-2']
+
+
+def test_an_attachment_with_no_id_still_comes_off_the_list(held):
+    """
+    It cannot be asked for by id, so it is not claimed to be deleted. It does
+    stop being shown, which is the part that can be done.
+    """
+    ndt_of(held['data']['inspection'])['attachments'].append(
+        {'originalFilename': 'ODD.scn', 'generatedFilename': 'odd-1.scn'})
+    out = filing.without_attachments(held, ['odd-1.scn'])
+    assert 'odd-1.scn' not in [a['generatedFilename']
+                               for a in ndt_of(out)['attachments']]
+    assert out.get('attachmentsToDelete') is None
+
+
+def test_nothing_is_asked_for_when_nothing_goes(held):
+    """A record that gains an empty delete list is a record that changed."""
+    out = filing.without_attachments(held, ['not-here.scn'])
+    assert 'attachmentsToDelete' not in out
+
+
+def test_filing_does_not_ask_for_any_deletion(held):
+    """Adding a file is not the moment to be deleting one."""
+    added = filing.with_attachments(held, [filing.attachment(
+        'AMS-001-BR.scn', 'fresh-1.scn', 40)])
+    assert 'attachmentsToDelete' not in added
