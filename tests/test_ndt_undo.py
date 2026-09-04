@@ -357,6 +357,35 @@ def test_says_how_many_and_warns_it_is_one_way():
     assert 'cannot be undone' in said
 
 
+def test_the_scope_is_in_the_same_sentence_as_the_number():
+    """
+    It used to sit in a line of its own underneath, where it read as a
+    heading for the list rather than as a warning about the 264, and somebody
+    had to ask whether the wide scope really meant everybody's files.
+    """
+    from features.ndt import page
+    wide = page._remove_words([{'names': ['a']}] * 18, 264, wide=True)
+    at = wide.index('264 files')
+    assert 'this session did not put there' in wide[at:wide.index('.', at)]
+    assert 'all 264 files' in wide
+
+    narrow = page._remove_words([{'names': ['a']}] * 3, 12, wide=False)
+    assert 'this session filed, and nothing else' in narrow
+    assert 'all ' not in narrow
+
+
+def test_it_says_what_happens_after_and_where():
+    """
+    A removal leaves eighteen inspections waiting on somebody. Saying so
+    beforehand is the difference between a job half done and a job somebody
+    knows to finish.
+    """
+    from features.ndt import page
+    said = page._remove_words([{'names': ['a']}], 1, wide=False)
+    assert 'second person has to confirm' in said
+    assert 'confirming buttons on this panel' in said
+
+
 def test_names_every_file_under_its_joint():
     """A count is not enough: these are somebody's files, by name."""
     from features.ndt import page
@@ -382,3 +411,81 @@ def test_every_button_the_dialog_draws_is_listened_for():
         assert f"ndt_{name}'" in pathlib.Path(
             page.__file__).read_text('utf-8')
         assert f"'{name}'" in report.WIRING
+
+
+# ------------------------------------------- and somebody has to confirm it
+
+def a_removal(ident='i-1', ok=True):
+    done = filing.Outcome('AMS-001', ident)
+    done.steps.append(filing.Step('took off 3 files', ok,
+                                  '' if ok else 'Merit refused'))
+    return done
+
+
+def test_a_removal_is_offered_for_confirming_like_a_filing():
+    """
+    It leaves the inspection submitted and waiting exactly as a filing does.
+    Dropping it out of the filed pile alone left eighteen inspections sitting
+    at "waiting to be confirmed" with nothing on the page offering to confirm
+    them, which is worse than not removing at all: the files are gone and the
+    record is not signed off.
+    """
+    assert tofile.awaiting({'removed': {'i-1': a_removal()}}) == ['i-1']
+
+
+def test_a_removal_merit_refused_is_not_offered():
+    assert tofile.awaiting({'removed': {'i-1': a_removal(ok=False)}}) == []
+
+
+def test_filings_and_removals_are_offered_together_and_once():
+    """One inspection filed and then emptied is still one thing to confirm."""
+    filed = filing.Outcome('AMS-002', 'i-2')
+    filed.steps.append(filing.Step('saved the inspection', True))
+    state = {'filed': {'AMS-002': filed},
+             'removed': {'i-1': a_removal(), 'i-2': a_removal('i-2')}}
+    assert sorted(tofile.awaiting(state)) == ['i-1', 'i-2']
+
+
+def test_a_confirmed_removal_stops_being_offered():
+    """
+    Asking Merit to confirm an already confirmed inspection is an invalid
+    transition, and it was the filing side's bug before it could be this
+    side's.
+    """
+    done = a_removal()
+    state = {'removed': {'i-1': done}}
+    done.steps.append(filing.Step('confirmed', True))
+    assert tofile.awaiting(state) == []
+    assert tofile.confirmed(state) == ['i-1']
+
+
+def test_the_removal_run_leaves_the_inspection_where_confirming_finds_it():
+    """
+    The wiring, not just the reading: `remove_from` is what has to put the
+    outcome somewhere `awaiting` looks.
+    """
+    import asyncio
+
+    class Api:
+        def __init__(self, auth): pass
+        def get_inspection_detail(self, ident): return copy.deepcopy(HELD)
+
+    state = {'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')},
+             'detail': {'i-1': copy.deepcopy(HELD)}}
+    was_api, was_auth = tofile.MeritAPIClient, tofile.session.get_auth
+    was_off = sending.take_off
+    tofile.MeritAPIClient = Api
+    tofile.session.get_auth = lambda: None
+    sending.take_off = lambda api, held, ident, stored: a_removal(ident)
+    try:
+        got = asyncio.run(tofile.remove_from(
+            state, [{'joint': 'AMS-001', 'inspection': 'i-1',
+                     'stored': MINE, 'names': ['a', 'b', 'c']}]))
+    finally:
+        tofile.MeritAPIClient, tofile.session.get_auth = was_api, was_auth
+        sending.take_off = was_off
+
+    assert [d.ok for d in got] == [True]
+    assert 'AMS-001' not in state['filed'], 'it can be sent again'
+    assert tofile.awaiting(state) == ['i-1'], 'and it wants confirming'
+    assert 'i-1' not in state['detail'], 'what was on it is stale now'

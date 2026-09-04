@@ -2304,9 +2304,6 @@ def _ask_remove(state: dict, wide: bool = False):
         ui.html(
             '<div class="ndt-dlg-title">Remove NDT files from Merit</div>'
             + f'<p class="ndt-dlg-said">{_remove_words(jobs, files, wide)}</p>'
-            + ('<p class="ndt-dlg-said ndt-said-bad">Everything in the NDT '
-               'section, including files this session did not put there.</p>'
-               if wide and jobs else '')
             + _remove_list(jobs)
             + '<div class="ndt-dlg-acts">'
             + ('<button type="button" class="ndt-top-btn apart" '
@@ -2343,10 +2340,20 @@ def _remove_words(jobs, files: int, wide: bool) -> str:
                 'anything in its NDT section.')
     many = '' if files == 1 else 's'
     those = '' if len(jobs) == 1 else 's'
-    return (f'This takes <b>{files} file{many}</b> off <b>{len(jobs)} '
-            f'inspection{those}</b>. Each is saved and submitted again '
-            'afterwards, so it wants confirming like any other change. It '
-            'cannot be undone from here.')
+    # The scope belongs in the same sentence as the number. It used to sit in
+    # a line of its own underneath, where it read as a heading for the list
+    # rather than as a warning about the 264, and somebody had to ask whether
+    # the wide scope really meant everybody's files.
+    scope = ('<b class="ndt-said-bad">everything in their NDT section, '
+             'including files this session did not put there and files '
+             'somebody uploaded years ago</b>' if wide else
+             'the files this session filed, and nothing else')
+    return (f'This takes <b>{"all " if wide else ""}{files} file{many}</b> '
+            f'off <b>{len(jobs)} inspection{those}</b> &mdash; {scope}. '
+            'Each inspection is then saved and submitted again, so a second '
+            'person has to confirm it: they come back to the confirming '
+            'buttons on this panel when the removal is done. It cannot be '
+            'undone from here.')
 
 
 def _remove_list(jobs) -> str:

@@ -481,6 +481,17 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
     return out
 
 
+def written(state: dict) -> List[filing.Outcome]:
+    """
+    Everything this session wrote to Merit: filings and removals alike.
+
+    Both leave an inspection saved and submitted, so both want confirming,
+    and the buttons that offer to confirm should not care which it was.
+    """
+    return (list((state.get('filed') or {}).values())
+            + list((state.get('removed') or {}).values()))
+
+
 def awaiting(state: dict) -> List[str]:
     """
     The inspections written and submitted, still wanting somebody to confirm.
@@ -492,7 +503,7 @@ def awaiting(state: dict) -> List[str]:
     should never have been put.
     """
     out = []
-    for done in (state.get('filed') or {}).values():
+    for done in written(state):
         if not done.ok or done.inspection_id in out:
             continue
         if any(step.what == 'confirmed' for step in done.steps):
@@ -504,7 +515,7 @@ def awaiting(state: dict) -> List[str]:
 def confirmed(state: dict) -> List[str]:
     """The inspections that are done with, for saying so."""
     out = []
-    for done in (state.get('filed') or {}).values():
+    for done in written(state):
         if done.inspection_id in out:
             continue
         if any(step.what == 'confirmed' for step in done.steps):
@@ -600,6 +611,13 @@ async def remove_from(state: dict, jobs: List[Dict]):
         # And the joint is no longer filed, so it can be sent again.
         if done.ok:
             (state.get('filed') or {}).pop(job['joint'], None)
+        # Kept, though, and apart from the filing. A removal leaves the
+        # inspection submitted and waiting exactly as a filing does, so it
+        # has to reach the confirming buttons; dropping it out of the
+        # filed pile alone left eighteen inspections sitting at "waiting
+        # to be confirmed" with nothing on this page offering to confirm
+        # them.
+        state.setdefault('removed', {})[ident] = done
     forget_suggestions(state)
     return out
 
@@ -613,7 +631,7 @@ async def confirm_here(state: dict, ids: List[str]):
     for ident, ok, _said in got:
         if not ok:
             continue
-        for done in (state.get('filed') or {}).values():
+        for done in written(state):
             if done.inspection_id == ident:
                 done.steps.append(filing.Step('confirmed', True))
     return got
@@ -646,7 +664,7 @@ async def confirm(state: dict, email: str, password: str):
     for ident, ok, _said in got:
         if not ok:
             continue
-        for done in (state.get('filed') or {}).values():
+        for done in written(state):
             if done.inspection_id == ident:
                 done.steps.append(filing.Step('confirmed', True))
     return got, ''
