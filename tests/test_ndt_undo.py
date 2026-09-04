@@ -95,15 +95,20 @@ def ndt_of(record, part='mainTube'):
 def test_names_what_this_tool_filed(held):
     """The screen has to say which files, not how many."""
     going = filing.would_go(held, MINE)
-    assert [a['originalFilename'] for a in going] == ['AMS-001-MW.scn',
-                                                      'AMS-001-MW.CSV']
+    assert [a['originalFilename'] for _e, a in going] == ['AMS-001-MW.scn',
+                                                          'AMS-001-MW.CSV']
 
 
 def test_names_everything_when_asked_for_everything(held):
+    """
+    Everything means all three ends. A CSV somebody filed under the box end
+    through Merit's own screen is part of the NDT section as a person sees
+    it, and the removal used to look in one place and not offer it.
+    """
     going = filing.would_go(held, None)
-    assert [a['originalFilename'] for a in going] == ['LAST-YEAR.scn',
-                                                      'AMS-001-MW.scn',
-                                                      'AMS-001-MW.CSV']
+    assert [(end, a['originalFilename']) for end, a in going] == [
+        ('box', 'BOX-END.scn'), ('mainTube', 'LAST-YEAR.scn'),
+        ('mainTube', 'AMS-001-MW.scn'), ('mainTube', 'AMS-001-MW.CSV')]
 
 
 def test_names_nothing_when_the_files_are_not_there(held):
@@ -130,16 +135,27 @@ def test_empties_the_section_when_nothing_is_named(held):
     assert ndt_of(out)['attachments'] == []
 
 
-def test_leaves_the_other_ends_alone(held):
+def test_an_undo_leaves_the_other_ends_alone(held):
     """
-    A scan under the box end was put there by somebody working differently.
-    This tool only ever writes to the main tube, so that is the only place it
-    is entitled to take anything away from.
+    The narrow scope is what this session filed, by name, and this session
+    files only to the main tube. A scan under the box end is not on that
+    list and stays where it is.
     """
-    for scope in (MINE, None):
-        out = filing.without_attachments(held, scope)
-        assert [a['originalFilename'] for a in ndt_of(out, 'box')['attachments']
-                ] == ['BOX-END.scn']
+    out = filing.without_attachments(held, MINE)
+    assert [a['originalFilename'] for a in ndt_of(out, 'box')['attachments']
+            ] == ['BOX-END.scn']
+
+
+def test_a_clear_out_takes_every_end(held):
+    """
+    The wide scope is the NDT section as a person sees it, and a CSV filed
+    under the box end through Merit's own screen is part of that. Leaving it
+    behind made "remove everything" remove less than everything.
+    """
+    out = filing.without_attachments(held, None)
+    assert ndt_of(out, 'box')['attachments'] == []
+    assert ndt_of(out)['attachments'] == []
+    assert 'id-box-1' in out['attachmentsToDelete']
 
 
 def test_keeps_the_rest_of_the_record(held):
@@ -305,8 +321,8 @@ def test_offers_the_whole_section_when_asked():
     somebody uploaded years ago. Offered second, and named file by file.
     """
     jobs = tofile.to_remove(a_state(), mine_only=False)
-    assert jobs[0]['names'] == ['LAST-YEAR.scn', 'AMS-001-MW.scn',
-                                'AMS-001-MW.CSV']
+    assert jobs[0]['names'] == ['BOX-END.scn (box end)', 'LAST-YEAR.scn',
+                                'AMS-001-MW.scn', 'AMS-001-MW.CSV']
     assert jobs[0]['stored'] is None
 
 
@@ -333,11 +349,21 @@ def test_says_nothing_about_an_inspection_that_was_never_read():
     assert tofile.to_remove(state, mine_only=False) == []
 
 
-def test_says_nothing_about_an_empty_ndt_section():
+def test_says_nothing_when_every_end_is_empty():
+    state = a_state()
+    parts = state['detail']['i-1']['data']['inspection']['components']
+    for end in ('box', 'mainTube'):
+        parts[end]['subComponents']['zndt']['attachments'] = []
+    assert tofile.to_remove(state, mine_only=False) == []
+
+
+def test_an_empty_main_tube_still_offers_what_the_box_end_holds():
+    """The section is every end. Emptying one of them is not emptying it."""
     state = a_state()
     (state['detail']['i-1']['data']['inspection']['components']['mainTube']
      ['subComponents']['zndt']['attachments']) = []
-    assert tofile.to_remove(state, mine_only=False) == []
+    jobs = tofile.to_remove(state, mine_only=False)
+    assert [j['names'] for j in jobs] == [['BOX-END.scn (box end)']]
 
 
 # ------------------------------------------------------------ what it says
@@ -514,8 +540,8 @@ def test_the_files_are_asked_to_be_deleted_by_id(held):
 
 def test_clearing_the_section_asks_for_all_of_them(held):
     out = filing.without_attachments(held, None)
-    assert out['attachmentsToDelete'] == ['id-old-1', 'id-mine-1',
-                                          'id-mine-2']
+    assert out['attachmentsToDelete'] == ['id-box-1', 'id-old-1',
+                                          'id-mine-1', 'id-mine-2']
 
 
 def test_it_never_asks_to_delete_what_it_is_keeping(held):
@@ -702,3 +728,43 @@ def test_a_filing_merit_refused_keeps_what_was_read():
          tofile.session.get_auth, sending_mod.finish) = was
 
     assert 'i-1' in state['detail']
+
+
+# --------------------------------------- every end is the NDT section
+
+def test_a_file_under_the_box_end_is_counted_and_named(held):
+    """
+    "NDT empty" over an inspection holding a CSV under the box end was the
+    tool answering a narrower question than the one being asked. The count
+    is every end now, and the name says which.
+    """
+    assert filing.count_attachments(held) == 4
+    assert filing.names_here(held) == ['BOX-END.scn (box end)',
+                                       'LAST-YEAR.scn', 'AMS-001-MW.scn',
+                                       'AMS-001-MW.CSV']
+
+
+def test_the_main_tube_alone_is_still_counted_apart(held):
+    """
+    That is where this tool writes, and the difference between the two
+    counts is whether the next filing joins what is there or sits beside it.
+    """
+    assert filing.count_here(held) == 3
+
+
+def test_the_row_says_files_under_another_end():
+    where = filing.Candidate(id='i', kind=filing.MAJOR, riser_id='r',
+                             when=None, status='confirmed')
+    where.already, where.already_here = 4, 3
+    said = tofile._holds(where)
+    assert '4 files already in NDT' in said
+    assert '1 of them under the box or pin end' in said
+
+
+def test_the_row_holds_when_the_only_file_is_under_the_box_end():
+    where = filing.Candidate(id='i', kind=filing.MAJOR, riser_id='r',
+                             when=None, status='confirmed')
+    where.already, where.already_here = 1, 0
+    state = {'detail': {'i': {}}}
+    assert tofile._looked(state, where) == 'holds'
+    assert 'NDT empty' not in tofile._holds(where)

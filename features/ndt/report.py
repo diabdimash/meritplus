@@ -973,6 +973,17 @@ CSS = """
   font-family: ui-monospace, Consolas, monospace; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* The joint's name as a button, where there is a rig to move it on. The
+   only way to say "this is the wrong joint" used to be on the list of joints
+   the roster could not place, so a joint placed confidently and wrongly had
+   nowhere to be corrected at all. Dotted, not boxed: it is a name first. */
+button.ndt-file-id {
+  background: none; border: 0; padding: 0; margin: 0; color: inherit;
+  font-size: inherit; cursor: pointer; text-align: left;
+  text-decoration: underline dotted var(--text-faint);
+  text-underline-offset: 3px;
+}
+button.ndt-file-id:hover { color: var(--accent); text-decoration-color: var(--accent); }
 .ndt-file-n {
   flex: none; width: 62px; text-align: right; color: var(--text-faint);
   font-size: .73rem; font-variant-numeric: tabular-nums;

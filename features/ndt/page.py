@@ -1230,13 +1230,19 @@ def _choose_riser(state: dict, joint_id: str):
         return
     fixes = state['edits']
     choices = _riser_choices(state)
-    state['picking'] = {'riser': fixes.riser.get(joint_id, '')}
+    # Lit where it is now, chosen by hand or matched by name. This used to
+    # open only for joints the roster could not place, so nothing was ever
+    # lit; opened for a placed joint it showed no choice made, and somebody
+    # could not tell whether the match had happened at all.
+    state['picking'] = {'riser': fixes.riser.get(joint_id)
+                        or _placed_on(state, joint_id)}
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
             f'<div class="ndt-dlg-title">Which joint is '
             f'{report._esc(joint_id)}?</div>'
             '<p class="ndt-dlg-said">Every joint on the chosen rigs. '
-            'Choosing one files this pile against it.</p>'
+            'Choosing one files this pile against it, whatever the '
+            'filenames suggested. The lit one is where it is now.</p>'
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(choices) > 8 else '')
@@ -1250,6 +1256,15 @@ def _choose_riser(state: dict, joint_id: str):
     state['riser_for'] = joint_id
     state['riser_dialog'] = dialog
     dialog.open()
+
+
+def _placed_on(state: dict, joint_id: str) -> str:
+    """The Merit riser a joint was matched to, if it was."""
+    for placed in state.get('shown') or []:
+        if placed.joint.id == joint_id and getattr(placed, 'placed', False) \
+                and placed.riser is not None:
+            return str(placed.riser.id or '')
+    return ''
 
 
 def _riser_done(state: dict, what):
