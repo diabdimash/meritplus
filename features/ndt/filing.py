@@ -99,6 +99,9 @@ class Ready:
     #: (path, name to store it under). The path is the file's identity in the
     #: drop; the name is what Merit shows a person afterwards.
     files: List[Tuple[str, str]] = field(default_factory=list)
+    #: The names left out because the inspection already holds them. Kept
+    #: so the row can say "1 to send" over a joint of nine, and why.
+    skipped: List[str] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -237,7 +240,8 @@ def names_here(inspection: Dict) -> List[str]:
 
 
 def to_file(joint: gather.Joint, inspection_id: str,
-            extras: Optional[List[str]] = None) -> Ready:
+            extras: Optional[List[str]] = None,
+            held: Optional[List[str]] = None) -> Ready:
     """
     Every file a joint holds, in the order somebody would read them.
 
@@ -248,6 +252,13 @@ def to_file(joint: gather.Joint, inspection_id: str,
     Spares go up too. A second scan of the same tube is evidence, and leaving
     it behind because the first one exists is the tool deciding which of two
     readings a person gets to see.
+
+    Less what is already there. `held` is what the inspection's NDT section
+    holds, by original filename; a file with the same name is left out and
+    said so in `skipped`. Merit files a second upload under a second stored
+    name, so sending a joint twice used to put every file on the inspection
+    twice -- and it is also what makes a forgotten girth weld report
+    addable on its own: file the joint again and only the report goes up.
     """
     paths: List[str] = []
     for what in gather.OWED:
@@ -269,8 +280,17 @@ def to_file(joint: gather.Joint, inspection_id: str,
         for one in extras:
             if one and one not in paths:
                 paths.append(one)
+    known = {_leaf(n).lower() for n in (held or []) if n}
+    files: List[Tuple[str, str]] = []
+    skipped: List[str] = []
+    for path in paths:
+        name = _leaf(path)
+        if name.lower() in known:
+            skipped.append(name)
+        else:
+            files.append((path, name))
     return Ready(joint_id=joint.id, inspection_id=inspection_id,
-                 files=[(p, _leaf(p)) for p in paths])
+                 files=files, skipped=skipped)
 
 
 def _leaf(path: str) -> str:

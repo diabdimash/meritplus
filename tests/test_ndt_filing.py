@@ -301,3 +301,49 @@ def test_a_run_is_only_done_when_every_step_was():
     out.steps.append(filing.Step('confirmed', False, 'Merit said no'))
     assert not out.ok
     assert out.failed_at.said == 'Merit said no'
+
+
+# -- less what is already there ---------------------------------------------
+
+def test_a_file_the_inspection_already_holds_is_left_out():
+    """
+    Merit files a second upload under a second stored name, so sending a
+    joint twice used to put every file on the inspection twice.
+    """
+    ready = filing.to_file(joint(['AMS-001-MW.scn', 'AMS-001-MW.csv']), 'i',
+                           held=['AMS-001-MW.scn'])
+    assert [n for _p, n in ready.files] == ['AMS-001-MW.csv']
+    assert ready.skipped == ['AMS-001-MW.scn']
+
+
+def test_held_names_are_matched_without_regard_to_case():
+    """Merit keeps the name as uploaded; a crew types .CSV and .csv alike."""
+    ready = filing.to_file(joint(['AMS-001-MW.scn', 'AMS-001-MW.CSV']), 'i',
+                           held=['ams-001-mw.csv'])
+    assert [n for _p, n in ready.files] == ['AMS-001-MW.scn']
+
+
+def test_a_held_name_the_joint_does_not_have_changes_nothing():
+    ready = filing.to_file(joint(['AMS-001-MW.scn']), 'i',
+                           held=['SOMEBODY-ELSE.scn'])
+    assert ready.count == 1 and ready.skipped == []
+
+
+def test_a_joint_wholly_on_the_inspection_has_nothing_to_send():
+    names = ['AMS-001-MW.scn', 'AMS-001-MW.csv']
+    ready = filing.to_file(joint(names), 'i', held=names)
+    assert ready.files == [] and ready.count == 0
+    assert ready.skipped == names
+
+
+def test_the_forgotten_weld_report_goes_up_on_its_own():
+    """
+    The case this is for: every scan is on the inspection and the campaign
+    report was not chosen at the time. File the joint again and only the
+    report goes.
+    """
+    names = ['AMS-001-MW.scn', 'AMS-001-MW.csv', 'AMS-001-BOX-GW.scn']
+    ready = filing.to_file(joint(names), 'i',
+                           extras=['Girth Weld Report.xls'], held=names)
+    assert [n for _p, n in ready.files] == ['Girth Weld Report.xls']
+    assert len(ready.skipped) == 3

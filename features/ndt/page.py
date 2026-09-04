@@ -1745,7 +1745,9 @@ def _occupied_note(state: dict):
             'inspection whose NDT section already holds files: '
             f'{report._esc(", ".join(over[:4]))}'
             + (' and others' if len(over) > 4 else '')
-            + '. Sending adds to what is there rather than replacing it.'
+            + '. Only what is not there yet goes up: a file with the same '
+            'name as one already on the inspection is left alone. That is '
+            'also how a forgotten girth weld report is added on its own.'
             '</div>')
 
 

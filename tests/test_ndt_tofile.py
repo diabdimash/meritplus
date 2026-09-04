@@ -101,7 +101,12 @@ def test_tick_all_takes_only_what_could_be_sent():
     assert sorted(tofile.tickable(state)) == ['AMS-001', 'AMS-002']
 
 
-def test_a_joint_already_filed_is_not_ticked_again():
+def test_a_joint_filed_this_session_waits_for_its_inspection_to_be_read():
+    """
+    Unread, what is on the inspection is not known, and the record that was
+    read before the filing predates it. The joint is not offered on the
+    strength of that.
+    """
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
              'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
     assert tofile.tickable(state) == []
@@ -156,11 +161,51 @@ def test_only_what_was_ticked_is_sent():
     assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-001']
 
 
-def test_a_joint_already_filed_is_not_sent_again():
+def test_a_joint_filed_this_session_is_not_sent_again_unread():
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i')],
              'ticked': {'AMS-001'},
              'filed': {'AMS-001': filing.Outcome('AMS-001', 'i')}}
     assert tofile.to_send(state) == []
+
+
+def test_a_joint_wholly_on_its_inspection_cannot_be_ticked():
+    """
+    Read, and everything it has is already there. Sending it would put every
+    file on the inspection a second time under a second stored name.
+    """
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1', WHOLE)}, 'ticked': {'AMS-001'}}
+    assert tofile.tickable(state) == []
+    assert tofile.to_send(state) == []
+    assert 'all on it' in tofile.rows_html(state)
+
+
+def test_only_what_is_missing_goes_up():
+    """
+    The case somebody asked for: every scan filed, the girth weld report
+    forgotten. Choose the report, tick the joint, send -- and only the
+    report goes.
+    """
+    welded = placed(WHOLE + ['AMS-001-BOX-GW.scn'])
+    report_file = 'YARD/Girth Weld Report REV4.xls'
+    state = {'shown': [welded], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1', WHOLE + ['AMS-001-BOX-GW.scn'])},
+             'filenames': WHOLE + ['AMS-001-BOX-GW.scn', report_file],
+             'ticked': {'AMS-001'},
+             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    assert tofile.tickable(state) == ['AMS-001']
+    assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-001']
+    run = tofile.open_run(state, welded)
+    assert run.wanted == [report_file]
+    assert '1 to send' in tofile.rows_html(state)
+
+
+def test_a_joint_with_some_files_missing_sends_only_those():
+    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
+             'detail': {'i-1': detail('i-1', WHOLE[:6])}, 'ticked': {'AMS-001'}}
+    run = tofile.open_run(state, state['shown'][0])
+    assert run.wanted == WHOLE[6:]
+    assert '2 to send' in tofile.rows_html(state)
 
 
 def test_a_ticked_joint_with_nowhere_to_go_is_not_sent():

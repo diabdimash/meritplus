@@ -274,17 +274,55 @@ def _date(raw) -> Optional[datetime]:
         return None
 
 
+def plan_for(state: dict, placed) -> Optional[filing.Ready]:
+    """
+    What would go up for this joint: its files, less what the inspection
+    already holds by name.
+
+    Read off the record where the record has been read. Unread, nothing is
+    left out, because nothing is known to be there.
+    """
+    picked = chosen_for(state, placed.joint.id)
+    if not picked:
+        return None
+    body = detail_of(state, picked)
+    held = filing.names_here(body) if body else None
+    return filing.to_file(placed.joint, picked, weld_reports(state), held)
+
+
+def sendable(state: dict, placed) -> bool:
+    """
+    Whether a joint has anything to send: somewhere to go, and at least one
+    file that is not already there.
+
+    A joint filed this session used to be done with, full stop. That made
+    a forgotten girth weld report unaddable: the joint could not be ticked
+    again, and sending it again would have put every file up a second time
+    under a second stored name. Now the question is what is missing, and a
+    joint with nothing missing is the one that cannot be ticked.
+
+    While the inspection is unread the answer is not known, and a joint
+    filed this session waits for the re-read rather than being offered on
+    the strength of a record that predates its own filing.
+    """
+    picked = chosen_for(state, placed.joint.id)
+    if not picked:
+        return False
+    if not read_yet(state, picked):
+        return placed.joint.id not in (state.get('filed') or {})
+    plan = plan_for(state, placed)
+    return bool(plan and plan.files)
+
+
 def tickable(state: dict) -> List[str]:
     """
     Every joint that could actually be sent if it were ticked.
 
-    Which is every joint with somewhere to go. Completeness does not come
-    into it any more; having an inspection to attach to does, because there
-    is nothing to attach to without one.
+    Which is every joint with somewhere to go and something not yet there.
+    Completeness does not come into it; having an inspection to attach to
+    does, because there is nothing to attach to without one.
     """
-    return [m.joint.id for m in joints_here(state)
-            if m.joint.id not in (state.get('filed') or {})
-            and chosen_for(state, m.joint.id)]
+    return [m.joint.id for m in joints_here(state) if sendable(state, m)]
 
 
 def already_filed(state: dict) -> List[str]:
@@ -383,9 +421,7 @@ def to_send(state: dict) -> List:
     """The joints ticked for filing, in the order they are shown."""
     ticked = state.get('ticked') or set()
     return [m for m in joints_here(state)
-            if m.joint.id in ticked
-            and m.joint.id not in (state.get('filed') or {})
-            and chosen_for(state, m.joint.id)]
+            if m.joint.id in ticked and sendable(state, m)]
 
 
 def _owed(joint) -> str:
@@ -435,14 +471,11 @@ def open_run(state: dict, placed) -> Optional[carry.Run]:
     refuse anything else. Nothing is written until every one of them is
     through.
     """
-    inspection_id = chosen_for(state, placed.joint.id)
-    if not inspection_id:
-        return None
-    ready = filing.to_file(placed.joint, inspection_id, weld_reports(state))
-    if not ready.files:
+    ready = plan_for(state, placed)
+    if ready is None or not ready.files:
         return None
     state.setdefault('ready', {})[placed.joint.id] = ready
-    return carry.carrier.open(placed.joint.id, inspection_id,
+    return carry.carrier.open(placed.joint.id, ready.inspection_id,
                               [p for p, _n in ready.files])
 
 
@@ -750,9 +783,8 @@ def rows_html(state: dict) -> str:
             f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
             f'</span>'
             f'<span class="ndt-file-id">{report._esc(shown)}</span></label>'
-            f'<span class="ndt-file-n">{joint.files} '
-            f'file{"" if joint.files == 1 else "s"}</span>'
-            f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
+            + _files_cell(state, placed)
+            + f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
             + _where(state, where, joint.id, on_rig)
             + _said(done)
             + '</div>')
@@ -760,6 +792,29 @@ def rows_html(state: dict) -> str:
         return ('<div class="ndt-aside-none">Nothing read yet. Drop the '
                 'campaign folder in.</div>')
     return ''.join(out)
+
+
+def _files_cell(state: dict, placed) -> str:
+    """
+    How many files, or how many would actually go.
+
+    "9 files" over a joint whose inspection already holds eight of them is
+    a number that sends somebody to check. "1 to send" is the answer, and
+    the eight are in the tooltip. "All on it" is the joint that cannot be
+    ticked, saying why.
+    """
+    joint = placed.joint
+    plan = plan_for(state, placed)
+    if plan is None or not plan.skipped:
+        return (f'<span class="ndt-file-n">{joint.files} '
+                f'file{"" if joint.files == 1 else "s"}</span>')
+    there = (f'{len(plan.skipped)} already on the inspection, left alone: '
+             + ', '.join(plan.skipped))
+    if not plan.files:
+        return (f'<span class="ndt-file-n on" title="{report._esc(there)}">'
+                f'all on it</span>')
+    return (f'<span class="ndt-file-n" title="{report._esc(there)}">'
+            f'{len(plan.files)} to send</span>')
 
 
 def _where(state: dict, where: Optional[filing.Candidate],
