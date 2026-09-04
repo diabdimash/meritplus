@@ -242,3 +242,35 @@ def test_every_file_in_the_folder_is_listed_whatever_it_is():
                                             'report.pdf'}
     for aside in got.review:
         assert 'not a scan or a data export' in aside.why
+
+
+# -- the campaign's girth weld report --------------------------------------
+
+def test_the_weld_report_is_kept_apart_from_the_unreadable():
+    """
+    It used to land in `review`, which is drawn as "set aside": the list of
+    files nothing could read. Somebody looking there for the report would
+    reasonably conclude it had been thrown out, when in fact it is the most
+    filed file in the drop.
+    """
+    found = gather.gather(['AMS-001-MW.scn', 'AMS-001-MW.csv',
+                           'HMH-Girth Weld Report REV4.xls',
+                           'holiday snaps.jpg'])
+    assert [a.shown for a in found.weld_reports] == [
+        'HMH-Girth Weld Report REV4.xls']
+    assert [a.shown for a in found.review] == ['holiday snaps.jpg']
+
+
+def test_the_accounting_still_balances_with_one():
+    """
+    The guarantee the whole tool rests on. Moving a file between piles is
+    exactly the change that can lose it out of the count.
+    """
+    found = gather.gather(['AMS-001-MW.scn', 'GW Report.pdf', 'notes.txt'])
+    ok, out = found.accounted
+    assert ok and out == found.seen == 3
+
+
+def test_it_still_says_what_the_report_is_for():
+    found = gather.gather(['Girth Weld Report.xls'])
+    assert 'every joint that has a weld' in found.weld_reports[0].why

@@ -409,7 +409,15 @@ def weld_reports(state: dict) -> List[str]:
     One file for the whole drop rather than one per joint, so it is found
     here and handed to every joint that has a weld. Plural because a campaign
     that ran over two yards can arrive with one from each.
+
+    From the gathering rather than the pile of filenames, so a report inside
+    a folder that was left out, or dropped by hand, is not quietly filed
+    against eighteen joints anyway. The pile is the fallback for a caller
+    that has not gathered yet.
     """
+    found = state.get('gathering')
+    if found is not None:
+        return [a.filename for a in found.weld_reports]
     return [one for one in (state.get('filenames') or [])
             if naming.is_weld_report(one)]
 

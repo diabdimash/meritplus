@@ -220,6 +220,12 @@ class Gathering:
     joints: List[Joint] = field(default_factory=list)
     calibrations: List[Aside] = field(default_factory=list)
     review: List[Aside] = field(default_factory=list)
+    #: The campaign's girth weld report, kept apart from `review`. It is not
+    #: a scan of a joint, so nothing above it reads it; it is not a file that
+    #: went wrong either, and sitting in "set aside" among the unreadable
+    #: ones said the opposite of the truth about the most-filed file in the
+    #: drop.
+    weld_reports: List[Aside] = field(default_factory=list)
     #: How many filenames went in, for the accounting below.
     seen: int = 0
     #: How many were left out because somebody said to. Counted apart so the
@@ -236,7 +242,8 @@ class Gathering:
         missing on the way to saying so.
         """
         out = (sum(j.files for j in self.joints)
-               + len(self.calibrations) + len(self.review))
+               + len(self.calibrations) + len(self.review)
+               + len(self.weld_reports))
         return out == self.seen, out
 
     @property
@@ -295,7 +302,12 @@ def gather(filenames: Iterable[str], edits=None, plan=None) -> Gathering:
 
     for name in names:
         if not name.understood:
-            out.review.append(Aside(name.filename, name.trouble))
+            # Understood well enough to know what it is for, which is why it
+            # is not in the pile of things nothing could read.
+            if naming.is_weld_report(name.filename):
+                out.weld_reports.append(Aside(name.filename, name.trouble))
+            else:
+                out.review.append(Aside(name.filename, name.trouble))
             continue
 
         key = _key(name)

@@ -870,6 +870,17 @@ CSS = """
 .ndt-said-quiet { color: var(--text-faint); font-size: .72rem; }
 .ndt-said-bad { color: #a32b23; }
 
+/* The campaign's girth weld report. Under the accounting rather than in a
+   list, because it is one file that concerns every welded joint and a list
+   would file it under whichever joint came first. Green-ish: it is a thing
+   found, not a thing to deal with. */
+.ndt-weldrep {
+  padding: 9px 16px 11px; font-size: .74rem; color: var(--text-muted);
+  border-top: 1px solid var(--border-soft, #f1f3f5);
+}
+.ndt-weldrep b { color: #1f6b4d; font-weight: 650; }
+.ndt-weldrep.none b { color: #8a6100; }
+
 /* The filing table's heading row, which carries the box that ticks the lot.
    It replaced two buttons: a heading with a box in it is where anybody looks
    for select-all, and it says what the columns are at the same time. */

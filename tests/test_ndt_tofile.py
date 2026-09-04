@@ -785,3 +785,70 @@ def test_a_confirmed_row_says_confirmed_rather_than_waiting():
     done.steps.append(filing.Step('confirmed', True))
     assert status(tofile.rows_html(state)) == ('ndt-file-said done',
                                                'confirmed')
+
+
+# -- and where somebody can see it -----------------------------------------
+
+def a_line(reports, welded, joints):
+    """The dashboard line, as drawn."""
+    from features.ndt import page
+    drawn = []
+    was, page.ui.html = page.ui.html, drawn.append
+    try:
+        found = gather.Gathering()
+        found.weld_reports = [gather.Aside(r, 'girth weld report')
+                              for r in reports]
+        page._weld_report_line(found, {'welded': welded, 'joints': joints})
+    finally:
+        page.ui.html = was
+    return drawn[0] if drawn else ''
+
+
+def test_the_line_names_the_report_and_says_where_it_goes():
+    """
+    Named, because "a girth weld report was found" does not tell somebody
+    whether it is the right one. Counted, because it is the one file in the
+    drop that is filed more than once.
+    """
+    said = a_line(['P/YARD/HMH-Girth Weld Report REV4.xls'], 14, 18)
+    assert 'HMH-Girth Weld Report REV4.xls' in said
+    assert 'P/YARD' not in said, 'the name, not the path'
+    assert '14 of 18' in said
+
+
+def test_the_line_says_when_the_report_goes_nowhere():
+    """
+    A report with no welded joint to go on is the thing worth knowing before
+    a campaign is filed, not after.
+    """
+    said = a_line(['Girth Weld Report.xls'], 0, 12)
+    assert 'goes nowhere' in said
+    assert '0 of 12' not in said, 'nought of twelve is not an explanation'
+
+
+def test_two_reports_are_both_named():
+    """A campaign that ran over two yards arrives with one from each."""
+    said = a_line(['A/Girth Weld Report.xls', 'B/GW Report rev2.pdf'], 3, 3)
+    assert 'Girth Weld Report.xls' in said and 'GW Report rev2.pdf' in said
+    assert 'each goes' in said
+
+
+def test_no_line_at_all_when_the_campaign_has_no_report():
+    assert a_line([], 4, 9) == ''
+
+
+def test_a_report_in_a_folder_left_out_is_not_filed_anyway():
+    """
+    It used to be read off the whole pile of filenames, which is the pile
+    before the folder rules and the hand-drops have been applied. A report
+    somebody deliberately excluded would still go onto every welded joint.
+    """
+    report = 'IGNORED/Girth Weld Report REV4.xls'
+    state = {'gathering': gather.gather(WHOLE),      # the report is not in it
+             'filenames': WHOLE + [report]}
+    assert tofile.weld_reports(state) == []
+
+
+def test_it_is_still_read_off_the_pile_before_anything_is_gathered():
+    report = 'Girth Weld Report REV4.xls'
+    assert tofile.weld_reports({'filenames': WHOLE + [report]}) == [report]

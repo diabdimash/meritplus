@@ -1006,6 +1006,42 @@ def _headline(state: dict, found: gather.Gathering):
                     f'{found.seen - out} went missing, which is a bug in this '
                     f'tool. Do not trust the counts above.</div>')
 
+        _weld_report_line(found, tally)
+
+
+def _weld_report_line(found: gather.Gathering, tally: dict):
+    """
+    The campaign's girth weld report, named, and where it is going.
+
+    Its own line because it is the one file in the drop that is filed more
+    than once: it goes on every joint that has a weld, so a campaign with
+    fourteen welded joints sends it fourteen times. It used to be visible
+    only in "set aside", which is the list of files nothing could read, and
+    somebody looking for it there would reasonably conclude it had been
+    thrown out.
+
+    Said in full when there are no welded joints to put it on, because a
+    report that goes nowhere is exactly the thing worth knowing before a
+    campaign is filed.
+    """
+    if not found.weld_reports:
+        return
+    names = ', '.join(report._esc(a.shown) for a in found.weld_reports)
+    welded, joints = tally['welded'], tally['joints']
+    if not welded:
+        ui.html(f'<div class="ndt-weldrep none"><b>{_weld_head(found)}</b>'
+                f'{names} &mdash; no joint here has a girth weld, so it goes '
+                f'nowhere.</div>')
+        return
+    ui.html(f'<div class="ndt-weldrep"><b>{_weld_head(found)}</b>{names} '
+            f'&mdash; {"each goes" if len(found.weld_reports) > 1 else "goes"}'
+            f' with every joint that has a weld, {welded} of {joints}.</div>')
+
+
+def _weld_head(found: gather.Gathering) -> str:
+    many = len(found.weld_reports)
+    return ('Girth weld report: ' if many == 1
+            else f'{many} girth weld reports: ')
 
 
 def _corrections_note(state: dict):
@@ -1078,7 +1114,9 @@ def _did_not_count(state: dict, found: gather.Gathering):
     # seen and taken back: a decision you cannot find is a decision you
     # cannot undo, and the only way back was an "undo all" that took every
     # other decision with it.
-    known = {a.filename for a in found.calibrations} |             {a.filename for a in found.review}
+    known = ({a.filename for a in found.calibrations}
+             | {a.filename for a in found.review}
+             | {a.filename for a in found.weld_reports})
     by_hand = [gather.Aside(filename=f, why='left out by hand')
                for f in sorted(state['edits'].dropped) if f not in known]
     piles = {'lost': lost, 'cal': found.calibrations,
