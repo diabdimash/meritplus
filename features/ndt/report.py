@@ -24,9 +24,9 @@ from typing import Dict, List, Optional
 from nicegui import ui
 
 from features.ndt import gather, naming
+from ui import blocks
 
-CSS = """
-<style>
+CSS = '<style>' + blocks.CSS + """
 /* Hidden means hidden, for the things this page hides.
 
    `hidden` works by the browser's own `[hidden] { display: none }`, which any
@@ -68,7 +68,6 @@ CSS = """
             font-size: .74rem; word-break: break-all; }
 .ndt-gone { color: #b4232a; font-weight: 600; }
 .ndt-ok   { color: #2f7d5f; }
-.ndt-dim  { color: var(--text-faint); }
 .ndt-num  { text-align: right; font-variant-numeric: tabular-nums; }
 .ndt-scroll { max-height: 620px; overflow: auto; }
 .ndt-pill {
@@ -78,8 +77,6 @@ CSS = """
 .ndt-pill.on { background: #2f7d5f; border-color: #2f7d5f; color: #fff; }
 .ndt-pill.off { background: #b4232a; border-color: #b4232a; color: #fff; }
 .ndt-pill.part { background: #9c6329; border-color: #9c6329; color: #fff; }
-
-
 /* The folder tree. Markup with one delegated handler, and opening a folder is
    a <details> the browser handles by itself: a tree that asked the server on
    every expand would be a round trip to look at a folder. */
@@ -135,7 +132,6 @@ CSS = """
   margin-top: 9px; border: 1px solid var(--border); border-radius: 6px;
   max-height: 280px; overflow: auto; padding: 6px;
 }
-
 /* A panel that folds. The open state is restored from the server on every
    redraw, because the page rebuilds itself whenever a correction is made and
    a section somebody opened must not close under them. */
@@ -181,14 +177,6 @@ CSS = """
 }
 .ndt-fold > summary > div { display: contents; }
 .ndt-fold-body { padding: 14px 16px 16px; }
-
-/* --------------------------------------------------------- inside a fold
-   A heading for one setting among several, small enough that the settings
-   under it stay the loudest thing in the panel. */
-.ndt-sub {
-  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
-  text-transform: uppercase; color: var(--text-faint);
-}
 /* With what that setting currently comes to, on the right of its own line. */
 .ndt-sub-row {
   display: flex; align-items: baseline; justify-content: space-between;
@@ -200,7 +188,6 @@ CSS = """
 .ndt-block {
   margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border);
 }
-
 /* The label pattern: the one setting that fixes a whole campaign at once, so
    it is a field of its own rather than a row in a form. Monospace and accent
    coloured because what goes in it is a pattern, not prose. */
@@ -229,7 +216,6 @@ CSS = """
   color: var(--text-faint);
 }
 .ndt-shape.on span { color: rgba(255, 255, 255, .75); }
-
 /* A sortable heading. The arrow is drawn rather than typed, and only the
    column being sorted shows one. */
 .ndt-sort { cursor: pointer; user-select: none; white-space: nowrap; }
@@ -241,32 +227,6 @@ CSS = """
 .ndt-sort.up .ndt-arrow { border-bottom: 4px solid var(--text-muted); }
 .ndt-sort.down .ndt-arrow { border-top: 4px solid var(--text-muted); }
 .ndt-sort.on { color: var(--text); }
-
-/* The figures across the top: white cells on a border-coloured ground, with
-   a one-pixel gap, so the ground shows through as hairlines and the six read
-   as one block rather than six things that happen to be near each other. */
-/* Three across, two down. Six figures divide into three; left to auto-fit
-   they land as four and two, and the two sit beside a hole where the eye
-   goes looking for a fifth. */
-.ndt-figures {
-  display: grid; gap: 1px; background: var(--border);
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border);
-}
-@media (max-width: 900px) {
-  .ndt-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 560px) {
-  .ndt-figures { grid-template-columns: minmax(0, 1fr); }
-}
-.ndt-fig { background: var(--surface); padding: 16px 20px; }
-.ndt-fig-n { font-size: 1.3rem; font-weight: 650; line-height: 1.15; }
-.ndt-fig-l { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
-.ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
-/* Colour only where there is work. A figure with nothing owed is black,
-   because six amber numbers say no more than one does. */
-.ndt-fig.owed .ndt-fig-n, .ndt-fig.owed .ndt-fig-note { color: #8a6100; }
-
 /* What the counts rest on, on its own line under them. */
 /* It reads as the footer of the figures it accounts for, on its own ground
    and above its own rule, rather than as a sentence left under them. This
@@ -283,7 +243,6 @@ CSS = """
 }
 .ndt-acct.bad { color: #a32b23; }
 .ndt-acct.bad::before { background: #a32b23; }
-
 /* ------------------------------------------------------------ the grid
    One row per joint, not four. A cell per tube holding two badges: the
    letter says which file, the number says how many arrived, and the colour
@@ -314,7 +273,6 @@ CSS = """
   min-height: 46px; border-bottom: 1px solid var(--border-soft, #f0f2f4);
 }
 .ndt-jrow:hover { background: var(--surface-sunken); }
-
 /* The joint's own cell: a caret, a dot for how it stands, and the name. */
 .ndt-jname {
   display: flex; align-items: center; gap: 8px; cursor: pointer;
@@ -343,7 +301,6 @@ button.ndt-jid {
 button.ndt-jid:hover {
   color: var(--accent); text-decoration-color: var(--accent);
 }
-
 /* A tube: one button holding the scan badge and the export badge. One button
    rather than two, because the pair is the unit of evidence -- a scan with no
    export proves nothing -- and because a handler per badge is twice as many
@@ -373,30 +330,14 @@ button.ndt-jid:hover {
 .ndt-b.gone {
   background: var(--surface); border: 1px dashed #a32b23; color: #a32b23;
 }
-
 /* The welds, as three places along the joint. Grey when nothing was taken
    there, which is not an error: how many welds a joint needs is not knowable
    from a filename. */
 .ndt-welds { display: flex; gap: 4px; }
-/* A weld place. Dashed when nothing was taken there, which is the same
-   language the badges use for a file that never came, so the row reads one
-   way throughout. Not an error: how many welds a joint needs is not knowable
-   from a filename. */
-.ndt-chip {
-  text-align: center; padding: 2px 7px; border-radius: 4px;
-  font-size: .66rem; font-weight: 600; letter-spacing: .02em;
-  background: var(--surface); color: #c3c9d1;
-  border: 1px dashed var(--border);
-}
-.ndt-chip.on {
-  background: rgba(31, 58, 95, .08); border: 1px solid rgba(31, 58, 95, .2);
-  color: #1f3a5f;
-}
 .ndt-jfiles {
   text-align: right; font-size: .74rem; color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
-
 /* One joint opened: every tube and every weld with the filenames written out.
    This is the old four-row table, kept for the joint somebody is actually
    looking at rather than paid for on all two hundred. */
@@ -413,7 +354,6 @@ button.ndt-jid:hover {
 .ndt-jopen td { padding: 3px 10px 3px 0; vertical-align: baseline; }
 .ndt-jopen .ndt-none { color: #a32b23; }
 .ndt-jopen .ndt-na { color: var(--text-faint); }
-
 /* The legend belongs to the table, so it sits on the table's own footer
    rather than floating under it. What the badges mean is said in words on
    the left, because a legend of four colours does not explain what S and D
@@ -430,42 +370,6 @@ button.ndt-jid:hover {
 }
 .ndt-key { display: inline-flex; align-items: center; gap: 6px; }
 .ndt-key i { width: 9px; height: 9px; border-radius: 2px; display: block; }
-
-/* ------------------------------------------------ the table's own heading
-   A plain field and a plain button. Both were Quasar controls inside the
-   panel the page redraws, so every keystroke in the search destroyed the box
-   it was typed into. They filter in the browser now and tell the server
-   after, which is why they can be plain. */
-.ndt-panel-head {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 11px 16px; border-bottom: 1px solid var(--border);
-}
-.ndt-panel-name {
-  font-size: .8rem; font-weight: 600; letter-spacing: .03em;
-  text-transform: uppercase; color: var(--text-muted);
-}
-.ndt-panel-note { font-size: .75rem; color: var(--text-faint); }
-.ndt-panel-acts {
-  margin-left: auto; display: flex; align-items: center; gap: 9px;
-  flex-wrap: wrap;
-}
-.ndt-look {
-  height: 31px; width: 194px; padding: 0 11px; box-sizing: border-box;
-  border: 1px solid var(--border-strong); border-radius: 6px;
-  background: var(--surface); font-family: inherit; font-size: .79rem;
-  color: var(--text); outline: none;
-}
-.ndt-look:focus { border-color: var(--accent); }
-.ndt-only {
-  height: 31px; padding: 0 12px; border-radius: 6px; cursor: pointer;
-  font-family: inherit; font-size: .78rem;
-  border: 1px solid var(--border-strong); background: var(--surface);
-  color: var(--text-muted);
-}
-.ndt-only:hover { color: var(--text); }
-.ndt-only.on {
-  border-color: var(--accent); background: var(--accent); color: #fff;
-}
 /* Nothing left after a search or a filter. Said inside the table rather than
    in place of it, so the way back out is still on screen. */
 .ndt-nohit { padding: 36px 18px; text-align: center; }
@@ -473,7 +377,6 @@ button.ndt-jid:hover {
 .ndt-nohit span {
   font-size: .78rem; color: var(--text-muted); margin-top: 5px; display: block;
 }
-
 /* ------------------------------------------------- the shell and its rail
    What is put in on the left, what came of it on the right. The three steps
    were full-width panels stacked above the answer, so somebody scrolled past
@@ -499,11 +402,6 @@ button.ndt-jid:hover {
   display: flex; align-items: center; gap: 9px; padding: 12px 16px;
   border-bottom: 1px solid var(--border);
 }
-.ndt-step {
-  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
-  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 650;
-  display: inline-flex; align-items: center; justify-content: center;
-}
 .ndt-card-name {
   font-size: .8rem; font-weight: 600; letter-spacing: .03em;
   text-transform: uppercase; color: var(--text-muted);
@@ -525,15 +423,10 @@ button.ndt-jid:hover {
    margin-left: auto to reach the right edge. Given display: contents it lost
    the box that margin belongs to and sat against the name instead. */
 .ndt-card-head > div:not(.ndt-card-note) { display: contents; }
-
-/* A step number that says whether its step has been done. Grey until then,
-   so the rail read top to bottom shows how far somebody has got. */
-.ndt-step.todo { background: var(--border); color: var(--text-faint); }
 .ndt-hint {
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin: 10px 0 0;
 }
-
 /* ------------------------------------------------------- the rig picker
    Chips and a plain input, not a select. A select puts what is chosen
    behind a control that has to be opened to be read; the rigs a campaign
@@ -542,7 +435,6 @@ button.ndt-jid:hover {
    and the analytics page already learned that filtering in Python redraws
    the menu and takes the caret with it. */
 .ndt-rigs { position: relative; }
-.ndt-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .ndt-rig {
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
   padding: 4px 8px 4px 10px; border-radius: 6px;
@@ -615,7 +507,6 @@ button.ndt-jid:hover {
   padding: 16px 11px; font-size: .78rem; color: var(--text-faint);
 }
 .ndt-rig-empty { font-size: .78rem; color: var(--text-faint); }
-
 /* The drop target, as the design has it: a dashed well with two real
    buttons rather than two underlined words. */
 .ndt-well {
@@ -646,7 +537,6 @@ button.ndt-jid:hover {
   border: 1px solid var(--border-strong); background: var(--surface);
   color: var(--text-muted);
 }
-
 /* What the drop came to, where the drop target was. */
 .ndt-read { display: flex; align-items: center; gap: 11px; }
 .ndt-read > div { min-width: 0; }
@@ -662,7 +552,6 @@ button.ndt-jid:hover {
   font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums;
 }
 .ndt-read-l { font-size: .74rem; color: var(--text-muted); margin-top: 2px; }
-
 /* ---------------------------------------------------------- the skeleton
    The answer before there is one, at its full size and greyed. Drawn out
    rather than replaced by a notice, because a page that shows a heading and
@@ -696,7 +585,6 @@ button.ndt-jid:hover {
   padding: 26px 16px; text-align: center; font-size: .82rem;
   color: var(--text-muted);
 }
-
 /* The head of the page, and the two things that can be done to the whole of
    it. File to Merit is the half that is not built; it is shown disabled
    rather than hidden, because a tool that does not say where it stops is one
@@ -705,8 +593,6 @@ button.ndt-jid:hover {
   font-size: .64rem; font-weight: 640; letter-spacing: .09em;
   text-transform: uppercase; color: var(--text-faint);
 }
-
-
 /* One section for everything that did not count, with a tab per reason.
    Three lists competing with each other and with the answer was three
    scrolls past reference material. */
@@ -737,22 +623,6 @@ button.ndt-jid:hover {
 .ndt-aside-said {
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin: 0 0 10px;
-}
-/* How far through the correcting somebody is. Forty files to put right with
-   nothing saying how many are left is forty files with no end in sight. */
-.ndt-progress {
-  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.ndt-progress-said {
-  font-size: .75rem; color: var(--text-muted); white-space: nowrap;
-}
-.ndt-progress-bar {
-  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
-  background: var(--surface-sunken); overflow: hidden;
-}
-.ndt-progress-bar i {
-  display: block; height: 100%; border-radius: 3px; background: var(--accent);
 }
 /* The list itself: markup with one delegated handler, in a box of its own so
    a long one scrolls inside the section rather than growing it. */
@@ -797,90 +667,7 @@ button.ndt-jid:hover {
   padding: 24px 12px; text-align: center; font-size: .78rem;
   color: var(--text-faint);
 }
-
-/* ------------------------------------------------------------- the forms
-   Correcting a file and placing a joint. Both were Quasar cards holding
-   Quasar selects, which is the one place on this page that still looked like
-   a different tool: a floating label, a drop-down arrow and a filled button,
-   against a page made of plain fields and chips.
-
-   A select is also the wrong control for the work. Four hundred joints
-   behind a drop-down is four hundred options to scroll; the same four
-   hundred as chips under a filter is three characters typed and one click,
-   and it costs no widgets, which is what lets it be drawn at all. */
-/* Quasar puts its own four pixel radius on whatever the dialog holds, and
-   wins on specificity, so the corner is claimed back here. */
-.ndt-dlg, .q-dialog__inner > .ndt-dlg {
-  background: var(--surface); border-radius: 8px; padding: 16px 18px 15px;
-  min-width: 480px; max-width: 620px;
-}
-.ndt-dlg-title { font-size: .95rem; font-weight: 600; }
-.ndt-dlg-file {
-  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
-  font-size: .85rem; font-weight: 600; overflow-wrap: anywhere;
-}
-.ndt-dlg-said {
-  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
-  margin: 5px 0 0; overflow-wrap: anywhere;
-}
-.ndt-dlg-block { margin-top: 16px; }
-.ndt-dlg-find {
-  width: 100%; box-sizing: border-box; height: 32px; margin-top: 8px;
-  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
-  background: var(--surface); font-family: inherit; font-size: .79rem;
-  color: var(--text); outline: none;
-}
-.ndt-dlg-find:focus { border-color: var(--accent); }
-.ndt-picks {
-  display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
-  max-height: 148px; overflow-y: auto;
-}
-/* Joints, one to a line. As wrapped chips four hundred joint numbers are a
-   wall of near-identical text with no edge to run the eye down, and the one
-   being looked for is found by reading rather than by scanning. A column of
-   rows has that edge. The short fixed sets -- the four lines and a weld --
-   stay as chips, because five of them read better side by side. */
-.ndt-picks.rows {
-  display: block; max-height: 210px; border: 1px solid var(--border);
-  border-radius: 6px; margin-top: 8px; padding: 0;
-}
-.ndt-picks.rows .ndt-pick {
-  display: flex; align-items: center; width: 100%; box-sizing: border-box;
-  border: 0; border-bottom: 1px solid var(--border-soft, #f1f3f5);
-  border-radius: 0; padding: 7px 11px; text-align: left;
-}
-.ndt-picks.rows .ndt-pick:last-of-type { border-bottom: 0; }
-.ndt-picks.rows .ndt-pick:hover { background: var(--surface-sunken); }
-.ndt-picks.rows .ndt-pick.on {
-  background: var(--accent-soft); color: var(--accent); font-weight: 600;
-}
-.ndt-picks.rows .ndt-picks-none { padding: 16px 11px; }
-.ndt-pick {
-  padding: 4px 10px; border-radius: 5px; cursor: pointer;
-  font-family: ui-monospace, Consolas, monospace; font-size: .74rem;
-  border: 1px solid var(--border); background: var(--surface);
-  color: var(--text);
-}
-.ndt-pick:hover { border-color: var(--border-strong); }
-.ndt-pick.on {
-  border-color: var(--accent); background: var(--accent); color: #fff;
-}
-/* The lines are a fixed set of five, so they are named rather than filtered. */
-.ndt-pick.word { font-family: inherit; }
-.ndt-picks-none {
-  font-size: .75rem; color: var(--text-faint); margin-top: 8px;
-}
-.ndt-dlg-acts {
-  display: flex; align-items: center; gap: 9px; justify-content: flex-end;
-  margin-top: 18px;
-}
-/* The one that undoes sits away from the two that decide, so it is not
-   clicked on the way to them. */
-.ndt-dlg-acts .apart { margin-right: auto; }
-.ndt-dlg-find + .ndt-dlg-find { margin-top: 7px; }
 .ndt-said-quiet { color: var(--text-faint); font-size: .72rem; }
-.ndt-said-bad { color: #a32b23; }
-
 /* The campaign's girth weld report, in its slot under the table. One row
    per file: the name, the folder it came out of (which is how two of them
    are told apart), and a way to say it is not the one. */
@@ -903,7 +690,6 @@ button.ndt-jid:hover {
   font: inherit; font-size: .7rem; padding: 3px 9px;
 }
 .ndt-weld-off:hover { color: #a32b23; border-color: #a32b23; }
-
 /* What an unplaced joint holds, under its row: the names are what say
    whether it is Merit's 083 or a typo for 038, and a count did not. */
 .ndt-aside-files {
@@ -912,11 +698,6 @@ button.ndt-jid:hover {
 }
 .ndt-act.quiet { color: var(--text-muted); }
 .ndt-act.quiet:hover { color: #a32b23; border-color: #a32b23; }
-.ndt-dlg-files {
-  font-family: ui-monospace, Consolas, monospace; font-size: .72rem;
-  overflow-wrap: anywhere;
-}
-
 /* The filing table's heading row, which carries the box that ticks the lot.
    It replaced two buttons: a heading with a box in it is where anybody looks
    for select-all, and it says what the columns are at the same time. */
@@ -932,7 +713,6 @@ button.ndt-jid:hover {
 .ndt-file-where.head {
   border: 0; background: none; color: inherit; cursor: default; padding: 0;
 }
-
 /* A line with something to say and something to do about it. One flex row
    rather than a paragraph and a button that happen to be near each other:
    both of these were emitted through ui.html, which wraps them in a div, so
@@ -946,7 +726,6 @@ button.ndt-jid:hover {
 }
 .ndt-doing-acts { display: flex; gap: 8px; flex: none; }
 .ndt-doing.flat { margin-top: 0; padding-top: 0; border-top: 0; }
-
 /* What just happened, where the thing that did it is. A result that appears
    only in a heading somewhere above is a result nobody sees. */
 .ndt-result {
@@ -961,24 +740,10 @@ button.ndt-jid:hover {
 .ndt-result.bad::before { background: #a32b23; }
 .ndt-result.busy::before { background: var(--accent); animation: ndt-pulse
                            1s ease-in-out infinite; }
-
 /* Something is happening. Without this the page looks identical for the
    fifteen seconds Merit takes to answer, and the only way to tell whether a
    button worked is to press it again. */
 @keyframes ndt-pulse { 50% { opacity: .25; } }
-@keyframes ndt-spin { to { transform: rotate(360deg); } }
-.ndt-spinner {
-  width: 13px; height: 13px; flex: none; border-radius: 50%;
-  border: 2px solid var(--border); border-top-color: var(--accent);
-  animation: ndt-spin .7s linear infinite;
-}
-/* A button that is waiting on Merit says so and cannot be pressed again. */
-.ndt-top-btn[disabled], .ndt-only[disabled] {
-  opacity: .55; cursor: not-allowed;
-}
-.ndt-busy { display: flex; align-items: center; gap: 9px; font-size: .75rem;
-            color: var(--text-muted); }
-
 /* ------------------------------------------------------ filing to Merit
    The one screen on this page that writes. Every row says where it is going
    before anything is sent, and what happened to it afterwards, because a
@@ -1020,22 +785,6 @@ button.ndt-jid:hover {
 .ndt-file-where.none {
   border: 0; background: none; color: #a32b23; cursor: default;
 }
-/* An inspection whose NDT field already holds something. Amber rather than
-   red: it is a thing to look at, not a thing that is wrong. */
-/* Something worth reading before pressing send. Amber, because it is a
-   thing to look at rather than a thing that is wrong. */
-.ndt-warn {
-  border: 1px solid rgba(138, 97, 0, .35); background: rgba(138, 97, 0, .07);
-  color: #7a5600; border-radius: 6px; padding: 9px 12px; font-size: .75rem;
-  line-height: 1.5; margin-bottom: 12px;
-}
-.ndt-warn b { font-weight: 640; }
-
-.ndt-warn.quiet {
-  border-color: var(--border-strong); background: var(--surface-sunken);
-  color: var(--text-muted);
-}
-
 /* One inspection, and what is already in its NDT section. The files are
    named rather than counted: "three files already" is a warning, and
    "AMS-001-MW.scn already" is an answer. */
@@ -1059,7 +808,6 @@ button.ndt-jid:hover {
   margin: 5px 0 0; padding: 0 0 0 14px; font-size: .72rem; color: #8a6100;
   font-family: ui-monospace, Consolas, monospace;
 }
-
 /* The same list, read rather than chosen from. These rows were built for
    picking an inspection, where a pointer and a hover are the truth; in a
    removal nothing is clickable and saying otherwise invites a click that does
@@ -1067,7 +815,6 @@ button.ndt-jid:hover {
 .ndt-where-list.gone .ndt-where-row { cursor: default; }
 .ndt-where-list.gone .ndt-where-row:hover { background: none; }
 .ndt-where-list.gone .ndt-where-files { color: #a32b23; }
-
 /* Read, and holding something. Read and empty is worth saying too: it is
    the answer somebody wanted, not the absence of one. */
 .ndt-file-where.unread { border-style: dashed; color: var(--text-faint); }
@@ -1093,70 +840,18 @@ button.ndt-jid:hover {
   border-radius: 50%; background: #1f6b4d; margin-right: 6px;
   vertical-align: middle;
 }
-
-/* What the run is doing right now. A campaign is seventy gigabytes, so this
-   is on screen for a long time and has to say more than "working". */
-.ndt-run {
-  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
-  border-bottom: 1px solid var(--border); background: var(--surface-sunken);
-  font-size: .75rem; color: var(--text-muted);
-}
-.ndt-run-bar {
-  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
-  background: var(--border); overflow: hidden;
-}
-.ndt-run-bar i {
-  display: block; height: 100%; border-radius: 3px; background: var(--accent);
-  transition: width .2s ease;
-}
-.ndt-run-stop {
-  flex: none; height: 26px; padding: 0 11px; border-radius: 5px;
-  cursor: pointer; font-family: inherit; font-size: .74rem;
-  border: 1px solid var(--border-strong); background: var(--surface);
-  color: var(--text-muted); white-space: nowrap;
-}
-.ndt-run-stop:hover { border-color: #a32b23; color: #a32b23; }
 .ndt-when { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ndt-when input[type="date"] {
   height: 30px; padding: 0 8px; border: 1px solid var(--border-strong);
   border-radius: 6px; background: var(--surface); font-family: inherit;
   font-size: .77rem; color: var(--text); outline: none;
 }
-
-/* --------------------------------------------------- the page's own acts
-   Markup, at the size the design gives them. As Quasar buttons they were a
-   flat link and a filled one, which read as a suggestion and a command
-   rather than as two things that can be done to the campaign. */
-.ndt-top-btn {
-  height: 34px; padding: 0 15px; border-radius: 6px; cursor: pointer;
-  font-family: inherit; font-size: .82rem;
-  border: 1px solid var(--border-strong); background: var(--surface);
-  color: var(--text-muted); white-space: nowrap;
-}
-.ndt-top-btn:hover { background: var(--surface-sunken); color: var(--text); }
-.ndt-top-btn.go {
-  padding: 0 16px; font-weight: 500;
-  border-color: var(--accent); background: var(--accent); color: #fff;
-}
-.ndt-top-btn.go:hover { background: var(--accent); color: #fff; }
-/* Shown rather than hidden while the filing half is unbuilt: a tool that
-   does not say where it stops is one people assume has done the rest. */
-.ndt-top-btn[disabled] {
-  border-color: var(--border-strong); background: var(--surface-sunken);
-  color: #b9bfc6; cursor: not-allowed; font-weight: 500; padding: 0 16px;
-}
-.ndt-top-btn[disabled]:hover {
-  background: var(--surface-sunken); color: #b9bfc6;
-}
-
 /* How many, beside a heading that would otherwise make somebody scroll to
    the bottom to find out. */
 .ndt-count {
   font-size: .74rem; font-weight: 400; color: var(--text-faint);
   text-transform: none; letter-spacing: 0;
 }
-
-
 /* The third step folds, and sits in the rail beside two that do not, so it
    is shaped like them: the same border, the same heading, a step number in
    the same place. */

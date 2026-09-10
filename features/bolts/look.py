@@ -1,82 +1,203 @@
 """
-The Bolts & Inserts page's own stylesheet.
+The Bolts & Inserts page's own stylesheet: what is not a house component.
 
-Small, and its own: the page first borrowed class names from the NDT tool's
-stylesheet without loading it, so the busy line, the dialog and the table
-were unstyled on the real page and looked styled only in the tests. Features
-must not import each other, so what this page needs it carries.
+The house components -- panel heads, the two buttons, the run bar, the
+dialog, the figures, chips, the search box -- come from ui/blocks.py and
+keep their names, so this page and the NDT page are dressed alike by the
+same rules rather than by two copies of them. What is here is this page's
+own shape: the two columns, the site chips and the facet chips in the form,
+the rows grid with its tick, the group bar, the run and outcome figures.
 
-Colour comes from the app's tokens; the one number of its own is this tool's
-accent, matching its card.
+Colour comes from the app's tokens; this page has no accent of its own on
+purpose, because it was asked to look like its sibling.
 """
 
-ACCENT = '#7a6a2c'
-
 CSS = """<style>
-/* Waiting on Merit. */
-.bi-busy {
-  display: flex; align-items: center; gap: 10px; padding: 12px 0;
-  font-size: .82rem; color: var(--text-muted);
+/* Two columns: the form at a fixed width on the left, the answer taking
+   the rest. Below 1000px they stack, in the same order. */
+.bi-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 28px; flex-wrap: wrap; margin-bottom: 18px;
 }
-.bi-spinner {
-  width: 14px; height: 14px; border-radius: 50%; flex: none;
-  border: 2px solid var(--border-strong); border-top-color: var(--accent);
-  animation: bi-spin .8s linear infinite;
+.bi-eyebrow {
+  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
 }
-@keyframes bi-spin { to { transform: rotate(360deg); } }
+.bi-intro { font-size: .85rem; color: var(--text-muted); margin: 3px 0 0; }
+.bi-cols {
+  display: grid; grid-template-columns: minmax(0, 364px) minmax(0, 1fr);
+  gap: 18px; align-items: start;
+}
+@media (max-width: 1000px) { .bi-cols { grid-template-columns: 1fr; } }
+.bi-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bi-body { padding: 14px 16px 16px; display: flex; flex-direction: column;
+           gap: 15px; }
+.bi-label { font-size: .72rem; font-weight: 600; color: var(--text-muted);
+            margin-bottom: 6px; }
+.bi-note { font-size: .73rem; color: var(--text-muted); line-height: 1.5;
+           margin-top: 8px; }
+.bi-note.faint { color: var(--text-faint); }
 
-/* The sentence somebody reads, and then types the number against. */
-.bi-sentence { font-weight: 650; font-size: .92rem; margin: 0 0 4px; }
+/* Dates: two fields and the presets under them. */
+.bi-dates { display: flex; align-items: center; gap: 8px; }
+.bi-dates .q-field { flex: 1; min-width: 0; }
+.bi-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 
-/* The counts under it: by site, by kind, by inspection, by status. */
-.bi-counts { font-size: .78rem; color: var(--text-muted); margin: 6px 0 12px; }
-.bi-counts b { color: var(--text); font-weight: 650; }
+/* A facet: its name, an "all" to clear it, and its options as chips that
+   carry a count. A chip that is off is struck through, not hidden: what has
+   been left out is part of what is being said. */
+.bi-facet + .bi-facet { margin-top: 12px; }
+.bi-facet-head { display: flex; align-items: baseline; gap: 9px; }
+.bi-facet-clear {
+  margin-left: auto; border: 0; background: none; padding: 0;
+  font-family: inherit; font-size: .72rem; color: var(--accent);
+  cursor: pointer;
+}
+.bi-opts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.bi-opt {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--text); font-family: inherit;
+  font-size: .76rem; cursor: pointer;
+}
+.bi-opt:hover { background: var(--surface-sunken); }
+.bi-opt.off { color: var(--text-faint); text-decoration: line-through;
+              border-style: dashed; }
+.bi-opt .n { font-size: .68rem; color: var(--text-faint);
+             font-variant-numeric: tabular-nums; }
+.bi-serial {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 7px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-size: .78rem; color: var(--text);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace; outline: none;
+}
+.bi-serial:focus { border-color: var(--accent); }
+.bi-find { width: 100%; height: 38px; font-size: .85rem; font-weight: 560; }
+.bi-precount { font-size: .74rem; color: var(--text-muted); line-height: 1.5;
+               text-align: center; margin-top: 6px; }
 
-/* The whole-list gate, when it is shut. Red, and in a box: this is the
-   thing that must not be missed. */
-.bi-short {
-  border: 1px solid var(--critical); border-left-width: 4px; border-radius: 6px;
-  padding: 10px 12px; margin: 8px 0 12px; font-size: .82rem;
-  color: var(--critical); background: #fbf1f0;
+/* Before a find: what will happen, and the two gates. */
+.bi-empty {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 44px 34px; text-align: center;
 }
+.bi-empty-head { font-size: .95rem; font-weight: 620; }
+.bi-empty p { font-size: .82rem; color: var(--text-muted); line-height: 1.6;
+              margin: 8px auto 0; max-width: 56ch; }
+.bi-gates { display: flex; justify-content: center; margin-top: 24px; }
+.bi-gate { display: flex; align-items: center; gap: 11px; padding: 0 16px;
+           border-left: 1px solid var(--border); font-size: .78rem;
+           color: var(--text-muted); text-align: left; }
+.bi-gate:first-child { border-left: 0; }
+.bi-gate .ndt-step { flex: none; }
 
-/* The rows. One block of markup; a widget per row is what stalls. */
-.bi-scroll { overflow-x: auto; }
-.bi-table { border-collapse: collapse; width: 100%; font-size: .8rem; }
-.bi-table th {
-  text-align: left; font-size: .66rem; font-weight: 650; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--text-faint); padding: 6px 10px;
-  border-bottom: 1px solid var(--border-strong); white-space: nowrap;
-}
-.bi-table td {
-  padding: 6px 10px; border-bottom: 1px solid var(--border);
-  white-space: nowrap; color: var(--text);
-}
-.bi-table td.serial, .bi-table td.rfid {
-  font-family: ui-monospace, Consolas, monospace; font-size: .76rem;
-}
-.bi-table tr:hover td { background: var(--surface-sunken); }
-.bi-more { font-size: .76rem; color: var(--text-faint); margin: 6px 0 0; }
+/* The breakdowns: four cells in a hairline grid, like the NDT figures. */
+.bi-breaks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+             gap: 1px; background: var(--border); }
+@media (max-width: 900px) { .bi-breaks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.bi-break { background: var(--surface); padding: 13px 16px 14px; }
+.bi-break-label { font-size: .66rem; font-weight: 650; letter-spacing: .06em;
+                  text-transform: uppercase; color: var(--text-faint); }
+.bi-break-rows { display: flex; flex-direction: column; gap: 5px;
+                 margin-top: 9px; }
+.bi-break-row { display: flex; align-items: baseline; gap: 10px; }
+.bi-break-row .name { min-width: 0; flex: 1; font-size: .78rem;
+                      color: var(--text-muted); overflow: hidden;
+                      text-overflow: ellipsis; white-space: nowrap; }
+.bi-break-row .n { flex: none; font-size: .82rem; font-weight: 600;
+                   font-variant-numeric: tabular-nums; }
 
-/* The action. Its own colour, because it deletes. */
-.bi-delete {
-  background: var(--critical) !important; color: #fff !important;
-  margin-top: 12px;
+/* The rows. A grid, not a table, so the tick column and the ellipsis
+   behave; one block of markup with one handler. */
+.bi-rows { }
+.bi-rhead, .bi-row {
+  display: grid; align-items: center; padding: 0 16px;
+  grid-template-columns: 44px minmax(0, .95fr) minmax(0, 1.6fr)
+    minmax(0, .95fr) minmax(0, 1.25fr) minmax(0, .8fr) minmax(0, .75fr)
+    minmax(0, .85fr) minmax(0, 1.1fr);
 }
+.bi-rhead { background: var(--surface-sunken);
+            border-bottom: 1px solid var(--border-strong); }
+.bi-rhead button {
+  display: flex; align-items: center; gap: 4px; padding: 8px 0; border: 0;
+  background: none; cursor: pointer; font-family: inherit; font-size: .64rem;
+  font-weight: 650; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-faint); text-align: left;
+}
+.bi-rhead button.on { color: var(--text); }
+.bi-row { min-height: 34px; border-bottom: 1px solid var(--border); }
+.bi-row:hover { background: var(--surface-sunken); }
+.bi-row.out .c { color: var(--text-faint); text-decoration: line-through; }
+.bi-tick {
+  display: flex; align-items: center; padding: 0; border: 0; background: none;
+  cursor: pointer; font-size: .9rem; color: var(--accent); line-height: 1;
+}
+.bi-row.out .bi-tick { color: var(--text-faint); }
+.bi-row .c { min-width: 0; padding-right: 10px; font-size: .78rem;
+             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi-row .c.mono { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                  font-size: .77rem; font-weight: 600; }
+.bi-row .c.rfid { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                  font-size: .71rem; color: var(--text-faint); }
+.bi-status { display: inline-block; padding: 1px 7px; border-radius: 10px;
+             font-size: .68rem; font-weight: 600; background: var(--surface-sunken);
+             color: var(--text-muted); }
+.bi-status.confirmed { background: #e9f3ee; color: var(--positive); }
+.bi-status.pending { background: #fbf3e1; color: var(--caution); }
+.bi-status.draft { background: var(--surface-sunken); color: var(--text-muted); }
+.bi-status.rejected { background: #fbf1f0; color: var(--critical); }
+.bi-none { padding: 26px 16px; text-align: center; font-size: .8rem;
+           color: var(--text-muted); }
+.bi-none b { display: block; color: var(--text); margin-bottom: 4px; }
+.bi-rfoot { display: flex; align-items: center; justify-content: space-between;
+            gap: 10px; padding: 7px 16px; border-top: 1px solid var(--border);
+            background: var(--surface-sunken); font-size: .72rem;
+            color: var(--text-muted); }
+.bi-scroll { max-height: 560px; overflow: auto; }
 
-/* The dialog. */
-.bi-dlg {
-  background: var(--surface); border-radius: 8px; padding: 18px 20px;
-  min-width: 440px; max-width: 560px; display: flex; flex-direction: column;
-  gap: 10px;
-}
-.bi-dlg-title { font-weight: 700; font-size: 1rem; }
+/* The group bar: the number, what it is, and what can be done to it. */
+.bi-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+          padding: 12px 16px; }
+.bi-big { font-size: 1.5rem; font-weight: 650; letter-spacing: -.01em;
+          font-variant-numeric: tabular-nums; }
+.bi-bar-words { font-size: .8rem; color: var(--text-muted); }
+.bi-bar-acts { margin-left: auto; display: flex; gap: 9px; flex-wrap: wrap; }
+.bi-danger { background: var(--critical) !important;
+             border-color: var(--critical) !important; color: #fff !important; }
+.bi-danger:hover { background: #8c241e !important; }
 
-/* The run and what came of it. */
-.bi-progress { font-weight: 600; font-size: .84rem; margin: 10px 0 6px; }
-.bi-refused {
-  margin: 8px 0 0; padding: 0 0 0 18px; font-size: .78rem;
-  color: var(--critical);
-  font-family: ui-monospace, Consolas, monospace;
-}
+/* Running, and done. Figures in a row, like the NDT figures. */
+.bi-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 1px; background: var(--border); border-top: 1px solid var(--border);
+            border-bottom: 1px solid var(--border); }
+.bi-stat { background: var(--surface); padding: 12px 16px; }
+.bi-stat .v { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+              font-size: 1.1rem; font-weight: 600; letter-spacing: -.01em;
+              font-variant-numeric: tabular-nums; }
+.bi-stat .l { font-size: .68rem; color: var(--text-faint); margin-top: 2px; }
+.bi-stat.good .v { color: var(--positive); }
+.bi-stat.bad .v { color: var(--critical); }
+.bi-stat.faint .v { color: var(--text-faint); }
+.bi-current { font-size: .8rem; color: var(--text-muted); padding: 10px 16px; }
+.bi-refused { padding: 10px 16px; }
+.bi-refused-head { font-size: .66rem; font-weight: 650; letter-spacing: .06em;
+                   text-transform: uppercase; color: var(--critical); }
+.bi-refusal { display: flex; gap: 12px; font-size: .76rem; padding: 5px 0;
+              border-bottom: 1px solid var(--border); }
+.bi-refusal .s { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                 font-weight: 600; flex: none; }
+.bi-refusal .w { color: var(--text-muted); }
+.bi-mark { width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
+           align-items: center; justify-content: center; font-weight: 700;
+           color: #fff; background: var(--positive); flex: none; }
+.bi-mark.bad { background: var(--critical); }
+.bi-done-head { display: flex; align-items: center; gap: 12px;
+                padding: 14px 16px; }
+.bi-done-head b { font-size: .95rem; }
+.bi-done-head span { font-size: .76rem; color: var(--text-muted); }
+
+/* The typed gate in the dialog. */
+.bi-typed { font-size: .75rem; margin-top: 7px; color: var(--text-muted); }
+.bi-typed.ok { color: var(--positive); }
+.bi-typed.no { color: var(--critical); }
 </style>"""

@@ -685,210 +685,559 @@ body, .q-page, .nicegui-content {
 
 </style>
 <style>
-/* Waiting on Merit. */
-.bi-busy {
-  display: flex; align-items: center; gap: 10px; padding: 12px 0;
-  font-size: .82rem; color: var(--text-muted);
+.ndt-dim  { color: var(--text-faint); }
+/* --------------------------------------------------------- inside a fold
+   A heading for one setting among several, small enough that the settings
+   under it stay the loudest thing in the panel. */
+.ndt-sub {
+  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
 }
-.bi-spinner {
-  width: 14px; height: 14px; border-radius: 50%; flex: none;
-  border: 2px solid var(--border-strong); border-top-color: var(--accent);
-  animation: bi-spin .8s linear infinite;
+/* The figures across the top: white cells on a border-coloured ground, with
+   a one-pixel gap, so the ground shows through as hairlines and the six read
+   as one block rather than six things that happen to be near each other. */
+/* Three across, two down. Six figures divide into three; left to auto-fit
+   they land as four and two, and the two sit beside a hole where the eye
+   goes looking for a fifth. */
+.ndt-figures {
+  display: grid; gap: 1px; background: var(--border);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
 }
-@keyframes bi-spin { to { transform: rotate(360deg); } }
+@media (max-width: 900px) {
+  .ndt-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .ndt-figures { grid-template-columns: minmax(0, 1fr); }
+}
+.ndt-fig { background: var(--surface); padding: 16px 20px; }
+.ndt-fig-n { font-size: 1.3rem; font-weight: 650; line-height: 1.15; }
+.ndt-fig-l { font-size: .75rem; color: var(--text-muted); margin-top: 2px; }
+.ndt-fig-note { font-size: .7rem; color: var(--text-faint); }
+/* Colour only where there is work. A figure with nothing owed is black,
+   because six amber numbers say no more than one does. */
+.ndt-fig.owed .ndt-fig-n, .ndt-fig.owed .ndt-fig-note { color: #8a6100; }
+/* A weld place. Dashed when nothing was taken there, which is the same
+   language the badges use for a file that never came, so the row reads one
+   way throughout. Not an error: how many welds a joint needs is not knowable
+   from a filename. */
+.ndt-chip {
+  text-align: center; padding: 2px 7px; border-radius: 4px;
+  font-size: .66rem; font-weight: 600; letter-spacing: .02em;
+  background: var(--surface); color: #c3c9d1;
+  border: 1px dashed var(--border);
+}
+.ndt-chip.on {
+  background: rgba(31, 58, 95, .08); border: 1px solid rgba(31, 58, 95, .2);
+  color: #1f3a5f;
+}
+/* ------------------------------------------------ the table's own heading
+   A plain field and a plain button. Both were Quasar controls inside the
+   panel the page redraws, so every keystroke in the search destroyed the box
+   it was typed into. They filter in the browser now and tell the server
+   after, which is why they can be plain. */
+.ndt-panel-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 11px 16px; border-bottom: 1px solid var(--border);
+}
+.ndt-panel-name {
+  font-size: .8rem; font-weight: 600; letter-spacing: .03em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.ndt-panel-note { font-size: .75rem; color: var(--text-faint); }
+.ndt-panel-acts {
+  margin-left: auto; display: flex; align-items: center; gap: 9px;
+  flex-wrap: wrap;
+}
+.ndt-look {
+  height: 31px; width: 194px; padding: 0 11px; box-sizing: border-box;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-look:focus { border-color: var(--accent); }
+.ndt-only {
+  height: 31px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: .78rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted);
+}
+.ndt-only:hover { color: var(--text); }
+.ndt-only.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+.ndt-step {
+  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 650;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+/* A step number that says whether its step has been done. Grey until then,
+   so the rail read top to bottom shows how far somebody has got. */
+.ndt-step.todo { background: var(--border); color: var(--text-faint); }
+.ndt-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+/* How far through the correcting somebody is. Forty files to put right with
+   nothing saying how many are left is forty files with no end in sight. */
+.ndt-progress {
+  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.ndt-progress-said {
+  font-size: .75rem; color: var(--text-muted); white-space: nowrap;
+}
+.ndt-progress-bar {
+  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
+  background: var(--surface-sunken); overflow: hidden;
+}
+.ndt-progress-bar i {
+  display: block; height: 100%; border-radius: 3px; background: var(--accent);
+}
+/* ------------------------------------------------------------- the forms
+   Correcting a file and placing a joint. Both were Quasar cards holding
+   Quasar selects, which is the one place on this page that still looked like
+   a different tool: a floating label, a drop-down arrow and a filled button,
+   against a page made of plain fields and chips.
 
-/* The sentence somebody reads, and then types the number against. */
-.bi-sentence { font-weight: 650; font-size: .92rem; margin: 0 0 4px; }
+   A select is also the wrong control for the work. Four hundred joints
+   behind a drop-down is four hundred options to scroll; the same four
+   hundred as chips under a filter is three characters typed and one click,
+   and it costs no widgets, which is what lets it be drawn at all. */
+/* Quasar puts its own four pixel radius on whatever the dialog holds, and
+   wins on specificity, so the corner is claimed back here. */
+.ndt-dlg, .q-dialog__inner > .ndt-dlg {
+  background: var(--surface); border-radius: 8px; padding: 16px 18px 15px;
+  min-width: 480px; max-width: 620px;
+}
+.ndt-dlg-title { font-size: .95rem; font-weight: 600; }
+.ndt-dlg-file {
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  font-size: .85rem; font-weight: 600; overflow-wrap: anywhere;
+}
+.ndt-dlg-said {
+  font-size: .75rem; color: var(--text-muted); line-height: 1.5;
+  margin: 5px 0 0; overflow-wrap: anywhere;
+}
+.ndt-dlg-block { margin-top: 16px; }
+.ndt-dlg-find {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 8px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-dlg-find:focus { border-color: var(--accent); }
+.ndt-picks {
+  display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px;
+  max-height: 148px; overflow-y: auto;
+}
+/* Joints, one to a line. As wrapped chips four hundred joint numbers are a
+   wall of near-identical text with no edge to run the eye down, and the one
+   being looked for is found by reading rather than by scanning. A column of
+   rows has that edge. The short fixed sets -- the four lines and a weld --
+   stay as chips, because five of them read better side by side. */
+.ndt-picks.rows {
+  display: block; max-height: 210px; border: 1px solid var(--border);
+  border-radius: 6px; margin-top: 8px; padding: 0;
+}
+.ndt-picks.rows .ndt-pick {
+  display: flex; align-items: center; width: 100%; box-sizing: border-box;
+  border: 0; border-bottom: 1px solid var(--border-soft, #f1f3f5);
+  border-radius: 0; padding: 7px 11px; text-align: left;
+}
+.ndt-picks.rows .ndt-pick:last-of-type { border-bottom: 0; }
+.ndt-picks.rows .ndt-pick:hover { background: var(--surface-sunken); }
+.ndt-picks.rows .ndt-pick.on {
+  background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+.ndt-picks.rows .ndt-picks-none { padding: 16px 11px; }
+.ndt-pick {
+  padding: 4px 10px; border-radius: 5px; cursor: pointer;
+  font-family: ui-monospace, Consolas, monospace; font-size: .74rem;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text);
+}
+.ndt-pick:hover { border-color: var(--border-strong); }
+.ndt-pick.on {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+/* The lines are a fixed set of five, so they are named rather than filtered. */
+.ndt-pick.word { font-family: inherit; }
+.ndt-picks-none {
+  font-size: .75rem; color: var(--text-faint); margin-top: 8px;
+}
+.ndt-dlg-acts {
+  display: flex; align-items: center; gap: 9px; justify-content: flex-end;
+  margin-top: 18px;
+}
+/* The one that undoes sits away from the two that decide, so it is not
+   clicked on the way to them. */
+.ndt-dlg-acts .apart { margin-right: auto; }
+.ndt-dlg-find + .ndt-dlg-find { margin-top: 7px; }
+.ndt-said-bad { color: #a32b23; }
+.ndt-dlg-files {
+  font-family: ui-monospace, Consolas, monospace; font-size: .72rem;
+  overflow-wrap: anywhere;
+}
+@keyframes ndt-spin { to { transform: rotate(360deg); } }
+.ndt-spinner {
+  width: 13px; height: 13px; flex: none; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: var(--accent);
+  animation: ndt-spin .7s linear infinite;
+}
+/* A button that is waiting on Merit says so and cannot be pressed again. */
+.ndt-top-btn[disabled], .ndt-only[disabled] {
+  opacity: .55; cursor: not-allowed;
+}
+.ndt-busy { display: flex; align-items: center; gap: 9px; font-size: .75rem;
+            color: var(--text-muted); }
+/* An inspection whose NDT field already holds something. Amber rather than
+   red: it is a thing to look at, not a thing that is wrong. */
+/* Something worth reading before pressing send. Amber, because it is a
+   thing to look at rather than a thing that is wrong. */
+.ndt-warn {
+  border: 1px solid rgba(138, 97, 0, .35); background: rgba(138, 97, 0, .07);
+  color: #7a5600; border-radius: 6px; padding: 9px 12px; font-size: .75rem;
+  line-height: 1.5; margin-bottom: 12px;
+}
+.ndt-warn b { font-weight: 640; }
+.ndt-warn.quiet {
+  border-color: var(--border-strong); background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+/* What the run is doing right now. A campaign is seventy gigabytes, so this
+   is on screen for a long time and has to say more than "working". */
+.ndt-run {
+  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+  border-bottom: 1px solid var(--border); background: var(--surface-sunken);
+  font-size: .75rem; color: var(--text-muted);
+}
+.ndt-run-bar {
+  flex: 1; min-width: 80px; height: 5px; border-radius: 3px;
+  background: var(--border); overflow: hidden;
+}
+.ndt-run-bar i {
+  display: block; height: 100%; border-radius: 3px; background: var(--accent);
+  transition: width .2s ease;
+}
+.ndt-run-stop {
+  flex: none; height: 26px; padding: 0 11px; border-radius: 5px;
+  cursor: pointer; font-family: inherit; font-size: .74rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted); white-space: nowrap;
+}
+.ndt-run-stop:hover { border-color: #a32b23; color: #a32b23; }
+/* --------------------------------------------------- the page's own acts
+   Markup, at the size the design gives them. As Quasar buttons they were a
+   flat link and a filled one, which read as a suggestion and a command
+   rather than as two things that can be done to the campaign. */
+.ndt-top-btn {
+  height: 34px; padding: 0 15px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: .82rem;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-muted); white-space: nowrap;
+}
+.ndt-top-btn:hover { background: var(--surface-sunken); color: var(--text); }
+.ndt-top-btn.go {
+  padding: 0 16px; font-weight: 500;
+  border-color: var(--accent); background: var(--accent); color: #fff;
+}
+.ndt-top-btn.go:hover { background: var(--accent); color: #fff; }
+/* Shown rather than hidden while the filing half is unbuilt: a tool that
+   does not say where it stops is one people assume has done the rest. */
+.ndt-top-btn[disabled] {
+  border-color: var(--border-strong); background: var(--surface-sunken);
+  color: #b9bfc6; cursor: not-allowed; font-weight: 500; padding: 0 16px;
+}
+.ndt-top-btn[disabled]:hover {
+  background: var(--surface-sunken); color: #b9bfc6;
+}
+</style>
+<style>
+/* Two columns: the form at a fixed width on the left, the answer taking
+   the rest. Below 1000px they stack, in the same order. */
+.bi-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 28px; flex-wrap: wrap; margin-bottom: 18px;
+}
+.bi-eyebrow {
+  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.bi-intro { font-size: .85rem; color: var(--text-muted); margin: 3px 0 0; }
+.bi-cols {
+  display: grid; grid-template-columns: minmax(0, 364px) minmax(0, 1fr);
+  gap: 18px; align-items: start;
+}
+@media (max-width: 1000px) { .bi-cols { grid-template-columns: 1fr; } }
+.bi-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.bi-body { padding: 14px 16px 16px; display: flex; flex-direction: column;
+           gap: 15px; }
+.bi-label { font-size: .72rem; font-weight: 600; color: var(--text-muted);
+            margin-bottom: 6px; }
+.bi-note { font-size: .73rem; color: var(--text-muted); line-height: 1.5;
+           margin-top: 8px; }
+.bi-note.faint { color: var(--text-faint); }
 
-/* The counts under it: by site, by kind, by inspection, by status. */
-.bi-counts { font-size: .78rem; color: var(--text-muted); margin: 6px 0 12px; }
-.bi-counts b { color: var(--text); font-weight: 650; }
+/* Dates: two fields and the presets under them. */
+.bi-dates { display: flex; align-items: center; gap: 8px; }
+.bi-dates .q-field { flex: 1; min-width: 0; }
+.bi-presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 
-/* The whole-list gate, when it is shut. Red, and in a box: this is the
-   thing that must not be missed. */
-.bi-short {
-  border: 1px solid var(--critical); border-left-width: 4px; border-radius: 6px;
-  padding: 10px 12px; margin: 8px 0 12px; font-size: .82rem;
-  color: var(--critical); background: #fbf1f0;
+/* A facet: its name, an "all" to clear it, and its options as chips that
+   carry a count. A chip that is off is struck through, not hidden: what has
+   been left out is part of what is being said. */
+.bi-facet + .bi-facet { margin-top: 12px; }
+.bi-facet-head { display: flex; align-items: baseline; gap: 9px; }
+.bi-facet-clear {
+  margin-left: auto; border: 0; background: none; padding: 0;
+  font-family: inherit; font-size: .72rem; color: var(--accent);
+  cursor: pointer;
 }
+.bi-opts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.bi-opt {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+  border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--text); font-family: inherit;
+  font-size: .76rem; cursor: pointer;
+}
+.bi-opt:hover { background: var(--surface-sunken); }
+.bi-opt.off { color: var(--text-faint); text-decoration: line-through;
+              border-style: dashed; }
+.bi-opt .n { font-size: .68rem; color: var(--text-faint);
+             font-variant-numeric: tabular-nums; }
+.bi-serial {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 7px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-size: .78rem; color: var(--text);
+  font-family: ui-monospace, "SF Mono", Consolas, monospace; outline: none;
+}
+.bi-serial:focus { border-color: var(--accent); }
+.bi-find { width: 100%; height: 38px; font-size: .85rem; font-weight: 560; }
+.bi-precount { font-size: .74rem; color: var(--text-muted); line-height: 1.5;
+               text-align: center; margin-top: 6px; }
 
-/* The rows. One block of markup; a widget per row is what stalls. */
-.bi-scroll { overflow-x: auto; }
-.bi-table { border-collapse: collapse; width: 100%; font-size: .8rem; }
-.bi-table th {
-  text-align: left; font-size: .66rem; font-weight: 650; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--text-faint); padding: 6px 10px;
-  border-bottom: 1px solid var(--border-strong); white-space: nowrap;
+/* Before a find: what will happen, and the two gates. */
+.bi-empty {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 44px 34px; text-align: center;
 }
-.bi-table td {
-  padding: 6px 10px; border-bottom: 1px solid var(--border);
-  white-space: nowrap; color: var(--text);
-}
-.bi-table td.serial, .bi-table td.rfid {
-  font-family: ui-monospace, Consolas, monospace; font-size: .76rem;
-}
-.bi-table tr:hover td { background: var(--surface-sunken); }
-.bi-more { font-size: .76rem; color: var(--text-faint); margin: 6px 0 0; }
+.bi-empty-head { font-size: .95rem; font-weight: 620; }
+.bi-empty p { font-size: .82rem; color: var(--text-muted); line-height: 1.6;
+              margin: 8px auto 0; max-width: 56ch; }
+.bi-gates { display: flex; justify-content: center; margin-top: 24px; }
+.bi-gate { display: flex; align-items: center; gap: 11px; padding: 0 16px;
+           border-left: 1px solid var(--border); font-size: .78rem;
+           color: var(--text-muted); text-align: left; }
+.bi-gate:first-child { border-left: 0; }
+.bi-gate .ndt-step { flex: none; }
 
-/* The action. Its own colour, because it deletes. */
-.bi-delete {
-  background: var(--critical) !important; color: #fff !important;
-  margin-top: 12px;
-}
+/* The breakdowns: four cells in a hairline grid, like the NDT figures. */
+.bi-breaks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+             gap: 1px; background: var(--border); }
+@media (max-width: 900px) { .bi-breaks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.bi-break { background: var(--surface); padding: 13px 16px 14px; }
+.bi-break-label { font-size: .66rem; font-weight: 650; letter-spacing: .06em;
+                  text-transform: uppercase; color: var(--text-faint); }
+.bi-break-rows { display: flex; flex-direction: column; gap: 5px;
+                 margin-top: 9px; }
+.bi-break-row { display: flex; align-items: baseline; gap: 10px; }
+.bi-break-row .name { min-width: 0; flex: 1; font-size: .78rem;
+                      color: var(--text-muted); overflow: hidden;
+                      text-overflow: ellipsis; white-space: nowrap; }
+.bi-break-row .n { flex: none; font-size: .82rem; font-weight: 600;
+                   font-variant-numeric: tabular-nums; }
 
-/* The dialog. */
-.bi-dlg {
-  background: var(--surface); border-radius: 8px; padding: 18px 20px;
-  min-width: 440px; max-width: 560px; display: flex; flex-direction: column;
-  gap: 10px;
+/* The rows. A grid, not a table, so the tick column and the ellipsis
+   behave; one block of markup with one handler. */
+.bi-rows { }
+.bi-rhead, .bi-row {
+  display: grid; align-items: center; padding: 0 16px;
+  grid-template-columns: 44px minmax(0, .95fr) minmax(0, 1.6fr)
+    minmax(0, .95fr) minmax(0, 1.25fr) minmax(0, .8fr) minmax(0, .75fr)
+    minmax(0, .85fr) minmax(0, 1.1fr);
 }
-.bi-dlg-title { font-weight: 700; font-size: 1rem; }
+.bi-rhead { background: var(--surface-sunken);
+            border-bottom: 1px solid var(--border-strong); }
+.bi-rhead button {
+  display: flex; align-items: center; gap: 4px; padding: 8px 0; border: 0;
+  background: none; cursor: pointer; font-family: inherit; font-size: .64rem;
+  font-weight: 650; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-faint); text-align: left;
+}
+.bi-rhead button.on { color: var(--text); }
+.bi-row { min-height: 34px; border-bottom: 1px solid var(--border); }
+.bi-row:hover { background: var(--surface-sunken); }
+.bi-row.out .c { color: var(--text-faint); text-decoration: line-through; }
+.bi-tick {
+  display: flex; align-items: center; padding: 0; border: 0; background: none;
+  cursor: pointer; font-size: .9rem; color: var(--accent); line-height: 1;
+}
+.bi-row.out .bi-tick { color: var(--text-faint); }
+.bi-row .c { min-width: 0; padding-right: 10px; font-size: .78rem;
+             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bi-row .c.mono { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                  font-size: .77rem; font-weight: 600; }
+.bi-row .c.rfid { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                  font-size: .71rem; color: var(--text-faint); }
+.bi-status { display: inline-block; padding: 1px 7px; border-radius: 10px;
+             font-size: .68rem; font-weight: 600; background: var(--surface-sunken);
+             color: var(--text-muted); }
+.bi-status.confirmed { background: #e9f3ee; color: var(--positive); }
+.bi-status.pending { background: #fbf3e1; color: var(--caution); }
+.bi-status.draft { background: var(--surface-sunken); color: var(--text-muted); }
+.bi-status.rejected { background: #fbf1f0; color: var(--critical); }
+.bi-none { padding: 26px 16px; text-align: center; font-size: .8rem;
+           color: var(--text-muted); }
+.bi-none b { display: block; color: var(--text); margin-bottom: 4px; }
+.bi-rfoot { display: flex; align-items: center; justify-content: space-between;
+            gap: 10px; padding: 7px 16px; border-top: 1px solid var(--border);
+            background: var(--surface-sunken); font-size: .72rem;
+            color: var(--text-muted); }
+.bi-scroll { max-height: 560px; overflow: auto; }
 
-/* The run and what came of it. */
-.bi-progress { font-weight: 600; font-size: .84rem; margin: 10px 0 6px; }
-.bi-refused {
-  margin: 8px 0 0; padding: 0 0 0 18px; font-size: .78rem;
-  color: var(--critical);
-  font-family: ui-monospace, Consolas, monospace;
-}
+/* The group bar: the number, what it is, and what can be done to it. */
+.bi-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+          padding: 12px 16px; }
+.bi-big { font-size: 1.5rem; font-weight: 650; letter-spacing: -.01em;
+          font-variant-numeric: tabular-nums; }
+.bi-bar-words { font-size: .8rem; color: var(--text-muted); }
+.bi-bar-acts { margin-left: auto; display: flex; gap: 9px; flex-wrap: wrap; }
+.bi-danger { background: var(--critical) !important;
+             border-color: var(--critical) !important; color: #fff !important; }
+.bi-danger:hover { background: #8c241e !important; }
+
+/* Running, and done. Figures in a row, like the NDT figures. */
+.bi-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 1px; background: var(--border); border-top: 1px solid var(--border);
+            border-bottom: 1px solid var(--border); }
+.bi-stat { background: var(--surface); padding: 12px 16px; }
+.bi-stat .v { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+              font-size: 1.1rem; font-weight: 600; letter-spacing: -.01em;
+              font-variant-numeric: tabular-nums; }
+.bi-stat .l { font-size: .68rem; color: var(--text-faint); margin-top: 2px; }
+.bi-stat.good .v { color: var(--positive); }
+.bi-stat.bad .v { color: var(--critical); }
+.bi-stat.faint .v { color: var(--text-faint); }
+.bi-current { font-size: .8rem; color: var(--text-muted); padding: 10px 16px; }
+.bi-refused { padding: 10px 16px; }
+.bi-refused-head { font-size: .66rem; font-weight: 650; letter-spacing: .06em;
+                   text-transform: uppercase; color: var(--critical); }
+.bi-refusal { display: flex; gap: 12px; font-size: .76rem; padding: 5px 0;
+              border-bottom: 1px solid var(--border); }
+.bi-refusal .s { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                 font-weight: 600; flex: none; }
+.bi-refusal .w { color: var(--text-muted); }
+.bi-mark { width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
+           align-items: center; justify-content: center; font-weight: 700;
+           color: #fff; background: var(--positive); flex: none; }
+.bi-mark.bad { background: var(--critical); }
+.bi-done-head { display: flex; align-items: center; gap: 12px;
+                padding: 14px 16px; }
+.bi-done-head b { font-size: .95rem; }
+.bi-done-head span { font-size: .76rem; color: var(--text-muted); }
+
+/* The typed gate in the dialog. */
+.bi-typed { font-size: .75rem; margin-top: 7px; color: var(--text-muted); }
+.bi-typed.ok { color: var(--positive); }
+.bi-typed.no { color: var(--critical); }
 </style>
 <style>
   body { margin: 0; background: var(--surface-sunken);
          font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
   .wrap { max-width: 1320px; margin: 0 auto; padding: 26px 32px; }
-  h1 { font-size: 1.35rem; font-weight: 620; margin: 0; }
-  .sub { font-size: .85rem; color: var(--text-muted); margin: 2px 0 24px; }
+  .page-title { font-size: 1.35rem; font-weight: 620; margin: 0; }
   .panel { background: var(--surface); border: 1px solid var(--border);
-           border-radius: 8px; margin-bottom: 12px; }
-  .panel-header { padding: 11px 16px; border-bottom: 1px solid var(--border);
-                  font-size: .7rem; font-weight: 640; letter-spacing: .06em;
-                  text-transform: uppercase; }
-  .panel-body { padding: 14px 16px; }
-  .form-hint { font-size: .78rem; color: var(--text-muted); }
-  .stand-in { border: 1px solid var(--border); border-radius: 6px;
+           border-radius: 8px; }
+  .stand-in { border: 1px solid var(--border-strong); border-radius: 6px;
               padding: 7px 10px; font-size: .84rem; background: var(--surface);
-              color: var(--text); display: inline-block; min-width: 260px; }
+              color: var(--text); display: block; }
   .chip { display: inline-block; background: var(--accent-soft);
           border-radius: 12px; padding: 2px 9px; font-size: .78rem;
           margin-right: 6px; }
-  .btn { display: inline-block; border-radius: 6px; padding: 8px 14px;
-         font-size: .84rem; font-weight: 600; color: #fff;
-         background: #7a6a2c; }
-  .btn.outline { background: none; color: var(--text); border: 1px solid
-                 var(--border-strong); font-weight: 500; }
-  .btn.delete { background: var(--critical); }
-  .field { display: grid; gap: 6px; margin-bottom: 14px; }
   .state { margin: 34px 0 10px; font-size: .7rem; font-weight: 700;
            letter-spacing: .08em; text-transform: uppercase;
            color: var(--text-faint); }
-  .status { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
-  .status-positive { color: var(--positive); }
-  .status-caution { color: var(--caution); }
-  .status-critical { color: var(--critical); }
-  .status-neutral { color: var(--text-muted); }
   .dlg-back { background: rgba(20,24,30,.28); padding: 40px;
               border-radius: 8px; }
-  .bi-dlg { margin: 0 auto; }
+  .ndt-dlg { margin: 0 auto; }
 </style>
 </head><body><div class="wrap">
 
-<h1>Bolts &amp; Inserts</h1>
-<p class="sub">Bolt and insert inspections, found by site and date and deleted in bulk</p>
+<div class="bi-head">
+  <div><div class="bi-eyebrow">Bolts and inserts</div>
+  <h1 class="page-title" style="margin:6px 0 0">Work on a group of inspections</h1>
+  <p class="bi-intro">Name the group precisely, read what was found, then choose
+  what to do with it. Deleting cannot be undone.</p></div>
+  <button type="button" class="ndt-top-btn">Start over</button>
+</div>
 
-<div class="panel">
-  <div class="panel-header">1 &nbsp; Which inspections</div>
-  <div class="panel-body">
-    <div class="field"><span class="form-hint">Sites</span>
-      <span class="stand-in"><span class="chip">Diamond BlackRhino - Offshore &times;</span>
-      <span class="chip">Diamond BlackRhino - Onshore &times;</span></span></div>
-    <div class="field"><span class="form-hint">Kind</span>
-      <span class="stand-in">Bolts (kind 0) &nbsp;&#9662;</span></div>
-    <div class="field"><span class="form-hint">Inspected between</span>
-      <span><span class="stand-in" style="min-width:150px">2024-09-10 &nbsp;&#128197;</span>
-      <span class="form-hint"> and </span>
-      <span class="stand-in" style="min-width:150px">2026-09-10 &nbsp;&#128197;</span></span></div>
-    <div class="status status-positive">&#10003; 96 found.</div>
-    <div style="margin-top:12px"><span class="btn">Find inspections</span></div>
+<div class="bi-cols">
+<div class="bi-col">
+  <div class="panel">
+    <div class="ndt-panel-head"><span class="ndt-panel-name">Which inspections</span>
+      <span class="ndt-panel-note">2 sites</span></div>
+    <div class="bi-body">
+      <div><div class="bi-label">Sites</div>
+        <span class="stand-in"><span class="chip">Diamond BlackRhino - Offshore &times;</span>
+        <span class="chip">Diamond BlackRhino - Onshore &times;</span></span>
+        <div class="bi-note faint">Nothing can be found without a site.</div></div>
+      <div><div class="bi-label">Inspected between</div>
+        <div class="bi-dates"><span class="stand-in" style="flex:1">2024-09-10</span>
+        <span class="bi-note" style="margin:0">to</span>
+        <span class="stand-in" style="flex:1">2026-09-10</span></div>
+        <div class="bi-presets"><button type="button" class="ndt-only">Any date</button><button type="button" class="ndt-only">Last 30 days</button><button type="button" class="ndt-only">Last 12 months</button><button type="button" class="ndt-only">Last 3 years</button></div>
+        <div class="bi-note">4 undated inspections on these sites are left out by any range.</div></div>
+    </div>
   </div>
-</div>
-
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found</div>
-  <div class="panel-body">
-    <p class="bi-sentence">96 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</p>
-    <div class="bi-counts"><b>By site:</b> 72 Diamond BlackRhino - Offshore, 24 Diamond BlackRhino - Onshore &nbsp;·&nbsp; <b>By kind:</b> 96 Bolt &nbsp;·&nbsp; <b>By inspection:</b> 77 Major, 19 Annual &nbsp;·&nbsp; <b>By status:</b> 82 CONFIRMED, 9 PENDING, 5 DRAFT</div>
-    <div class="bi-scroll"><table class="bi-table"><thead><tr><th>Inspected</th><th>Site</th><th>Serial</th><th>RFID</th><th>Kind</th><th>Inspection</th><th>Status</th><th>By</th></tr></thead><tbody><tr><td>30 Apr 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 34-021</td><td class="rfid">E200123B1612DD272D1371C1</td><td>Bolt</td><td>Annual</td><td>Draft</td><td>Eduardo Santos</td></tr><tr><td>01 Oct 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 13-002</td><td class="rfid">E2009E9CB0EB53F16947CCF2</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>19 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 26-029</td><td class="rfid">E2004D8DBC74254770F58904</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>04 Nov 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 15-012</td><td class="rfid">E200026C48BBF33FEFF9243A</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>12 May 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 42-001</td><td class="rfid">E2006B40928B5B7A767C76FB</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>16 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 25-007</td><td class="rfid">E200BEBB2737F6A6F0FB23C6</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>21 Aug 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 30-003</td><td class="rfid">E200CEC255404E4FB440034D</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>02 May 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 42-017</td><td class="rfid">E200F3176813E02EA68EF786</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Marta Oyelaran</td></tr><tr><td>21 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 16-013</td><td class="rfid">E200EA27D26934B484E73CF5</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>10 Sep 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 30-018</td><td class="rfid">E200D84173581569969E58B0</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>17 Nov 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 14-022</td><td class="rfid">E200C9791E558E08BAA7196B</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>12 May 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 14-016</td><td class="rfid">E20086702824C1C099724CAF</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>14 Jun 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 18-002</td><td class="rfid">E200D4072014B3CE107F80E2</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>03 Jan 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 13-019</td><td class="rfid">E200248B483B7FFC050FEC94</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Marta Oyelaran</td></tr><tr><td>21 May 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 29-004</td><td class="rfid">E200A0AAC36098B2CC2BD818</td><td>Bolt</td><td>Major</td><td>Draft</td><td>Reece Silverman</td></tr><tr><td>01 Aug 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 27-010</td><td class="rfid">E20088C79FC35526F7EAED46</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>28 Nov 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 44-003</td><td class="rfid">E200A7B860DCD6C8A1F8B462</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>01 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 37-014</td><td class="rfid">E2009041DFF02CEE737443E2</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>29 Jun 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 13-007</td><td class="rfid">E200F6967E7893F57FD14C16</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>26 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 12-023</td><td class="rfid">E20015CEA325A65E19CBAE53</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>16 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 31-014</td><td class="rfid">E20036CB9D21F6BE6ABF0D7C</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>15 Feb 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 40-005</td><td class="rfid">E200F50947AAEB26C57D21FA</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>18 Sep 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 25-020</td><td class="rfid">E200263DFE574DE739988B88</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>11 Feb 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 24-008</td><td class="rfid">E200496A2C8773E130F7EB19</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>28 Apr 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 20-020</td><td class="rfid">E2009261FF2D3C425C8D99D1</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>03 Jun 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 35-001</td><td class="rfid">E200B6CC60D5D32CBE54014C</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>02 Mar 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 41-006</td><td class="rfid">E2004B95523CF6941FA1C257</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>22 Feb 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 39-006</td><td class="rfid">E20061C5CB347611A3CE9D97</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>08 Apr 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 37-017</td><td class="rfid">E200E500FE7EE5FC324BDB2E</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>06 Apr 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 11-021</td><td class="rfid">E20042A21C402364F9572B85</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>11 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 18-009</td><td class="rfid">E200F687AB165C58AC5831BE</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Dev Ramanathan</td></tr><tr><td>02 Nov 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 48-021</td><td class="rfid">E200DDB14F71010B93B7D946</td><td>Bolt</td><td>Major</td><td>Draft</td><td>Jan Swanepoel</td></tr><tr><td>03 Mar 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 19-005</td><td class="rfid">E200074E3248C801BEF75011</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>23 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 24-006</td><td class="rfid">E20013064D6D59291F0CDE2E</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>18 Sep 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 23-021</td><td class="rfid">E20013A818D8962058765A6C</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>02 Feb 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 43-016</td><td class="rfid">E200F00D796C25410335B400</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>13 May 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 11-023</td><td class="rfid">E200212B62C376631129F343</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>25 Apr 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 36-009</td><td class="rfid">E2000B891BAF90D0D3BF1629</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>09 May 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 25-019</td><td class="rfid">E20074AE7689447AB57A6835</td><td>Bolt</td><td>Annual</td><td>Pending</td><td>Reece Silverman</td></tr><tr><td>20 Dec 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 18-005</td><td class="rfid">E20099D863386CE10CD79E04</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>28 Jun 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 09-024</td><td class="rfid">E2007DD7753EDA83D7C58DFE</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>27 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 20-029</td><td class="rfid">E200A0CF318656B3E6F0BADE</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>09 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 16-024</td><td class="rfid">E200B188CC102DDB8379C7CE</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>13 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 13-026</td><td class="rfid">E2006F74BDE94FB78C8D5F08</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>06 Aug 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 31-026</td><td class="rfid">E20046C5296F62E338D74FF1</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>28 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 40-008</td><td class="rfid">E200F505AEF9EBDD25B001A3</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>12 Oct 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 18-002</td><td class="rfid">E2006D4A3BAF69DAD8199BFC</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>08 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 31-007</td><td class="rfid">E200F3A6A9421CC1C93016F1</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>19 Feb 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 48-005</td><td class="rfid">E200261E5351D30B49895D1A</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Reece Silverman</td></tr><tr><td>18 Aug 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 46-030</td><td class="rfid">E2001F13DCE20C4FD32F640D</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>04 May 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 16-028</td><td class="rfid">E2002634F087E51B429FE811</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>15 Jul 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 30-010</td><td class="rfid">E20081A049D7CCC7E90A88D5</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>25 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 45-005</td><td class="rfid">E2008FB2FC6791CE680CE2B2</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>17 Jan 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 25-029</td><td class="rfid">E200AF6666259BBC471FB3BE</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>22 Apr 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 10-012</td><td class="rfid">E20080316F688D3E481A65C2</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>21 Dec 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 12-009</td><td class="rfid">E200F134A069E3FAB8C3BFC5</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>27 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 09-015</td><td class="rfid">E20061572B4E3C02EAA7F3B4</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>07 Nov 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 12-021</td><td class="rfid">E2006F9386BD8773C9D51940</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>18 May 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 17-015</td><td class="rfid">E200095BD1D6854575622F85</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>20 Feb 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 21-019</td><td class="rfid">E2009602D1BA9F20DF4875B1</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>12 Jan 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 09-012</td><td class="rfid">E200E23B7AC193FE04072755</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>14 Feb 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 10-001</td><td class="rfid">E2003680E7E3B35183EF8333</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>09 Dec 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 23-028</td><td class="rfid">E20074EC50CD1C1BAC7ADAC1</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>31 Oct 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 31-008</td><td class="rfid">E200D0B352AD6074DCE11188</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>10 Mar 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 14-024</td><td class="rfid">E2009E7C6BE9FF907A76CC0B</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>30 Apr 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 29-016</td><td class="rfid">E20089691052BE1CEB374DAB</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>24 Feb 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 26-027</td><td class="rfid">E2003F84D30D3FC4D83CEE9B</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Jan Swanepoel</td></tr><tr><td>30 May 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 42-018</td><td class="rfid">E200CA0FCE9594DC72AA7A6D</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>19 Jul 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 48-029</td><td class="rfid">E200A25BAB29539AD5966D51</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>20 Sep 2024</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 45-021</td><td class="rfid">E2001D00909C30065F846D34</td><td>Bolt</td><td>Major</td><td>Draft</td><td>Eduardo Santos</td></tr><tr><td>03 Mar 2026</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 10-002</td><td class="rfid">E2007C1E1777155A0E9D8F27</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>15 Jan 2025</td><td>Diamond BlackRhino - Offshore</td><td class="serial">PE 28-013</td><td class="rfid">E200F07255BC509CB3ACAC23</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>22 Dec 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 33-007</td><td class="rfid">E200E9B7D180A4742684EE75</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>10 Jan 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 34-013</td><td class="rfid">E20069F67E48EB7C64328C04</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>07 Jul 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 14-023</td><td class="rfid">E20057A632B96292794C9BCE</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>30 Nov 2024</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 32-022</td><td class="rfid">E200BD0E7CB3593871C15D69</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Eduardo Santos</td></tr><tr><td>27 Jun 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 11-018</td><td class="rfid">E200957F8DB03911731A6B2D</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>29 Jul 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 21-021</td><td class="rfid">E200944FF770E4B9447A3D54</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>27 Jul 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 22-004</td><td class="rfid">E20090BF61189639E35AEEB9</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>02 Apr 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 20-021</td><td class="rfid">E200539AC5BA7B4B87113C16</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>27 Oct 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 19-010</td><td class="rfid">E20024754EC21EF66B01D492</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>31 May 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 30-003</td><td class="rfid">E200E055C90EB6F2AED4C21A</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>02 Jan 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 35-012</td><td class="rfid">E200F49A067E24BDB7EC8375</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>05 Aug 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 17-012</td><td class="rfid">E2001C71B106E934D263B5BA</td><td>Bolt</td><td>Annual</td><td>Pending</td><td>Reece Silverman</td></tr><tr><td>19 Feb 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 24-012</td><td class="rfid">E200BF1B3BA3178B6E0E30F3</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Jan Swanepoel</td></tr><tr><td>09 Dec 2024</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 44-030</td><td class="rfid">E2009C488E00A4FF1125CF5E</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>18 Feb 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 13-012</td><td class="rfid">E200A694165BEAECBA0AFA70</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>16 Feb 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 18-024</td><td class="rfid">E20048C828B4136D3B97429A</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Dev Ramanathan</td></tr><tr><td>15 Mar 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 31-028</td><td class="rfid">E200CA1AAFB77B4460ECEC95</td><td>Bolt</td><td>Annual</td><td>Draft</td><td>Dev Ramanathan</td></tr><tr><td>03 May 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 10-021</td><td class="rfid">E200FCA51D12AFC8E00AA1DA</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>04 Nov 2024</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 23-013</td><td class="rfid">E20020431658B4550B7EF6BC</td><td>Bolt</td><td>Annual</td><td>Confirmed</td><td>Eduardo Santos</td></tr><tr><td>30 Apr 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 10-004</td><td class="rfid">E20002CB17CDC70808D77B6A</td><td>Bolt</td><td>Major</td><td>Pending</td><td>Marta Oyelaran</td></tr><tr><td>23 Mar 2026</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 28-029</td><td class="rfid">E200F65F84992A0F75AE616B</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>06 Dec 2024</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 17-030</td><td class="rfid">E20090340494B35EC2DACA17</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Reece Silverman</td></tr><tr><td>07 Dec 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 33-005</td><td class="rfid">E200CCD4078C763211CAEAE0</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Marta Oyelaran</td></tr><tr><td>07 Nov 2025</td><td>Diamond BlackRhino - Onshore</td><td class="serial">PE 46-018</td><td class="rfid">E200C7CB2C8A2788FBF742B6</td><td>Bolt</td><td>Major</td><td>Confirmed</td><td>Eduardo Santos</td></tr></tbody></table></div>
-    <span class="btn delete" style="margin-top:12px">Delete these 96...</span>
+  <div class="panel">
+    <div class="ndt-panel-head"><span class="ndt-panel-name">Narrow the group</span>
+      <span class="ndt-panel-note">1 narrowed</span></div>
+    <div class="bi-body">
+      <div><div class="bi-facet"><div class="bi-facet-head"><span class="bi-label" style="margin:0">Status</span></div><div class="bi-opts"><button type="button" class="bi-opt"><span>Draft</span><span class="n">5</span></button><button type="button" class="bi-opt"><span>Pending</span><span class="n">10</span></button><button type="button" class="bi-opt"><span>Confirmed</span><span class="n">94</span></button><button type="button" class="bi-opt"><span>Rejected</span><span class="n">0</span></button></div></div><div class="bi-facet"><div class="bi-facet-head"><span class="bi-label" style="margin:0">Kind</span><button type="button" class="bi-facet-clear">all</button></div><div class="bi-opts"><button type="button" class="bi-opt"><span>Bolt</span><span class="n">96</span></button><button type="button" class="bi-opt off"><span>Insert</span><span class="n">13</span></button></div></div><div class="bi-facet"><div class="bi-facet-head"><span class="bi-label" style="margin:0">Inspection type</span></div><div class="bi-opts"><button type="button" class="bi-opt"><span>Annual</span><span class="n">23</span></button><button type="button" class="bi-opt"><span>Major</span><span class="n">86</span></button></div></div><div class="bi-facet"><div class="bi-facet-head"><span class="bi-label" style="margin:0">Created by</span></div><div class="bi-opts"><button type="button" class="bi-opt"><span>Dev Ramanathan</span><span class="n">24</span></button><button type="button" class="bi-opt"><span>Eduardo Santos</span><span class="n">24</span></button><button type="button" class="bi-opt"><span>Marta Oyelaran</span><span class="n">22</span></button><button type="button" class="bi-opt"><span>Reece Silverman</span><span class="n">22</span></button><button type="button" class="bi-opt"><span>Jan Swanepoel</span><span class="n">17</span></button></div></div></div>
+      <div><div class="bi-label">Serial begins with</div>
+        <input class="bi-serial" type="text" placeholder="PE 42, IN 10">
+        <div class="bi-note faint">Separate several with a comma. Leave empty for every serial.</div></div>
+    </div>
   </div>
+  <div><button type="button" class="ndt-top-btn go bi-find">Find again</button>
+    <div class="bi-precount">About 128 will be found. Nothing is deleted by finding.</div></div>
 </div>
 
-<div class="state">Other states, for reference</div>
-
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; before anything is asked</div>
-  <div class="panel-body"><p class="form-hint">Choose sites and dates above, then find.</p></div>
+<div class="bi-col">
+  <div class="panel w-full" style="overflow:hidden"><div class="bi-breaks"><div class="bi-break"><div class="bi-break-label">By site</div><div class="bi-break-rows"><div class="bi-break-row"><span class="name" title="Diamond BlackRhino - Offshore">Diamond BlackRhino - Offshore</span><span class="n">72</span></div><div class="bi-break-row"><span class="name" title="Diamond BlackRhino - Onshore">Diamond BlackRhino - Onshore</span><span class="n">24</span></div></div></div><div class="bi-break"><div class="bi-break-label">By kind</div><div class="bi-break-rows"><div class="bi-break-row"><span class="name" title="Bolt">Bolt</span><span class="n">96</span></div><div class="bi-break-row"><span class="name" title="Insert">Insert</span><span class="n">0</span></div></div></div><div class="bi-break"><div class="bi-break-label">By inspection type</div><div class="bi-break-rows"><div class="bi-break-row"><span class="name" title="Annual">Annual</span><span class="n">19</span></div><div class="bi-break-row"><span class="name" title="Major">Major</span><span class="n">77</span></div></div></div><div class="bi-break"><div class="bi-break-label">By status</div><div class="bi-break-rows"><div class="bi-break-row"><span class="name" title="Draft">Draft</span><span class="n">5</span></div><div class="bi-break-row"><span class="name" title="Pending">Pending</span><span class="n">9</span></div><div class="bi-break-row"><span class="name" title="Confirmed">Confirmed</span><span class="n">82</span></div><div class="bi-break-row"><span class="name" title="Rejected">Rejected</span><span class="n">0</span></div></div></div></div></div>
+  <div class="panel w-full" style="min-width:0"><div class="ndt-panel-head"><span class="ndt-panel-name">The rows</span><span class="ndt-panel-note">96 found, 93 still in the group</span><span class="ndt-panel-acts"><input class="ndt-look" type="text" data-bi-look placeholder="Search serial, RFID or who" aria-label="Search rows"><button type="button" class="ndt-only" data-bi-putback>Put 3 back</button></span></div><div class="bi-scroll"><div class="bi-rows"><div class="bi-rhead"><button type="button" class="bi-tick" data-bi-tickall="1" title="Put every row back">&#9744;</button><button type="button" class="on" data-bi-sort="when"><span>Inspected</span><span>&#9662;</span></button><button type="button" class="" data-bi-sort="site"><span>Site</span></button><button type="button" class="" data-bi-sort="serial"><span>Serial</span></button><button type="button" class="" data-bi-sort="rfid"><span>RFID</span></button><button type="button" class="" data-bi-sort="asset"><span>Kind</span></button><button type="button" class="" data-bi-sort="kind"><span>Type</span></button><button type="button" class="" data-bi-sort="status"><span>Status</span></button><button type="button" class="" data-bi-sort="created_by"><span>Created by</span></button></div><div class="bi-row" data-bi-row="8fd8003e-4630-11f0-98a7-0242ac120002" data-hay="pe 31-026 e20046c5296f62e338d74ff1 diamond blackrhino - offshore marta oyelaran 06 aug 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8003e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">06 Aug 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 31-026</span><span class="c rfid" title="E20046C5296F62E338D74FF1">E20046C5296F62E338D74FF1</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8006e-4630-11f0-98a7-0242ac120002" data-hay="pe 17-012 e2001c71b106e934d263b5ba diamond blackrhino - onshore reece silverman 05 aug 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8006e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">05 Aug 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 17-012</span><span class="c rfid" title="E2001C71B106E934D263B5BA">E2001C71B106E934D263B5BA</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80067-4630-11f0-98a7-0242ac120002" data-hay="pe 22-004 e20090bf61189639e35aeeb9 diamond blackrhino - onshore dev ramanathan 27 jul 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80067-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">27 Jul 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 22-004</span><span class="c rfid" title="E20090BF61189639E35AEEB9">E20090BF61189639E35AEEB9</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80046-4630-11f0-98a7-0242ac120002" data-hay="pe 30-010 e20081a049d7ccc7e90a88d5 diamond blackrhino - offshore reece silverman 15 jul 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80046-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">15 Jul 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 30-010</span><span class="c rfid" title="E20081A049D7CCC7E90A88D5">E20081A049D7CCC7E90A88D5</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8001e-4630-11f0-98a7-0242ac120002" data-hay="pe 13-007 e200f6967e7893f57fd14c16 diamond blackrhino - offshore dev ramanathan 29 jun 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8001e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">29 Jun 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 13-007</span><span class="c rfid" title="E200F6967E7893F57FD14C16">E200F6967E7893F57FD14C16</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80039-4630-11f0-98a7-0242ac120002" data-hay="pe 09-024 e2007dd7753eda83d7c58dfe diamond blackrhino - offshore dev ramanathan 28 jun 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80039-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">28 Jun 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 09-024</span><span class="c rfid" title="E2007DD7753EDA83D7C58DFE">E2007DD7753EDA83D7C58DFE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80013-4630-11f0-98a7-0242ac120002" data-hay="pe 18-002 e200d4072014b3ce107f80e2 diamond blackrhino - offshore dev ramanathan 14 jun 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80013-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">14 Jun 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 18-002</span><span class="c rfid" title="E200D4072014B3CE107F80E2">E200D4072014B3CE107F80E2</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8006b-4630-11f0-98a7-0242ac120002" data-hay="pe 30-003 e200e055c90eb6f2aed4c21a diamond blackrhino - onshore jan swanepoel 31 may 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8006b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">31 May 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 30-003</span><span class="c rfid" title="E200E055C90EB6F2AED4C21A">E200E055C90EB6F2AED4C21A</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80033-4630-11f0-98a7-0242ac120002" data-hay="pe 11-023 e200212b62c376631129f343 diamond blackrhino - offshore jan swanepoel 13 may 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80033-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">13 May 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 11-023</span><span class="c rfid" title="E200212B62C376631129F343">E200212B62C376631129F343</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80007-4630-11f0-98a7-0242ac120002" data-hay="pe 42-001 e2006b40928b5b7a767c76fb diamond blackrhino - offshore reece silverman 12 may 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80007-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">12 May 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 42-001</span><span class="c rfid" title="E2006B40928B5B7A767C76FB">E2006B40928B5B7A767C76FB</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80037-4630-11f0-98a7-0242ac120002" data-hay="pe 25-019 e20074ae7689447ab57a6835 diamond blackrhino - offshore reece silverman 09 may 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80037-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">09 May 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 25-019</span><span class="c rfid" title="E20074AE7689447AB57A6835">E20074AE7689447AB57A6835</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80044-4630-11f0-98a7-0242ac120002" data-hay="pe 16-028 e2002634f087e51b429fe811 diamond blackrhino - offshore reece silverman 04 may 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80044-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">04 May 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 16-028</span><span class="c rfid" title="E2002634F087E51B429FE811">E2002634F087E51B429FE811</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80026-4630-11f0-98a7-0242ac120002" data-hay="pe 20-020 e2009261ff2d3c425c8d99d1 diamond blackrhino - offshore dev ramanathan 28 apr 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80026-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">28 Apr 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 20-020</span><span class="c rfid" title="E2009261FF2D3C425C8D99D1">E2009261FF2D3C425C8D99D1</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8002a-4630-11f0-98a7-0242ac120002" data-hay="pe 37-017 e200e500fe7ee5fc324bdb2e diamond blackrhino - offshore dev ramanathan 08 apr 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8002a-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">08 Apr 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 37-017</span><span class="c rfid" title="E200E500FE7EE5FC324BDB2E">E200E500FE7EE5FC324BDB2E</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8002b-4630-11f0-98a7-0242ac120002" data-hay="pe 11-021 e20042a21c402364f9572b85 diamond blackrhino - offshore dev ramanathan 06 apr 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8002b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">06 Apr 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 11-021</span><span class="c rfid" title="E20042A21C402364F9572B85">E20042A21C402364F9572B85</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8007a-4630-11f0-98a7-0242ac120002" data-hay="pe 28-029 e200f65f84992a0f75ae616b diamond blackrhino - onshore marta oyelaran 23 mar 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8007a-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">23 Mar 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 28-029</span><span class="c rfid" title="E200F65F84992A0F75AE616B">E200F65F84992A0F75AE616B</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80073-4630-11f0-98a7-0242ac120002" data-hay="pe 31-028 e200ca1aafb77b4460ecec95 diamond blackrhino - onshore dev ramanathan 15 mar 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80073-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">15 Mar 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 31-028</span><span class="c rfid" title="E200CA1AAFB77B4460ECEC95">E200CA1AAFB77B4460ECEC95</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status draft">Draft</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8002f-4630-11f0-98a7-0242ac120002" data-hay="pe 19-005 e200074e3248c801bef75011 diamond blackrhino - offshore reece silverman 03 mar 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8002f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">03 Mar 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 19-005</span><span class="c rfid" title="E200074E3248C801BEF75011">E200074E3248C801BEF75011</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8005e-4630-11f0-98a7-0242ac120002" data-hay="pe 10-002 e2007c1e1777155a0e9d8f27 diamond blackrhino - offshore dev ramanathan 03 mar 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8005e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">03 Mar 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 10-002</span><span class="c rfid" title="E2007C1E1777155A0E9D8F27">E2007C1E1777155A0E9D8F27</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80028-4630-11f0-98a7-0242ac120002" data-hay="pe 41-006 e2004b95523cf6941fa1c257 diamond blackrhino - offshore marta oyelaran 02 mar 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80028-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 Mar 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 41-006</span><span class="c rfid" title="E2004B95523CF6941FA1C257">E2004B95523CF6941FA1C257</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80058-4630-11f0-98a7-0242ac120002" data-hay="pe 26-027 e2003f84d30d3fc4d83cee9b diamond blackrhino - offshore jan swanepoel 24 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80058-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">24 Feb 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 26-027</span><span class="c rfid" title="E2003F84D30D3FC4D83CEE9B">E2003F84D30D3FC4D83CEE9B</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80029-4630-11f0-98a7-0242ac120002" data-hay="pe 39-006 e20061c5cb347611a3ce9d97 diamond blackrhino - offshore marta oyelaran 22 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80029-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">22 Feb 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 39-006</span><span class="c rfid" title="E20061C5CB347611A3CE9D97">E20061C5CB347611A3CE9D97</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80050-4630-11f0-98a7-0242ac120002" data-hay="pe 21-019 e2009602d1ba9f20df4875b1 diamond blackrhino - offshore jan swanepoel 20 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80050-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">20 Feb 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 21-019</span><span class="c rfid" title="E2009602D1BA9F20DF4875B1">E2009602D1BA9F20DF4875B1</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80042-4630-11f0-98a7-0242ac120002" data-hay="pe 48-005 e200261e5351d30b49895d1a diamond blackrhino - offshore reece silverman 19 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80042-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">19 Feb 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 48-005</span><span class="c rfid" title="E200261E5351D30B49895D1A">E200261E5351D30B49895D1A</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80071-4630-11f0-98a7-0242ac120002" data-hay="pe 13-012 e200a694165beaecba0afa70 diamond blackrhino - onshore marta oyelaran 18 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80071-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">18 Feb 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 13-012</span><span class="c rfid" title="E200A694165BEAECBA0AFA70">E200A694165BEAECBA0AFA70</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80072-4630-11f0-98a7-0242ac120002" data-hay="pe 18-024 e20048c828b4136d3b97429a diamond blackrhino - onshore dev ramanathan 16 feb 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80072-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">16 Feb 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 18-024</span><span class="c rfid" title="E20048C828B4136D3B97429A">E20048C828B4136D3B97429A</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80048-4630-11f0-98a7-0242ac120002" data-hay="pe 25-029 e200af6666259bbc471fb3be diamond blackrhino - offshore eduardo santos 17 jan 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80048-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">17 Jan 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 25-029</span><span class="c rfid" title="E200AF6666259BBC471FB3BE">E200AF6666259BBC471FB3BE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80051-4630-11f0-98a7-0242ac120002" data-hay="pe 09-012 e200e23b7ac193fe04072755 diamond blackrhino - offshore jan swanepoel 12 jan 2026"><button type="button" class="bi-tick" data-bi-tick="8fd80051-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">12 Jan 2026</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 09-012</span><span class="c rfid" title="E200E23B7AC193FE04072755">E200E23B7AC193FE04072755</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd8006c-4630-11f0-98a7-0242ac120002" data-hay="pe 35-012 e200f49a067e24bdb7ec8375 diamond blackrhino - onshore dev ramanathan 02 jan 2026"><button type="button" class="bi-tick" data-bi-tick="8fd8006c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 Jan 2026</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 35-012</span><span class="c rfid" title="E200F49A067E24BDB7EC8375">E200F49A067E24BDB7EC8375</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80060-4630-11f0-98a7-0242ac120002" data-hay="pe 33-007 e200e9b7d180a4742684ee75 diamond blackrhino - onshore jan swanepoel 22 dec 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80060-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">22 Dec 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 33-007</span><span class="c rfid" title="E200E9B7D180A4742684EE75">E200E9B7D180A4742684EE75</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd8004b-4630-11f0-98a7-0242ac120002" data-hay="pe 12-009 e200f134a069e3fab8c3bfc5 diamond blackrhino - offshore eduardo santos 21 dec 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8004b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">21 Dec 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 12-009</span><span class="c rfid" title="E200F134A069E3FAB8C3BFC5">E200F134A069E3FAB8C3BFC5</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80053-4630-11f0-98a7-0242ac120002" data-hay="pe 23-028 e20074ec50cd1c1bac7adac1 diamond blackrhino - offshore dev ramanathan 09 dec 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80053-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">09 Dec 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 23-028</span><span class="c rfid" title="E20074EC50CD1C1BAC7ADAC1">E20074EC50CD1C1BAC7ADAC1</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8007e-4630-11f0-98a7-0242ac120002" data-hay="pe 33-005 e200ccd4078c763211caeae0 diamond blackrhino - onshore marta oyelaran 07 dec 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8007e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">07 Dec 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 33-005</span><span class="c rfid" title="E200CCD4078C763211CAEAE0">E200CCD4078C763211CAEAE0</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8007f-4630-11f0-98a7-0242ac120002" data-hay="pe 46-018 e200c7cb2c8a2788fbf742b6 diamond blackrhino - onshore eduardo santos 07 nov 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8007f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">07 Nov 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 46-018</span><span class="c rfid" title="E200C7CB2C8A2788FBF742B6">E200C7CB2C8A2788FBF742B6</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8006a-4630-11f0-98a7-0242ac120002" data-hay="pe 19-010 e20024754ec21ef66b01d492 diamond blackrhino - onshore dev ramanathan 27 oct 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8006a-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">27 Oct 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 19-010</span><span class="c rfid" title="E20024754EC21EF66B01D492">E20024754EC21EF66B01D492</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80040-4630-11f0-98a7-0242ac120002" data-hay="pe 18-002 e2006d4a3baf69dad8199bfc diamond blackrhino - offshore dev ramanathan 12 oct 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80040-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">12 Oct 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 18-002</span><span class="c rfid" title="E2006D4A3BAF69DAD8199BFC">E2006D4A3BAF69DAD8199BFC</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row out" data-bi-row="8fd80003-4630-11f0-98a7-0242ac120002" data-hay="pe 13-002 e2009e9cb0eb53f16947ccf2 diamond blackrhino - offshore marta oyelaran 01 oct 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80003-4630-11f0-98a7-0242ac120002" title="Put back">&#9744;</button><span class="c">01 Oct 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 13-002</span><span class="c rfid" title="E2009E9CB0EB53F16947CCF2">E2009E9CB0EB53F16947CCF2</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8000f-4630-11f0-98a7-0242ac120002" data-hay="pe 30-018 e200d84173581569969e58b0 diamond blackrhino - offshore reece silverman 10 sep 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8000f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">10 Sep 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 30-018</span><span class="c rfid" title="E200D84173581569969E58B0">E200D84173581569969E58B0</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80009-4630-11f0-98a7-0242ac120002" data-hay="pe 30-003 e200cec255404e4fb440034d diamond blackrhino - offshore eduardo santos 21 aug 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80009-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">21 Aug 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 30-003</span><span class="c rfid" title="E200CEC255404E4FB440034D">E200CEC255404E4FB440034D</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80043-4630-11f0-98a7-0242ac120002" data-hay="pe 46-030 e2001f13dce20c4fd32f640d diamond blackrhino - offshore reece silverman 18 aug 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80043-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">18 Aug 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 46-030</span><span class="c rfid" title="E2001F13DCE20C4FD32F640D">E2001F13DCE20C4FD32F640D</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80019-4630-11f0-98a7-0242ac120002" data-hay="pe 27-010 e20088c79fc35526f7eaed46 diamond blackrhino - offshore reece silverman 01 aug 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80019-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">01 Aug 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 27-010</span><span class="c rfid" title="E20088C79FC35526F7EAED46">E20088C79FC35526F7EAED46</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80066-4630-11f0-98a7-0242ac120002" data-hay="pe 21-021 e200944ff770e4b9447a3d54 diamond blackrhino - onshore marta oyelaran 29 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80066-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">29 Jul 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 21-021</span><span class="c rfid" title="E200944FF770E4B9447A3D54">E200944FF770E4B9447A3D54</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8003a-4630-11f0-98a7-0242ac120002" data-hay="pe 20-029 e200a0cf318656b3e6f0bade diamond blackrhino - offshore eduardo santos 27 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8003a-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">27 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 20-029</span><span class="c rfid" title="E200A0CF318656B3E6F0BADE">E200A0CF318656B3E6F0BADE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80030-4630-11f0-98a7-0242ac120002" data-hay="pe 24-006 e20013064d6d59291f0cde2e diamond blackrhino - offshore eduardo santos 23 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80030-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">23 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 24-006</span><span class="c rfid" title="E20013064D6D59291F0CDE2E">E20013064D6D59291F0CDE2E</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row out" data-bi-row="8fd80004-4630-11f0-98a7-0242ac120002" data-hay="pe 26-029 e2004d8dbc74254770f58904 diamond blackrhino - offshore dev ramanathan 19 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80004-4630-11f0-98a7-0242ac120002" title="Put back">&#9744;</button><span class="c">19 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 26-029</span><span class="c rfid" title="E2004D8DBC74254770F58904">E2004D8DBC74254770F58904</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8005b-4630-11f0-98a7-0242ac120002" data-hay="pe 48-029 e200a25bab29539ad5966d51 diamond blackrhino - offshore dev ramanathan 19 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8005b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">19 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 48-029</span><span class="c rfid" title="E200A25BAB29539AD5966D51">E200A25BAB29539AD5966D51</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8003b-4630-11f0-98a7-0242ac120002" data-hay="pe 16-024 e200b188cc102ddb8379c7ce diamond blackrhino - offshore eduardo santos 09 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8003b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">09 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 16-024</span><span class="c rfid" title="E200B188CC102DDB8379C7CE">E200B188CC102DDB8379C7CE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80062-4630-11f0-98a7-0242ac120002" data-hay="pe 14-023 e20057a632b96292794c9bce diamond blackrhino - onshore jan swanepoel 07 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80062-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">07 Jul 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 14-023</span><span class="c rfid" title="E20057A632B96292794C9BCE">E20057A632B96292794C9BCE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd8001b-4630-11f0-98a7-0242ac120002" data-hay="pe 37-014 e2009041dff02cee737443e2 diamond blackrhino - offshore reece silverman 01 jul 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8001b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">01 Jul 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 37-014</span><span class="c rfid" title="E2009041DFF02CEE737443E2">E2009041DFF02CEE737443E2</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80064-4630-11f0-98a7-0242ac120002" data-hay="pe 11-018 e200957f8db03911731a6b2d diamond blackrhino - onshore dev ramanathan 27 jun 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80064-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">27 Jun 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 11-018</span><span class="c rfid" title="E200957F8DB03911731A6B2D">E200957F8DB03911731A6B2D</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80027-4630-11f0-98a7-0242ac120002" data-hay="pe 35-001 e200b6cc60d5d32cbe54014c diamond blackrhino - offshore dev ramanathan 03 jun 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80027-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">03 Jun 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 35-001</span><span class="c rfid" title="E200B6CC60D5D32CBE54014C">E200B6CC60D5D32CBE54014C</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80059-4630-11f0-98a7-0242ac120002" data-hay="pe 42-018 e200ca0fce9594dc72aa7a6d diamond blackrhino - offshore reece silverman 30 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80059-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">30 May 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 42-018</span><span class="c rfid" title="E200CA0FCE9594DC72AA7A6D">E200CA0FCE9594DC72AA7A6D</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80017-4630-11f0-98a7-0242ac120002" data-hay="pe 29-004 e200a0aac36098b2cc2bd818 diamond blackrhino - offshore reece silverman 21 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80017-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">21 May 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 29-004</span><span class="c rfid" title="E200A0AAC36098B2CC2BD818">E200A0AAC36098B2CC2BD818</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status draft">Draft</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8004f-4630-11f0-98a7-0242ac120002" data-hay="pe 17-015 e200095bd1d6854575622f85 diamond blackrhino - offshore eduardo santos 18 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8004f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">18 May 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 17-015</span><span class="c rfid" title="E200095BD1D6854575622F85">E200095BD1D6854575622F85</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80012-4630-11f0-98a7-0242ac120002" data-hay="pe 14-016 e20086702824c1c099724caf diamond blackrhino - offshore jan swanepoel 12 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80012-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">12 May 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 14-016</span><span class="c rfid" title="E20086702824C1C099724CAF">E20086702824C1C099724CAF</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80076-4630-11f0-98a7-0242ac120002" data-hay="pe 10-021 e200fca51d12afc8e00aa1da diamond blackrhino - onshore reece silverman 03 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80076-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">03 May 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 10-021</span><span class="c rfid" title="E200FCA51D12AFC8E00AA1DA">E200FCA51D12AFC8E00AA1DA</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8000b-4630-11f0-98a7-0242ac120002" data-hay="pe 42-017 e200f3176813e02ea68ef786 diamond blackrhino - offshore marta oyelaran 02 may 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8000b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 May 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 42-017</span><span class="c rfid" title="E200F3176813E02EA68EF786">E200F3176813E02EA68EF786</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80079-4630-11f0-98a7-0242ac120002" data-hay="pe 10-004 e20002cb17cdc70808d77b6a diamond blackrhino - onshore marta oyelaran 30 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80079-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">30 Apr 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 10-004</span><span class="c rfid" title="E20002CB17CDC70808D77B6A">E20002CB17CDC70808D77B6A</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80057-4630-11f0-98a7-0242ac120002" data-hay="pe 29-016 e20089691052be1ceb374dab diamond blackrhino - offshore eduardo santos 30 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80057-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">30 Apr 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 29-016</span><span class="c rfid" title="E20089691052BE1CEB374DAB">E20089691052BE1CEB374DAB</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row out" data-bi-row="8fd80000-4630-11f0-98a7-0242ac120002" data-hay="pe 34-021 e200123b1612dd272d1371c1 diamond blackrhino - offshore eduardo santos 30 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80000-4630-11f0-98a7-0242ac120002" title="Put back">&#9744;</button><span class="c">30 Apr 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 34-021</span><span class="c rfid" title="E200123B1612DD272D1371C1">E200123B1612DD272D1371C1</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status draft">Draft</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80034-4630-11f0-98a7-0242ac120002" data-hay="pe 36-009 e2000b891baf90d0d3bf1629 diamond blackrhino - offshore marta oyelaran 25 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80034-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">25 Apr 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 36-009</span><span class="c rfid" title="E2000B891BAF90D0D3BF1629">E2000B891BAF90D0D3BF1629</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80049-4630-11f0-98a7-0242ac120002" data-hay="pe 10-012 e20080316f688d3e481a65c2 diamond blackrhino - offshore reece silverman 22 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80049-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">22 Apr 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 10-012</span><span class="c rfid" title="E20080316F688D3E481A65C2">E20080316F688D3E481A65C2</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80069-4630-11f0-98a7-0242ac120002" data-hay="pe 20-021 e200539ac5ba7b4b87113c16 diamond blackrhino - onshore marta oyelaran 02 apr 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80069-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 Apr 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 20-021</span><span class="c rfid" title="E200539AC5BA7B4B87113C16">E200539AC5BA7B4B87113C16</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80047-4630-11f0-98a7-0242ac120002" data-hay="pe 45-005 e2008fb2fc6791ce680ce2b2 diamond blackrhino - offshore marta oyelaran 25 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80047-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">25 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 45-005</span><span class="c rfid" title="E2008FB2FC6791CE680CE2B2">E2008FB2FC6791CE680CE2B2</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80008-4630-11f0-98a7-0242ac120002" data-hay="pe 25-007 e200bebb2737f6a6f0fb23c6 diamond blackrhino - offshore eduardo santos 16 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80008-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">16 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 25-007</span><span class="c rfid" title="E200BEBB2737F6A6F0FB23C6">E200BEBB2737F6A6F0FB23C6</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80020-4630-11f0-98a7-0242ac120002" data-hay="pe 31-014 e20036cb9d21f6be6abf0d7c diamond blackrhino - offshore marta oyelaran 16 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80020-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">16 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 31-014</span><span class="c rfid" title="E20036CB9D21F6BE6ABF0D7C">E20036CB9D21F6BE6ABF0D7C</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8002c-4630-11f0-98a7-0242ac120002" data-hay="pe 18-009 e200f687ab165c58ac5831be diamond blackrhino - offshore dev ramanathan 11 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8002c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">11 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 18-009</span><span class="c rfid" title="E200F687AB165C58AC5831BE">E200F687AB165C58AC5831BE</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80056-4630-11f0-98a7-0242ac120002" data-hay="pe 14-024 e2009e7c6be9ff907a76cc0b diamond blackrhino - offshore eduardo santos 10 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80056-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">10 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 14-024</span><span class="c rfid" title="E2009E7C6BE9FF907A76CC0B">E2009E7C6BE9FF907A76CC0B</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80041-4630-11f0-98a7-0242ac120002" data-hay="pe 31-007 e200f3a6a9421cc1c93016f1 diamond blackrhino - offshore dev ramanathan 08 mar 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80041-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">08 Mar 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 31-007</span><span class="c rfid" title="E200F3A6A9421CC1C93016F1">E200F3A6A9421CC1C93016F1</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd8006f-4630-11f0-98a7-0242ac120002" data-hay="pe 24-012 e200bf1b3ba3178b6e0e30f3 diamond blackrhino - onshore jan swanepoel 19 feb 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8006f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">19 Feb 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 24-012</span><span class="c rfid" title="E200BF1B3BA3178B6E0E30F3">E200BF1B3BA3178B6E0E30F3</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80022-4630-11f0-98a7-0242ac120002" data-hay="pe 40-005 e200f50947aaeb26c57d21fa diamond blackrhino - offshore marta oyelaran 15 feb 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80022-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">15 Feb 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 40-005</span><span class="c rfid" title="E200F50947AAEB26C57D21FA">E200F50947AAEB26C57D21FA</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80052-4630-11f0-98a7-0242ac120002" data-hay="pe 10-001 e2003680e7e3b35183ef8333 diamond blackrhino - offshore eduardo santos 14 feb 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80052-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">14 Feb 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 10-001</span><span class="c rfid" title="E2003680E7E3B35183EF8333">E2003680E7E3B35183EF8333</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80024-4630-11f0-98a7-0242ac120002" data-hay="pe 24-008 e200496a2c8773e130f7eb19 diamond blackrhino - offshore reece silverman 11 feb 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80024-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">11 Feb 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 24-008</span><span class="c rfid" title="E200496A2C8773E130F7EB19">E200496A2C8773E130F7EB19</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80032-4630-11f0-98a7-0242ac120002" data-hay="pe 43-016 e200f00d796c25410335b400 diamond blackrhino - offshore eduardo santos 02 feb 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80032-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 Feb 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 43-016</span><span class="c rfid" title="E200F00D796C25410335B400">E200F00D796C25410335B400</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8005f-4630-11f0-98a7-0242ac120002" data-hay="pe 28-013 e200f07255bc509cb3acac23 diamond blackrhino - offshore jan swanepoel 15 jan 2025"><button type="button" class="bi-tick" data-bi-tick="8fd8005f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">15 Jan 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 28-013</span><span class="c rfid" title="E200F07255BC509CB3ACAC23">E200F07255BC509CB3ACAC23</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80061-4630-11f0-98a7-0242ac120002" data-hay="pe 34-013 e20069f67e48eb7c64328c04 diamond blackrhino - onshore reece silverman 10 jan 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80061-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">10 Jan 2025</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 34-013</span><span class="c rfid" title="E20069F67E48EB7C64328C04">E20069F67E48EB7C64328C04</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80016-4630-11f0-98a7-0242ac120002" data-hay="pe 13-019 e200248b483b7ffc050fec94 diamond blackrhino - offshore marta oyelaran 03 jan 2025"><button type="button" class="bi-tick" data-bi-tick="8fd80016-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">03 Jan 2025</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 13-019</span><span class="c rfid" title="E200248B483B7FFC050FEC94">E200248B483B7FFC050FEC94</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd80038-4630-11f0-98a7-0242ac120002" data-hay="pe 18-005 e20099d863386ce10cd79e04 diamond blackrhino - offshore dev ramanathan 20 dec 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80038-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">20 Dec 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 18-005</span><span class="c rfid" title="E20099D863386CE10CD79E04">E20099D863386CE10CD79E04</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80070-4630-11f0-98a7-0242ac120002" data-hay="pe 44-030 e2009c488e00a4ff1125cf5e diamond blackrhino - onshore eduardo santos 09 dec 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80070-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">09 Dec 2024</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 44-030</span><span class="c rfid" title="E2009C488E00A4FF1125CF5E">E2009C488E00A4FF1125CF5E</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8007b-4630-11f0-98a7-0242ac120002" data-hay="pe 17-030 e20090340494b35ec2daca17 diamond blackrhino - onshore reece silverman 06 dec 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8007b-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">06 Dec 2024</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 17-030</span><span class="c rfid" title="E20090340494B35EC2DACA17">E20090340494B35EC2DACA17</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd80063-4630-11f0-98a7-0242ac120002" data-hay="pe 32-022 e200bd0e7cb3593871c15d69 diamond blackrhino - onshore eduardo santos 30 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80063-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">30 Nov 2024</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 32-022</span><span class="c rfid" title="E200BD0E7CB3593871C15D69">E200BD0E7CB3593871C15D69</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status pending">Pending</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8001a-4630-11f0-98a7-0242ac120002" data-hay="pe 44-003 e200a7b860dcd6c8a1f8b462 diamond blackrhino - offshore eduardo santos 28 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8001a-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">28 Nov 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 44-003</span><span class="c rfid" title="E200A7B860DCD6C8A1F8B462">E200A7B860DCD6C8A1F8B462</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80011-4630-11f0-98a7-0242ac120002" data-hay="pe 14-022 e200c9791e558e08baa7196b diamond blackrhino - offshore reece silverman 17 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80011-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">17 Nov 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 14-022</span><span class="c rfid" title="E200C9791E558E08BAA7196B">E200C9791E558E08BAA7196B</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8004e-4630-11f0-98a7-0242ac120002" data-hay="pe 12-021 e2006f9386bd8773c9d51940 diamond blackrhino - offshore dev ramanathan 07 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8004e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">07 Nov 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 12-021</span><span class="c rfid" title="E2006F9386BD8773C9D51940">E2006F9386BD8773C9D51940</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80078-4630-11f0-98a7-0242ac120002" data-hay="pe 23-013 e20020431658b4550b7ef6bc diamond blackrhino - onshore eduardo santos 04 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80078-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">04 Nov 2024</span><span class="c" title="Diamond BlackRhino - Onshore">BlackRhino On</span><span class="c mono">PE 23-013</span><span class="c rfid" title="E20020431658B4550B7EF6BC">E20020431658B4550B7EF6BC</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80006-4630-11f0-98a7-0242ac120002" data-hay="pe 15-012 e200026c48bbf33feff9243a diamond blackrhino - offshore marta oyelaran 04 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80006-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">04 Nov 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 15-012</span><span class="c rfid" title="E200026C48BBF33FEFF9243A">E200026C48BBF33FEFF9243A</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8002e-4630-11f0-98a7-0242ac120002" data-hay="pe 48-021 e200ddb14f71010b93b7d946 diamond blackrhino - offshore jan swanepoel 02 nov 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8002e-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">02 Nov 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 48-021</span><span class="c rfid" title="E200DDB14F71010B93B7D946">E200DDB14F71010B93B7D946</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status draft">Draft</span></span><span class="c" title="Jan Swanepoel">Jan Swanepoel</span></div><div class="bi-row" data-bi-row="8fd80054-4630-11f0-98a7-0242ac120002" data-hay="pe 31-008 e200d0b352ad6074dce11188 diamond blackrhino - offshore reece silverman 31 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80054-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">31 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 31-008</span><span class="c rfid" title="E200D0B352AD6074DCE11188">E200D0B352AD6074DCE11188</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8003f-4630-11f0-98a7-0242ac120002" data-hay="pe 40-008 e200f505aef9ebdd25b001a3 diamond blackrhino - offshore marta oyelaran 28 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8003f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">28 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 40-008</span><span class="c rfid" title="E200F505AEF9EBDD25B001A3">E200F505AEF9EBDD25B001A3</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-row" data-bi-row="8fd8004c-4630-11f0-98a7-0242ac120002" data-hay="pe 09-015 e20061572b4e3c02eaa7f3b4 diamond blackrhino - offshore eduardo santos 27 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8004c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">27 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 09-015</span><span class="c rfid" title="E20061572B4E3C02EAA7F3B4">E20061572B4E3C02EAA7F3B4</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8001f-4630-11f0-98a7-0242ac120002" data-hay="pe 12-023 e20015cea325a65e19cbae53 diamond blackrhino - offshore reece silverman 26 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8001f-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">26 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 12-023</span><span class="c rfid" title="E20015CEA325A65E19CBAE53">E20015CEA325A65E19CBAE53</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Reece Silverman">Reece Silverman</span></div><div class="bi-row" data-bi-row="8fd8000c-4630-11f0-98a7-0242ac120002" data-hay="pe 16-013 e200ea27d26934b484e73cf5 diamond blackrhino - offshore eduardo santos 21 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8000c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">21 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 16-013</span><span class="c rfid" title="E200EA27D26934B484E73CF5">E200EA27D26934B484E73CF5</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8003c-4630-11f0-98a7-0242ac120002" data-hay="pe 13-026 e2006f74bde94fb78c8d5f08 diamond blackrhino - offshore eduardo santos 13 oct 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8003c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">13 Oct 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 13-026</span><span class="c rfid" title="E2006F74BDE94FB78C8D5F08">E2006F74BDE94FB78C8D5F08</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd8005c-4630-11f0-98a7-0242ac120002" data-hay="pe 45-021 e2001d00909c30065f846d34 diamond blackrhino - offshore eduardo santos 20 sep 2024"><button type="button" class="bi-tick" data-bi-tick="8fd8005c-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">20 Sep 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 45-021</span><span class="c rfid" title="E2001D00909C30065F846D34">E2001D00909C30065F846D34</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status draft">Draft</span></span><span class="c" title="Eduardo Santos">Eduardo Santos</span></div><div class="bi-row" data-bi-row="8fd80031-4630-11f0-98a7-0242ac120002" data-hay="pe 23-021 e20013a818d8962058765a6c diamond blackrhino - offshore dev ramanathan 18 sep 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80031-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">18 Sep 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 23-021</span><span class="c rfid" title="E20013A818D8962058765A6C">E20013A818D8962058765A6C</span><span class="c">Bolt</span><span class="c">Major</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Dev Ramanathan">Dev Ramanathan</span></div><div class="bi-row" data-bi-row="8fd80023-4630-11f0-98a7-0242ac120002" data-hay="pe 25-020 e200263dfe574de739988b88 diamond blackrhino - offshore marta oyelaran 18 sep 2024"><button type="button" class="bi-tick" data-bi-tick="8fd80023-4630-11f0-98a7-0242ac120002" title="Leave this one out">&#9745;</button><span class="c">18 Sep 2024</span><span class="c" title="Diamond BlackRhino - Offshore">BlackRhino Off</span><span class="c mono">PE 25-020</span><span class="c rfid" title="E200263DFE574DE739988B88">E200263DFE574DE739988B88</span><span class="c">Bolt</span><span class="c">Annual</span><span class="c"><span class="bi-status confirmed">Confirmed</span></span><span class="c" title="Marta Oyelaran">Marta Oyelaran</span></div><div class="bi-none" data-bi-nomatch hidden><b>No row matches that search</b>The search only changes what is drawn here. It does not change what will be deleted.</div></div></div><div class="bi-rfoot"><span>96 rows</span><span>A ticked row will be deleted. Untick to leave it alone. Searching never changes the group.</span></div></div>
+  <div class="panel"><div class="bi-bar"><span class="bi-big">93</span><span class="bi-bar-words">in the group, after 3 left out by hand</span><span class="bi-bar-acts"><button type="button" class="ndt-top-btn" data-bi-export>Export these rows</button><button type="button" class="ndt-top-btn bi-danger" data-bi-delete>Delete 93...</button></span></div></div>
+</div>
 </div>
 
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; while Merit is asked</div>
-  <div class="panel-body"><div class="bi-busy"><span class="bi-spinner"></span>
-    <span>Asking Merit for every bolt and insert inspection on those sites...</span></div></div>
-</div>
+<div class="state">Other states of the right column, for reference</div>
 
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; the list may be short (deleting is off)</div>
-  <div class="panel-body">
-    <p class="bi-sentence">96 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</p>
-    <div class="bi-short">searchBoltsAndInsertsInspections counts 1,038 and serves 100.
-      The list may be short, so deleting is off: deleting part of the answer and
-      calling the site clean is the one thing this tool must not do.</div>
-    <div class="bi-counts"><b>By site:</b> 72 Diamond BlackRhino - Offshore, 24 Diamond BlackRhino - Onshore &nbsp;·&nbsp; <b>By kind:</b> 96 Bolt &nbsp;·&nbsp; <b>By inspection:</b> 77 Major, 19 Annual &nbsp;·&nbsp; <b>By status:</b> 82 CONFIRMED, 9 PENDING, 5 DRAFT</div>
-    <p class="form-hint">(the table follows as above; there is no delete button)</p>
-  </div>
-</div>
+<div class="bi-empty"><div class="bi-empty-head">Nothing found yet</div>
+  <p>Choose the sites and dates on the left, narrow the group if you need to,
+  then find. Finding never deletes anything: the counts, the rows and the
+  action come back here.</p>
+  <div class="bi-gates"><div class="bi-gate"><span class="ndt-step todo">1</span>
+  <span>The whole list must be read</span></div>
+  <div class="bi-gate"><span class="ndt-step todo">2</span>
+  <span>The number must be typed</span></div></div></div>
 
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; the search was refused</div>
-  <div class="panel-body">
-    <p class="bi-sentence">0 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</p>
-    <div class="bi-short">searchBoltsAndInsertsInspections failed: Merit answered 500.
-      The list may be short, so deleting is off: deleting part of the answer and
-      calling the site clean is the one thing this tool must not do.</div>
-  </div>
-</div>
-
-<div class="state">The confirmation</div>
-<div class="dlg-back"><div class="bi-dlg">
-  <div class="bi-dlg-title">Delete these inspections?</div>
-  <div>96 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</div>
-  <div class="form-hint">This cannot be undone. Type the number to confirm.</div>
-  <span class="stand-in" style="min-width:120px;color:var(--text-faint)">96</span>
-  <div style="display:flex;justify-content:flex-end;gap:8px">
-    <span class="btn outline">Cancel</span>
-    <span class="btn delete" style="opacity:.45">Delete 96</span></div>
-</div></div>
+<div class="state">The list may be short: deleting is withheld</div>
+<div class="panel"><div class="bi-bar"><span class="bi-big">93</span><span class="bi-bar-words">in the group, after 3 left out by hand, of 128 Merit counted</span><span class="bi-bar-acts"><button type="button" class="ndt-top-btn" data-bi-export>Export these rows</button><button type="button" class="ndt-top-btn go" data-bi-find>Read it again</button></span></div><div class="ndt-warn" style="margin:0 16px 14px">searchBoltsAndInsertsInspections counts 1,038 and serves 100. Deleting what did arrive would empty part of the group and leave the rest, so deleting is withheld until a read completes. Try again, or narrow the group.</div></div>
 
 <div class="state">The run</div>
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; deleting</div>
-  <div class="panel-body">
-    <p class="bi-sentence">96 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</p>
-    <div class="bi-counts"><b>By site:</b> 72 Diamond BlackRhino - Offshore, 24 Diamond BlackRhino - Onshore &nbsp;·&nbsp; <b>By kind:</b> 96 Bolt &nbsp;·&nbsp; <b>By inspection:</b> 77 Major, 19 Annual &nbsp;·&nbsp; <b>By status:</b> 82 CONFIRMED, 9 PENDING, 5 DRAFT</div>
-    <p class="form-hint">(the table follows as above)</p>
-    <div class="bi-progress">37 of 96: PE 42-015</div>
-    <span class="btn outline">Stop</span>
-  </div>
-</div>
+<div class="panel w-full"><div class="ndt-panel-head"><span class="ndt-panel-name">Deleting</span><span class="ndt-panel-note">38 of 93</span><span class="ndt-panel-acts"><button type="button" class="ndt-run-stop" data-bi-stop>Stop</button></span></div><div class="ndt-run"><span>PE 20-029</span><span class="ndt-run-bar"><i style="width:40%"></i></span></div><div class="bi-stats"><div class="bi-stat good"><div class="v">37</div><div class="l">deleted</div></div><div class="bi-stat bad"><div class="v">1</div><div class="l">refused</div></div><div class="bi-stat "><div class="v">55</div><div class="l">to go</div></div><div class="bi-stat faint"><div class="v">1 min</div><div class="l">left, about</div></div></div><div class="bi-refused"><div class="bi-refused-head">Refused so far</div><div class="bi-refusal"><span class="s">PE 09-024</span><span class="w">Inspection is referenced by a certificate</span></div></div></div>
 
 <div class="state">The outcome</div>
-<div class="panel">
-  <div class="panel-header">2 &nbsp; What was found &mdash; after a run that was stopped</div>
-  <div class="panel-body">
-    <p class="bi-sentence">96 bolt inspections on Diamond BlackRhino - Offshore, Diamond BlackRhino - Onshore inspected between 10 Sep 2024 and 10 Sep 2026.</p>
-    <div class="status status-caution">94 deleted, 2 refused, then stopped.</div><ul class="bi-refused"><li>PE 33-005: Inspection is referenced by a certificate</li><li>PE 46-018: Not permitted for this account</li></ul>
-  </div>
-</div>
+<div class="panel w-full"><div class="bi-done-head"><span class="bi-mark bad">!</span><div><b>37 deleted, 1 refused, then stopped</b><br><span>Every deletion was written to the server log with its id, serial and site.</span></div></div><div class="bi-stats"><div class="bi-stat good"><div class="v">37</div><div class="l">deleted</div></div><div class="bi-stat bad"><div class="v">1</div><div class="l">refused</div></div><div class="bi-stat "><div class="v">55</div><div class="l">not attempted</div></div><div class="bi-stat faint"><div class="v">0</div><div class="l">undated, untouched</div></div></div><div class="bi-refused"><div class="bi-refused-head">Refused, in Merit's words</div><div class="bi-refusal"><span class="s">PE 09-024</span><span class="w">Inspection is referenced by a certificate</span></div></div><div class="bi-bar"><span class="bi-bar-words">Find again to see what these sites hold now. This page does not assume the site is clear.</span><span class="bi-bar-acts"><button type="button" class="ndt-top-btn go" data-bi-find>Find again</button></span></div></div>
 
-<p class="form-hint" style="margin-top:30px">Snapshot: 128 inspections on the
-two sites, 13 of them inserts and left out by the kind filter.</p>
+<div class="state">The confirmation</div>
+<div class="dlg-back"><div class="ndt-dlg">
+  <div class="ndt-dlg-title"><span class="bi-mark bad" style="width:22px;height:22px;font-size:.8rem;margin-right:8px">!</span>This cannot be undone</div>
+  <p class="ndt-dlg-said">93 bolt inspections, on Diamond BlackRhino - Offshore and Diamond BlackRhino - Onshore, inspected between 10 Sep 2024 and 10 Sep 2026.</p>
+  <p class="ndt-dlg-said">3 rows have been left out by hand, so 93 will be deleted.</p>
+  <p class="ndt-dlg-said">Type <b>93</b> to confirm.</p>
+  <span class="stand-in" style="max-width:140px;color:var(--text-faint)">93</span>
+  <div class="bi-typed">The delete button stays inert until the number matches.</div>
+  <div class="ndt-dlg-acts"><button type="button" class="ndt-top-btn">Cancel</button>
+  <button type="button" class="ndt-top-btn bi-danger" style="opacity:.45">Delete 93 inspections</button></div>
+</div></div>
+
 </div></body></html>

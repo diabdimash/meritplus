@@ -237,3 +237,24 @@ def test_the_retry_loop_quotes_merits_error_body(caplog):
         api_client.time.sleep = slept
     said = [r.getMessage() for r in caplog.records]
     assert any('assettype must be a string' in m for m in said)
+
+
+# -- about how many -----------------------------------------------------
+
+def test_a_count_asks_for_one_row_and_reads_the_total(client):
+    """
+    Merit states its total beside every page, so one row is enough to know
+    the count without carrying the rows. The page says "about 1,038" before
+    anybody commits to a find.
+    """
+    client.reply = Reply(body={'inspections': SEARCH['inspections'][:1],
+                               'total': 1038})
+    assert client.count_bolt_inspections([SITE]) == 1038
+    sent = client.sent[0]['json']['data']
+    assert sent['count'] == 1 and sent['page'] == 1
+    assert sent['filters']['siteids'] == [SITE]
+
+
+def test_a_count_merit_will_not_give_is_none_not_nought(client):
+    client.reply = Reply(code=500, body={'error': 'boom'})
+    assert client.count_bolt_inspections([SITE]) is None

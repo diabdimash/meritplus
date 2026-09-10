@@ -983,6 +983,27 @@ class MeritAPIClient:
                                       payload, 'inspections',
                                       len(site_ids), count))
 
+    def count_bolt_inspections(self, site_ids: List[str]) -> Optional[int]:
+        """
+        How many bolt and insert inspections these sites hold, from one row.
+
+        Merit states its total beside every page, so one row is enough to
+        learn the count without carrying the rows. None where Merit did not
+        say, which is not nought.
+        """
+        payload = {
+            "data": {
+                "term": "", "count": 1, "page": 1,
+                "sortDir": "asc", "sortCol": "assettype",
+                "filters": {"state": [], "status": [], "type": [],
+                            "submittedAfter": None,
+                            "siteids": list(site_ids), "assettype": None},
+            }
+        }
+        self._search('searchBoltsAndInsertsInspections', payload,
+                     'inspections', len(site_ids))
+        return self._last_total
+
     def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:
         """One bolt or insert inspection, whole."""
         response = self._make_request(

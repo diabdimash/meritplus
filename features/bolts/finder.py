@@ -1,16 +1,21 @@
 """
-Which bolt and insert inspections a search found, and which fall in a range.
+Which bolt and insert inspections a search found, and which are the group.
 
 Pure: a search row in, a record out, no Merit. The search answers with rows
 shaped for a list -- the asset under `boltInsert`, the date as a Unix stamp,
-people by name -- and everything the page says about a row is read here once,
-so the table, the counts and the sentence somebody confirms against cannot
-disagree about what a row is.
+people by name -- and everything the page says about a row is read here
+once, so the table, the counts and the sentence somebody types the number
+back against cannot disagree about what a row is.
+
+The group is what will be deleted. It is the found rows, less what a date
+range leaves out, less what the narrowing leaves out, less what somebody
+left out by hand. Every one of those is a function here, so the number on
+the button and the sentence in the dialog are worked out the same way.
 """
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from domain import catalog
 
@@ -18,6 +23,13 @@ from domain import catalog
 #: Insert. Repeated here so this module reads on its own, and pinned by a
 #: test against the catalog so the two cannot drift.
 BOLT, INSERT = 0, 1
+
+#: Statuses in the order a person reads them. Merit's names are shouted;
+#: the page says them quietly.
+STATUSES = ('DRAFT', 'PENDING', 'CONFIRMED', 'REJECTED')
+
+#: The facets a group can be narrowed by, in the order the form shows them.
+FACETS = ('status', 'kind', 'type', 'person')
 
 
 def asset_name(code: Optional[int]) -> str:
@@ -48,6 +60,19 @@ class Found:
         """The kind of thing inspected, as Merit names it."""
         return asset_name(self.asset_type)
 
+    @property
+    def status_said(self) -> str:
+        """CONFIRMED, as a person would write it."""
+        return self.status.title() if self.status else 'unknown'
+
+    def facet(self, name: str) -> str:
+        """This row's value on a facet, as the facet's option key."""
+        return {'status': self.status or '',
+                'kind': str(self.asset_type) if self.asset_type is not None
+                else '',
+                'type': self.kind or '',
+                'person': self.created_by or ''}[name]
+
 
 def read(row: Dict) -> Optional[Found]:
     """
@@ -76,7 +101,7 @@ def read(row: Dict) -> Optional[Found]:
         site_id=str(site.get('id') or '').strip(),
         asset_type=_code(asset, 'assetType', 'assettype'),
         kind=_named(row.get('type')),
-        status=_named(row.get('status')),
+        status=_named(row.get('status')).upper(),
         when=_when(row.get('dateCreated')),
         created_by=str(row.get('createdBy') or '').strip(),
         confirmed_by=str(row.get('confirmedBy') or '').strip(),
@@ -91,6 +116,8 @@ def read_all(rows: Iterable[Dict]) -> List[Found]:
             out.append(one)
     return out
 
+
+# -------------------------------------------------------------- the group
 
 def within(found: Iterable[Found], since: Optional[datetime],
            until: Optional[datetime]) -> List[Found]:
@@ -113,6 +140,10 @@ def within(found: Iterable[Found], since: Optional[datetime],
     return out
 
 
+def undated(found: Iterable[Found]) -> List[Found]:
+    return [one for one in found if one.when is None]
+
+
 def of_kind(found: Iterable[Found],
             asset_type: Optional[int]) -> List[Found]:
     """
@@ -128,8 +159,64 @@ def of_kind(found: Iterable[Found],
     return [one for one in found if one.asset_type == asset_type]
 
 
-def undated(found: Iterable[Found]) -> List[Found]:
-    return [one for one in found if one.when is None]
+def narrow(found: Iterable[Found], off: Dict[str, Set[str]],
+           serial_prefixes: Sequence[str] = ()) -> List[Found]:
+    """
+    The rows the narrowing keeps.
+
+    `off` names, per facet, the option keys somebody switched off: a facet
+    with nothing off keeps everything. Serial prefixes are compared without
+    regard to case or the spaces people put in serials, so "PE42" finds
+    "PE 42-015".
+    """
+    wants = [_plain(p) for p in serial_prefixes if _plain(p)]
+    out = []
+    for one in found:
+        if any(one.facet(name) in gone for name, gone in off.items() if gone):
+            continue
+        if wants and not any(_plain(one.serial).startswith(w) for w in wants):
+            continue
+        out.append(one)
+    return out
+
+
+def prefixes(text: str) -> List[str]:
+    """What was typed in the serial box: several, comma-separated."""
+    return [p.strip() for p in str(text or '').split(',') if p.strip()]
+
+
+def facets(found: Iterable[Found]) -> Dict[str, List[Dict]]:
+    """
+    Every facet's options with a count of the rows that carry each.
+
+    Statuses and kinds are the known lists, so an option with no rows still
+    shows as nought; types and people are what the rows say, because the
+    page cannot know a person before it has met them.
+    """
+    rows = list(found)
+    out: Dict[str, List[Dict]] = {}
+
+    counts = _counts(rows, 'status')
+    out['status'] = [{'key': s, 'label': s.title(), 'count': counts.get(s, 0)}
+                     for s in STATUSES]
+    for s in counts:
+        if s not in STATUSES:
+            out['status'].append({'key': s, 'label': s.title(),
+                                  'count': counts[s]})
+
+    counts = _counts(rows, 'kind')
+    out['kind'] = [{'key': str(k), 'label': asset_name(k),
+                    'count': counts.get(str(k), 0)} for k in (BOLT, INSERT)]
+
+    counts = _counts(rows, 'type')
+    out['type'] = [{'key': k, 'label': k or 'untyped', 'count': n}
+                   for k, n in sorted(counts.items(), key=lambda kv: kv[0])]
+
+    counts = _counts(rows, 'person')
+    out['person'] = [{'key': k, 'label': k or 'nobody named', 'count': n}
+                     for k, n in sorted(counts.items(),
+                                        key=lambda kv: (-kv[1], kv[0]))]
+    return out
 
 
 def by(found: Iterable[Found], what: str) -> Dict[str, int]:
@@ -141,31 +228,86 @@ def by(found: Iterable[Found], what: str) -> Dict[str, int]:
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
+def short_site(name: str) -> str:
+    """Diamond BlackRhino - Offshore, as BlackRhino Off: the row is narrow."""
+    parts = [p.strip() for p in str(name or '').split(' - ')]
+    rig = parts[0].split(' ')[-1] if parts and parts[0] else ''
+    if len(parts) > 1 and parts[1]:
+        return f'{rig} {"Off" if parts[1].lower().startswith("off") else "On"}'
+    return rig or str(name or '')
+
+
+# --------------------------------------------------------------- the words
+
+def describe(group: Sequence[Found], site_names: Sequence[str],
+             since: Optional[datetime], until: Optional[datetime],
+             off: Optional[Dict[str, Set[str]]] = None,
+             serial_prefixes: Sequence[str] = (),
+             options: Optional[Dict[str, List[Dict]]] = None) -> str:
+    """
+    What the group is, in one sentence, before anything is done to it.
+
+    The sentence somebody reads and then types the number back against. It
+    restates every choice the group was made with, because the number alone
+    says nothing about whether the right site was chosen, and a narrowing
+    somebody forgot they made is exactly the kind of thing that deletes the
+    wrong hundred.
+    """
+    off = off or {}
+    options = options or {}
+    n = len(group)
+    kinds_off = off.get('kind') or set()
+    if str(BOLT) in kinds_off and str(INSERT) not in kinds_off:
+        which = 'insert inspection'
+    elif str(INSERT) in kinds_off and str(BOLT) not in kinds_off:
+        which = 'bolt inspection'
+    else:
+        which = 'bolt and insert inspection'
+    bits = [f'{n:,} {which}{"" if n == 1 else "s"}']
+    names = list(site_names)
+    bits.append('on ' + (' and '.join(names) if names else 'no site'))
+    for name, word in (('status', 'with status'), ('type', 'of type'),
+                       ('person', 'created by')):
+        gone = off.get(name) or set()
+        if not gone:
+            continue
+        kept = [o['label'] for o in options.get(name, [])
+                if o['key'] not in gone]
+        if kept:
+            bits.append(f'{word} ' + ' or '.join(kept))
+    wants = [p for p in serial_prefixes if p]
+    if wants:
+        bits.append('with serial beginning ' + ' or '.join(wants))
+    if since and until:
+        bits.append(f'inspected between {since:%d %b %Y} and {until:%d %b %Y}')
+    elif since:
+        bits.append(f'inspected from {since:%d %b %Y}')
+    elif until:
+        bits.append(f'inspected up to {until:%d %b %Y}')
+    return ', '.join(bits) + '.'
+
+
 def sentence(found: List[Found], site_names: List[str],
              since: Optional[datetime], until: Optional[datetime],
              asset_type: Optional[int]) -> str:
-    """
-    What is about to be deleted, in one sentence, before it is.
+    """The old shape of `describe`, kept for what still calls it."""
+    off = {'kind': {str(INSERT)}} if asset_type == BOLT else \
+        {'kind': {str(BOLT)}} if asset_type == INSERT else {}
+    return describe(found, site_names, since, until, off)
 
-    The sentence somebody reads and then types the number back against. It
-    restates every choice the search was made with, because the number alone
-    says nothing about whether the right site was chosen.
-    """
-    how_many = len(found)
-    if asset_type is None:
-        which = 'bolt and insert inspections'
-    else:
-        which = asset_name(asset_type).lower() + ' inspections'
-    where = ', '.join(site_names) if site_names else 'no site'
-    if since and until:
-        span = f' inspected between {since:%d %b %Y} and {until:%d %b %Y}'
-    elif since:
-        span = f' inspected from {since:%d %b %Y}'
-    elif until:
-        span = f' inspected up to {until:%d %b %Y}'
-    else:
-        span = ', whenever inspected'
-    return f'{how_many} {which} on {where}{span}.'
+
+# ---------------------------------------------------------------- helpers
+
+def _counts(rows: List[Found], name: str) -> Dict[str, int]:
+    out: Dict[str, int] = {}
+    for one in rows:
+        key = one.facet(name)
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
+def _plain(text: str) -> str:
+    return ''.join(ch for ch in str(text or '').upper() if not ch.isspace())
 
 
 def _code(asset: Dict, *keys: str) -> Optional[int]:
