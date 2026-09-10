@@ -837,8 +837,17 @@ def _draw_plan(state: Dict):
         notes.append(f'line {p.line}: {p.serial} already says what Merit '
                      'holds; nothing to change')
     n_out = len(gone)
+    with ui.element('div').classes('panel w-full'):
+        _draw_plan_body(state, plan, lines, notes, all_on, n_out)
+        a['plan_bar'] = ui.element('div')
+        _draw_plan_bar(state)
+
+
+def _draw_plan_body(state, plan, lines, notes, all_on, n_out):
+    """Everything above the bar: the head, the sentence, the changes."""
+    a = state['assets']
     ui.html(
-        '<div class="panel w-full"><div class="ndt-panel-head">'
+        '<div class="ndt-panel-head">'
         '<span class="ndt-panel-name">What the sheet asks</span>'
         f'<span class="ndt-panel-note">{plan.change_count:,} change'
         f'{"" if plan.change_count == 1 else "s"} on '
@@ -875,9 +884,6 @@ def _draw_plan(state: Dict):
             'why</div>' + ''.join(
                 f'<div>{html.escape(w)}</div>' for w in notes) + '</div>')
            if notes else ''))
-    a['plan_bar'] = ui.element('div')
-    _draw_plan_bar(state)
-    ui.html('</div>')
 
 
 def _draw_plan_bar(state: Dict):

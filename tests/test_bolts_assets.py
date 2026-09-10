@@ -439,3 +439,18 @@ def test_this_half_tells_the_page_when_it_has_started():
     assets._told(state)
     assert told == [1]
     assets._told({'assets': assets.fresh()})          # and nothing without one
+
+
+def test_the_bar_is_drawn_inside_the_card_not_after_it():
+    """
+    Written as one block of markup with the panel div left open, the
+    browser closed it and the bar element became a sibling: a strip
+    floating under the card with the number and the button on it.
+    """
+    import inspect
+    body = inspect.getsource(assets._draw_plan)
+    assert "with ui.element('div').classes('panel w-full'):" in body
+    assert "ui.html('</div>')" not in body
+    at_bar = body.index("a['plan_bar'] = ui.element('div')")
+    at_panel = body.index("with ui.element('div').classes('panel w-full'):")
+    assert at_panel < at_bar, 'the bar is opened inside the panel'
