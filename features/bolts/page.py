@@ -23,13 +23,14 @@ between the button and the request:
 The rows and the chips are markup with one delegated handler; a control per
 row is what stalls a page at a thousand rows. The form's own fields are
 Quasar, kept outside anything that redraws, so a caret is never lost to a
-redraw underneath it.
+redraw underneath it. Nothing here runs JavaScript from the server: the
+notes a background task has to change are elements it holds, because a task
+has no page to run a script in.
 """
 
 import asyncio
 import html
 import io
-import json
 import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
@@ -40,7 +41,7 @@ from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.bolts import finder, look
-from ui import blocks
+from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 
 #: How many rows are drawn before the rest are counted rather than listed.
@@ -139,21 +140,23 @@ def create_bolts_page():
     if not require_sign_in():
         return
     app_shell('Bolts & Inserts',
-              'Bolt and insert inspections, found by site and date and '
-              'deleted in bulk', current='/bolts')
-    ui.add_head_html('<style>' + blocks.CSS + '</style>' + look.CSS)
-    ui.add_body_html(WIRING)
+              'Name a group of inspections precisely, then delete it. '
+              'Deleting cannot be undone.', current='/bolts')
+    ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
+                     + look.CSS)
+    ui.add_body_html(sitepicker.JS + WIRING)
 
     state: Dict = _fresh()
     with ui.element('div').classes('page-width w-full'):
-        state['head'] = ui.element('div').classes('bi-head')
         with ui.element('div').classes('bi-cols'):
             with ui.element('div').classes('bi-col'):
                 _form(state)
             state['right'] = ui.element('div').classes('bi-col')
     _wire(state)
-    _draw_head(state)
+    _draw_reset(state)
+    _draw_find(state)
     _draw_facets(state)
+    _draw_date_note(state)
     _draw_right(state)
 
 
@@ -166,24 +169,30 @@ def _fresh() -> Dict:
             'run': None, 'outcome': None, 'precount': None}
 
 
+#: The elements a page holds across a reset: built once, drawn into.
+HELD = ('right', 'facets_el', 'find_el', 'date_note', 'scope_note',
+        'rule_note', 'reset_el', 'picker', 'form')
+
+
 # ------------------------------------------------------------------ the form
 
 def _form(state: Dict):
     form: Dict = state.setdefault('form', {})
     with ui.element('div').classes('panel w-full'):
-        ui.html('<div class="ndt-panel-head">'
-                '<span class="ndt-panel-name">Which inspections</span>'
-                '<span class="ndt-panel-note" data-bi-scope></span></div>')
+        # The head is elements, not one block of markup: the note and the
+        # acts change from background tasks, and a task cannot run a script
+        # in a page. An element it holds it can write to.
+        with ui.element('div').classes('ndt-panel-head'):
+            ui.html('<span class="ndt-panel-name">Which inspections</span>')
+            state['scope_note'] = ui.label('').classes('ndt-panel-note')
+            state['reset_el'] = ui.element('span').classes('ndt-panel-acts')
         with ui.element('div').classes('bi-body'):
             with ui.element('div'):
                 ui.html('<div class="bi-label">Sites</div>')
-                form['sites'] = ui.select(options=sites.options(),
-                                          multiple=True, with_input=True) \
-                    .props('outlined dense use-chips hide-bottom-space') \
-                    .classes('w-full')
-                form['sites'].on_value_change(lambda _e: _sites_changed(state))
-                ui.html('<div class="bi-note faint">Nothing can be found '
-                        'without a site.</div>')
+                state['picker'] = sitepicker.Picker(
+                    sites.options(), [],
+                    lambda chosen: _sites_changed(state, chosen))
+                state['picker'].draw()
             with ui.element('div'):
                 ui.html('<div class="bi-label">Inspected between</div>')
                 with ui.element('div').classes('bi-dates'):
@@ -199,9 +208,9 @@ def _form(state: Dict):
                 state['date_note'] = ui.html('')
 
     with ui.element('div').classes('panel w-full'):
-        ui.html('<div class="ndt-panel-head">'
-                '<span class="ndt-panel-name">Narrow the group</span>'
-                '<span class="ndt-panel-note" data-bi-rule></span></div>')
+        with ui.element('div').classes('ndt-panel-head'):
+            ui.html('<span class="ndt-panel-name">Narrow the group</span>')
+            state['rule_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('bi-body'):
             state['facets_el'] = ui.element('div')
             with ui.element('div'):
@@ -292,10 +301,8 @@ def _ordered(rows: List[finder.Found], key: str, down: bool):
 
 # ------------------------------------------------------------ the handlers
 
-def _sites_changed(state: Dict):
-    form = state['form']
-    state['sites'] = [str(s) for s in (form['sites'].value or []) if s]
-    _draw_head(state)
+def _sites_changed(state: Dict, chosen: List[str]):
+    state['sites'] = list(chosen)
     _draw_find(state)
     _precount(state)
 
@@ -326,8 +333,7 @@ def _toggle_facet(state: Dict, said):
     name, key = str(said.get('facet') or ''), str(said.get('key') or '')
     if name not in state['off']:
         return
-    gone = state['off'][name]
-    gone.symmetric_difference_update({key})
+    state['off'][name].symmetric_difference_update({key})
     _after_narrowing(state)
 
 
@@ -382,17 +388,18 @@ def _put_back(state: Dict):
 
 
 def _reset(state: Dict):
-    form = state['form']
     fresh = _fresh()
-    fresh['form'] = form
-    for key in ('head', 'right', 'facets_el', 'find_el', 'date_note'):
-        fresh[key] = state[key]
+    for key in HELD:
+        fresh[key] = state.get(key)
     state.clear()
     state.update(fresh)
-    form['sites'].value = []
+    form = state['form']
     form['since'].value = form['until'].value = ''
-    _draw_head(state)
+    if state.get('picker') is not None:
+        state['picker'].set([])
+    _draw_reset(state)
     _draw_facets(state)
+    _draw_date_note(state)
     _draw_find(state)
     _draw_right(state)
 
@@ -418,7 +425,7 @@ def _precount(state: Dict):
         except Exception as exc:                              # noqa: BLE001
             logger.warning(f'Could not count bolt inspections: {exc}')
             n = None
-        if state['sites'] == chosen:
+        if state.get('sites') == chosen:
             state['precount'] = n
             _draw_find(state)
 
@@ -451,7 +458,7 @@ def _find(state: Dict):
         finally:
             state['busy'] = ''
             state['found'] = True
-        _draw_head(state)
+        _draw_reset(state)
         _draw_facets(state)
         _draw_date_note(state)
         _draw_find(state)
@@ -462,20 +469,16 @@ def _find(state: Dict):
 
 # ------------------------------------------------------------------ drawing
 
-def _draw_head(state: Dict):
-    head = state.get('head')
-    if not _alive(head):
+def _draw_reset(state: Dict):
+    """Start over, in the head of the first panel, once there is a find."""
+    spot = state.get('reset_el')
+    if not _alive(spot):
         return
-    head.clear()
-    with head:
-        ui.html('<div><div class="bi-eyebrow">Bolts and inserts</div>'
-                '<h1 class="page-title" style="margin:6px 0 0">Work on a '
-                'group of inspections</h1>'
-                '<p class="bi-intro">Name the group precisely, read what was '
-                'found, then choose what to do with it. Deleting cannot be '
-                'undone.</p></div>'
-                + ('<button type="button" class="ndt-top-btn" data-bi-reset>'
-                   'Start over</button>' if state['found'] else ''))
+    spot.clear()
+    with spot:
+        if state['found']:
+            ui.html('<button type="button" class="ndt-only" data-bi-reset>'
+                    'Start over</button>')
 
 
 def _draw_find(state: Dict):
@@ -484,42 +487,42 @@ def _draw_find(state: Dict):
         return
     box.clear()
     n = len(state['sites'])
+    these = 'this site' if n == 1 else 'these sites'
     if not n:
         words = 'Choose a site first.'
     elif state['busy'] == 'finding':
-        words = 'Asking Merit for every bolt and insert inspection on ' \
-                f'{"that site" if n == 1 else "those sites"}...'
+        words = 'Reading inspections from Merit...'
     elif state['precount'] is not None:
-        words = (f'About {state["precount"]:,} will be found. Nothing is '
-                 'deleted by finding.')
+        words = (f'About {state["precount"]:,} inspections on {these}. '
+                 'Finding deletes nothing.')
     else:
-        words = 'Nothing is deleted by finding.'
+        words = 'Finding deletes nothing.'
     with box:
         ui.html(f'<button type="button" class="ndt-top-btn go bi-find" '
                 f'data-bi-find{" disabled" if not n or state["busy"] else ""}>'
-                + ('Find again' if state['found'] else
-                   'Find these inspections') + '</button>'
+                + ('Find again' if state['found'] else 'Find inspections')
+                + '</button>'
                 f'<div class="bi-precount">{html.escape(words)}</div>')
-    ui.run_javascript(
-        'var s = document.querySelector("[data-bi-scope]");'
-        f'if (s) s.textContent = {json.dumps(f"{n} site{"" if n == 1 else "s"}")};')
+    note = state.get('scope_note')
+    if _alive(note):
+        note.text = f'{n} site{"" if n == 1 else "s"}'
 
 
 def _draw_date_note(state: Dict):
     note = state.get('date_note')
     if not _alive(note):
         return
-    undated = len(finder.undated(state['rows'])) if state['found'] else 0
+    ranged = bool(state['since'] or state['until'])
     if not state['found']:
         words = ('No range set, so every dated inspection counts.'
-                 if not (state['since'] or state['until']) else
+                 if not ranged else
                  'Undated inspections are left out by any range.')
-    elif not (state['since'] or state['until']):
-        words = (f'No range set, so every dated inspection counts. {undated} '
-                 'undated inspections on these sites are left out either way.')
     else:
-        words = (f'{undated} undated inspections on these sites are left out '
-                 'by any range.')
+        undated = len(finder.undated(state['rows']))
+        words = (f'No range set, so every dated inspection counts. {undated} '
+                 'undated inspections are left out either way.'
+                 if not ranged else
+                 f'{undated} undated inspections are left out by any range.')
     note.content = f'<div class="bi-note">{html.escape(words)}</div>'
 
 
@@ -542,7 +545,8 @@ def _draw_facets(state: Dict):
         opts = options.get(name) or []
         chips = ''.join(
             f'<button type="button" class="bi-opt{" off" if o["key"] in gone else ""}" '
-            f'data-bi-facet="{name}" data-bi-key="{html.escape(o["key"])}">'
+            f'data-bi-facet="{name}" data-bi-key="{html.escape(o["key"])}" '
+            f'title="{"Left out. Click to put back." if o["key"] in gone else "Click to leave out"}">'
             f'<span>{html.escape(o["label"])}</span>'
             + (f'<span class="n">{o["count"]:,}</span>'
                if o['count'] is not None else '')
@@ -559,9 +563,9 @@ def _draw_facets(state: Dict):
             + f'</div><div class="bi-opts">{chips}</div></div>')
     with box:
         ui.html(''.join(parts))
-    ui.run_javascript(
-        'var r = document.querySelector("[data-bi-rule]");'
-        f'if (r) r.textContent = {json.dumps("everything" if not narrowed else f"{narrowed} narrowed")};')
+    note = state.get('rule_note')
+    if _alive(note):
+        note.text = 'everything' if not narrowed else f'{narrowed} narrowed'
 
 
 def _draw_right(state: Dict):
@@ -573,8 +577,8 @@ def _draw_right(state: Dict):
         if state['busy'] == 'finding':
             ui.html('<div class="panel w-full"><div class="ndt-busy" '
                     'style="padding:22px 16px"><span class="ndt-spinner">'
-                    '</span><span>Asking Merit for every bolt and insert '
-                    'inspection on those sites...</span></div></div>')
+                    '</span><span>Reading inspections from Merit...</span>'
+                    '</div></div>')
             return
         if state['busy'] == 'deleting' and state['run']:
             _draw_run(state)
@@ -585,10 +589,10 @@ def _draw_right(state: Dict):
         if not state['found']:
             ui.html(
                 '<div class="bi-empty"><div class="bi-empty-head">Nothing '
-                'found yet</div><p>Choose the sites and dates on the left, '
-                'narrow the group if you need to, then find. Finding never '
-                'deletes anything: the counts, the rows and the action come '
-                'back here.</p><div class="bi-gates">'
+                'found yet</div><p>Choose sites and dates on the left, narrow '
+                'if you need to, then find. Finding deletes nothing: the '
+                'counts, the rows and the action appear here.</p>'
+                '<div class="bi-gates">'
                 '<div class="bi-gate"><span class="ndt-step todo">1</span>'
                 '<span>The whole list must be read</span></div>'
                 '<div class="bi-gate"><span class="ndt-step todo">2</span>'
@@ -703,7 +707,6 @@ def _draw_bar(state: Dict):
     if not _alive(bar):
         return
     bar.clear()
-    group = _group(state)
     n = len(_deletable(state))
     n_out = len(state['excluded'])
     whole = state['whole']
@@ -823,19 +826,13 @@ def _confirm(state: Dict):
             .props('outlined dense hide-bottom-space')
         note = ui.html('<div class="bi-typed">The delete button stays inert '
                        'until the number matches.</div>')
-        with ui.element('div').classes('ndt-dlg-acts'):
-            ui.html('<button type="button" class="ndt-top-btn" '
-                    'data-bi-cancel>Cancel</button>')
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancel', on_click=dialog.close).props('flat no-caps')
             go = ui.button(f'Delete {n:,} inspections',
                            on_click=lambda: (dialog.close(),
                                              _delete_all(state, group))) \
                 .props('unelevated no-caps').classes('bi-danger')
             go.disable()
-        ui.on('bi_cancel', lambda _e: dialog.close())
-        ui.run_javascript(
-            'document.addEventListener("click", function (e) {'
-            '  if (e.target.closest && e.target.closest("[data-bi-cancel]")) '
-            '    emitEvent("bi_cancel", 1); }, {once: false});')
 
         def typed_changed(e):
             text = str(e.value or '').replace(',', '').strip()

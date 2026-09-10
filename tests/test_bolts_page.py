@@ -222,4 +222,35 @@ def test_every_button_the_page_draws_is_listened_for_at_both_ends():
 def test_the_page_imports_no_other_feature():
     source = pathlib.Path(page.__file__).read_text('utf-8')
     assert 'features.ndt' not in source
-    assert 'from ui import blocks' in source
+    assert 'from ui import blocks, sitepicker' in source
+
+
+def test_nothing_runs_javascript_from_the_server():
+    """
+    A background task has no page to run a script in: "the slot stack for
+    this task is empty" is what the first live find answered with, from a
+    note the task tried to update that way. The notes are elements the page
+    holds, and a task writes to those.
+    """
+    source = pathlib.Path(page.__file__).read_text('utf-8')
+    assert 'run_javascript' not in source
+    for held in ('scope_note', 'rule_note', 'reset_el', 'date_note'):
+        assert f"state['{held}']" in source, held
+
+
+def test_the_page_draws_one_heading_and_start_over_sits_in_the_panel_head():
+    """
+    The shell draws the page's title. A second heading of the page's own,
+    with the button hung off it, was the doubled title and the stray button.
+    """
+    source = pathlib.Path(page.__file__).read_text('utf-8')
+    assert '_draw_head' not in source
+    assert 'bi-eyebrow' not in source
+    reset = source[source.index('def _draw_reset'):source.index('def _draw_find')]
+    assert 'data-bi-reset' in reset and 'ndt-only' in reset
+
+
+def test_the_sites_are_picked_with_the_shared_picker():
+    source = pathlib.Path(page.__file__).read_text('utf-8')
+    assert 'sitepicker.Picker(' in source
+    assert 'ui.select(' not in source

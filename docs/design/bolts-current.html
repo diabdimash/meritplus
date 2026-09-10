@@ -949,6 +949,83 @@ body, .q-page, .nicegui-content {
 .ndt-top-btn[disabled]:hover {
   background: var(--surface-sunken); color: #b9bfc6;
 }
+
+/* Hidden means hidden, for the picker's own parts: any author display rule
+   outranks the browser's own [hidden]. */
+.ndt-rig-opt[hidden], .ndt-rig-none[hidden], .ndt-rig-list[hidden] {
+  display: none !important;
+}
+.ndt-rigs { position: relative; }
+.ndt-rig {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 4px 8px 4px 10px; border-radius: 6px;
+  background: var(--accent-soft); border: 1px solid #c7d5e5;
+  font-size: .78rem; color: var(--accent);
+}
+.ndt-rig span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-rig button {
+  flex: 0 0 auto; border: 0; background: none; padding: 0; color: var(--accent);
+  font-size: .9rem; line-height: 1; cursor: pointer; font-family: inherit;
+}
+.ndt-rig-empty { font-size: .78rem; color: var(--text-faint); }
+.ndt-rig-in {
+  width: 100%; box-sizing: border-box; height: 32px; margin-top: 10px;
+  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); font-family: inherit; font-size: .79rem;
+  color: var(--text); outline: none;
+}
+.ndt-rig-in:focus { border-color: var(--accent); }
+/* The list sits in the card rather than floating over it. A site is chosen
+   once and checked against for the rest of the session, so it is worth the
+   room; a dropdown that covers the card is for a choice somebody makes and
+   forgets. */
+.ndt-rig-list {
+  margin-top: 8px; border: 1px solid var(--border); border-radius: 6px;
+  overflow: hidden;
+}
+.ndt-rig-scroll { max-height: 210px; overflow-y: auto; }
+.ndt-rig-opt {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  text-align: left; font: inherit; font-size: .79rem; padding: 7px 11px;
+  border: 0; background: none; cursor: pointer; color: var(--text);
+}
+.ndt-rig-opt:hover { background: var(--surface-sunken); }
+.ndt-rig-opt.on { background: var(--accent-soft); }
+.ndt-rig-opt > span:nth-child(2) {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ndt-rig-n {
+  margin-left: auto; flex: none; font-size: .71rem; color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ndt-tick {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; flex: none; border-radius: 3px;
+  font-size: .6rem; color: #fff; border: 1px solid #cfd4da;
+  background: var(--surface);
+}
+.ndt-rig-opt.on .ndt-tick {
+  border-color: var(--accent); background: var(--accent);
+}
+/* Drawn rather than written, so ticking a row in the browser needs only a
+   class and never has to put a character into the box. */
+.ndt-rig-opt.on .ndt-tick::after {
+  content: ''; width: 4px; height: 7px; margin-top: -2px;
+  border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.ndt-rig-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 7px 11px; border-top: 1px solid var(--border);
+  background: var(--surface-sunken);
+}
+.ndt-rig-foot span { font-size: .72rem; color: var(--text-muted); }
+.ndt-rig-foot button {
+  border: 0; background: none; padding: 0; font-family: inherit;
+  font-size: .74rem; color: var(--accent); cursor: pointer;
+}
+.ndt-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 </style>
 <style>
 /* Two columns: the form at a fixed width on the left, the answer taking
@@ -1161,24 +1238,22 @@ body, .q-page, .nicegui-content {
 </style>
 </head><body><div class="wrap">
 
-<div class="bi-head">
-  <div><div class="bi-eyebrow">Bolts and inserts</div>
-  <h1 class="page-title" style="margin:6px 0 0">Work on a group of inspections</h1>
-  <p class="bi-intro">Name the group precisely, read what was found, then choose
-  what to do with it. Deleting cannot be undone.</p></div>
-  <button type="button" class="ndt-top-btn">Start over</button>
-</div>
+<h1 class="page-title">Bolts &amp; Inserts</h1>
+<p class="bi-intro" style="margin:2px 0 24px">Name a group of inspections precisely,
+then delete it. Deleting cannot be undone.</p>
 
 <div class="bi-cols">
 <div class="bi-col">
   <div class="panel">
     <div class="ndt-panel-head"><span class="ndt-panel-name">Which inspections</span>
-      <span class="ndt-panel-note">2 sites</span></div>
+      <span class="ndt-panel-note">2 sites</span>
+      <span class="ndt-panel-acts"><button type="button" class="ndt-only">Start over</button></span></div>
     <div class="bi-body">
       <div><div class="bi-label">Sites</div>
-        <span class="stand-in"><span class="chip">Diamond BlackRhino - Offshore &times;</span>
-        <span class="chip">Diamond BlackRhino - Onshore &times;</span></span>
-        <div class="bi-note faint">Nothing can be found without a site.</div></div>
+        <div class="ndt-rigs"><div class="ndt-chips">
+          <span class="ndt-rig"><span>Diamond BlackRhino - Offshore</span><button type="button">&times;</button></span>
+          <span class="ndt-rig"><span>Diamond BlackRhino - Onshore</span><button type="button">&times;</button></span>
+        </div><input class="ndt-rig-in" type="text" placeholder="Add a site"></div></div>
       <div><div class="bi-label">Inspected between</div>
         <div class="bi-dates"><span class="stand-in" style="flex:1">2024-09-10</span>
         <span class="bi-note" style="margin:0">to</span>

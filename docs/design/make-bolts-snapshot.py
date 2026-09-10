@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from features.bolts import finder, look, page                # noqa: E402
-from ui import blocks, theme                                 # noqa: E402
+from ui import blocks, sitepicker, theme                     # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 OUT = HERE / 'bolts-current.html'
@@ -180,7 +180,7 @@ def render():
 
     return PAGE.format(
         theme='<style>' + theme.CSS + '</style>',
-        blocks='<style>' + blocks.CSS + '</style>',
+        blocks='<style>' + blocks.CSS + sitepicker.CSS + '</style>',
         look=look.CSS,
         n=len(group), total=len(state['rows']),
         offshore=html.escape(OFFSHORE[1]), onshore=html.escape(ONSHORE[1]),
@@ -221,24 +221,22 @@ PAGE = """<!doctype html>
 </style>
 </head><body><div class="wrap">
 
-<div class="bi-head">
-  <div><div class="bi-eyebrow">Bolts and inserts</div>
-  <h1 class="page-title" style="margin:6px 0 0">Work on a group of inspections</h1>
-  <p class="bi-intro">Name the group precisely, read what was found, then choose
-  what to do with it. Deleting cannot be undone.</p></div>
-  <button type="button" class="ndt-top-btn">Start over</button>
-</div>
+<h1 class="page-title">Bolts &amp; Inserts</h1>
+<p class="bi-intro" style="margin:2px 0 24px">Name a group of inspections precisely,
+then delete it. Deleting cannot be undone.</p>
 
 <div class="bi-cols">
 <div class="bi-col">
   <div class="panel">
     <div class="ndt-panel-head"><span class="ndt-panel-name">Which inspections</span>
-      <span class="ndt-panel-note">2 sites</span></div>
+      <span class="ndt-panel-note">2 sites</span>
+      <span class="ndt-panel-acts"><button type="button" class="ndt-only">Start over</button></span></div>
     <div class="bi-body">
       <div><div class="bi-label">Sites</div>
-        <span class="stand-in"><span class="chip">{offshore} &times;</span>
-        <span class="chip">{onshore} &times;</span></span>
-        <div class="bi-note faint">Nothing can be found without a site.</div></div>
+        <div class="ndt-rigs"><div class="ndt-chips">
+          <span class="ndt-rig"><span>{offshore}</span><button type="button">&times;</button></span>
+          <span class="ndt-rig"><span>{onshore}</span><button type="button">&times;</button></span>
+        </div><input class="ndt-rig-in" type="text" placeholder="Add a site"></div></div>
       <div><div class="bi-label">Inspected between</div>
         <div class="bi-dates"><span class="stand-in" style="flex:1">{since}</span>
         <span class="bi-note" style="margin:0">to</span>

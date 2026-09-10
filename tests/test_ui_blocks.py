@@ -70,11 +70,12 @@ def test_every_class_the_bolts_page_draws_is_styled_somewhere():
                 names.add(name)
     names |= set(re.findall(r"classes\('((?:ndt|bi)-[a-z-]+)", source))
     assert names
+    from ui import sitepicker
     for name in sorted(names):
-        styled = f'.{name}' in blocks.CSS or f'.{name}' in look.CSS
+        styled = (f'.{name}' in blocks.CSS or f'.{name}' in look.CSS
+                  or f'.{name}' in sitepicker.CSS)
         assert styled, name
-    assert "ui.add_head_html('<style>' + blocks.CSS + '</style>' + look.CSS)" \
-        in source
+    assert "'<style>' + blocks.CSS + sitepicker.CSS + '</style>'" in source
 
 
 def test_ui_imports_no_feature():
