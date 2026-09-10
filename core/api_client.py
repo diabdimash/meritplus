@@ -841,11 +841,12 @@ class MeritAPIClient:
                 # three bare "500, attempt n/3" lines said a search was
                 # refused and nothing about why, and the body that would
                 # have said was thrown away each time.
+                said = getattr(response, 'text', '')
                 logger.warning(
                     f"Server error {response.status_code}, attempt "
                     f"{attempt + 1}/{tries}"
-                    + (f": {(response.text or '')[:300]}"
-                       if getattr(response, 'text', '') else ''))
+                    + (f": {said[:300]}" if isinstance(said, str) and said
+                       else ''))
                 
             except requests.exceptions.Timeout:
                 logger.warning(f"Request timeout, attempt {attempt + 1}/{tries}")
@@ -1513,9 +1514,12 @@ class MeritAPIClient:
         try:
             response = self._make_request(
                 'POST', f"{self.base_url}/{endpoint}", json=payload)
-            if not response or response.status_code != 200:
-                why = (f'Merit answered {response.status_code}' if response
-                       else 'Merit did not answer')
+            if response is None or response.status_code != 200:
+                # `is None`, not falsiness: a 500 is falsy, and the trap
+                # this file already documents said "did not answer" for a
+                # refusal Merit had answered.
+                why = ('Merit did not answer' if response is None
+                       else f'Merit answered {response.status_code}')
                 logger.error(f"{endpoint} failed: {why}")
                 self._last_total = None
                 self._last_failure = f'{endpoint} failed: {why}.'
