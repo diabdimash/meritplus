@@ -242,7 +242,8 @@ def test_the_sheet_card_says_what_came_of_the_sheet():
     html = grab(assets._draw_sheet_box, state)
     assert 'changes.xlsx' in html
     assert '1 row with something to change' in html
-    assert 'ignored: Site' in html
+    assert '<span class="ba-col">Kind</span>' in html, 'the column filled in'
+    assert '<span class="ba-col off">Site</span>' in html, 'the one ignored'
 
 
 def test_an_unreadable_sheet_says_so_in_its_own_colour():
@@ -251,3 +252,24 @@ def test_an_unreadable_sheet_says_so_in_its_own_colour():
                     sheet_name='wrong.xlsx')
     html = grab(assets._draw_sheet_box, state)
     assert 'ba-sheet bad' in html and 'No Serial column.' in html
+
+
+def test_the_arrow_before_a_new_value_is_an_arrow():
+    """
+    Written as a CSS escape, the backslash sequence was read by Python
+    first, as an octal escape, and every value on screen carried a
+    control character and the digits 92 in front of it.
+    """
+    from features.bolts import look
+    assert "content: '→'" in look.CSS
+    assert not [c for c in look.CSS if ord(c) < 32 and c != chr(10)]
+
+
+def test_the_caveats_are_drawn_apart_from_the_sentence():
+    from features.bolts import sheet
+    state = a_state(sheet=sheet.Read(True), plan=a_plan())
+    html = grab(assets._draw_right, state)
+    assert 'class="bi-sentence"' in html
+    assert 'class="ba-asides"' in html
+    sentence = html[html.index('bi-sentence'):html.index('ba-asides')]
+    assert 'not an asset on these sites' not in sentence

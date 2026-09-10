@@ -155,8 +155,18 @@ def _sites_changed(state: Dict, chosen: List[str]):
 
 
 def _site_names(a: Dict) -> List[str]:
-    names = sites.options()
-    return [names.get(s, s) for s in a['sites']]
+    """
+    The sites, by their own names.
+
+    The picker's label carries the customer in brackets after it, which in
+    a sentence somebody reads before typing a number is two words of noise
+    per site.
+    """
+    try:
+        by_id = {one.id: one.name or one.label for one in sites.sites()}
+    except Exception:                                         # noqa: BLE001
+        by_id = {}
+    return [by_id.get(s, s) for s in a['sites']]
 
 
 def _read(state: Dict):
@@ -279,7 +289,9 @@ def _confirm(state: Dict):
                 'style="width:22px;height:22px;font-size:.8rem;margin-right:8px">'
                 '!</span>Change these assets in Merit</div>'
                 f'<p class="ndt-dlg-said">{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
-                '<p class="ndt-dlg-said">Each asset is read, changed on a '
+                + ''.join(f'<p class="ndt-dlg-said">{html.escape(one)}</p>'
+                          for one in changes.asides(plan))
+                + '<p class="ndt-dlg-said">Each asset is read, changed on a '
                 'full copy, saved, and read back. If Merit changes anything '
                 'that was not asked for, the run stops on that asset.</p>'
                 f'<p class="ndt-dlg-said">Type <b>{n:,}</b> to confirm.</p>')
@@ -519,23 +531,46 @@ def _draw_sheet_box(state: Dict):
 
 
 def _sheet_said(a: Dict, read) -> str:
-    """What came of the sheet, under the button that took it."""
+    """
+    What came of the sheet, under the button that took it.
+
+    The columns somebody filled in, not the columns the sheet has. The
+    sheet this page hands out carries all nineteen, and listing them back
+    was the page reciting its own template rather than saying what was
+    asked of it.
+    """
     name = html.escape(a['sheet_name'])
     if not read.ok:
-        return (f'<div class="ba-sheet bad"><b>{name}</b>'
-                f'<span>{html.escape(read.trouble)}</span></div>')
+        return ('<div class="ba-sheet bad">'
+                f'<span class="ba-sheet-name">{name}</span>'
+                f'<span class="ba-sheet-count">{html.escape(read.trouble)}'
+                '</span></div>')
     n = len(read.rows)
-    bits = [f'{n:,} row{"" if n == 1 else "s"} with something to change',
-            'columns: ' + ', '.join(f.label for f in read.columns)]
+    filled = read.filled
+    out = ['<div class="ba-sheet">'
+           f'<span class="ba-sheet-name">{name}</span>'
+           f'<span class="ba-sheet-count">{n:,} row'
+           f'{"" if n == 1 else "s"} with something to change</span>']
+    if filled:
+        out.append('<div class="ba-sheet-row"><b>Filling in</b>'
+                   '<span class="ba-sheet-cols">' + ''.join(
+                       f'<span class="ba-col">{html.escape(f.label)}</span>'
+                       for f in filled) + '</span></div>')
     if read.ignored:
-        bits.append('ignored: ' + ', '.join(read.ignored))
+        out.append('<div class="ba-sheet-row"><b>Ignoring</b>'
+                   '<span class="ba-sheet-cols">' + ''.join(
+                       f'<span class="ba-col off">{html.escape(one)}</span>'
+                       for one in read.ignored) + '</span></div>')
+    trouble = []
     if read.blank_serials:
-        bits.append(f'{read.blank_serials} rows have no serial')
+        trouble.append(f'{read.blank_serials:,} rows have no serial and are '
+                       'skipped')
     if read.problems:
-        bits.append(f'{len(read.problems)} cells could not be read')
-    return (f'<div class="ba-sheet"><b>{name}</b>'
-            + ''.join(f'<span>{html.escape(one)}</span>' for one in bits)
-            + '</div>')
+        trouble.append(f'{len(read.problems):,} cells could not be read')
+    if trouble:
+        out.append('<span class="ba-sheet-note">'
+                   + html.escape('; '.join(trouble)) + '.</span>')
+    return ''.join(out) + '</div>'
 
 
 def _draw_right(state: Dict):
@@ -635,8 +670,12 @@ def _draw_plan(state: Dict):
         f'<span class="ndt-panel-note">{plan.change_count:,} change'
         f'{"" if plan.change_count == 1 else "s"} on {n:,} asset'
         f'{"" if n == 1 else "s"}</span></div>'
-        f'<p class="bi-sentence" style="padding:12px 16px">'
+        f'<p class="bi-sentence" style="padding:12px 16px 6px">'
         f'{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
+        + (('<div class="ba-asides">' + ''.join(
+            f'<div>{html.escape(one)}</div>'
+            for one in changes.asides(plan)) + '</div>')
+           if changes.asides(plan) else '')
         + ('<div class="ba-head"><span>Serial</span><span>Site</span>'
            '<span>Field</span><span>Now</span><span>Becomes</span></div>'
            if lines else '')

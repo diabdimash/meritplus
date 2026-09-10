@@ -228,19 +228,42 @@ CSS = """<style>
 .ba-rules { font-size: .75rem; color: var(--text-muted); line-height: 1.7; }
 .ba-rules b { color: var(--text); font-weight: 600; }
 
-/* What came of the sheet: its name, then a fact a line. */
+/* What came of the sheet: its name, the count, and the columns as chips.
+   A run of nineteen column names on one line was the page reciting the
+   template back rather than saying what the sheet asked for. */
 .ba-sheet {
-  margin-top: 10px; padding: 9px 11px; border-radius: 6px;
+  margin-top: 10px; padding: 10px 11px 11px; border-radius: 6px;
   background: var(--surface-sunken); border: 1px solid var(--border);
-  font-size: .74rem; color: var(--text-muted); line-height: 1.55;
+  font-size: .74rem; color: var(--text-muted); line-height: 1.5;
 }
-.ba-sheet b { display: block; color: var(--text); font-size: .78rem;
-              margin-bottom: 3px;
-              font-family: ui-monospace, "SF Mono", Consolas, monospace; }
-.ba-sheet span { display: block; }
+.ba-sheet-name {
+  display: block; color: var(--text); font-size: .77rem; font-weight: 600;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.ba-sheet-count { display: block; margin-top: 3px; }
+.ba-sheet-row { display: flex; gap: 7px; align-items: baseline;
+                margin-top: 7px; }
+.ba-sheet-row > b { flex: none; font-weight: 600; color: var(--text-muted);
+                    font-size: .7rem; }
+.ba-sheet-cols { display: flex; gap: 5px; flex-wrap: wrap; }
+.ba-col {
+  display: inline-block; padding: 1px 8px; border-radius: 10px;
+  background: var(--accent-soft); color: var(--accent); font-size: .72rem;
+  font-weight: 600;
+}
+.ba-col.off { background: var(--surface); color: var(--text-faint);
+              border: 1px solid var(--border); font-weight: 400; }
+.ba-sheet-note { display: block; margin-top: 7px; color: var(--caution); }
 .ba-sheet.bad { border-color: var(--critical); background: #fbf1f0;
                 color: var(--critical); }
-.ba-sheet.bad b { color: var(--critical); }
+.ba-sheet.bad .ba-sheet-name { color: var(--critical); }
+
+/* The sentence, and the caveats under it in their own weight. */
+.ba-asides {
+  padding: 0 16px 12px; font-size: .76rem; color: var(--text-muted);
+  line-height: 1.6;
+}
 
 /* The changes: one line each, a table like the rows opposite. */
 .ba-head, .ba-change {
@@ -277,8 +300,12 @@ CSS = """<style>
 .ba-change .now {
   color: var(--text); font-weight: 600; overflow-wrap: anywhere;
 }
+/* The arrow as itself, not as a CSS escape. Written as one, the
+   backslash sequence was read by Python first, as an octal escape, and
+   every value on screen carried a control character and the digits 92
+   in front of it. This comment says that in words for the same reason. */
 .ba-change .now::before {
-  content: '\2192'; color: var(--text-faint); font-weight: 400;
+  content: '→'; color: var(--text-faint); font-weight: 400;
   margin-right: 6px;
 }
 

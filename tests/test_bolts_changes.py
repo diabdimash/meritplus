@@ -113,19 +113,20 @@ def test_the_sentence_says_changes_assets_fields_and_what_was_not_used():
     same = copy.deepcopy(RECORD)
     changes.settle(plan.matched[1], same)
     said = changes.sentence(plan, ['Diamond BlackRhino - Offshore'])
-    assert said.startswith('2 changes on 1 asset, to Marking and RFID, on '
-                           'Diamond BlackRhino - Offshore.')
-    assert '1 row already say what Merit holds' in said
-    assert '1 serial on the sheet is not on these sites' in said
+    assert said == ('2 changes on 1 asset, to Marking and RFID, on '
+                    'Diamond BlackRhino - Offshore.')
+    assert changes.asides(plan) == [
+        '1 row already says what Merit holds, so nothing changes there.',
+        '1 serial on the sheet is not an asset on these sites.']
 
 
 def test_the_sentence_says_a_doubtful_serial_as_a_fact_about_assets():
     twin = copy.deepcopy(rows()[0])
     twin['id'] = 'other'
     plan = changes.match([Row(2, 'NE 42-12', {'rfid': 'X'})], rows() + [twin])
-    said = changes.sentence(plan, ['A'])
-    assert '1 serial names more than one asset and cannot be used' in said
-    assert 'more than one site' not in said
+    assert changes.asides(plan) == [
+        '1 serial names more than one asset, so it cannot be used.']
+    assert 'more than one site' not in changes.sentence(plan, ['A'])
 
 
 # -- the check after ----------------------------------------------------------
@@ -175,3 +176,15 @@ def test_merits_spellings_of_the_same_value_do_not_count_as_movement():
     after['maximumHardnessRequired'] = 334          # was '334'
     after['nominalDiameter'] = '3.731'              # was 3.731
     assert changes.verify(RECORD, after, []) == []
+
+
+def test_the_caveats_are_plural_when_there_are_several():
+    twin = copy.deepcopy(rows()[0])
+    twin['id'] = 'other'
+    plan = changes.match([Row(2, 'NE 42-12', {'rfid': 'X'}),
+                          Row(3, 'NE 99-99', {'rfid': 'Y'}),
+                          Row(4, 'NE 98-98', {'rfid': 'Z'})], rows() + [twin])
+    said = changes.asides(plan)
+    assert said == ['2 serials on the sheet are not an asset on these sites.',
+                    '1 serial names more than one asset, so it cannot be '
+                    'used.']

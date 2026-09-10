@@ -207,6 +207,11 @@ def sentence(plan: Plan, site_names: Sequence[str]) -> str:
     Assets and changes both, because "37 assets" and "52 changes" are
     different facts and a person about to type a number should know which
     one they are typing.
+
+    One sentence, and only that. What the sheet asked for and could not have
+    is `asides`, said in its own weight underneath: jammed onto the end of
+    this it made the sentence somebody has to read before typing a number
+    into three clauses about other things.
     """
     assets = len(plan.to_do)
     changes = plan.change_count
@@ -214,23 +219,27 @@ def sentence(plan: Plan, site_names: Sequence[str]) -> str:
     which = (', '.join(names[:-1]) + ' and ' + names[-1]
              if len(names) > 1 else (names[0] if names else 'nothing'))
     where = ' and '.join(site_names) if site_names else 'no site'
-    said = (f'{changes:,} change{"" if changes == 1 else "s"} on '
+    return (f'{changes:,} change{"" if changes == 1 else "s"} on '
             f'{assets:,} asset{"" if assets == 1 else "s"}, to {which}, '
             f'on {where}.')
-    extras = []
+
+
+def asides(plan: Plan) -> List[str]:
+    """What the sheet asked for and could not have, a fact each."""
+    out = []
     if plan.already_so:
         n = len(plan.already_so)
-        extras.append(f'{n:,} row{"" if n == 1 else "s"} already say what '
-                      'Merit holds and change nothing')
+        out.append(f'{n:,} row{"" if n == 1 else "s"} '
+                   f'{"already says" if n == 1 else "already say"} what '
+                   'Merit holds, so nothing changes there.')
     if plan.unmatched:
         n = len(plan.unmatched)
-        extras.append(f'{n:,} serial{"" if n == 1 else "s"} on the sheet '
-                      f'{"is" if n == 1 else "are"} not on these sites')
+        out.append(f'{n:,} serial{"" if n == 1 else "s"} on the sheet '
+                   f'{"is" if n == 1 else "are"} not an asset on these '
+                   'sites.')
     if plan.ambiguous:
         n = len(plan.ambiguous)
-        extras.append(f'{n:,} serial{"" if n == 1 else "s"} '
-                      f'{"names" if n == 1 else "name"} more than one asset '
-                      'and cannot be used')
-    if extras:
-        said += ' ' + '; '.join(extras) + '.'
-    return said
+        out.append(f'{n:,} serial{"" if n == 1 else "s"} '
+                   f'{"names" if n == 1 else "name"} more than one asset, so '
+                   f'{"it cannot" if n == 1 else "they cannot"} be used.')
+    return out

@@ -52,6 +52,18 @@ class Read:
     problems: List[str] = dfield(default_factory=list)
     blank_serials: int = 0
 
+    @property
+    def filled(self) -> List['fields.Field']:
+        """
+        The columns that actually carry something, in the order they appear.
+
+        `columns` is every column this page recognised, which for the sheet
+        it hands out is all nineteen of them. What somebody wants told back
+        is the one they filled in.
+        """
+        used = {key for row in self.rows for key in row.values}
+        return [f for f in self.columns if f.key in used]
+
 
 def write(assets: List[Dict], site_names: Dict[str, str]) -> bytes:
     """

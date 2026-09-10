@@ -217,3 +217,23 @@ def test_a_sheet_that_changes_nothing_says_so():
 def test_something_that_is_not_a_workbook_is_refused_kindly():
     got = sheet.read(b'not a workbook')
     assert not got.ok and 'not a workbook' in got.trouble
+
+
+def test_only_the_columns_somebody_filled_in_are_reported():
+    """
+    The sheet this page hands out carries every column. Listing them back
+    was the page reciting its own template rather than saying what the
+    sheet asked for.
+    """
+    got = sheet.read(workbook(['Serial', 'Marking', 'RFID', 'Material'],
+                              ['NE 42-12', None, 'E200ABCD', None],
+                              ['NE 25-15', None, 'E200BEEF', None]))
+    assert [f.label for f in got.columns] == ['Marking', 'RFID', 'Material']
+    assert [f.label for f in got.filled] == ['RFID']
+
+
+def test_a_sheet_that_fills_several_columns_names_them_in_order():
+    got = sheet.read(workbook(['Serial', 'Marking', 'RFID'],
+                              ['NE 42-12', 'a', None],
+                              ['NE 25-15', None, 'b']))
+    assert [f.label for f in got.filled] == ['Marking', 'RFID']
