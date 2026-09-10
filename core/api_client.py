@@ -179,12 +179,23 @@ def _when(row: Dict) -> Optional[datetime]:
 
 
 def _with_page(payload: Dict, page: int, count: int) -> Dict:
-    """The same payload, asking for one particular page of it."""
+    """
+    The same payload, asking for one particular page of it.
+
+    Where the payload keeps its page. searchInspections and searchRisers
+    wrap everything in `data`; searchBoltsAndInsertsInspections takes the
+    page and the count at the top, and putting them under `data` there asks
+    for page one eleven times over and calls the eleventh copy a fleet.
+    """
     asked = dict(payload)
-    data = dict(asked.get('data') or {})
-    data['page'] = page
-    data['count'] = count
-    asked['data'] = data
+    if isinstance(asked.get('data'), dict):
+        data = dict(asked['data'])
+        data['page'] = page
+        data['count'] = count
+        asked['data'] = data
+    else:
+        asked['page'] = page
+        asked['count'] = count
     return asked
 
 
@@ -915,6 +926,74 @@ class MeritAPIClient:
         }
         return self._kept(self._pages('searchRisers', payload, 'risers',
                                       len(site_ids), count))
+
+    # ------------------------------------------------- bolts and inserts
+    #
+    # A separate family of records with its own three endpoints. The search
+    # takes its page and its filters at the top of the payload rather than
+    # under `data`, and answers the same way; the reader looks for both.
+
+    def search_bolt_inspections(self, site_ids: List[str],
+                                asset_type: Optional[int] = None,
+                                count: int = 100) -> List[Dict]:
+        """
+        Every bolt and insert inspection on these sites, whole.
+
+        Whole is checked, not assumed: this feeds a deletion, and a list
+        that is quietly a page of the answer would delete a page and report
+        the site clean. Any shortfall is on `shortfalls` afterwards and the
+        caller is expected to look before acting.
+
+        `asset_type` is Merit's own code, sent as it was captured off its
+        screen; None asks for both kinds.
+        """
+        payload = {
+            "term": "",
+            "count": count,
+            "page": 1,
+            "sortDir": "asc",
+            "sortCol": "assettype",
+            "filters": {
+                "state": [],
+                "status": [],
+                "type": [],
+                "submittedAfter": None,
+                "siteids": list(site_ids),
+                "assettype": asset_type,
+            },
+        }
+        return self._kept(self._pages('searchBoltsAndInsertsInspections',
+                                      payload, 'inspections',
+                                      len(site_ids), count))
+
+    def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:
+        """One bolt or insert inspection, whole."""
+        response = self._make_request(
+            'GET', f"{self.base_url}/getBoltsAndInsertsInspection",
+            params={'id': inspection_id})
+        if response is None or response.status_code != 200:
+            return None
+        try:
+            body = response.json() or {}
+        except ValueError:
+            return None
+        data = body.get('data') if isinstance(body.get('data'), dict) else body
+        held = data.get('inspection')
+        return held if isinstance(held, dict) else None
+
+    def delete_bolt_inspection(self, inspection_id: str) -> Tuple[bool, str]:
+        """
+        Delete one bolt or insert inspection. There is no undo.
+
+        One attempt, and Merit's own words kept: a deletion that is refused
+        is an answer, and asking three times for a record to be deleted is
+        not something to do on a retry loop.
+        """
+        response = self._make_request(
+            'POST', f"{self.base_url}/deleteBoltsAndInsertsInspection",
+            json={"inspection": {"id": inspection_id}},
+            retries=1, keep_errors=True)
+        return self._said_yes(response, 'delete the inspection')
 
     def count_risers(self, site_ids: List[str], **filters) -> int:
         """

@@ -1,0 +1,70 @@
+{
+    "data": {
+        "inspection": {
+            "boltInsert": {
+                "account": {
+                    "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62",
+                    "name": "HMH"
+                },
+                "assettype": 0,
+                "id": "4ce104fc-efa9-11ef-a050-0242ac130003",
+                "serialnumber": "PE-09-006",
+                "site": {
+                    "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+                    "name": "Diamond BlackRhino - Offshore",
+                    "type": 2
+                }
+            },
+            "boltInsertState": 3,
+            "components": {
+                "generalComponent": {
+                    "name": "General Component",
+                    "subComponents": {
+                        "generalSubComponent": {
+                            "actualLength": null,
+                            "attachments": [],
+                            "condition": {
+                                "id": 1
+                            },
+                            "inspector": {
+                                "inspectedBy": "Eduardo Santos",
+                                "qualifications": "LVL 2"
+                            },
+                            "measuredHardness": null,
+                            "name": "General SubComponent",
+                            "ndtInspectionResult": 1,
+                            "notes": "SermaGard found as new in good condition",
+                            "repairNotes": null,
+                            "repairPerformed": false,
+                            "result": 1,
+                            "resultsOne": null,
+                            "resultsTwo": null,
+                            "technique": 2,
+                            "threadGoNoGoInspection": 1,
+                            "visualInspection": 1
+                        }
+                    }
+                }
+            },
+            "createdBy": "Reece Silverman",
+            "dateCreated": 1733032800,
+            "id": "8fd8cae6-4630-11f0-98a7-0242ac120002",
+            "inspectionDue": 1890799200,
+            "rejectedBy": "adb84ff9-df79-11ec-a4b4-0e6ba5b74c62",
+            "rejectionNotes": null,
+            "rejectionReason": {
+                "id": null,
+                "name": null
+            },
+            "status": {
+                "id": 3,
+                "name": "CONFIRMED"
+            },
+            "type": {
+                "id": 1,
+                "name": "Major"
+            }
+        }
+    },
+    "success": true
+}

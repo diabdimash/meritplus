@@ -1,0 +1,71 @@
+{
+    "inspections": [
+        {
+            "boltInsert": {
+                "account": {
+                    "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62",
+                    "name": "HMH"
+                },
+                "assetType": 0,
+                "boltInsertState": 3,
+                "id": "4ce0efa8-efa9-11ef-a050-0242ac130003",
+                "rfid": "E2004712CAA068211D490103",
+                "serialNumber": "PE 42-015",
+                "site": {
+                    "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+                    "name": "Diamond BlackRhino - Offshore"
+                },
+                "status": {
+                    "id": 1
+                },
+                "tagTwo": null
+            },
+            "confirmedBy": "Jan Swanepoel",
+            "createdBy": "Reece Silverman",
+            "dateCreated": 1733032800,
+            "id": "8fd8c320-4630-11f0-98a7-0242ac120002",
+            "status": {
+                "id": 3,
+                "name": "CONFIRMED"
+            },
+            "type": {
+                "id": 1,
+                "name": "Major"
+            }
+        },
+        {
+            "boltInsert": {
+                "account": {
+                    "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62",
+                    "name": "HMH"
+                },
+                "assetType": 0,
+                "boltInsertState": 3,
+                "id": "4ce0e9e0-efa9-11ef-a050-0242ac130003",
+                "rfid": "E2009A4070046AF000003858",
+                "serialNumber": "PE 30-018",
+                "site": {
+                    "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+                    "name": "Diamond BlackRhino - Offshore"
+                },
+                "status": {
+                    "id": 1
+                },
+                "tagTwo": null
+            },
+            "confirmedBy": "Jan Swanepoel",
+            "createdBy": "Reece Silverman",
+            "dateCreated": 1733032800,
+            "id": "8fd8bccc-4630-11f0-98a7-0242ac120002",
+            "status": {
+                "id": 3,
+                "name": "CONFIRMED"
+            },
+            "type": {
+                "id": 1,
+                "name": "Major"
+            }
+        }
+    ],
+    "total": 1038
+}

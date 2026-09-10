@@ -23,6 +23,7 @@ from features.analytics.page import create_analytics_page
 from features.databook.page import create_databook_page
 from features.disposition.page import create_disposition_page
 from features.ndt.page import create_ndt_page
+from features.bolts.page import create_bolts_page
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,16 @@ FEATURES = [
         colour='#9c6329',
         slug='databook',
         build=create_databook_page,
+        status='active',
+    ),
+    Feature(
+        title='Bolts & Inserts',
+        description='Find bolt and insert inspections by site, kind and '
+                    'date, and delete them in bulk',
+        icon='hardware',
+        colour='#7a6a2c',
+        slug='bolts',
+        build=create_bolts_page,
         status='active',
     ),
     Feature(

@@ -36,3 +36,13 @@ Facts these pin, which nothing else in the repo records:
 
 - Attachments include `generatedThumbnailFilename` -- Merit already holds a
   thumbnail for each photograph.
+
+- search_bolts_inspections.json and get_bolts_inspection.json are the bolt
+  and insert family, captured from Merit's own screen. The search takes its
+  page, count and filters at the top of the request -- no `data` wrapper --
+  and answers the same way: `inspections` beside `total` at the top. The
+  row's asset spells it `assetType` and `serialNumber`; the full record
+  spells the same things `assettype` and `serialnumber`. Only asset type 0
+  has been seen; its serials read like bolts. deleteBoltsAndInsertsInspection
+  takes `{"inspection": {"id": ...}}`, no wrapper, and answers
+  `{"message": "", "success": true}`.
