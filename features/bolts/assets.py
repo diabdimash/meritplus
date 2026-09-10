@@ -1,0 +1,697 @@
+"""
+Bolts & Inserts, the assets: edit many of them from a sheet.
+
+The inspections are of assets, and the assets have fields somebody needs to
+put right in bulk: a marking, an RFID, a material, forty at a time. The way
+in is a spreadsheet, because that is what the person already has: one
+column is the serial, the other columns are the fields to change, and a
+cell with something in it is a change.
+
+The order is the same as deleting, for the same reasons:
+
+    read the assets          every one on the chosen sites, and whole --
+                             a sheet against a short list edits the wrong
+                             half of a site
+    bring the sheet          it is matched by serial and turned into a list
+                             of changes, one line each, against what Merit
+                             holds now; a cell that already says what Merit
+                             says is not a change
+    read the sentence        how many changes, to which fields, on how many
+                             assets, and what on the sheet could not be used
+    type the number          of assets
+    apply, checked           each asset is read fresh, changed on a full
+                             copy, saved whole, and read back. The read-back
+                             is held against the record before: what was
+                             asked must have changed, and nothing else may
+                             have moved. A field that moves unasked stops
+                             the run on the first asset.
+
+That last step is what makes this safe to try. Whether saveBoltInsert is a
+patch or a replacement is not known from the outside; the check answers it
+on the first asset, and stops before the second if the answer is bad.
+"""
+
+import asyncio
+import base64
+import html
+import io
+import time
+from datetime import datetime
+from typing import Dict, List
+
+from nicegui import ui
+
+from core import session, sites
+from core.api_client import MeritAPIClient
+from core.logger import logger
+from features.bolts import changes, fields, sheet
+from ui import sitepicker
+
+WIRING = """<script>
+(function () {
+  if (window.baWired) { return; }
+  window.baWired = true;
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t.closest) { return; }
+    var hit = t.closest('button');
+    if (hit && hit.disabled) { return; }
+    var pairs = ['read', 'blank', 'filled', 'apply', 'stop', 'reset', 'log'];
+    for (var i = 0; i < pairs.length; i++) {
+      if (t.closest('[data-ba-' + pairs[i] + ']')) {
+        emitEvent('ba_' + pairs[i], 1); return;
+      }
+    }
+    if (t.closest('[data-ba-pick]')) {
+      /* The hidden input is clicked for them: a file input cannot be made
+         to look like the buttons beside it. */
+      var pick = document.querySelector('[data-ba-file]');
+      if (pick) { pick.value = ''; pick.click(); }
+      return;
+    }
+  });
+  document.addEventListener('change', function (e) {
+    if (!e.target.matches || !e.target.matches('[data-ba-file]')) { return; }
+    var file = e.target.files && e.target.files[0];
+    if (!file) { return; }
+    /* Read here and sent as text: a sheet of changes is small, and the
+       upload route is for scans on their way to Merit. */
+    var reader = new FileReader();
+    reader.onload = function () {
+      emitEvent('ba_sheet', {name: file.name, data: reader.result});
+    };
+    reader.readAsDataURL(file);
+  });
+})();
+</script>"""
+
+
+def fresh() -> Dict:
+    return {'sites': [], 'rows': [], 'read': False, 'whole': False,
+            'trouble': '', 'sheet': None, 'sheet_name': '', 'plan': None,
+            'busy': '', 'stop': False, 'run': None, 'outcome': None}
+
+
+# ------------------------------------------------------------------ building
+
+def build(state: Dict):
+    """The two columns of the assets mode, drawn once. Hidden until chosen."""
+    a = state['assets'] = fresh()
+    with ui.element('div').classes('bi-cols') as cols:
+        with ui.element('div').classes('bi-col'):
+            with ui.element('div').classes('panel w-full'):
+                with ui.element('div').classes('ndt-panel-head'):
+                    ui.html('<span class="ndt-panel-name">Which sites</span>')
+                    a['scope_note'] = ui.label('').classes('ndt-panel-note')
+                    a['reset_el'] = ui.element('span').classes('ndt-panel-acts')
+                with ui.element('div').classes('bi-body'):
+                    with ui.element('div'):
+                        ui.html('<div class="bi-label">Sites</div>')
+                        a['picker'] = sitepicker.Picker(
+                            sites.options(), [],
+                            lambda chosen: _sites_changed(state, chosen))
+                        a['picker'].draw()
+                    a['read_el'] = ui.element('div')
+            with ui.element('div').classes('panel w-full'):
+                with ui.element('div').classes('ndt-panel-head'):
+                    ui.html('<span class="ndt-panel-name">The sheet</span>')
+                    a['sheet_note'] = ui.label('').classes('ndt-panel-note')
+                with ui.element('div').classes('bi-body'):
+                    a['sheet_el'] = ui.element('div')
+        a['right'] = ui.element('div').classes('bi-col')
+    state['assets_cols'] = cols
+    _wire(state)
+    _draw_read(state)
+    _draw_sheet_box(state)
+    _draw_right(state)
+
+
+def _wire(state: Dict):
+    on = ui.on
+    on('ba_read', lambda _e: _read(state))
+    on('ba_blank', lambda _e: _download(state, filled=False))
+    on('ba_filled', lambda _e: _download(state, filled=True))
+    on('ba_sheet', lambda e: _sheet(state, getattr(e, 'args', None)))
+    on('ba_apply', lambda _e: _confirm(state))
+    on('ba_stop', lambda _e: state['assets'].update(stop=True))
+    on('ba_reset', lambda _e: _reset(state))
+    on('ba_log', lambda _e: _log(state))
+
+
+# ------------------------------------------------------------------ reading
+
+def _sites_changed(state: Dict, chosen: List[str]):
+    a = state['assets']
+    a['sites'] = list(chosen)
+    a['read'], a['rows'], a['whole'] = False, [], False
+    a['plan'] = None
+    _draw_read(state)
+    _draw_right(state)
+
+
+def _site_names(a: Dict) -> List[str]:
+    names = sites.options()
+    return [names.get(s, s) for s in a['sites']]
+
+
+def _read(state: Dict):
+    a = state['assets']
+    if a['busy'] or not a['sites']:
+        return
+    a['busy'] = 'reading'
+    a['outcome'] = None
+    _draw_read(state)
+    _draw_right(state)
+
+    async def go():
+        try:
+            api = MeritAPIClient(session.get_auth())
+            rows = await asyncio.to_thread(
+                lambda: api.search_bolt_assets(a['sites']))
+            reading = api.last_reading
+            a['rows'] = rows
+            a['whole'] = bool(reading and reading.complete)
+            a['trouble'] = (reading.trouble if reading and
+                            not reading.complete else '')
+        except Exception as exc:                              # noqa: BLE001
+            logger.error(f'Bolt asset search failed: {exc}')
+            a['rows'], a['whole'] = [], False
+            a['trouble'] = f'The read failed: {exc}'
+        finally:
+            a['busy'] = ''
+            a['read'] = True
+        if a['sheet'] is not None:
+            await _plan(state)
+        _draw_reset(state)
+        _draw_read(state)
+        _draw_sheet_box(state)
+        _draw_right(state)
+
+    asyncio.create_task(go())
+
+
+def _download(state: Dict, filled: bool):
+    a = state['assets']
+    names = sites.options()
+    rows = a['rows'] if filled else []
+    blob = sheet.write(rows, names)
+    stamp = datetime.now().strftime('%Y%m%d-%H%M')
+    ui.download(blob, f'bolt-insert-assets-{stamp}.xlsx' if filled
+                else 'bolt-insert-assets-template.xlsx')
+
+
+# ---------------------------------------------------------------- the sheet
+
+def _sheet(state: Dict, said):
+    a = state['assets']
+    if not isinstance(said, dict) or a['busy']:
+        return
+    raw = str(said.get('data') or '')
+    try:
+        blob = base64.b64decode(raw.split(',', 1)[-1])
+    except Exception as exc:                                  # noqa: BLE001
+        a['sheet'] = sheet.Read(False, f'That file could not be read: {exc}')
+        _draw_sheet_box(state)
+        return
+    a['sheet'] = sheet.read(blob)
+    a['sheet_name'] = str(said.get('name') or 'the sheet')
+    a['plan'] = None
+    a['outcome'] = None
+    _draw_sheet_box(state)
+    if a['sheet'].ok and a['read']:
+        a['busy'] = 'planning'
+        _draw_right(state)
+
+        async def go():
+            try:
+                await _plan(state)
+            finally:
+                a['busy'] = ''
+            _draw_right(state)
+
+        asyncio.create_task(go())
+    else:
+        _draw_right(state)
+
+
+async def _plan(state: Dict):
+    """
+    Match the sheet to the assets, then read each matched asset whole and
+    diff it. Whole records, because a search row does not carry most of the
+    fields and a change is only a change against what Merit holds now.
+    """
+    a = state['assets']
+    read = a['sheet']
+    if read is None or not read.ok:
+        return
+    plan = changes.match(read.rows, a['rows'])
+    api = MeritAPIClient(session.get_auth())
+    done = 0
+    for planned in plan.matched:
+        if a['stop']:
+            break
+        record = await asyncio.to_thread(
+            lambda i=planned.asset_id: api.get_bolt_asset(i))
+        if record:
+            changes.settle(planned, record)
+        done += 1
+        a['planning'] = (done, len(plan.matched))
+        if done % 5 == 0:
+            _draw_right(state)
+    a['plan'] = plan
+
+
+# ----------------------------------------------------------------- applying
+
+def _confirm(state: Dict):
+    a = state['assets']
+    plan = a['plan']
+    if plan is None or not plan.to_do or not a['whole'] or a['busy']:
+        return
+    n = len(plan.to_do)
+    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
+        ui.html('<div class="ndt-dlg-title"><span class="bi-mark bad" '
+                'style="width:22px;height:22px;font-size:.8rem;margin-right:8px">'
+                '!</span>Change these assets in Merit</div>'
+                f'<p class="ndt-dlg-said">{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
+                '<p class="ndt-dlg-said">Each asset is read, changed on a '
+                'full copy, saved, and read back. If Merit changes anything '
+                'that was not asked for, the run stops on that asset.</p>'
+                f'<p class="ndt-dlg-said">Type <b>{n:,}</b> to confirm.</p>')
+        typed = ui.input(placeholder=str(n)) \
+            .props('outlined dense hide-bottom-space')
+        note = ui.html('<div class="bi-typed">The button stays inert until '
+                       'the number matches.</div>')
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancel', on_click=dialog.close).props('flat no-caps')
+            go = ui.button(f'Change {n:,} assets',
+                           on_click=lambda: (dialog.close(), _apply(state))) \
+                .props('unelevated no-caps').classes('bi-danger')
+            go.disable()
+
+        def typed_changed(e):
+            text = str(e.value or '').replace(',', '').strip()
+            if text == str(n):
+                note.content = ('<div class="bi-typed ok">That matches. The '
+                                'button below is live.</div>')
+                go.enable()
+            else:
+                note.content = ('<div class="bi-typed">The button stays inert '
+                                'until the number matches.</div>' if not text
+                                else f'<div class="bi-typed no">That is not '
+                                     f'{n:,}.</div>')
+                go.disable()
+
+        typed.on_value_change(typed_changed)
+    dialog.open()
+
+
+def _apply(state: Dict):
+    a = state['assets']
+    plan = a['plan']
+    if a['busy'] or plan is None or not plan.to_do or not a['whole']:
+        return
+    a['busy'] = 'applying'
+    a['stop'] = False
+    a['run'] = {'total': len(plan.to_do), 'done': [], 'current': '',
+                'halted': ''}
+    _draw_right(state)
+
+    async def go():
+        api = MeritAPIClient(session.get_auth())
+        run = a['run']
+        stopped = False
+        last = 0.0
+        try:
+            for planned in plan.to_do:
+                if a['stop']:
+                    stopped = True
+                    break
+                run['current'] = planned.serial
+                outcome = await asyncio.to_thread(
+                    lambda p=planned: _change_one(api, p))
+                run['done'].append(outcome)
+                if outcome[1] == 'drifted':
+                    # Merit moved something nobody asked it to. This is the
+                    # answer to the open question, and it is the wrong one:
+                    # nothing further is sent.
+                    run['halted'] = outcome[2]
+                    break
+                now = time.monotonic()
+                if now - last > 0.25:
+                    last = now
+                    _draw_right(state)
+        finally:
+            a['busy'] = ''
+        a['outcome'] = {'done': list(run['done']), 'stopped': stopped,
+                        'halted': run['halted'], 'total': run['total']}
+        a['run'] = None
+        _draw_right(state)
+
+    asyncio.create_task(go())
+
+
+def _change_one(api, planned: changes.Planned):
+    """
+    One asset: read fresh, change on a full copy, save whole, read back,
+    check. Returns (planned, how, why): how is done, refused, drifted or
+    unread.
+    """
+    before = api.get_bolt_asset(planned.asset_id)
+    if not before:
+        return planned, 'unread', 'Merit would not give the asset back'
+    asked = {c.field.key: c.after for c in planned.changes}
+    ok, said = api.save_bolt_asset(fields.to_save(before, asked))
+    if not ok:
+        logger.warning(f'Merit refused to change {planned.asset_id} '
+                       f'({planned.serial}): {said}')
+        return planned, 'refused', said
+    after = api.get_bolt_asset(planned.asset_id)
+    if not after:
+        return planned, 'unread', 'Saved, but Merit would not give it back to check'
+    wrong = changes.verify(before, after, planned.changes)
+    logger.info(f'Changed bolt/insert asset {planned.asset_id} '
+                f'({planned.serial}): '
+                + '; '.join(c.said for c in planned.changes)
+                + (' -- BUT ' + '; '.join(wrong) if wrong else ''))
+    if wrong:
+        return planned, 'drifted', '; '.join(wrong)
+    return planned, 'done', ''
+
+
+def _log(state: Dict):
+    """What changed, as a sheet: serial, field, before, after, result."""
+    a = state['assets']
+    out = a.get('outcome')
+    if not out:
+        return
+    from openpyxl import Workbook
+    book = Workbook()
+    page = book.active
+    page.title = 'What changed'
+    page.append(['Serial', 'Site', 'Field', 'Before', 'After', 'Result',
+                 'Note'])
+    for planned, how, why in out['done']:
+        for c in planned.changes:
+            page.append([planned.serial, planned.site, c.field.label,
+                         fields.shown(c.field, c.before),
+                         fields.shown(c.field, c.after), how, why])
+    blob = io.BytesIO()
+    book.save(blob)
+    ui.download(blob.getvalue(),
+                f'bolt-insert-changes-{datetime.now():%Y%m%d-%H%M}.xlsx')
+
+
+def _reset(state: Dict):
+    a = state['assets']
+    held = {k: a.get(k) for k in ('picker', 'right', 'read_el', 'sheet_el',
+                                  'scope_note', 'sheet_note', 'reset_el')}
+    a.clear()
+    a.update(fresh())
+    a.update(held)
+    if a['picker'] is not None:
+        a['picker'].set([])
+    _draw_reset(state)
+    _draw_read(state)
+    _draw_sheet_box(state)
+    _draw_right(state)
+
+
+# ------------------------------------------------------------------ drawing
+
+def _draw_reset(state: Dict):
+    a = state['assets']
+    spot = a.get('reset_el')
+    if not _alive(spot):
+        return
+    spot.clear()
+    with spot:
+        if a['read']:
+            ui.html('<button type="button" class="ndt-only" data-ba-reset>'
+                    'Start over</button>')
+
+
+def _draw_read(state: Dict):
+    a = state['assets']
+    box = a.get('read_el')
+    if not _alive(box):
+        return
+    box.clear()
+    n = len(a['sites'])
+    with box:
+        if a['busy'] == 'reading':
+            words = 'Reading every asset on the chosen sites...'
+        elif not n:
+            words = 'Choose a site first.'
+        elif a['read']:
+            words = (f'{len(a["rows"]):,} assets read. Reading changes '
+                     'nothing.')
+        else:
+            words = 'Reading changes nothing.'
+        ui.html(f'<button type="button" class="ndt-top-btn go bi-find" '
+                f'data-ba-read{" disabled" if not n or a["busy"] else ""}>'
+                + ('Read again' if a['read'] else 'Read the assets')
+                + f'</button><div class="bi-precount">{html.escape(words)}'
+                '</div>')
+    note = a.get('scope_note')
+    if _alive(note):
+        note.text = f'{n} site{"" if n == 1 else "s"}'
+
+
+def _draw_sheet_box(state: Dict):
+    a = state['assets']
+    box = a.get('sheet_el')
+    if not _alive(box):
+        return
+    box.clear()
+    read = a['sheet']
+    with box:
+        ui.html(
+            '<div class="bi-label">Get a sheet</div>'
+            '<div class="ba-acts">'
+            '<button type="button" class="ndt-only" data-ba-blank>Blank, '
+            'with the columns</button>'
+            + (f'<button type="button" class="ndt-only" data-ba-filled>'
+               f'These {len(a["rows"]):,} assets, filled in</button>'
+               if a['read'] and a['rows'] else '')
+            + '</div>'
+            '<div class="bi-label" style="margin-top:14px">Bring it back</div>'
+            '<input type="file" accept=".xlsx" data-ba-file hidden>'
+            '<button type="button" class="ndt-top-btn" data-ba-pick>'
+            'Choose a filled sheet</button>'
+            + (f'<div class="bi-note">{html.escape(a["sheet_name"])}: '
+               + (html.escape(_sheet_words(read)) if read is not None else '')
+               + '</div>' if read is not None else '')
+            + '<div class="ba-rules">'
+            '<div><b>Serial</b> says which asset a row is about.</div>'
+            '<div>A <b>blank</b> cell leaves that field alone.</div>'
+            '<div>A cell holding just <b>-</b> clears the field.</div>'
+            '<div>Columns the page does not know are ignored and named.</div>'
+            '</div>')
+    note = a.get('sheet_note')
+    if _alive(note):
+        note.text = ('none yet' if read is None else
+                     ('unreadable' if not read.ok else
+                      f'{len(read.rows)} row{"" if len(read.rows) == 1 else "s"}'))
+
+
+def _sheet_words(read) -> str:
+    if not read.ok:
+        return read.trouble
+    said = (f'{len(read.rows)} row{"" if len(read.rows) == 1 else "s"} with '
+            f'something to change, across {len(read.columns)} '
+            f'column{"" if len(read.columns) == 1 else "s"} '
+            f'({", ".join(f.label for f in read.columns)}).')
+    if read.ignored:
+        said += ' Ignored: ' + ', '.join(read.ignored) + '.'
+    if read.blank_serials:
+        said += f' {read.blank_serials} rows have no serial and are skipped.'
+    if read.problems:
+        said += f' {len(read.problems)} cells could not be read.'
+    return said
+
+
+def _draw_right(state: Dict):
+    a = state['assets']
+    right = a.get('right')
+    if not _alive(right):
+        return
+    right.clear()
+    with right:
+        if a['busy'] == 'reading':
+            ui.html('<div class="panel w-full"><div class="ndt-busy" '
+                    'style="padding:22px 16px"><span class="ndt-spinner">'
+                    '</span><span>Reading assets from Merit...</span></div></div>')
+            return
+        if a['busy'] == 'planning':
+            done, whole = a.get('planning', (0, 0))
+            ui.html('<div class="panel w-full"><div class="ndt-busy" '
+                    'style="padding:22px 16px"><span class="ndt-spinner">'
+                    f'</span><span>Reading the matched assets in full, '
+                    f'{done} of {whole}...</span></div></div>')
+            return
+        if a['busy'] == 'applying' and a['run']:
+            _draw_run(state)
+            return
+        if a['outcome']:
+            _draw_outcome(state)
+            return
+        if not a['read']:
+            ui.html('<div class="bi-empty"><div class="bi-empty-head">'
+                    'Nothing read yet</div><p>Choose sites and read the '
+                    'assets. Then get a sheet, fill in what should change, '
+                    'and bring it back. Nothing is changed until the number '
+                    'is typed.</p></div>')
+            return
+        _draw_read_summary(state)
+        if a['sheet'] is not None and a['sheet'].ok and a['plan'] is not None:
+            _draw_plan(state)
+
+
+def _draw_read_summary(state: Dict):
+    a = state['assets']
+    n = len(a['rows'])
+    kinds = {}
+    for row in a['rows']:
+        kinds[row.get('assetType')] = kinds.get(row.get('assetType'), 0) + 1
+    words = ', '.join(f'{c:,} {fields.shown(fields.FIELDS[0], k).lower()}s'
+                      for k, c in sorted(kinds.items(),
+                                         key=lambda kv: str(kv[0])))
+    ui.html('<div class="panel w-full"><div class="bi-bar">'
+            f'<span class="bi-big">{n:,}</span><span class="bi-bar-words">'
+            f'assets on {html.escape(" and ".join(_site_names(a)))}'
+            + (f' ({html.escape(words)})' if words else '') + '</span></div>'
+            + ('' if a['whole'] else
+               '<div class="ndt-warn" style="margin:0 16px 14px">'
+               + html.escape(a['trouble'] or 'Merit did not confirm this is '
+                                             'every asset.')
+               + ' A sheet against a short list would edit the wrong half '
+               'of a site, so nothing can be applied until a read '
+               'completes.</div>')
+            + '</div>')
+
+
+def _draw_plan(state: Dict):
+    a = state['assets']
+    plan = a['plan']
+    read = a['sheet']
+    lines = []
+    for p in plan.to_do:
+        lines.append(
+            f'<div class="ba-change"><span class="s">{html.escape(p.serial)}'
+            f'</span><span class="w">{html.escape(p.site)}</span>'
+            '<span class="c">' + '<br>'.join(html.escape(c.said)
+                                            for c in p.changes)
+            + '</span></div>')
+    notes = []
+    for row in plan.unmatched:
+        notes.append(f'line {row.line}: {row.serial} is not on these sites')
+    for row in plan.ambiguous:
+        notes.append(f'line {row.line}: {row.serial} is on more than one '
+                     'site and cannot be edited by serial')
+    notes.extend(read.problems)
+    for p in plan.already_so:
+        notes.append(f'line {p.line}: {p.serial} already says what Merit '
+                     'holds; nothing to change')
+    n = len(plan.to_do)
+    ui.html(
+        '<div class="panel w-full"><div class="ndt-panel-head">'
+        '<span class="ndt-panel-name">What the sheet asks</span>'
+        f'<span class="ndt-panel-note">{plan.change_count:,} change'
+        f'{"" if plan.change_count == 1 else "s"} on {n:,} asset'
+        f'{"" if n == 1 else "s"}</span></div>'
+        f'<p class="bi-sentence" style="padding:12px 16px 0">'
+        f'{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
+        '<div class="bi-scroll">' + ''.join(lines)
+        + ('' if lines else '<div class="bi-none">Nothing on the sheet '
+                            'changes anything.</div>')
+        + '</div>'
+        + (('<div class="ba-notes"><div class="bi-refused-head" '
+            'style="color:var(--caution)">Not used</div>' + ''.join(
+                f'<div>{html.escape(w)}</div>' for w in notes) + '</div>')
+           if notes else '')
+        + '<div class="bi-bar"><span class="bi-big">' + f'{n:,}' + '</span>'
+        '<span class="bi-bar-words">assets to change</span>'
+        '<span class="bi-bar-acts">'
+        + (f'<button type="button" class="ndt-top-btn bi-danger" data-ba-apply'
+           f'{"" if n and a["whole"] else " disabled"}>Change {n:,}...</button>')
+        + '</span></div></div>')
+
+
+def _draw_run(state: Dict):
+    a = state['assets']
+    run = a['run']
+    done = run['done']
+    good = sum(1 for _p, how, _w in done if how == 'done')
+    bad = len(done) - good
+    ui.html(
+        '<div class="panel w-full"><div class="ndt-panel-head">'
+        '<span class="ndt-panel-name">Changing</span>'
+        f'<span class="ndt-panel-note">{len(done):,} of {run["total"]:,}</span>'
+        '<span class="ndt-panel-acts"><button type="button" '
+        'class="ndt-run-stop" data-ba-stop>Stop</button></span></div>'
+        f'<div class="ndt-run"><span>{html.escape(run["current"])}</span>'
+        '<span class="ndt-run-bar"><i style="width:'
+        f'{int(len(done) / max(run["total"], 1) * 100)}%"></i></span></div>'
+        '<div class="bi-stats">' + _stat(good, 'changed and checked', 'good')
+        + _stat(bad, 'not changed', 'bad' if bad else 'faint')
+        + _stat(run['total'] - len(done), 'to go', '') + '</div></div>')
+
+
+def _draw_outcome(state: Dict):
+    a = state['assets']
+    out = a['outcome']
+    done = out['done']
+    good = [d for d in done if d[1] == 'done']
+    bad = [d for d in done if d[1] != 'done']
+    head = f'{len(good):,} changed and checked'
+    if bad:
+        head += f', {len(bad):,} not'
+    if out['halted']:
+        head += ', then stopped by the check'
+    elif out['stopped']:
+        head += ', then stopped'
+    ui.html(
+        '<div class="panel w-full"><div class="bi-done-head">'
+        f'<span class="bi-mark{" bad" if bad or out["halted"] else ""}">'
+        f'{"!" if bad or out["halted"] else "&#10003;"}</span>'
+        f'<div><b>{html.escape(head)}</b><br><span>Every change was written '
+        'to the server log with the asset, the field, before and after.'
+        '</span></div></div>'
+        + (('<div class="ndt-warn" style="margin:0 16px 12px"><b>Merit '
+            'changed something that was not asked for, so the run stopped.'
+            '</b> ' + html.escape(out['halted']) + ' This is the answer to '
+            'whether a save is a patch or a replacement, and it is the '
+            'wrong one: nothing further was sent.</div>')
+           if out['halted'] else '')
+        + '<div class="bi-stats">' + _stat(len(good), 'changed', 'good')
+        + _stat(len(bad), 'not changed', 'bad' if bad else 'faint')
+        + _stat(out['total'] - len(done), 'not attempted', '') + '</div>'
+        + (('<div class="bi-refused"><div class="bi-refused-head">Not '
+            'changed, and why</div>' + ''.join(
+                f'<div class="bi-refusal"><span class="s">'
+                f'{html.escape(p.serial)}</span><span class="w">'
+                f'{html.escape(how)}: {html.escape(why)}</span></div>'
+                for p, how, why in bad) + '</div>') if bad else '')
+        + '<div class="bi-bar"><span class="bi-bar-words">Read again to see '
+        'what the assets hold now.</span><span class="bi-bar-acts">'
+        '<button type="button" class="ndt-top-btn" data-ba-log>Download '
+        'what changed</button>'
+        '<button type="button" class="ndt-top-btn go" data-ba-read>Read '
+        'again</button></span></div></div>')
+
+
+def _stat(value, label: str, tone: str) -> str:
+    shown = f'{value:,}' if isinstance(value, int) else str(value)
+    return (f'<div class="bi-stat {tone}"><div class="v">{html.escape(shown)}'
+            f'</div><div class="l">{html.escape(label)}</div></div>')
+
+
+def _alive(element) -> bool:
+    if element is None:
+        return False
+    try:
+        element.client
+    except RuntimeError:
+        return False
+    return True

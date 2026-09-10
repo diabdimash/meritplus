@@ -1,0 +1,222 @@
+"""
+The assets mode of the Bolts & Inserts page, as markup.
+
+What a person is told, what stands between them and the write, and that
+every button is listened for at both ends.
+"""
+
+import json
+import pathlib
+import re
+from types import SimpleNamespace
+
+from features.bolts import assets, changes, page
+from features.bolts.sheet import Row
+
+FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
+ASSETS = json.loads((FIXTURES / 'search_bolts_inserts.json').read_text())
+RECORD = json.loads((FIXTURES / 'get_bolt_insert.json').read_text())['boltInsert']
+
+
+class Capture:
+    def __init__(self):
+        self.out = []
+
+    def html(self, markup):
+        self.out.append(markup)
+        return self
+
+    def element(self, *_a, **_k):
+        return self
+
+    def classes(self, *_a, **_k):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def clear(self):
+        pass
+
+    @property
+    def client(self):
+        return object()
+
+
+def grab(fn, state):
+    cap = Capture()
+    was, assets.ui = assets.ui, cap
+    try:
+        fn(state)
+    finally:
+        assets.ui = was
+    return ''.join(cap.out)
+
+
+def a_state(**more):
+    a = assets.fresh()
+    a.update({'right': Capture(), 'read_el': Capture(), 'sheet_el': Capture(),
+              'sites': ['c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62'],
+              'rows': ASSETS['boltsAndInserts'], 'read': True, 'whole': True})
+    a.update(more)
+    return {'assets': a}
+
+
+def a_plan():
+    plan = changes.match([Row(2, 'NE 42-12', {'markinginformation': 'NE 42-13'}),
+                          Row(3, 'NE 99-99', {'rfid': 'x'})],
+                         ASSETS['boltsAndInserts'])
+    changes.settle(plan.matched[0], RECORD)
+    return plan
+
+
+# -- what is drawn ----------------------------------------------------------
+
+def test_before_a_read_it_says_what_to_do():
+    html = grab(assets._draw_right, a_state(read=False, rows=[]))
+    assert 'Nothing read yet' in html
+    assert 'Nothing is changed until the number is typed' in html
+
+
+def test_after_a_read_it_counts_the_assets_and_their_kinds():
+    html = grab(assets._draw_right, a_state())
+    assert '<span class="bi-big">2</span>' in html
+    assert '2 inserts' in html
+
+
+def test_a_short_read_withholds_everything():
+    html = grab(assets._draw_right, a_state(whole=False,
+                                            trouble='counts 1,202 and serves 100.'))
+    assert 'counts 1,202 and serves 100.' in html
+    assert 'nothing can be applied until a read completes' in html
+
+
+def test_the_plan_lists_every_change_and_what_was_not_used():
+    from features.bolts import sheet
+    read = sheet.Read(True, rows=[], problems=["line 5, Kind: 'Screw' is not "
+                                               "Bolt, Insert, 0 or 1"])
+    state = a_state(sheet=read, plan=a_plan())
+    html = grab(assets._draw_right, state)
+    assert 'Marking: NE 42-12 → NE 42-13' in html
+    assert '1 change on 1 asset, to Marking' in html
+    assert 'NE 99-99 is not on these sites' in html
+    assert 'Screw' in html and 'is not Bolt, Insert, 0 or 1' in html
+    assert 'data-ba-apply' in html and 'Change 1...' in html
+
+
+def test_apply_is_withheld_without_a_whole_read():
+    from features.bolts import sheet
+    state = a_state(sheet=sheet.Read(True), plan=a_plan(), whole=False)
+    html = grab(assets._draw_right, state)
+    assert 'data-ba-apply disabled' in html
+    assets._apply(state)
+    assert state['assets']['busy'] == ''
+
+
+def test_the_run_and_the_outcome_say_checked():
+    plan = a_plan()
+    state = a_state(busy='applying', run={
+        'total': 3, 'current': 'NE 25-15', 'halted': '',
+        'done': [(plan.matched[0], 'done', ''),
+                 (plan.matched[0], 'refused', 'Locked')]})
+    html = grab(assets._draw_right, state)
+    assert '2 of 3' in html and 'changed and checked' in html
+    assert 'data-ba-stop' in html
+
+    state = a_state(outcome={
+        'total': 3, 'stopped': False,
+        'halted': 'Part number moved without being asked: H460 → empty',
+        'done': [(plan.matched[0], 'done', ''),
+                 (plan.matched[0], 'drifted',
+                  'Part number moved without being asked: H460 → empty')]})
+    html = grab(assets._draw_right, state)
+    assert 'then stopped by the check' in html
+    assert 'Merit changed something that was not asked for' in html
+    assert 'data-ba-log' in html and 'data-ba-read' in html
+
+
+# -- the write, checked --------------------------------------------------------
+
+def test_one_asset_is_read_changed_saved_and_read_back():
+    plan = a_plan()
+    planned = plan.matched[0]
+    calls = []
+    after = dict(RECORD, markingInformation='NE 42-13')
+
+    class Api:
+        def get_bolt_asset(self, ident):
+            calls.append(('get', ident))
+            return RECORD if len(calls) == 1 else after
+
+        def save_bolt_asset(self, record):
+            calls.append(('save', record['markinginformation'],
+                          record['partnumber']))
+            return True, ''
+
+    got = assets._change_one(Api(), planned)
+    assert got[1] == 'done'
+    assert calls[0] == ('get', planned.asset_id)
+    assert calls[1] == ('save', 'NE 42-13', 'H460-13-303'), \
+        'the whole record, with the change on it'
+    assert calls[2] == ('get', planned.asset_id)
+
+
+def test_a_save_that_erased_a_field_is_drift_and_names_the_field():
+    plan = a_plan()
+    planned = plan.matched[0]
+    after = dict(RECORD, markingInformation='NE 42-13', partNumber=None)
+
+    class Api:
+        n = 0
+
+        def get_bolt_asset(self, ident):
+            self.n += 1
+            return RECORD if self.n == 1 else after
+
+        def save_bolt_asset(self, record):
+            return True, ''
+
+    got = assets._change_one(Api(), planned)
+    assert got[1] == 'drifted'
+    assert 'Part number moved without being asked' in got[2]
+
+
+def test_a_refusal_is_kept_in_merits_words():
+    planned = a_plan().matched[0]
+
+    class Api:
+        def get_bolt_asset(self, ident):
+            return RECORD
+
+        def save_bolt_asset(self, record):
+            return False, 'Locked by an inspection'
+
+    assert assets._change_one(Api(), planned) == \
+        (planned, 'refused', 'Locked by an inspection')
+
+
+# -- the wiring ------------------------------------------------------------------
+
+def test_every_button_the_mode_draws_is_listened_for_at_both_ends():
+    source = pathlib.Path(assets.__file__).read_text('utf-8')
+    body = source[source.index('def build'):]
+    drawn = set(re.findall(r'data-ba-([a-z]+)', body)) - {'file'}
+    for name in drawn:
+        assert f"'{name}'" in assets.WIRING or f'data-ba-{name}' in assets.WIRING, name
+    for name in set(re.findall(r"emitEvent\('(ba_[a-z]+)'", assets.WIRING)):
+        assert f"on('{name}'" in source, name
+    assert "'ba_' + pairs[i]" in assets.WIRING
+    for name in ('read', 'blank', 'filled', 'apply', 'stop', 'reset', 'log'):
+        assert f"on('ba_{name}'" in source, name
+
+
+def test_the_page_has_two_modes_and_builds_both():
+    source = pathlib.Path(page.__file__).read_text('utf-8')
+    assert 'assets.build(state)' in source
+    assert "data-bi-mode" in page.WIRING
+    assert "on('bi_mode'" in source
+    assert 'run_javascript' not in source
+    assert 'run_javascript' not in pathlib.Path(assets.__file__).read_text('utf-8')

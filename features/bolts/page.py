@@ -40,7 +40,7 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.bolts import finder, look
+from features.bolts import assets, finder, look
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 
@@ -76,6 +76,9 @@ WIRING = """<script>
       }
     }
     var el;
+    if ((el = t.closest('[data-bi-mode]'))) {
+      emitEvent('bi_mode', el.dataset.biMode); return;
+    }
     if ((el = t.closest('[data-bi-preset]'))) {
       emitEvent('bi_preset', el.dataset.biPreset); return;
     }
@@ -151,15 +154,23 @@ def create_bolts_page():
               'Deleting cannot be undone.', current='/bolts')
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
                      + look.CSS)
-    ui.add_body_html(sitepicker.JS + WIRING)
+    ui.add_body_html(sitepicker.JS + WIRING + assets.WIRING)
 
     state: Dict = _fresh()
     with ui.element('div').classes('page-width w-full'):
-        with ui.element('div').classes('bi-cols'):
+        # Two things can be done here, to two kinds of record: inspections
+        # are deleted, assets are edited. One switch, and the columns of
+        # the other stay built underneath, so switching back loses nothing.
+        state['modes_el'] = ui.element('div').classes('bi-modes')
+        with ui.element('div').classes('bi-cols') as cols:
             with ui.element('div').classes('bi-col'):
                 _form(state)
             state['right'] = ui.element('div').classes('bi-col')
+        state['insp_cols'] = cols
+        assets.build(state)
+        state['assets_cols'].set_visibility(False)
     _wire(state)
+    _draw_modes(state)
     _draw_reset(state)
     _draw_find(state)
     _draw_facets(state)
@@ -167,8 +178,38 @@ def create_bolts_page():
     _draw_right(state)
 
 
+MODES = (('inspections', 'Inspections: find and delete'),
+         ('assets', 'Assets: edit from a sheet'))
+
+
+def _draw_modes(state: Dict):
+    spot = state.get('modes_el')
+    if not _alive(spot):
+        return
+    spot.clear()
+    mode = state.get('mode') or 'inspections'
+    with spot:
+        ui.html(''.join(
+            f'<button type="button" class="ndt-only{" on" if key == mode else ""}" '
+            f'data-bi-mode="{key}">{label}</button>' for key, label in MODES))
+
+
+def _mode(state: Dict, which):
+    which = str(which or '')
+    if which not in dict(MODES):
+        return
+    state['mode'] = which
+    insp, holds = state.get('insp_cols'), state.get('assets_cols')
+    if _alive(insp):
+        insp.set_visibility(which == 'inspections')
+    if _alive(holds):
+        holds.set_visibility(which == 'assets')
+    _draw_modes(state)
+
+
 def _fresh() -> Dict:
-    return {'sites': [], 'since': None, 'until': None,
+    return {'mode': 'inspections',
+            'sites': [], 'since': None, 'until': None,
             'off': {name: set() for name in finder.FACETS}, 'serial': '',
             'sort': 'when', 'down': True,
             'rows': [], 'found': False, 'whole': False, 'trouble': '',
@@ -178,7 +219,8 @@ def _fresh() -> Dict:
 
 #: The elements a page holds across a reset: built once, drawn into.
 HELD = ('right', 'facets_el', 'find_el', 'date_note', 'scope_note',
-        'rule_note', 'reset_el', 'picker', 'form')
+        'rule_note', 'reset_el', 'picker', 'form', 'modes_el', 'insp_cols',
+        'assets_cols', 'assets', 'mode')
 
 
 # ------------------------------------------------------------------ the form
@@ -259,6 +301,7 @@ def _wire(state: Dict):
     on('bi_delete', lambda _e: _confirm(state))
     on('bi_stop', lambda _e: state.update(stop=True))
     on('bi_reset', lambda _e: _reset(state))
+    on('bi_mode', lambda e: _mode(state, getattr(e, 'args', '')))
 
 
 # ---------------------------------------------------------------- the group

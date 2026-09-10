@@ -259,3 +259,49 @@ def test_a_count_asks_for_one_row_and_reads_the_total(client):
 def test_a_count_merit_will_not_give_is_none_not_nought(client):
     client.reply = Reply(code=500, body={'error': 'boom'})
     assert client.count_bolt_inspections([SITE]) is None
+
+
+# -- the assets -------------------------------------------------------------
+
+ASSETS = json.loads((FIXTURES / 'search_bolts_inserts.json').read_text())
+ASSET = json.loads((FIXTURES / 'get_bolt_insert.json').read_text())
+
+
+def test_the_asset_search_is_wrapped_and_carries_the_riser_filters(client):
+    client.reply = Reply(body={'boltsAndInserts': ASSETS['boltsAndInserts'],
+                               'total': 2})
+    rows = client.search_bolt_assets([SITE])
+    sent = client.sent[0]
+    assert sent['url'].endswith('/searchBoltsAndInserts')
+    assert set(sent['json']) == {'data'}
+    body = sent['json']['data']
+    assert body['filters']['state'] == ['3', '1', '2', '0']
+    assert body['filters']['siteids'] == [SITE]
+    assert isinstance(body['filters']['now'], int)
+    assert [r['serialNumber'] for r in rows] == ['NE 42-12', 'NE 25-15']
+    assert client.last_reading.complete is True
+
+
+def test_one_asset_is_fetched_by_its_own_query_name_and_unwrapped(client):
+    client.reply = Reply(body=ASSET)
+    held = client.get_bolt_asset('a3b9a936')
+    sent = client.sent[0]
+    assert sent['method'] == 'GET'
+    assert sent['url'].endswith('/getBoltInsert')
+    assert sent['params'] == {'boltinsertid': 'a3b9a936'}
+    assert held['serialNumber'] == 'NE 42-12'
+    assert held['partNumber'] == 'H460-13-303'
+
+
+def test_a_save_is_wrapped_asked_once_and_keeps_merits_words(client):
+    client.reply = Reply(body={'message': '', 'success': True})
+    ok, said = client.save_bolt_asset({'action': 'update', 'id': 'x',
+                                       'markinginformation': 'PE 1'})
+    assert (ok, said) == (True, '')
+    sent = client.sent[0]
+    assert sent['url'].endswith('/saveBoltInsert')
+    assert sent['json'] == {'data': {'action': 'update', 'id': 'x',
+                                     'markinginformation': 'PE 1'}}
+    assert sent['retries'] == 1 and sent['keep_errors'] is True
+    client.reply = Reply(body={'success': False, 'message': 'Locked'})
+    assert client.save_bolt_asset({'id': 'x'}) == (False, 'Locked')

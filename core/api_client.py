@@ -1004,6 +1004,62 @@ class MeritAPIClient:
                      'inspections', len(site_ids))
         return self._last_total
 
+    def search_bolt_assets(self, site_ids: List[str],
+                           count: int = 100) -> List[Dict]:
+        """
+        Every bolt and insert on these sites, whole.
+
+        The searchRisers filter set, as Merit's own screen sends it: every
+        lifecycle state, nothing else narrowed, and `now` for the filters
+        that measure against a moment. Whole is checked, not assumed: this
+        feeds a sheet of edits, and a sheet against a short list edits the
+        wrong half of a site.
+        """
+        payload = {
+            "data": {
+                "term": "", "count": count, "page": 1,
+                "sortDir": "", "sortCol": "",
+                "filters": {
+                    "assettype": None, "status": [],
+                    "state": ["3", "1", "2", "0"],
+                    "certBefore": None, "inspectionBefore": None,
+                    "siteids": list(site_ids),
+                    "overdue": False, "valid": False, "expired": False,
+                    "now": int(datetime.now().timestamp()),
+                },
+            }
+        }
+        return self._kept(self._pages('searchBoltsAndInserts', payload,
+                                      'boltsAndInserts', len(site_ids),
+                                      count))
+
+    def get_bolt_asset(self, asset_id: str) -> Optional[Dict]:
+        """One bolt or insert, whole, as getBoltInsert gives it."""
+        response = self._make_request(
+            'GET', f"{self.base_url}/getBoltInsert",
+            params={'boltinsertid': asset_id})
+        if response is None or response.status_code != 200:
+            return None
+        try:
+            body = response.json() or {}
+        except ValueError:
+            return None
+        data = body.get('data') if isinstance(body.get('data'), dict) else body
+        held = data.get('boltInsert')
+        return held if isinstance(held, dict) else None
+
+    def save_bolt_asset(self, record: Dict) -> Tuple[bool, str]:
+        """
+        Write a bolt or insert back, whole, in the save's own spelling.
+
+        Wrapped in `data`, like every other write. One attempt, and Merit's
+        words kept: a refusal is an answer.
+        """
+        response = self._make_request(
+            'POST', f"{self.base_url}/saveBoltInsert",
+            json={"data": record}, retries=1, keep_errors=True)
+        return self._said_yes(response, 'save the asset')
+
     def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:
         """One bolt or insert inspection, whole."""
         response = self._make_request(

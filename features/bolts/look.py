@@ -200,6 +200,24 @@ CSS = """<style>
 .bi-done-head b { font-size: .95rem; }
 .bi-done-head span { font-size: .76rem; color: var(--text-muted); }
 
+/* The mode switch above the columns, and the assets mode's own parts:
+   the sheet buttons, the rules, the change list. */
+.bi-modes { display: flex; gap: 6px; margin-bottom: 14px; }
+.ba-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.ba-rules { margin-top: 12px; font-size: .74rem; color: var(--text-muted);
+            line-height: 1.6; }
+.ba-rules b { color: var(--text); }
+.ba-change { display: grid; grid-template-columns: 130px 130px minmax(0, 1fr);
+             gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border);
+             font-size: .78rem; align-items: start; }
+.ba-change .s { font-family: ui-monospace, "SF Mono", Consolas, monospace;
+                font-weight: 600; }
+.ba-change .w { color: var(--text-faint); overflow: hidden;
+                text-overflow: ellipsis; white-space: nowrap; }
+.ba-change .c { line-height: 1.5; }
+.ba-notes { padding: 10px 16px; font-size: .76rem; color: var(--text-muted);
+            line-height: 1.6; border-top: 1px solid var(--border); }
+
 /* The typed gate in the dialog. */
 .bi-typed { font-size: .75rem; margin-top: 7px; color: var(--text-muted); }
 .bi-typed.ok { color: var(--positive); }
