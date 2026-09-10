@@ -15,7 +15,7 @@ run on the first asset, which is exactly where somebody wants to find out.
 """
 
 from dataclasses import dataclass, field as dfield
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from features.bolts import fields
 from features.bolts.sheet import Row
@@ -43,6 +43,11 @@ class Planned:
     asked: Dict[str, Any]
     changes: List[Change] = dfield(default_factory=list)
     record: Optional[Dict] = None
+    #: The diff came out empty: the sheet asks for what Merit already holds.
+    #: Kept as a fact of its own rather than read off `changes`, because
+    #: changes can also be emptied by somebody unticking them, and those are
+    #: two different things to say.
+    nothing_to_do: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,8 +69,7 @@ class Plan:
 
     @property
     def already_so(self) -> List[Planned]:
-        return [p for p in self.matched if p.record is not None
-                and not p.changes]
+        return [p for p in self.matched if p.nothing_to_do]
 
     @property
     def change_count(self) -> int:
@@ -169,6 +173,31 @@ def settle(planned: Planned, record: Dict) -> None:
     """Give a planned asset its record, and work out its changes from it."""
     planned.record = record
     planned.changes = diff(record, planned.asked)
+    planned.nothing_to_do = not planned.changes
+
+
+def mark(planned: Planned, change: Change) -> str:
+    """How one change is named when somebody leaves it out by hand."""
+    return f'{planned.asset_id}|{change.field.key}'
+
+
+def without(plan: Plan, left_out: Set[str]) -> Plan:
+    """
+    The plan less the changes somebody unticked.
+
+    A copy rather than a filter in place: the full plan is what the page
+    draws, and the smaller one is what it counts, says and writes. An asset
+    whose every change was unticked still knows it had some, which is why
+    `already_so` is a fact settled at the diff rather than read off an
+    empty list.
+    """
+    out = Plan(unmatched=list(plan.unmatched), ambiguous=list(plan.ambiguous))
+    for p in plan.matched:
+        out.matched.append(Planned(
+            serial=p.serial, asset_id=p.asset_id, site=p.site, line=p.line,
+            asked=p.asked, record=p.record, nothing_to_do=p.nothing_to_do,
+            changes=[c for c in p.changes if mark(p, c) not in left_out]))
+    return out
 
 
 def verify(before: Dict, after: Dict, changes: Sequence[Change]) -> List[str]:

@@ -61,7 +61,8 @@ WIRING = """<script>
     if (!t.closest) { return; }
     var hit = t.closest('button');
     if (hit && hit.disabled) { return; }
-    var pairs = ['read', 'blank', 'filled', 'apply', 'stop', 'reset', 'log'];
+    var pairs = ['read', 'blank', 'filled', 'apply', 'stop', 'reset',
+                 'log', 'putback'];
     for (var i = 0; i < pairs.length; i++) {
       if (t.closest('[data-ba-' + pairs[i] + ']')) {
         emitEvent('ba_' + pairs[i], 1); return;
@@ -74,6 +75,42 @@ WIRING = """<script>
       if (pick) { pick.value = ''; pick.click(); }
       return;
     }
+    var el;
+    if ((el = t.closest('[data-ba-tickall]'))) {
+      /* The header box flips its own state as well as every row's. */
+      var on = el.dataset.baTickall === '1';
+      document.querySelectorAll('[data-ba-row]').forEach(function (r) {
+        r.classList.toggle('out', !on);
+        var b = r.querySelector('.ndt-tick');
+        if (b) { b.classList.toggle('on', on); }
+      });
+      var box = el.querySelector('.ndt-tick');
+      if (box) { box.classList.toggle('on', on); }
+      el.dataset.baTickall = on ? '0' : '1';
+      emitEvent('ba_tickall', on ? 1 : 0); return;
+    }
+    if ((el = t.closest('[data-ba-tick]'))) {
+      /* Struck through at once, here; the count on the bar is told after,
+         and the row itself is never redrawn. */
+      var row = el.closest('[data-ba-row]');
+      var out = row.classList.toggle('out');
+      var tick = el.querySelector('.ndt-tick');
+      if (tick) { tick.classList.toggle('on', !out); }
+      el.title = out ? 'Put back' : 'Leave this change out';
+      emitEvent('ba_tick', el.dataset.baTick); return;
+    }
+  });
+  /* The search filters what is drawn and nothing else. */
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches || !e.target.matches('[data-ba-look]')) { return; }
+    var want = e.target.value.trim().toLowerCase();
+    var shown = 0;
+    document.querySelectorAll('[data-ba-row]').forEach(function (r) {
+      var ok = !want || (r.dataset.hay || '').indexOf(want) >= 0;
+      r.hidden = !ok; if (ok) { shown += 1; }
+    });
+    var none = document.querySelector('[data-ba-nomatch]');
+    if (none) { none.hidden = shown > 0; }
   });
   document.addEventListener('change', function (e) {
     if (!e.target.matches || !e.target.matches('[data-ba-file]')) { return; }
@@ -94,6 +131,7 @@ WIRING = """<script>
 def fresh() -> Dict:
     return {'sites': [], 'rows': [], 'read': False, 'whole': False,
             'trouble': '', 'sheet': None, 'sheet_name': '', 'plan': None,
+            'left_out': set(),
             'busy': '', 'stop': False, 'run': None, 'outcome': None}
 
 
@@ -141,6 +179,44 @@ def _wire(state: Dict):
     on('ba_stop', lambda _e: state['assets'].update(stop=True))
     on('ba_reset', lambda _e: _reset(state))
     on('ba_log', lambda _e: _log(state))
+    on('ba_tick', lambda e: _tick(state, getattr(e, 'args', '')))
+    on('ba_tickall', lambda e: _tick_all(state, getattr(e, 'args', 0)))
+    on('ba_putback', lambda _e: _put_back(state))
+
+
+def _wanted(a: Dict):
+    """The plan less the changes somebody unticked: what is counted and
+    written."""
+    plan = a.get('plan')
+    if plan is None:
+        return None
+    return changes.without(plan, a['left_out'])
+
+
+def _tick(state: Dict, mark):
+    mark = str(mark or '')
+    if not mark:
+        return
+    state['assets']['left_out'].symmetric_difference_update({mark})
+    _draw_plan_bar(state)
+
+
+def _tick_all(state: Dict, on):
+    a = state['assets']
+    plan = a.get('plan')
+    if plan is None:
+        return
+    if on:
+        a['left_out'] = set()
+    else:
+        a['left_out'] = {changes.mark(p, c) for p in plan.to_do
+                         for c in p.changes}
+    _draw_plan_bar(state)
+
+
+def _put_back(state: Dict):
+    state['assets']['left_out'] = set()
+    _draw_right(state)
 
 
 # ------------------------------------------------------------------ reading
@@ -280,7 +356,7 @@ async def _plan(state: Dict):
 
 def _confirm(state: Dict):
     a = state['assets']
-    plan = a['plan']
+    plan = _wanted(a)
     if plan is None or not plan.to_do or not a['whole'] or a['busy']:
         return
     n = len(plan.to_do)
@@ -302,7 +378,8 @@ def _confirm(state: Dict):
         with ui.row().classes('w-full justify-end gap-2'):
             ui.button('Cancel', on_click=dialog.close).props('flat no-caps')
             go = ui.button(f'Change {n:,} assets',
-                           on_click=lambda: (dialog.close(), _apply(state))) \
+                           on_click=lambda: (dialog.close(),
+                                             _apply(state, plan))) \
                 .props('unelevated no-caps').classes('bi-danger')
             go.disable()
 
@@ -323,9 +400,9 @@ def _confirm(state: Dict):
     dialog.open()
 
 
-def _apply(state: Dict):
+def _apply(state: Dict, plan=None):
     a = state['assets']
-    plan = a['plan']
+    plan = plan if plan is not None else _wanted(a)
     if a['busy'] or plan is None or not plan.to_do or not a['whole']:
         return
     a['busy'] = 'applying'
@@ -637,22 +714,36 @@ def _draw_plan(state: Dict):
     a = state['assets']
     plan = a['plan']
     read = a['sheet']
+    gone = a['left_out']
     lines = []
     for p in plan.to_do:
-        for at, c in enumerate(p.changes):
-            first = at == 0
+        for c in p.changes:
+            mark = changes.mark(p, c)
+            out = mark in gone
+            was = fields.shown(c.field, c.before)
+            now = fields.shown(c.field, c.after)
+            hay = ' '.join((p.serial, p.site, c.field.label, was,
+                            now)).lower()
             lines.append(
-                f'<div class="ba-change{"" if first else " same"}">'
-                f'<span class="s">{html.escape(p.serial) if first else ""}'
-                '</span>'
-                f'<span class="w">'
-                f'{html.escape(finder_short(p.site)) if first else ""}</span>'
+                f'<div class="ba-change{" out" if out else ""}" '
+                f'data-ba-row="{html.escape(mark)}" '
+                f'data-hay="{html.escape(hay)}">'
+                f'<button type="button" class="ba-tick" '
+                f'data-ba-tick="{html.escape(mark)}" '
+                f'title="{"Put back" if out else "Leave this change out"}">'
+                f'<span class="ndt-tick{"" if out else " on"}"></span>'
+                '</button>'
+                f'<span class="s" title="{html.escape(p.serial)}">'
+                f'{html.escape(p.serial)}</span>'
+                f'<span class="w" title="{html.escape(p.site)}">'
+                f'{html.escape(finder_short(p.site))}</span>'
                 f'<span class="f">{html.escape(c.field.label)}</span>'
-                f'<span class="was">'
-                f'{html.escape(fields.shown(c.field, c.before))}</span>'
-                f'<span class="now">'
-                f'{html.escape(fields.shown(c.field, c.after))}</span>'
+                f'<span class="was" title="{html.escape(was)}">'
+                f'{html.escape(was)}</span>'
+                f'<span class="now" title="{html.escape(now)}">'
+                f'{html.escape(now)}</span>'
                 '</div>')
+    all_on = not gone
     notes = []
     for row in plan.unmatched:
         notes.append(f'line {row.line}: {row.serial} is not an asset on '
@@ -663,23 +754,37 @@ def _draw_plan(state: Dict):
     for p in plan.already_so:
         notes.append(f'line {p.line}: {p.serial} already says what Merit '
                      'holds; nothing to change')
-    n = len(plan.to_do)
+    n_out = len(gone)
     ui.html(
         '<div class="panel w-full"><div class="ndt-panel-head">'
         '<span class="ndt-panel-name">What the sheet asks</span>'
         f'<span class="ndt-panel-note">{plan.change_count:,} change'
-        f'{"" if plan.change_count == 1 else "s"} on {n:,} asset'
-        f'{"" if n == 1 else "s"}</span></div>'
+        f'{"" if plan.change_count == 1 else "s"} on '
+        f'{len(plan.to_do):,} asset'
+        f'{"" if len(plan.to_do) == 1 else "s"}</span>'
+        '<span class="ndt-panel-acts">'
+        '<input class="ndt-look" type="text" data-ba-look '
+        'placeholder="Search serial, field or value" '
+        'aria-label="Search the changes">'
+        + (f'<button type="button" class="ndt-only" data-ba-putback>'
+           f'Put {n_out} back</button>' if n_out else '')
+        + '</span></div>'
         f'<p class="bi-sentence" style="padding:12px 16px 6px">'
-        f'{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
+        f'{html.escape(changes.sentence(_wanted(a), _site_names(a)))}</p>'
         + (('<div class="ba-asides">' + ''.join(
             f'<div>{html.escape(one)}</div>'
             for one in changes.asides(plan)) + '</div>')
            if changes.asides(plan) else '')
-        + ('<div class="ba-head"><span>Serial</span><span>Site</span>'
-           '<span>Field</span><span>Now</span><span>Becomes</span></div>'
-           if lines else '')
+        + (f'<div class="ba-head"><button type="button" class="ba-tick" '
+           f'data-ba-tickall="{"0" if all_on else "1"}" '
+           f'title="{"Leave every change out" if all_on else "Put them back"}">'
+           f'<span class="ndt-tick{" on" if all_on else ""}"></span></button>'
+           '<span>Serial</span><span>Site</span><span>Field</span>'
+           '<span>Now</span><span>Becomes</span></div>' if lines else '')
         + '<div class="bi-scroll">' + ''.join(lines)
+        + ('<div class="bi-none" data-ba-nomatch hidden><b>No change matches '
+           'that search</b>The search only changes what is drawn here.</div>'
+           if lines else '')
         + ('' if lines else '<div class="bi-none"><b>Nothing on the sheet '
                             'changes anything</b>Every cell already says '
                             'what Merit holds.</div>')
@@ -687,13 +792,38 @@ def _draw_plan(state: Dict):
         + (('<div class="ba-notes"><div class="ba-notes-head">Not used, and '
             'why</div>' + ''.join(
                 f'<div>{html.escape(w)}</div>' for w in notes) + '</div>')
-           if notes else '')
-        + '<div class="bi-bar"><span class="bi-big">' + f'{n:,}' + '</span>'
-        '<span class="bi-bar-words">assets to change</span>'
-        '<span class="bi-bar-acts">'
-        + (f'<button type="button" class="ndt-top-btn bi-danger" data-ba-apply'
-           f'{"" if n and a["whole"] else " disabled"}>Change {n:,}...</button>')
-        + '</span></div></div>')
+           if notes else ''))
+    a['plan_bar'] = ui.element('div')
+    _draw_plan_bar(state)
+    ui.html('</div>')
+
+
+def _draw_plan_bar(state: Dict):
+    """
+    The number and the button, redrawn on their own when a tick moves.
+
+    Its own element because a tick must not rebuild the list underneath the
+    hand that ticked it, and the browser has already struck the row through.
+    """
+    a = state['assets']
+    bar = a.get('plan_bar')
+    if not _alive(bar) or a.get('plan') is None:
+        return
+    wanted = _wanted(a)
+    n = len(wanted.to_do)
+    n_out = len(a['left_out'])
+    bar.clear()
+    with bar:
+        ui.html(
+            f'<div class="bi-bar"><span class="bi-big">{n:,}</span>'
+            '<span class="bi-bar-words">assets to change'
+            + (f', after {n_out:,} change{"" if n_out == 1 else "s"} left '
+               'out by hand' if n_out else '') + '</span>'
+            '<span class="bi-bar-acts">'
+            + (f'<button type="button" class="ndt-top-btn bi-danger" '
+               f'data-ba-apply{"" if n and a["whole"] else " disabled"}>'
+               f'Change {n:,}...</button>')
+            + '</span></div>')
 
 
 def _draw_run(state: Dict):

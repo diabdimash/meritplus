@@ -265,50 +265,45 @@ CSS = """<style>
   line-height: 1.6;
 }
 
-/* The changes: one line each, a table like the rows opposite. */
+/* The changes: one line each, a table like the rows opposite, with a tick
+   apiece so a change can be left out without touching the sheet.
+
+   The two value columns take the room, because a value is what somebody is
+   checking and an RFID is twenty-four characters: they were the narrowest
+   columns and the only ones that wrapped. Nothing wraps now; anything too
+   long to fit ends in an ellipsis and says itself in full on hover. */
 .ba-head, .ba-change {
-  display: grid; align-items: baseline; padding: 0 16px;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr)
-    minmax(0, 1.3fr) minmax(0, 1.3fr);
-  gap: 12px;
+  display: grid; align-items: center; padding: 0 16px; gap: 14px;
+  grid-template-columns: 26px minmax(0, 108px) minmax(0, 92px)
+    minmax(0, 104px) minmax(0, 1fr) minmax(0, 1fr);
 }
 .ba-head {
   background: var(--surface-sunken);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border-strong);
-  padding-top: 7px; padding-bottom: 7px;
+  padding-top: 8px; padding-bottom: 8px;
   font-size: .64rem; font-weight: 650; letter-spacing: .06em;
   text-transform: uppercase; color: var(--text-faint);
 }
 .ba-change {
-  padding-top: 7px; padding-bottom: 7px; font-size: .78rem;
+  padding-top: 8px; padding-bottom: 8px; font-size: .78rem;
   border-bottom: 1px solid var(--border);
 }
-.ba-change.same { border-top: 0; padding-top: 0; margin-top: -3px; }
 .ba-change:hover { background: var(--surface-sunken); }
+.ba-change > span { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                    white-space: nowrap; }
 .ba-change .s {
   font-family: ui-monospace, "SF Mono", Consolas, monospace; font-weight: 600;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.ba-change .w, .ba-change .f {
-  color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap;
+.ba-change .w, .ba-change .f { color: var(--text-muted); }
+.ba-change .was { color: var(--text-faint); }
+.ba-change .now { color: var(--text); font-weight: 600; }
+.ba-change.out .s, .ba-change.out .w, .ba-change.out .f,
+.ba-change.out .was, .ba-change.out .now {
+  color: var(--text-faint); text-decoration: line-through;
 }
-.ba-change .was {
-  color: var(--text-faint); overflow-wrap: anywhere;
-}
-.ba-change .now {
-  color: var(--text); font-weight: 600; overflow-wrap: anywhere;
-}
-/* The arrow as itself, not as a CSS escape. Written as one, the
-   backslash sequence was read by Python first, as an octal escape, and
-   every value on screen carried a control character and the digits 92
-   in front of it. This comment says that in words for the same reason. */
-.ba-change .now::before {
-  content: '→'; color: var(--text-faint); font-weight: 400;
-  margin-right: 6px;
-}
-
+.ba-tick { display: flex; align-items: center; padding: 0; border: 0;
+           background: none; cursor: pointer; line-height: 1; }
 /* What the sheet asked for and could not have. Amber, because none of it
    is an error: it is the sheet saying more than Merit can answer. */
 .ba-notes {

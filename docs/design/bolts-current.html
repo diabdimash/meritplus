@@ -1217,6 +1217,122 @@ body, .q-page, .nicegui-content {
 .bi-done-head b { font-size: .95rem; }
 .bi-done-head span { font-size: .76rem; color: var(--text-muted); }
 
+/* The switch between the two things this page does. One control, not two
+   buttons: they are two views of one page, and a segmented control is what
+   says so. */
+.bi-modes { margin-bottom: 16px; }
+.bi-switch {
+  display: inline-flex; border: 1px solid var(--border-strong);
+  border-radius: 7px; overflow: hidden; background: var(--surface);
+}
+.bi-mode {
+  border: 0; background: none; padding: 7px 18px; font-family: inherit;
+  font-size: .82rem; font-weight: 560; color: var(--text-muted);
+  cursor: pointer; white-space: nowrap;
+}
+.bi-mode + .bi-mode { border-left: 1px solid var(--border); }
+.bi-mode:hover { background: var(--surface-sunken); color: var(--text); }
+.bi-mode.on { background: var(--accent); color: #fff; }
+.bi-mode.on:hover { background: var(--accent); color: #fff; }
+
+/* The sheet card: three numbered steps, like the rail on the NDT page. */
+.ba-step { display: flex; gap: 11px; align-items: flex-start; }
+.ba-step + .ba-step { margin-top: 16px; padding-top: 15px;
+                      border-top: 1px solid var(--border); }
+.ba-step-body { min-width: 0; flex: 1; }
+.ba-step-name { font-size: .82rem; font-weight: 620; margin-bottom: 8px; }
+.ba-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.ba-rules { font-size: .75rem; color: var(--text-muted); line-height: 1.7; }
+.ba-rules b { color: var(--text); font-weight: 600; }
+
+/* What came of the sheet: its name, the count, and the columns as chips.
+   A run of nineteen column names on one line was the page reciting the
+   template back rather than saying what the sheet asked for. */
+.ba-sheet {
+  margin-top: 10px; padding: 10px 11px 11px; border-radius: 6px;
+  background: var(--surface-sunken); border: 1px solid var(--border);
+  font-size: .74rem; color: var(--text-muted); line-height: 1.5;
+}
+.ba-sheet-name {
+  display: block; color: var(--text); font-size: .77rem; font-weight: 600;
+  font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.ba-sheet-count { display: block; margin-top: 3px; }
+.ba-sheet-row { display: flex; gap: 7px; align-items: baseline;
+                margin-top: 7px; }
+.ba-sheet-row > b { flex: none; font-weight: 600; color: var(--text-muted);
+                    font-size: .7rem; }
+.ba-sheet-cols { display: flex; gap: 5px; flex-wrap: wrap; }
+.ba-col {
+  display: inline-block; padding: 1px 8px; border-radius: 10px;
+  background: var(--accent-soft); color: var(--accent); font-size: .72rem;
+  font-weight: 600;
+}
+.ba-col.off { background: var(--surface); color: var(--text-faint);
+              border: 1px solid var(--border); font-weight: 400; }
+.ba-sheet-note { display: block; margin-top: 7px; color: var(--caution); }
+.ba-sheet.bad { border-color: var(--critical); background: #fbf1f0;
+                color: var(--critical); }
+.ba-sheet.bad .ba-sheet-name { color: var(--critical); }
+
+/* The sentence, and the caveats under it in their own weight. */
+.ba-asides {
+  padding: 0 16px 12px; font-size: .76rem; color: var(--text-muted);
+  line-height: 1.6;
+}
+
+/* The changes: one line each, a table like the rows opposite, with a tick
+   apiece so a change can be left out without touching the sheet.
+
+   The two value columns take the room, because a value is what somebody is
+   checking and an RFID is twenty-four characters: they were the narrowest
+   columns and the only ones that wrapped. Nothing wraps now; anything too
+   long to fit ends in an ellipsis and says itself in full on hover. */
+.ba-head, .ba-change {
+  display: grid; align-items: center; padding: 0 16px; gap: 14px;
+  grid-template-columns: 26px minmax(0, 108px) minmax(0, 92px)
+    minmax(0, 104px) minmax(0, 1fr) minmax(0, 1fr);
+}
+.ba-head {
+  background: var(--surface-sunken);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
+  padding-top: 8px; padding-bottom: 8px;
+  font-size: .64rem; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.ba-change {
+  padding-top: 8px; padding-bottom: 8px; font-size: .78rem;
+  border-bottom: 1px solid var(--border);
+}
+.ba-change:hover { background: var(--surface-sunken); }
+.ba-change > span { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                    white-space: nowrap; }
+.ba-change .s {
+  font-family: ui-monospace, "SF Mono", Consolas, monospace; font-weight: 600;
+}
+.ba-change .w, .ba-change .f { color: var(--text-muted); }
+.ba-change .was { color: var(--text-faint); }
+.ba-change .now { color: var(--text); font-weight: 600; }
+.ba-change.out .s, .ba-change.out .w, .ba-change.out .f,
+.ba-change.out .was, .ba-change.out .now {
+  color: var(--text-faint); text-decoration: line-through;
+}
+.ba-tick { display: flex; align-items: center; padding: 0; border: 0;
+           background: none; cursor: pointer; line-height: 1; }
+/* What the sheet asked for and could not have. Amber, because none of it
+   is an error: it is the sheet saying more than Merit can answer. */
+.ba-notes {
+  padding: 11px 16px 13px; border-top: 1px solid var(--border);
+  background: #fdfbf5; font-size: .76rem; color: var(--text-muted);
+  line-height: 1.6;
+}
+.ba-notes-head {
+  font-size: .64rem; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--caution); margin-bottom: 5px;
+}
+
 /* The typed gate in the dialog. */
 .bi-typed { font-size: .75rem; margin-top: 7px; color: var(--text-muted); }
 .bi-typed.ok { color: var(--positive); }

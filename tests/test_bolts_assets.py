@@ -101,9 +101,11 @@ def test_the_plan_lists_every_change_and_what_was_not_used():
     state = a_state(sheet=read, plan=a_plan())
     html = grab(assets._draw_right, state)
     assert '<span class="f">Marking</span>' in html
-    assert '<span class="was">NE 42-12</span>' in html
-    assert '<span class="now">NE 42-13</span>' in html
+    assert '<span class="was" title="NE 42-12">NE 42-12</span>' in html
+    assert '<span class="now" title="NE 42-13">NE 42-13</span>' in html
     assert '<div class="ba-head">' in html, 'the list has a heading row'
+    assert 'data-ba-tick=' in html and 'data-ba-tickall=' in html
+    assert 'data-ba-look' in html, 'and a search over what is drawn'
     assert '1 change on 1 asset, to Marking' in html
     assert 'NE 99-99 is not an asset on these sites' in html
     assert 'Screw' in html and 'is not Bolt, Insert, 0 or 1' in html
@@ -254,14 +256,15 @@ def test_an_unreadable_sheet_says_so_in_its_own_colour():
     assert 'ba-sheet bad' in html and 'No Serial column.' in html
 
 
-def test_the_arrow_before_a_new_value_is_an_arrow():
+def test_no_arrow_and_no_control_characters_in_the_stylesheet():
     """
-    Written as a CSS escape, the backslash sequence was read by Python
-    first, as an octal escape, and every value on screen carried a
-    control character and the digits 92 in front of it.
+    The arrow before every new value is gone: the two columns are Now
+    and Becomes, and a heading each says which is which. It was also
+    written as a CSS escape once, which Python read as an octal escape
+    and turned into a control character and the digits 92 on screen.
     """
     from features.bolts import look
-    assert "content: '→'" in look.CSS
+    assert 'now::before' not in look.CSS
     assert not [c for c in look.CSS if ord(c) < 32 and c != chr(10)]
 
 
@@ -273,3 +276,79 @@ def test_the_caveats_are_drawn_apart_from_the_sentence():
     assert 'class="ba-asides"' in html
     sentence = html[html.index('bi-sentence'):html.index('ba-asides')]
     assert 'not an asset on these sites' not in sentence
+
+
+# -- leaving a change out ---------------------------------------------------
+
+def a_two_change_plan():
+    """One asset, two changes, so a tick can take one and leave the other."""
+    plan = changes.match([Row(2, 'NE 42-12', {'markinginformation': 'NE 42-13',
+                                              'rfid': 'E200ABCD'})],
+                         ASSETS['boltsAndInserts'])
+    changes.settle(plan.matched[0], RECORD)
+    return plan
+
+
+def test_a_change_can_be_left_out_and_the_count_follows():
+    plan = a_two_change_plan()
+    state = a_state(plan=plan)
+    a = state['assets']
+    assert len(assets._wanted(a).to_do[0].changes) == 2
+
+    mark = changes.mark(plan.matched[0], plan.matched[0].changes[0])
+    a['plan_bar'] = Capture()
+    assets._tick(state, mark)
+    wanted = assets._wanted(a)
+    assert [c.field.key for c in wanted.to_do[0].changes] == ['rfid']
+    assets._tick(state, mark)
+    assert len(assets._wanted(a).to_do[0].changes) == 2
+
+
+def test_leaving_every_change_out_leaves_nothing_to_do():
+    plan = a_two_change_plan()
+    state = a_state(plan=plan)
+    state['assets']['plan_bar'] = Capture()
+    assets._tick_all(state, 0)
+    assert assets._wanted(state['assets']).to_do == []
+    assets._tick_all(state, 1)
+    assert len(assets._wanted(state['assets']).to_do) == 1
+
+
+def test_an_asset_emptied_by_hand_is_not_called_already_so():
+    """
+    "Already says what Merit holds" and "you unticked it" are different
+    things, and the first is settled at the diff rather than read off an
+    empty list.
+    """
+    plan = a_two_change_plan()
+    state = a_state(plan=plan)
+    state['assets']['plan_bar'] = Capture()
+    assets._tick_all(state, 0)
+    assert assets._wanted(state['assets']).already_so == []
+
+
+def test_the_bar_says_how_many_were_left_out():
+    plan = a_two_change_plan()
+    state = a_state(plan=plan)
+    a = state['assets']
+    a['left_out'] = {changes.mark(plan.matched[0], plan.matched[0].changes[0])}
+    a['plan_bar'] = Capture()
+    html = grab(assets._draw_plan_bar, state)
+    assert '1 change left out by hand' in html
+    assert 'Change 1...' in html
+
+
+def test_the_write_takes_the_ticked_changes_only():
+    plan = a_two_change_plan()
+    state = a_state(plan=plan)
+    a = state['assets']
+    a['plan_bar'] = Capture()
+    a['left_out'] = {changes.mark(plan.matched[0], plan.matched[0].changes[0])}
+    sent = []
+    was = assets.asyncio.create_task
+    assets.asyncio.create_task = lambda coro: (coro.close(), sent.append(1))
+    try:
+        assets._apply(state)
+    finally:
+        assets.asyncio.create_task = was
+    assert a['run']['total'] == 1, 'one asset, and only its ticked change'
