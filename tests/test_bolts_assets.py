@@ -100,9 +100,12 @@ def test_the_plan_lists_every_change_and_what_was_not_used():
                                                "Bolt, Insert, 0 or 1"])
     state = a_state(sheet=read, plan=a_plan())
     html = grab(assets._draw_right, state)
-    assert 'Marking: NE 42-12 → NE 42-13' in html
+    assert '<span class="f">Marking</span>' in html
+    assert '<span class="was">NE 42-12</span>' in html
+    assert '<span class="now">NE 42-13</span>' in html
+    assert '<div class="ba-head">' in html, 'the list has a heading row'
     assert '1 change on 1 asset, to Marking' in html
-    assert 'NE 99-99 is not on these sites' in html
+    assert 'NE 99-99 is not an asset on these sites' in html
     assert 'Screw' in html and 'is not Bolt, Insert, 0 or 1' in html
     assert 'data-ba-apply' in html and 'Change 1...' in html
 
@@ -220,3 +223,31 @@ def test_the_page_has_two_modes_and_builds_both():
     assert "on('bi_mode'" in source
     assert 'run_javascript' not in source
     assert 'run_javascript' not in pathlib.Path(assets.__file__).read_text('utf-8')
+
+
+def test_the_sheet_card_is_three_numbered_steps():
+    html = grab(assets._draw_sheet_box, a_state())
+    assert html.count('class="ba-step"') == 3
+    assert 'Get a sheet' in html and 'Bring it back' in html
+    assert 'data-ba-filled' in html and 'data-ba-blank' in html
+    assert 'data-ba-pick' in html
+
+
+def test_the_sheet_card_says_what_came_of_the_sheet():
+    from features.bolts import sheet
+    read = sheet.Read(True, columns=[__import__(
+        'features.bolts.fields', fromlist=['FIELDS']).FIELDS[0]],
+        rows=[Row(2, 'NE 42-12', {'assettype': 1})], ignored=['Site'])
+    state = a_state(sheet=read, sheet_name='changes.xlsx')
+    html = grab(assets._draw_sheet_box, state)
+    assert 'changes.xlsx' in html
+    assert '1 row with something to change' in html
+    assert 'ignored: Site' in html
+
+
+def test_an_unreadable_sheet_says_so_in_its_own_colour():
+    from features.bolts import sheet
+    state = a_state(sheet=sheet.Read(False, 'No Serial column.'),
+                    sheet_name='wrong.xlsx')
+    html = grab(assets._draw_sheet_box, state)
+    assert 'ba-sheet bad' in html and 'No Serial column.' in html

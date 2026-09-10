@@ -45,11 +45,18 @@ class Planned:
     record: Optional[Dict] = None
 
 
+@dataclass(frozen=True)
+class Doubtful:
+    """A row whose serial names more than one asset, and why that is."""
+    row: Row
+    why: str
+
+
 @dataclass
 class Plan:
     matched: List[Planned] = dfield(default_factory=list)
     unmatched: List[Row] = dfield(default_factory=list)
-    ambiguous: List[Row] = dfield(default_factory=list)
+    ambiguous: List[Doubtful] = dfield(default_factory=list)
 
     @property
     def to_do(self) -> List[Planned]:
@@ -78,40 +85,65 @@ def normalise(serial) -> str:
     return ''.join(ch for ch in str(serial or '').upper() if not ch.isspace())
 
 
-def index(assets: Sequence[Dict]) -> Tuple[Dict[str, Dict], Dict[str, int]]:
+def index(assets: Sequence[Dict]) -> Dict[str, List[Dict]]:
     """
-    Search rows by normalised serial, and which serials appear more than
-    once across the chosen sites. A serial on two sites cannot be edited by
-    serial alone; the plan says so rather than picking one.
+    Search rows grouped by normalised serial: every asset that carries it.
+
+    A list rather than one row, because a serial is not always unique.
+    Merit has two assets carrying PE 29-005 on one site, and a sheet keyed
+    by serial cannot say which of them a row is about.
     """
-    by: Dict[str, Dict] = {}
-    seen: Dict[str, int] = {}
+    by: Dict[str, List[Dict]] = {}
     for row in assets:
         key = normalise(row.get('serialNumber'))
-        if not key:
-            continue
-        seen[key] = seen.get(key, 0) + 1
-        by.setdefault(key, row)
-    return by, {k: n for k, n in seen.items() if n > 1}
+        if key:
+            by.setdefault(key, []).append(row)
+    return by
+
+
+def why_doubtful(serial: str, found: Sequence[Dict]) -> str:
+    """
+    Why a serial cannot be used, said as the fact it is.
+
+    This used to say "on more than one site", which was a guess about the
+    cause rather than the fact, and it was wrong the first time somebody met
+    it: the two assets were on the same site. What is true is that the
+    serial names more than one asset. Where they sit is said after, because
+    that is what somebody needs in order to go and look.
+    """
+    n = len(found)
+    where = []
+    for row in found:
+        rig = row.get('rig') if isinstance(row.get('rig'), dict) else {}
+        name = str(rig.get('name') or 'an unnamed site')
+        if name not in where:
+            where.append(name)
+    if len(where) == 1:
+        place = f'all on {where[0]}'
+    else:
+        place = 'on ' + ' and '.join(where)
+    return (f'{serial} is the serial of {n} assets, {place}. A sheet keyed '
+            'by serial cannot say which one, so this row is left alone.')
 
 
 def match(rows: Sequence[Row], assets: Sequence[Dict]) -> Plan:
     """The sheet's rows against the assets read, by serial."""
-    by, twice = index(assets)
+    by = index(assets)
     plan = Plan()
     for row in rows:
-        key = normalise(row.serial)
-        if key in twice:
-            plan.ambiguous.append(row)
-            continue
-        found = by.get(key)
-        if found is None:
+        found = by.get(normalise(row.serial)) or []
+        if not found:
             plan.unmatched.append(row)
             continue
-        rig = found.get('rig') if isinstance(found.get('rig'), dict) else {}
+        if len(found) > 1:
+            plan.ambiguous.append(
+                Doubtful(row, why_doubtful(row.serial, found)))
+            continue
+        one = found[0]
+        rig = one.get('rig') if isinstance(one.get('rig'), dict) else {}
         plan.matched.append(Planned(
-            serial=str(found.get('serialNumber') or row.serial),
-            asset_id=str(found.get('id') or ''),
+            serial=str(one.get('serialNumber') or row.serial),
+            asset_id=str(one.get('id') or ''),
             site=str(rig.get('name') or ''),
             line=row.line, asked=dict(row.values)))
     return plan
@@ -197,8 +229,8 @@ def sentence(plan: Plan, site_names: Sequence[str]) -> str:
     if plan.ambiguous:
         n = len(plan.ambiguous)
         extras.append(f'{n:,} serial{"" if n == 1 else "s"} '
-                      f'{"is" if n == 1 else "are"} on more than one site and '
-                      'cannot be edited by serial')
+                      f'{"names" if n == 1 else "name"} more than one asset '
+                      'and cannot be used')
     if extras:
         said += ' ' + '; '.join(extras) + '.'
     return said

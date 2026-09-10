@@ -44,8 +44,13 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.bolts import changes, fields, sheet
+from features.bolts import changes, fields, finder, sheet
 from ui import sitepicker
+
+
+def finder_short(name: str) -> str:
+    """The site, shortened as the inspections table shortens it."""
+    return finder.short_site(name)
 
 WIRING = """<script>
 (function () {
@@ -465,29 +470,47 @@ def _draw_sheet_box(state: Dict):
         return
     box.clear()
     read = a['sheet']
+    got = read is not None
     with box:
         ui.html(
-            '<div class="bi-label">Get a sheet</div>'
+            '<div class="ba-step"><span class="ndt-step">1</span>'
+            '<div class="ba-step-body">'
+            '<div class="ba-step-name">Get a sheet</div>'
             '<div class="ba-acts">'
-            '<button type="button" class="ndt-only" data-ba-blank>Blank, '
-            'with the columns</button>'
-            + (f'<button type="button" class="ndt-only" data-ba-filled>'
-               f'These {len(a["rows"]):,} assets, filled in</button>'
+            + (f'<button type="button" class="ndt-top-btn go" data-ba-filled>'
+               f'These {len(a["rows"]):,} assets</button>'
                if a['read'] and a['rows'] else '')
-            + '</div>'
-            '<div class="bi-label" style="margin-top:14px">Bring it back</div>'
-            '<input type="file" accept=".xlsx" data-ba-file hidden>'
-            '<button type="button" class="ndt-top-btn" data-ba-pick>'
-            'Choose a filled sheet</button>'
-            + (f'<div class="bi-note">{html.escape(a["sheet_name"])}: '
-               + (html.escape(_sheet_words(read)) if read is not None else '')
-               + '</div>' if read is not None else '')
-            + '<div class="ba-rules">'
+            + '<button type="button" class="ndt-only" data-ba-blank>'
+            'Blank, with the columns</button></div>'
+            + ('<div class="bi-note faint">The filled one carries what '
+               'Merit already knows of each asset. Every other column is '
+               'empty.</div>' if a['read'] and a['rows'] else
+               '<div class="bi-note faint">Read the assets first for a sheet '
+               'with them already in it.</div>')
+            + '</div></div>'
+
+            '<div class="ba-step"><span class="ndt-step">2</span>'
+            '<div class="ba-step-body">'
+            '<div class="ba-step-name">Fill in what should change</div>'
+            '<div class="ba-rules">'
             '<div><b>Serial</b> says which asset a row is about.</div>'
             '<div>A <b>blank</b> cell leaves that field alone.</div>'
             '<div>A cell holding just <b>-</b> clears the field.</div>'
-            '<div>Columns the page does not know are ignored and named.</div>'
-            '</div>')
+            '<div>Columns this page does not know are ignored, and named '
+            'when the sheet comes back.</div>'
+            '</div></div></div>'
+
+            '<div class="ba-step"><span class="ndt-step'
+            + ('' if got else ' todo') + '">3</span>'
+            '<div class="ba-step-body">'
+            '<div class="ba-step-name">Bring it back</div>'
+            '<input type="file" accept=".xlsx" data-ba-file hidden>'
+            '<div class="ba-acts"><button type="button" '
+            'class="ndt-top-btn" data-ba-pick>'
+            + ('Choose another sheet' if got else 'Choose a filled sheet')
+            + '</button></div>'
+            + (_sheet_said(a, read) if got else '')
+            + '</div></div>')
     note = a.get('sheet_note')
     if _alive(note):
         note.text = ('none yet' if read is None else
@@ -495,20 +518,24 @@ def _draw_sheet_box(state: Dict):
                       f'{len(read.rows)} row{"" if len(read.rows) == 1 else "s"}'))
 
 
-def _sheet_words(read) -> str:
+def _sheet_said(a: Dict, read) -> str:
+    """What came of the sheet, under the button that took it."""
+    name = html.escape(a['sheet_name'])
     if not read.ok:
-        return read.trouble
-    said = (f'{len(read.rows)} row{"" if len(read.rows) == 1 else "s"} with '
-            f'something to change, across {len(read.columns)} '
-            f'column{"" if len(read.columns) == 1 else "s"} '
-            f'({", ".join(f.label for f in read.columns)}).')
+        return (f'<div class="ba-sheet bad"><b>{name}</b>'
+                f'<span>{html.escape(read.trouble)}</span></div>')
+    n = len(read.rows)
+    bits = [f'{n:,} row{"" if n == 1 else "s"} with something to change',
+            'columns: ' + ', '.join(f.label for f in read.columns)]
     if read.ignored:
-        said += ' Ignored: ' + ', '.join(read.ignored) + '.'
+        bits.append('ignored: ' + ', '.join(read.ignored))
     if read.blank_serials:
-        said += f' {read.blank_serials} rows have no serial and are skipped.'
+        bits.append(f'{read.blank_serials} rows have no serial')
     if read.problems:
-        said += f' {len(read.problems)} cells could not be read.'
-    return said
+        bits.append(f'{len(read.problems)} cells could not be read')
+    return (f'<div class="ba-sheet"><b>{name}</b>'
+            + ''.join(f'<span>{html.escape(one)}</span>' for one in bits)
+            + '</div>')
 
 
 def _draw_right(state: Dict):
@@ -577,18 +604,26 @@ def _draw_plan(state: Dict):
     read = a['sheet']
     lines = []
     for p in plan.to_do:
-        lines.append(
-            f'<div class="ba-change"><span class="s">{html.escape(p.serial)}'
-            f'</span><span class="w">{html.escape(p.site)}</span>'
-            '<span class="c">' + '<br>'.join(html.escape(c.said)
-                                            for c in p.changes)
-            + '</span></div>')
+        for at, c in enumerate(p.changes):
+            first = at == 0
+            lines.append(
+                f'<div class="ba-change{"" if first else " same"}">'
+                f'<span class="s">{html.escape(p.serial) if first else ""}'
+                '</span>'
+                f'<span class="w">'
+                f'{html.escape(finder_short(p.site)) if first else ""}</span>'
+                f'<span class="f">{html.escape(c.field.label)}</span>'
+                f'<span class="was">'
+                f'{html.escape(fields.shown(c.field, c.before))}</span>'
+                f'<span class="now">'
+                f'{html.escape(fields.shown(c.field, c.after))}</span>'
+                '</div>')
     notes = []
     for row in plan.unmatched:
-        notes.append(f'line {row.line}: {row.serial} is not on these sites')
-    for row in plan.ambiguous:
-        notes.append(f'line {row.line}: {row.serial} is on more than one '
-                     'site and cannot be edited by serial')
+        notes.append(f'line {row.line}: {row.serial} is not an asset on '
+                     'these sites')
+    for doubt in plan.ambiguous:
+        notes.append(f'line {doubt.row.line}: {doubt.why}')
     notes.extend(read.problems)
     for p in plan.already_so:
         notes.append(f'line {p.line}: {p.serial} already says what Merit '
@@ -600,14 +635,18 @@ def _draw_plan(state: Dict):
         f'<span class="ndt-panel-note">{plan.change_count:,} change'
         f'{"" if plan.change_count == 1 else "s"} on {n:,} asset'
         f'{"" if n == 1 else "s"}</span></div>'
-        f'<p class="bi-sentence" style="padding:12px 16px 0">'
+        f'<p class="bi-sentence" style="padding:12px 16px">'
         f'{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
-        '<div class="bi-scroll">' + ''.join(lines)
-        + ('' if lines else '<div class="bi-none">Nothing on the sheet '
-                            'changes anything.</div>')
+        + ('<div class="ba-head"><span>Serial</span><span>Site</span>'
+           '<span>Field</span><span>Now</span><span>Becomes</span></div>'
+           if lines else '')
+        + '<div class="bi-scroll">' + ''.join(lines)
+        + ('' if lines else '<div class="bi-none"><b>Nothing on the sheet '
+                            'changes anything</b>Every cell already says '
+                            'what Merit holds.</div>')
         + '</div>'
-        + (('<div class="ba-notes"><div class="bi-refused-head" '
-            'style="color:var(--caution)">Not used</div>' + ''.join(
+        + (('<div class="ba-notes"><div class="ba-notes-head">Not used, and '
+            'why</div>' + ''.join(
                 f'<div>{html.escape(w)}</div>' for w in notes) + '</div>')
            if notes else '')
         + '<div class="bi-bar"><span class="bi-big">' + f'{n:,}' + '</span>'

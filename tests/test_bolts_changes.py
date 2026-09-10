@@ -36,14 +36,40 @@ def test_serials_match_spaces_and_case_aside():
     assert [r.serial for r in plan.unmatched] == ['NE 99-99']
 
 
-def test_a_serial_on_two_sites_cannot_be_edited_by_serial():
-    """The plan says so rather than picking one."""
+def test_a_serial_naming_two_assets_on_one_site_says_that():
+    """
+    The message used to say "on more than one site", which was a guess about
+    the cause rather than the fact, and it was wrong the first time somebody
+    met it: two assets, one site.
+    """
+    twin = copy.deepcopy(rows()[0])
+    twin['id'] = 'other'
+    plan = changes.match([Row(2, 'NE 42-12', {'rfid': 'X'})], rows() + [twin])
+    assert plan.matched == []
+    doubt = plan.ambiguous[0]
+    assert doubt.row.serial == 'NE 42-12'
+    assert doubt.why == ('NE 42-12 is the serial of 2 assets, all on Diamond '
+                         'BlackRhino - Offshore. A sheet keyed by serial '
+                         'cannot say which one, so this row is left alone.')
+
+
+def test_a_serial_naming_assets_on_two_sites_names_both():
     twin = copy.deepcopy(rows()[0])
     twin['id'] = 'other'
     twin['rig'] = {'id': 'c220e420', 'name': 'Diamond BlackRhino - Onshore'}
     plan = changes.match([Row(2, 'NE 42-12', {'rfid': 'X'})], rows() + [twin])
-    assert plan.matched == []
-    assert [r.serial for r in plan.ambiguous] == ['NE 42-12']
+    assert plan.ambiguous[0].why == (
+        'NE 42-12 is the serial of 2 assets, on Diamond BlackRhino - '
+        'Offshore and Diamond BlackRhino - Onshore. A sheet keyed by serial '
+        'cannot say which one, so this row is left alone.')
+
+
+def test_the_index_keeps_every_asset_a_serial_names():
+    twin = copy.deepcopy(rows()[0])
+    twin['id'] = 'other'
+    by = changes.index(rows() + [twin])
+    assert len(by['NE42-12']) == 2
+    assert len(by['NE25-15']) == 1
 
 
 # -- diffing ------------------------------------------------------------------
@@ -91,6 +117,15 @@ def test_the_sentence_says_changes_assets_fields_and_what_was_not_used():
                            'Diamond BlackRhino - Offshore.')
     assert '1 row already say what Merit holds' in said
     assert '1 serial on the sheet is not on these sites' in said
+
+
+def test_the_sentence_says_a_doubtful_serial_as_a_fact_about_assets():
+    twin = copy.deepcopy(rows()[0])
+    twin['id'] = 'other'
+    plan = changes.match([Row(2, 'NE 42-12', {'rfid': 'X'})], rows() + [twin])
+    said = changes.sentence(plan, ['A'])
+    assert '1 serial names more than one asset and cannot be used' in said
+    assert 'more than one site' not in said
 
 
 # -- the check after ----------------------------------------------------------

@@ -200,23 +200,99 @@ CSS = """<style>
 .bi-done-head b { font-size: .95rem; }
 .bi-done-head span { font-size: .76rem; color: var(--text-muted); }
 
-/* The mode switch above the columns, and the assets mode's own parts:
-   the sheet buttons, the rules, the change list. */
-.bi-modes { display: flex; gap: 6px; margin-bottom: 14px; }
+/* The switch between the two things this page does. One control, not two
+   buttons: they are two views of one page, and a segmented control is what
+   says so. */
+.bi-modes { margin-bottom: 16px; }
+.bi-switch {
+  display: inline-flex; border: 1px solid var(--border-strong);
+  border-radius: 7px; overflow: hidden; background: var(--surface);
+}
+.bi-mode {
+  border: 0; background: none; padding: 7px 18px; font-family: inherit;
+  font-size: .82rem; font-weight: 560; color: var(--text-muted);
+  cursor: pointer; white-space: nowrap;
+}
+.bi-mode + .bi-mode { border-left: 1px solid var(--border); }
+.bi-mode:hover { background: var(--surface-sunken); color: var(--text); }
+.bi-mode.on { background: var(--accent); color: #fff; }
+.bi-mode.on:hover { background: var(--accent); color: #fff; }
+
+/* The sheet card: three numbered steps, like the rail on the NDT page. */
+.ba-step { display: flex; gap: 11px; align-items: flex-start; }
+.ba-step + .ba-step { margin-top: 16px; padding-top: 15px;
+                      border-top: 1px solid var(--border); }
+.ba-step-body { min-width: 0; flex: 1; }
+.ba-step-name { font-size: .82rem; font-weight: 620; margin-bottom: 8px; }
 .ba-acts { display: flex; gap: 6px; flex-wrap: wrap; }
-.ba-rules { margin-top: 12px; font-size: .74rem; color: var(--text-muted);
-            line-height: 1.6; }
-.ba-rules b { color: var(--text); }
-.ba-change { display: grid; grid-template-columns: 130px 130px minmax(0, 1fr);
-             gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border);
-             font-size: .78rem; align-items: start; }
-.ba-change .s { font-family: ui-monospace, "SF Mono", Consolas, monospace;
-                font-weight: 600; }
-.ba-change .w { color: var(--text-faint); overflow: hidden;
-                text-overflow: ellipsis; white-space: nowrap; }
-.ba-change .c { line-height: 1.5; }
-.ba-notes { padding: 10px 16px; font-size: .76rem; color: var(--text-muted);
-            line-height: 1.6; border-top: 1px solid var(--border); }
+.ba-rules { font-size: .75rem; color: var(--text-muted); line-height: 1.7; }
+.ba-rules b { color: var(--text); font-weight: 600; }
+
+/* What came of the sheet: its name, then a fact a line. */
+.ba-sheet {
+  margin-top: 10px; padding: 9px 11px; border-radius: 6px;
+  background: var(--surface-sunken); border: 1px solid var(--border);
+  font-size: .74rem; color: var(--text-muted); line-height: 1.55;
+}
+.ba-sheet b { display: block; color: var(--text); font-size: .78rem;
+              margin-bottom: 3px;
+              font-family: ui-monospace, "SF Mono", Consolas, monospace; }
+.ba-sheet span { display: block; }
+.ba-sheet.bad { border-color: var(--critical); background: #fbf1f0;
+                color: var(--critical); }
+.ba-sheet.bad b { color: var(--critical); }
+
+/* The changes: one line each, a table like the rows opposite. */
+.ba-head, .ba-change {
+  display: grid; align-items: baseline; padding: 0 16px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr)
+    minmax(0, 1.3fr) minmax(0, 1.3fr);
+  gap: 12px;
+}
+.ba-head {
+  background: var(--surface-sunken);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-strong);
+  padding-top: 7px; padding-bottom: 7px;
+  font-size: .64rem; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.ba-change {
+  padding-top: 7px; padding-bottom: 7px; font-size: .78rem;
+  border-bottom: 1px solid var(--border);
+}
+.ba-change.same { border-top: 0; padding-top: 0; margin-top: -3px; }
+.ba-change:hover { background: var(--surface-sunken); }
+.ba-change .s {
+  font-family: ui-monospace, "SF Mono", Consolas, monospace; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ba-change .w, .ba-change .f {
+  color: var(--text-muted); overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ba-change .was {
+  color: var(--text-faint); overflow-wrap: anywhere;
+}
+.ba-change .now {
+  color: var(--text); font-weight: 600; overflow-wrap: anywhere;
+}
+.ba-change .now::before {
+  content: '\2192'; color: var(--text-faint); font-weight: 400;
+  margin-right: 6px;
+}
+
+/* What the sheet asked for and could not have. Amber, because none of it
+   is an error: it is the sheet saying more than Merit can answer. */
+.ba-notes {
+  padding: 11px 16px 13px; border-top: 1px solid var(--border);
+  background: #fdfbf5; font-size: .76rem; color: var(--text-muted);
+  line-height: 1.6;
+}
+.ba-notes-head {
+  font-size: .64rem; font-weight: 650; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--caution); margin-bottom: 5px;
+}
 
 /* The typed gate in the dialog. */
 .bi-typed { font-size: .75rem; margin-top: 7px; color: var(--text-muted); }

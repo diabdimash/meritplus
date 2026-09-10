@@ -178,8 +178,7 @@ def create_bolts_page():
     _draw_right(state)
 
 
-MODES = (('inspections', 'Inspections: find and delete'),
-         ('assets', 'Assets: edit from a sheet'))
+MODES = (('inspections', 'Inspections'), ('assets', 'Assets'))
 
 
 def _draw_modes(state: Dict):
@@ -189,9 +188,10 @@ def _draw_modes(state: Dict):
     spot.clear()
     mode = state.get('mode') or 'inspections'
     with spot:
-        ui.html(''.join(
-            f'<button type="button" class="ndt-only{" on" if key == mode else ""}" '
-            f'data-bi-mode="{key}">{label}</button>' for key, label in MODES))
+        ui.html('<div class="bi-switch">' + ''.join(
+            f'<button type="button" class="bi-mode'
+            f'{" on" if key == mode else ""}" data-bi-mode="{key}">{label}'
+            '</button>' for key, label in MODES) + '</div>')
 
 
 def _mode(state: Dict, which):
