@@ -90,3 +90,24 @@ def test_no_stylesheet_caps_a_card_at_a_page_width():
             if int(hit.group(1)) < 2200:          # .nicegui-content's own guard
                 guilty.append(f'{sheet}: {hit.group(0)}')
     assert not guilty, f"page-sized caps outside .page-width: {guilty}"
+
+
+# -- the sidebar asks the browser nothing ----------------------------------
+
+def test_the_drawer_is_given_a_value_so_it_never_probes_the_browser():
+    """
+    A drawer built with no `value` has an unknown open state, so NiceGUI
+    asks the browser for it as soon as the websocket connects, allowing one
+    second flat. A reply that comes late raises TimeoutError in a task
+    nobody awaits, and the whole traceback lands in the log -- in
+    production, where the probe fires again on every reconnect and a
+    reconnect is when the browser is busiest.
+
+    Nothing in the shell toggles the drawer, so the answer was never used.
+    `show-if-above` is what decides whether it shows, and it stays.
+    """
+    source = pathlib.Path('ui/layout.py').read_text(encoding='utf-8')
+    call = source[source.index('ui.left_drawer('):]
+    call = call[:call.index('.classes(')]
+    assert 'value=False' in call, 'an unset value costs a round trip on connect'
+    assert 'show-if-above' in call, 'and the drawer still shows on a wide page'

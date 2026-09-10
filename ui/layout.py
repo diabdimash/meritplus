@@ -55,7 +55,26 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
         except Exception:
             current = None
 
-    with ui.left_drawer(fixed=True, bordered=False, elevated=False) \
+    # `value=False`, not the default `None`. Left as None, NiceGUI treats
+    # the drawer's open state as unknown and asks the browser for it the
+    # moment the websocket connects -- run_javascript, with a hardcoded
+    # one second to answer. A reply that arrives late raises TimeoutError
+    # inside a task nobody awaits, and NiceGUI prints the traceback:
+    #
+    #     TimeoutError: JavaScript did not respond within 1.0 s
+    #       ... nicegui/elements/drawer.py, line 59, in _request_value
+    #
+    # Late is easy in production. The probe fires again on every
+    # reconnect, and a reconnect is when the browser is busiest: restoring
+    # a page, or sitting behind a long read of Merit's.
+    #
+    # Nothing here toggles the drawer, so its state is not worth a round
+    # trip. `show-if-above` below is what decides whether it shows: open
+    # above Quasar's 1024px breakpoint, closed under it. That is what the
+    # browser would have answered anyway, so saying it here changes
+    # nothing on screen and removes the question.
+    with ui.left_drawer(value=False, fixed=True, bordered=False,
+                        elevated=False) \
             .props('width=248 :mini=false persistent show-if-above') \
             .classes('app-sidebar').style('padding: 0;'):
         with ui.element('div').classes('app-brand'):
