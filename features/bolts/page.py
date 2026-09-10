@@ -33,11 +33,11 @@ from nicegui import ui
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.bolts import finder
+from features.bolts import finder, look
 from ui.layout import app_shell, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
-ACCENT = '#7a6a2c'
+ACCENT = look.ACCENT
 
 #: The kind picker. Keyed by string because a select's value is one, with
 #: '' for both kinds; the code is in the label so it is never hidden.
@@ -59,6 +59,7 @@ def create_bolts_page():
 
     state: Dict = {'found': [], 'whole': False, 'trouble': '', 'undated': 0,
                    'asked': {}, 'busy': '', 'stop': False, 'done': []}
+    ui.add_head_html(look.CSS)
 
     with ui.element('div').classes('page-width w-full'):
         with ui.element('div').classes('panel w-full'):
@@ -210,7 +211,7 @@ def _draw(state: Dict):
         asked = state.get('asked') or {}
         found: List[finder.Found] = state.get('found') or []
         if state['busy'] == 'finding':
-            ui.html('<div class="ndt-busy"><span class="ndt-spinner"></span>'
+            ui.html('<div class="bi-busy"><span class="bi-spinner"></span>'
                     '<span>Asking Merit for every bolt and insert inspection '
                     'on those sites...</span></div>')
             return
@@ -221,14 +222,14 @@ def _draw(state: Dict):
 
         ui.label(finder.sentence(found, asked['names'], asked['since'],
                                  asked['until'], asked['asset'])) \
-            .style('font-weight: 650')
+            .classes('bi-sentence')
         if state['undated']:
             ui.label(f'{state["undated"]} had no inspection date and are '
                      'left out: a range is a decision about dates.') \
                 .classes('form-hint')
 
         if not state['whole']:
-            ui.html('<div class="status status-critical">'
+            ui.html('<div class="bi-short">'
                     + html.escape(state['trouble'] or
                                   'Merit did not confirm this is every row.')
                     + ' The list may be short, so deleting is off: deleting '
@@ -240,7 +241,7 @@ def _draw(state: Dict):
             _table(found)
 
         if state['busy'] == 'deleting':
-            state['progress'] = ui.label('').style('font-weight: 600')
+            state['progress'] = ui.label('').classes('bi-progress')
             ui.button('Stop', on_click=lambda: state.update(stop=True)) \
                 .props('outline no-caps dense')
         elif state['done']:
@@ -248,8 +249,7 @@ def _draw(state: Dict):
         elif found and state['whole']:
             ui.button(f'Delete these {len(found)}...',
                       on_click=lambda: _confirm(state)) \
-                .props('unelevated no-caps') \
-                .style('background: #a32b23; color: white; margin-top: 10px')
+                .props('unelevated no-caps').classes('bi-delete')
 
 
 def _counts(found: List[finder.Found]):
@@ -259,8 +259,8 @@ def _counts(found: List[finder.Found]):
         counts = finder.by(found, what)
         said = ', '.join(f'{n} {name}' for name, n in counts.items())
         parts.append(f'<b>{html.escape(head)}:</b> {html.escape(said)}')
-    ui.html('<div class="form-hint" style="margin: 6px 0 10px">'
-            + ' &nbsp;·&nbsp; '.join(parts) + '</div>')
+    ui.html('<div class="bi-counts">' + ' &nbsp;·&nbsp; '.join(parts)
+            + '</div>')
 
 
 def _table(found: List[finder.Found]):
@@ -270,15 +270,18 @@ def _table(found: List[finder.Found]):
     rows = []
     for one in found[:SHOWN]:
         when = one.when.strftime('%d %b %Y') if one.when else 'undated'
-        rows.append(
-            '<tr>' + ''.join(f'<td>{html.escape(cell)}</td>' for cell in (
-                when, one.site, one.serial, one.rfid, one.asset, one.kind,
-                one.status.title(), one.created_by)) + '</tr>')
+        cells = ((when, ''), (one.site, ''), (one.serial, 'serial'),
+                 (one.rfid, 'rfid'), (one.asset, ''), (one.kind, ''),
+                 (one.status.title(), ''), (one.created_by, ''))
+        rows.append('<tr>' + ''.join(
+            f'<td class="{cls}">{html.escape(text)}</td>' if cls
+            else f'<td>{html.escape(text)}</td>'
+            for text, cls in cells) + '</tr>')
     more = len(found) - SHOWN
-    ui.html('<div style="overflow-x:auto"><table class="ndt-plain">'
+    ui.html('<div class="bi-scroll"><table class="bi-table">'
             f'<thead>{head}</thead><tbody>{"".join(rows)}</tbody></table>'
-            + (f'<p class="form-hint">and {more} more, all of which are '
-               'in the count above.</p>' if more > 0 else '')
+            + (f'<p class="bi-more">and {more} more, all of which are in '
+               'the count above.</p>' if more > 0 else '')
             + '</div>')
 
 
@@ -294,7 +297,7 @@ def _outcome(state: Dict):
         said += ', then stopped'
     ui.html(f'<div class="status status-{tone}">{html.escape(said)}.</div>')
     if bad:
-        ui.html('<ul class="ndt-where-files">' + ''.join(
+        ui.html('<ul class="bi-refused">' + ''.join(
             f'<li>{html.escape(one.serial or one.id)}: {html.escape(why)}</li>'
             for one, _ok, why in bad) + '</ul>')
 
@@ -306,9 +309,8 @@ def _confirm(state: Dict):
     if not found or not state['whole'] or state['busy']:
         return
     asked = state['asked']
-    with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
-        ui.label('Delete these inspections?') \
-            .style('font-weight: 700; font-size: 1rem')
+    with ui.dialog() as dialog, ui.element('div').classes('bi-dlg'):
+        ui.label('Delete these inspections?').classes('bi-dlg-title')
         ui.label(finder.sentence(found, asked['names'], asked['since'],
                                  asked['until'], asked['asset']))
         ui.label('This cannot be undone. Type the number to confirm.') \
@@ -320,8 +322,7 @@ def _confirm(state: Dict):
             go = ui.button(f'Delete {len(found)}',
                            on_click=lambda: (dialog.close(),
                                              _delete_all(state))) \
-                .props('unelevated no-caps') \
-                .style('background: #a32b23; color: white')
+                .props('unelevated no-caps').classes('bi-delete')
             go.disable()
             typed.on_value_change(
                 lambda e: go.enable()

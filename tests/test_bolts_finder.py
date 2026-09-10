@@ -143,3 +143,25 @@ def test_the_sentence_says_both_kinds_and_no_range_plainly():
         '2 bolt and insert inspections on A, B, whenever inspected.'
     assert 'inspected from 01 Jan 2024.' in finder.sentence(
         found, ['A'], datetime(2024, 1, 1), None, None)
+
+
+# -- the page carries what it wears ------------------------------------------
+
+def test_every_class_the_page_draws_is_in_its_own_stylesheet():
+    """
+    The page first borrowed class names from the NDT tool's stylesheet
+    without loading it, so the busy line, the dialog and the table were
+    unstyled on the real page. Features must not import each other, so
+    what this page needs it carries.
+    """
+    import inspect
+    import re
+    from features.bolts import look, page
+    source = inspect.getsource(page)
+    assert 'ndt-' not in source
+    worn = set(re.findall(r'class="(bi-[a-z-]+)', source)) | \
+        set(re.findall(r"classes\('(bi-[a-z-]+)", source))
+    assert worn, 'the page wears something'
+    for name in worn:
+        assert f'.{name}' in look.CSS, name
+    assert 'ui.add_head_html(look.CSS)' in source
