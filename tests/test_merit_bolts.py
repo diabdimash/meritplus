@@ -108,13 +108,31 @@ def test_the_search_is_shaped_as_merit_sends_it(client):
     assert body['sortDir'] == 'asc' and body['page'] == 1
     assert body['filters'] == {
         'state': [], 'status': [], 'type': [], 'submittedAfter': None,
-        'siteids': [SITE], 'assettype': 0}
+        'siteids': [SITE], 'assettype': None}
 
 
-def test_both_kinds_is_asked_as_no_kind(client):
+def test_the_kind_is_never_asked_of_merit(client):
+    """
+    Every capture of Merit's own screen sends null for `assettype`; sent a
+    0 it answered 500 three times. Both kinds are fetched and the kind is
+    chosen from what came back.
+    """
     client.reply = Reply(body={'inspections': [], 'total': 0})
-    client.search_bolt_inspections([SITE])
+    client.search_bolt_inspections([SITE], asset_type=0)
     assert client.sent[0]['json']['filters']['assettype'] is None
+
+
+def test_a_refused_search_says_so_rather_than_finding_nothing(client):
+    """
+    A search that is refused and one that finds nothing both come back as
+    no rows. The page said "0 found, not confirmed whole" over three 500s.
+    """
+    client.reply = Reply(code=500, body={'error': 'boom'})
+    rows = client.search_bolt_inspections([SITE])
+    assert rows == []
+    reading = client.last_reading
+    assert reading.complete is False
+    assert 'Merit answered 500' in reading.trouble
 
 
 def test_the_rows_come_back_and_the_reading_says_it_is_whole(client):
@@ -180,3 +198,36 @@ def test_a_500_on_delete_is_a_refusal_not_silence(client):
     ok, said = client.delete_bolt_inspection('x')
     assert ok is False
     assert 'Merit returned 500' in said
+
+
+def test_the_retry_loop_quotes_merits_error_body(caplog):
+    """
+    Three bare "500, attempt n/3" lines said a search was refused and
+    nothing about why, and the body that would have said was thrown away.
+    """
+    import logging
+    from core import api_client
+
+    api = MeritAPIClient.__new__(MeritAPIClient)
+    api.base_url = 'https://merit.example'
+    api.auth = SimpleNamespace(get_session_headers=lambda: {}, cookies={})
+    api._local = SimpleNamespace(asking=None, session=None)
+    api.timing = _NoTiming()
+
+    class Answered:
+        status_code = 500
+        text = '{"error":"assettype must be a string"}'
+        content = text.encode()
+        headers = {}
+
+    api._session = lambda: SimpleNamespace(request=lambda **kw: Answered())
+    slept = api_client.time.sleep
+    api_client.time.sleep = lambda s: None
+    try:
+        with caplog.at_level(logging.WARNING, logger='RiserSuite'):
+            api._make_request('POST', 'https://merit.example/x', json={},
+                              retries=2)
+    finally:
+        api_client.time.sleep = slept
+    said = [r.getMessage() for r in caplog.records]
+    assert any('assettype must be a string' in m for m in said)

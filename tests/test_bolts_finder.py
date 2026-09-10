@@ -53,6 +53,26 @@ def test_the_full_record_spells_the_same_things_differently():
     assert one.asset_type == 0
 
 
+def test_the_kind_codes_are_merits_own():
+    """Pinned against the catalog so the two cannot drift."""
+    from domain import catalog
+    assert catalog.name_of('AssetTypes', finder.BOLT) == 'Bolt'
+    assert catalog.name_of('AssetTypes', finder.INSERT) == 'Insert'
+    assert finder.asset_name(finder.INSERT) == 'Insert'
+
+
+def test_the_kind_is_chosen_from_what_came_back():
+    """Merit is asked for both kinds; the choice is made here."""
+    row = json.loads(json.dumps(rows()[1]))
+    row['boltInsert']['assetType'] = finder.INSERT
+    found = finder.read_all([rows()[0], row])
+    assert [f.serial for f in finder.of_kind(found, finder.BOLT)] == \
+        ['PE 42-015']
+    assert [f.serial for f in finder.of_kind(found, finder.INSERT)] == \
+        ['PE 30-018']
+    assert len(finder.of_kind(found, None)) == 2
+
+
 def test_an_unknown_kind_is_said_by_its_code():
     """A wrong word cannot hide a wrong choice if the code is beside it."""
     row = json.loads(json.dumps(rows()[0]))

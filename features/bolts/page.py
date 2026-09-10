@@ -173,7 +173,7 @@ def _find(state: Dict, form: Dict):
                 lambda: api.search_bolt_inspections(asked['sites'],
                                                     asked['asset']))
             reading = api.last_reading
-            every = finder.read_all(rows)
+            every = finder.of_kind(finder.read_all(rows), asked['asset'])
             state['found'] = finder.within(every, asked['since'],
                                            asked['until'])
             state['undated'] = len(finder.undated(every))
@@ -181,7 +181,12 @@ def _find(state: Dict, form: Dict):
             state['whole'] = bool(reading and reading.complete)
             state['trouble'] = (reading.trouble if reading and
                                 not reading.complete else '')
-            _status(form, f'{len(state["found"])} found.', 'positive')
+            if not rows and reading and reading.trouble:
+                # Refused, not empty. "0 found" over a search Merit would
+                # not answer is the wrong kind of quiet.
+                _status(form, reading.trouble, 'critical')
+            else:
+                _status(form, f'{len(state["found"])} found.', 'positive')
         except Exception as exc:                              # noqa: BLE001
             logger.error(f'Bolt inspection search failed: {exc}')
             state['found'], state['whole'] = [], False

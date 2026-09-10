@@ -12,12 +12,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional
 
-#: Merit's asset-type codes. Only 0 has been seen, on a capture whose serials
-#: read like bolts (PE 42-015); 1 is taken to be the other kind. The code is
-#: shown beside the name on screen, so a wrong word cannot hide a wrong choice
-#: from the person about to delete by it.
+from domain import catalog
+
+#: Merit's asset-type codes, from its AssetTypes catalog: 0 is Bolt, 1 is
+#: Insert. Repeated here so this module reads on its own, and pinned by a
+#: test against the catalog so the two cannot drift.
 BOLT, INSERT = 0, 1
-ASSET_NAMES = {BOLT: 'Bolt', INSERT: 'Insert'}
+
+
+def asset_name(code: Optional[int]) -> str:
+    """The kind as Merit names it, with the code where Merit has no name."""
+    if code is None:
+        return 'unknown kind'
+    return catalog.name_of('AssetTypes', code) or f'kind {code}'
 
 
 @dataclass(frozen=True)
@@ -38,12 +45,8 @@ class Found:
 
     @property
     def asset(self) -> str:
-        """The kind of thing inspected, as a word, with the code where the
-        word is not certain."""
-        if self.asset_type is None:
-            return 'unknown kind'
-        name = ASSET_NAMES.get(self.asset_type)
-        return name if name else f'kind {self.asset_type}'
+        """The kind of thing inspected, as Merit names it."""
+        return asset_name(self.asset_type)
 
 
 def read(row: Dict) -> Optional[Found]:
@@ -110,6 +113,22 @@ def within(found: Iterable[Found], since: Optional[datetime],
     return out
 
 
+def of_kind(found: Iterable[Found],
+            asset_type: Optional[int]) -> List[Found]:
+    """
+    The ones of this kind, or all of them for None.
+
+    Done here rather than asked of Merit. Its search takes an `assettype`
+    filter, and every capture of its own screen sends null there; sent a 0
+    it answered 500 three times and said nothing this tool kept. Both kinds
+    are fetched and the kind is chosen from what came back, which costs the
+    inserts on a bolt run and cannot be refused.
+    """
+    if asset_type is None:
+        return list(found)
+    return [one for one in found if one.asset_type == asset_type]
+
+
 def undated(found: Iterable[Found]) -> List[Found]:
     return [one for one in found if one.when is None]
 
@@ -137,8 +156,7 @@ def sentence(found: List[Found], site_names: List[str],
     if asset_type is None:
         which = 'bolt and insert inspections'
     else:
-        which = (ASSET_NAMES.get(asset_type, f'kind {asset_type}').lower()
-                 + ' inspections')
+        which = asset_name(asset_type).lower() + ' inspections'
     where = ', '.join(site_names) if site_names else 'no site'
     if since and until:
         span = f' inspected between {since:%d %b %Y} and {until:%d %b %Y}'

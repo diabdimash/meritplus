@@ -441,6 +441,16 @@
         "Name": "Out of System"
       }
     ],
+    "AssetTypes": [
+        {
+            "ID": 0,
+            "Name": "Bolt"
+        },
+        {
+            "ID": 1,
+            "Name": "Insert"
+        }
+    ],
     "DocumentTypes": [
       {
         "ID": 0,

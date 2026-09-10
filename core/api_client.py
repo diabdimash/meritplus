@@ -316,6 +316,10 @@ class MeritAPIClient:
         #: caller can ask "was that everything?" after the fact, which a bare
         #: list of rows can never answer.
         self._last_reading: Optional[Reading] = None
+        #: Why the last search failed outright, if it did. A search that is
+        #: refused and one that finds nothing both come back as no rows, and
+        #: only this tells them apart.
+        self._last_failure: str = ''
         #: One HTTP session per thread. `requests.Session` is not promised
         #: to be thread-safe, and reads now fan out across a pool. Nothing is
         #: lost by giving each thread its own: every request already carries
@@ -833,8 +837,15 @@ class MeritAPIClient:
                         f"{(response.text or '')[:400]}")
                     return response
 
-                # Server error - retry
-                logger.warning(f"Server error {response.status_code}, attempt {attempt + 1}/{tries}")
+                # Server error - retry. Merit's own words go in the log:
+                # three bare "500, attempt n/3" lines said a search was
+                # refused and nothing about why, and the body that would
+                # have said was thrown away each time.
+                logger.warning(
+                    f"Server error {response.status_code}, attempt "
+                    f"{attempt + 1}/{tries}"
+                    + (f": {(response.text or '')[:300]}"
+                       if getattr(response, 'text', '') else ''))
                 
             except requests.exceptions.Timeout:
                 logger.warning(f"Request timeout, attempt {attempt + 1}/{tries}")
@@ -944,8 +955,12 @@ class MeritAPIClient:
         the site clean. Any shortfall is on `shortfalls` afterwards and the
         caller is expected to look before acting.
 
-        `asset_type` is Merit's own code, sent as it was captured off its
-        screen; None asks for both kinds.
+        Both kinds, always. The search has an `assettype` filter and every
+        capture of Merit's own screen sends null there; sent a 0 it answered
+        500 three times. The kind is chosen from what comes back, in
+        `finder.of_kind`, which costs the inserts on a bolt run and cannot
+        be refused. `asset_type` is kept on the signature for the day the
+        filter's shape is known, and ignored until then.
         """
         payload = {
             "term": "",
@@ -959,7 +974,7 @@ class MeritAPIClient:
                 "type": [],
                 "submittedAfter": None,
                 "siteids": list(site_ids),
-                "assettype": asset_type,
+                "assettype": None,
             },
         }
         return self._kept(self._pages('searchBoltsAndInsertsInspections',
@@ -1386,8 +1401,11 @@ class MeritAPIClient:
             return Reading(rows, total, True)
         if total is None:
             # Nothing to page towards. One page is all that can be had, and
-            # it is not called complete.
+            # it is not called complete. A search that was refused looks the
+            # same from here -- no rows, no total -- and is a different
+            # thing to tell somebody, so its reason is carried instead.
             return Reading(rows, None, False,
+                           self._last_failure or
                            f'{endpoint} sent no total, so this cannot be '
                            f'checked for completeness')
 
@@ -1491,13 +1509,16 @@ class MeritAPIClient:
         beside a total. Written once so a new one is a name and a key rather
         than another copy of the error handling.
         """
+        self._last_failure = ''
         try:
             response = self._make_request(
                 'POST', f"{self.base_url}/{endpoint}", json=payload)
             if not response or response.status_code != 200:
-                logger.error(f"{endpoint} failed: "
-                             f"{response.status_code if response else 'no response'}")
+                why = (f'Merit answered {response.status_code}' if response
+                       else 'Merit did not answer')
+                logger.error(f"{endpoint} failed: {why}")
                 self._last_total = None
+                self._last_failure = f'{endpoint} failed: {why}.'
                 return []
 
             body = response.json() or {}
@@ -1525,6 +1546,7 @@ class MeritAPIClient:
         except Exception as exc:
             logger.error(f"Error in {endpoint}: {exc}")
             self._last_total = None
+            self._last_failure = f'{endpoint} failed: {exc}'
             return []
 
     def get_sites(self) -> List[Dict]:
