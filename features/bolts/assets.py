@@ -137,9 +137,17 @@ def fresh() -> Dict:
 
 # ------------------------------------------------------------------ building
 
-def build(state: Dict):
-    """The two columns of the assets mode, drawn once. Hidden until chosen."""
+def build(state: Dict, told=None):
+    """
+    The two columns of the assets mode, drawn once. Hidden until chosen.
+
+    `told` is called whenever this half's Start over may want to appear or
+    go. The button lives on the page's switch row, and this module cannot
+    draw it: features do not import each other, and neither do the two
+    halves of one page.
+    """
     a = state['assets'] = fresh()
+    a['told'] = told
     with ui.element('div').classes('bi-cols') as cols:
         with ui.element('div').classes('bi-col'):
             with ui.element('div').classes('panel w-full'):
@@ -226,6 +234,18 @@ def _sites_changed(state: Dict, chosen: List[str]):
     a['plan'] = None
     _draw_read(state)
     _draw_right(state)
+    _told(state)
+    # A sheet already in hand and sites just chosen: read them, rather than
+    # sit waiting for a button nobody knows is waiting to be pressed.
+    if chosen and a['sheet'] is not None and a['sheet'].ok and not a['busy']:
+        _read(state)
+
+
+def _told(state: Dict):
+    """Tell the page this half has started, or started over."""
+    told = (state.get('assets') or {}).get('told')
+    if told is not None:
+        told()
 
 
 def _site_names(a: Dict) -> List[str]:
@@ -274,7 +294,7 @@ def _read(state: Dict):
         _draw_read(state)
         _draw_sheet_box(state)
         _draw_right(state)
-        _draw_over(state)
+        _told(state)
 
     asyncio.create_task(go())
 
@@ -306,7 +326,14 @@ def _sheet(state: Dict, said):
     a['sheet_name'] = str(said.get('name') or 'the sheet')
     a['plan'] = None
     a['outcome'] = None
+    a['left_out'] = set()
     _draw_sheet_box(state)
+    if a['sheet'].ok and not a['read'] and a['sites'] and not a['busy']:
+        # Nothing can be said about a sheet until the assets are read, and a
+        # sheet arriving is somebody asking for that. Reading changes
+        # nothing, so it does not wait to be asked twice.
+        _read(state)
+        return
     if a['sheet'].ok and a['read']:
         a['busy'] = 'planning'
         _draw_right(state)
@@ -511,7 +538,7 @@ def reset(state: Dict):
     """Start over, from the switch's own row."""
     a = state['assets']
     held = {k: a.get(k) for k in ('picker', 'right', 'read_el', 'sheet_el',
-                                  'scope_note', 'sheet_note')}
+                                  'scope_note', 'sheet_note', 'told')}
     a.clear()
     a.update(fresh())
     a.update(held)
@@ -538,18 +565,24 @@ def _draw_read(state: Dict):
     box.clear()
     n = len(a['sites'])
     with box:
+        waiting = a['sheet'] is not None and a['sheet'].ok and not a['read']
         if a['busy'] == 'reading':
             words = 'Reading every asset on the chosen sites...'
         elif not n:
-            words = 'Choose a site first.'
+            words = ('A sheet is in hand. Choose a site and the assets are '
+                     'read.' if waiting else 'Choose a site first.')
         elif a['read']:
             words = (f'{len(a["rows"]):,} assets read. Reading changes '
                      'nothing.')
         else:
             words = 'Reading changes nothing.'
-        ui.html(f'<button type="button" class="ndt-top-btn go bi-find" '
+        label = ('Reading the assets...' if a['busy'] == 'reading' else
+                 'Read again' if a['read'] else 'Read the assets')
+        ui.html(f'<button type="button" class="ndt-top-btn go bi-find'
+                f'{" busy" if a["busy"] == "reading" else ""}" '
                 f'data-ba-read{" disabled" if not n or a["busy"] else ""}>'
-                + ('Read again' if a['read'] else 'Read the assets')
+                + (('<span class="ndt-spinner"></span>'
+                    if a['busy'] == 'reading' else '') + label)
                 + f'</button><div class="bi-precount">{html.escape(words)}'
                 '</div>')
     note = a.get('scope_note')

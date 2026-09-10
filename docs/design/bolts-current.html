@@ -1089,7 +1089,16 @@ body, .q-page, .nicegui-content {
   font-family: ui-monospace, "SF Mono", Consolas, monospace; outline: none;
 }
 .bi-serial:focus { border-color: var(--accent); }
-.bi-find { width: 100%; height: 38px; font-size: .85rem; font-weight: 560; }
+.bi-find { width: 100%; height: 38px; font-size: .85rem; font-weight: 560;
+           display: inline-flex; align-items: center; justify-content: center;
+           gap: 9px; }
+/* Reading, and saying so on the button itself. Somebody who loads a sheet
+   without reading the assets first has nowhere else to learn that the
+   reading has begun. */
+.bi-find.busy { background: var(--surface-sunken) !important;
+                border-color: var(--border-strong) !important;
+                color: var(--text-muted) !important; cursor: default; }
+.bi-find .ndt-spinner { border-top-color: var(--accent); }
 .bi-precount { font-size: .74rem; color: var(--text-muted); line-height: 1.5;
                text-align: center; margin-top: 6px; }
 
@@ -1210,12 +1219,16 @@ body, .q-page, .nicegui-content {
 .bi-refusal .w { color: var(--text-muted); }
 .bi-mark { width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
            align-items: center; justify-content: center; font-weight: 700;
-           color: #fff; background: var(--positive); flex: none; }
+           font-size: 1rem; line-height: 1; color: #fff;
+           background: var(--positive); flex: none; }
 .bi-mark.bad { background: var(--critical); }
 .bi-done-head { display: flex; align-items: center; gap: 12px;
                 padding: 14px 16px; }
 .bi-done-head b { font-size: .95rem; }
-.bi-done-head span { font-size: .76rem; color: var(--text-muted); }
+/* The sub-line only. Written as `.bi-done-head span` this reached the mark
+   as well, and outranked it: the tick came out grey on green, which is the
+   one thing in that block nobody could read. */
+.bi-done-head > div span { font-size: .76rem; color: var(--text-muted); }
 
 /* The switch between the two things this page does. One control, not two
    buttons: they are two views of one page, and a segmented control is what
@@ -1230,12 +1243,16 @@ body, .q-page, .nicegui-content {
 }
 /* The same width, both of them. Two words of different lengths made one
    half of the switch look like the smaller thing to do, which is not what
-   is meant by either. */
+   is meant by either. Sized against Start over beside it: one row, three
+   controls, one height. */
 .bi-mode {
-  border: 0; background: none; padding: 7px 18px; font-family: inherit;
-  font-size: .82rem; font-weight: 560; color: var(--text-muted);
-  cursor: pointer; white-space: nowrap; min-width: 132px; text-align: center;
+  border: 0; background: none; height: 30px; padding: 0 15px;
+  font-family: inherit; font-size: .78rem; font-weight: 560;
+  color: var(--text-muted); cursor: pointer; white-space: nowrap;
+  min-width: 104px; text-align: center;
 }
+/* Start over, the same height as the switch it shares a row with. */
+.bi-over { height: 32px; padding: 0 15px; border-radius: 7px; }
 .bi-mode + .bi-mode { border-left: 1px solid var(--border); }
 .bi-mode:hover { background: var(--surface-sunken); color: var(--text); }
 .bi-mode.on { background: var(--accent); color: #fff; }

@@ -29,8 +29,15 @@ class Change:
 
     @property
     def said(self) -> str:
+        """
+        The change in one line, for a log and for a sheet.
+
+        Plain characters: this goes to a console whose encoding is whatever
+        the machine's is, and an arrow in it raised inside logging itself,
+        mid-run, from a worker thread.
+        """
         return (f'{self.field.label}: {fields.shown(self.field, self.before)}'
-                f' → {fields.shown(self.field, self.after)}')
+                f' -> {fields.shown(self.field, self.after)}')
 
 
 @dataclass

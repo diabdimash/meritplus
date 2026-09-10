@@ -80,7 +80,9 @@ def test_a_value_already_so_is_not_a_change():
                                 'rfid': None})
     assert [c.field.key for c in got] == ['markinginformation']
     assert got[0].before == 'NE 42-12' and got[0].after == 'NE 42-13'
-    assert got[0].said == 'Marking: NE 42-12 → NE 42-13'
+    # Plain characters: this line goes to a console whose encoding is
+    # whatever the machine's is.
+    assert got[0].said == 'Marking: NE 42-12 -> NE 42-13'
 
 
 def test_clearing_a_field_that_is_empty_is_not_a_change_either():

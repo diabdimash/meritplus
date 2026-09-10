@@ -133,10 +133,11 @@ def test_the_run_and_the_outcome_say_checked():
 
     state = a_state(outcome={
         'total': 3, 'stopped': False,
-        'halted': 'Part number moved without being asked: H460 → empty',
+        'halted': 'Part number moved without being asked: H460 became empty',
         'done': [(plan.matched[0], 'done', ''),
                  (plan.matched[0], 'drifted',
-                  'Part number moved without being asked: H460 → empty')]})
+                  'Part number moved without being asked: H460 became '
+                  'empty')]})
     html = grab(assets._draw_right, state)
     assert 'then stopped by the check' in html
     assert 'Merit changed something that was not asked for' in html
@@ -221,7 +222,7 @@ def test_every_button_the_mode_draws_is_listened_for_at_both_ends():
 
 def test_the_page_has_two_modes_and_builds_both():
     source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert 'assets.build(state)' in source
+    assert 'assets.build(state, lambda: _draw_over(state))' in source
     assert "data-bi-mode" in page.WIRING
     assert "on('bi_mode'" in source
     assert 'run_javascript' not in source
@@ -375,3 +376,66 @@ def test_the_dialog_says_only_what_is_about_to_happen():
     body = inspect.getsource(assets._confirm)
     assert 'changes.sentence(' in body
     assert 'changes.asides(' not in body
+
+
+# -- what a sheet with no read behind it does -------------------------------
+
+def test_a_sheet_arriving_before_a_read_starts_the_read():
+    """
+    Nothing can be said about a sheet until the assets are read, and a sheet
+    arriving is somebody asking for that. Waiting for a button nobody knows
+    is waiting is how a page looks broken.
+    """
+    import base64
+    from features.bolts import sheet as sheetmod
+    blob = sheetmod.write(ASSETS['boltsAndInserts'], {})
+    state = a_state(read=False, rows=[])
+    a = state['assets']
+    started = []
+    was_read, was_task = assets._read, assets.asyncio.create_task
+    assets._read = lambda st: started.append('read')
+    assets.asyncio.create_task = lambda coro: coro.close()
+    try:
+        assets._sheet(state, {'name': 'x.xlsx',
+                              'data': 'base64,' + base64.b64encode(blob).decode()})
+    finally:
+        assets._read, assets.asyncio.create_task = was_read, was_task
+    assert started == ['read'], 'the read begins on its own'
+    assert a['sheet'].ok
+
+
+def test_choosing_a_site_with_a_sheet_already_in_hand_starts_the_read():
+    from features.bolts import sheet as sheetmod
+    state = a_state(read=False, rows=[], sites=[])
+    state['assets']['sheet'] = sheetmod.Read(True, rows=[Row(2, 'x', {'rfid': 'y'})])
+    started = []
+    was = assets._read
+    assets._read = lambda st: started.append('read')
+    try:
+        assets._sites_changed(state, ['s-1'])
+    finally:
+        assets._read = was
+    assert started == ['read']
+
+
+def test_the_button_says_it_is_reading_while_it_reads():
+    html = grab(assets._draw_read, a_state(busy='reading', read=False))
+    assert 'Reading the assets...' in html
+    assert 'ndt-spinner' in html and 'bi-find busy' in html
+    assert 'data-ba-read disabled' in html
+
+
+def test_with_a_sheet_and_no_site_the_button_says_what_it_wants():
+    from features.bolts import sheet as sheetmod
+    state = a_state(read=False, rows=[], sites=[])
+    state['assets']['sheet'] = sheetmod.Read(True, rows=[Row(2, 'x', {'rfid': 'y'})])
+    html = grab(assets._draw_read, state)
+    assert 'Choose a site and the assets are read' in html
+
+
+def test_this_half_tells_the_page_when_it_has_started():
+    told = []
+    state = {'assets': dict(assets.fresh(), told=lambda: told.append(1))}
+    assets._told(state)
+    assert told == [1]
+    assets._told({'assets': assets.fresh()})          # and nothing without one

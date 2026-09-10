@@ -167,7 +167,7 @@ def create_bolts_page():
                 _form(state)
             state['right'] = ui.element('div').classes('bi-col')
         state['insp_cols'] = cols
-        assets.build(state)
+        assets.build(state, lambda: _draw_over(state))
         state['assets_cols'].set_visibility(False)
     _wire(state)
     _draw_modes(state)
@@ -212,8 +212,8 @@ def _draw_over(state: Dict):
     spot.clear()
     with spot:
         if started:
-            ui.html('<button type="button" class="ndt-only" data-bi-reset>'
-                    'Start over</button>')
+            ui.html('<button type="button" class="ndt-only bi-over" '
+                    'data-bi-reset>Start over</button>')
 
 
 def _mode(state: Dict, which):
