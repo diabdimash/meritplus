@@ -184,7 +184,8 @@ def test_a_deletion_is_shaped_as_merit_sends_it(client):
     assert (ok, said) == (True, '')
     sent = client.sent[0]
     assert sent['url'].endswith('/deleteBoltsAndInsertsInspection')
-    assert sent['json'] == {'inspection': {'id': '8fd8cae6'}}
+    assert sent['json'] == {'data': {'inspection': {'id': '8fd8cae6'}}}, \
+        "wrapped: sent bare, Merit answers 500 with 'data'"
 
 
 def test_a_deletion_is_asked_once_and_keeps_merits_words(client):

@@ -46,5 +46,6 @@ Facts these pin, which nothing else in the repo records:
   row's asset spells it `assetType` and `serialNumber`; the full record
   spells the same things `assettype` and `serialnumber`. Only asset type 0
   has been seen; its serials read like bolts. deleteBoltsAndInsertsInspection
-  takes `{"inspection": {"id": ...}}`, no wrapper, and answers
+  takes `{"data": {"inspection": {"id": ...}}}` (the browser's view showed
+  the inner object; sent bare, Merit answers 500 with "'data'") and answers
   `{"message": "", "success": true}`.

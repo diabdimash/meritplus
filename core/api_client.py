@@ -1026,10 +1026,14 @@ class MeritAPIClient:
         One attempt, and Merit's own words kept: a deletion that is refused
         is an answer, and asking three times for a record to be deleted is
         not something to do on a retry loop.
+
+        Wrapped in `data`, like every other write. The capture showed the
+        inner object; sent bare, Merit answered 500 with "'data'" on the
+        first live run, one refusal per inspection.
         """
         response = self._make_request(
             'POST', f"{self.base_url}/deleteBoltsAndInsertsInspection",
-            json={"inspection": {"id": inspection_id}},
+            json={"data": {"inspection": {"id": inspection_id}}},
             retries=1, keep_errors=True)
         return self._said_yes(response, 'delete the inspection')
 
