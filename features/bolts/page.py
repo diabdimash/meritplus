@@ -44,8 +44,6 @@ from features.bolts import finder, look
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 
-#: How many rows are drawn before the rest are counted rather than listed.
-SHOWN = 300
 
 #: The columns, in order, with the key each sorts by.
 HEADS = (('when', 'Inspected'), ('site', 'Site'), ('serial', 'Serial'),
@@ -92,12 +90,19 @@ WIRING = """<script>
       emitEvent('bi_sort', el.dataset.biSort); return;
     }
     if ((el = t.closest('[data-bi-tickall]'))) {
+      /* The header box flips its own state as well as every row's: left
+         as drawn, a second click did the same thing again and there was no
+         way back but a redraw. */
       var on = el.dataset.biTickall === '1';
       document.querySelectorAll('[data-bi-row]').forEach(function (r) {
         r.classList.toggle('out', !on);
-        var b = r.querySelector('.bi-tick');
-        if (b) { b.textContent = on ? '\\u2611' : '\\u2610'; }
+        var b = r.querySelector('.ndt-tick');
+        if (b) { b.classList.toggle('on', on); }
       });
+      var box = el.querySelector('.ndt-tick');
+      if (box) { box.classList.toggle('on', on); }
+      el.dataset.biTickall = on ? '0' : '1';
+      el.title = on ? 'Leave every row out' : 'Put every row back';
       emitEvent('bi_tickall', on ? 1 : 0); return;
     }
     if ((el = t.closest('[data-bi-tick]'))) {
@@ -105,7 +110,9 @@ WIRING = """<script>
          told after. The row itself is not redrawn. */
       var row = el.closest('[data-bi-row]');
       var out = row.classList.toggle('out');
-      el.textContent = out ? '\\u2610' : '\\u2611';
+      var tick = el.querySelector('.ndt-tick');
+      if (tick) { tick.classList.toggle('on', !out); }
+      el.title = out ? 'Put back' : 'Leave this one out';
       emitEvent('bi_tick', el.dataset.biTick); return;
     }
   });
@@ -641,7 +648,7 @@ def _draw_rows(state: Dict):
         for key, label in HEADS)
     all_on = not any(r.id in gone for r in group)
     rows = []
-    for one in group[:SHOWN]:
+    for one in group:
         out = one.id in gone
         hay = ' '.join((one.serial, one.rfid, one.site, one.created_by,
                         one.when.strftime('%d %b %Y') if one.when else '')
@@ -653,7 +660,7 @@ def _draw_rows(state: Dict):
             f'<button type="button" class="bi-tick" '
             f'data-bi-tick="{html.escape(one.id)}" '
             f'title="{"Put back" if out else "Leave this one out"}">'
-            f'{"&#9744;" if out else "&#9745;"}</button>'
+            f'<span class="ndt-tick{"" if out else " on"}"></span></button>'
             f'<span class="c">{one.when.strftime("%d %b %Y") if one.when else "undated"}</span>'
             f'<span class="c" title="{html.escape(one.site)}">'
             f'{html.escape(finder.short_site(one.site))}</span>'
@@ -667,10 +674,7 @@ def _draw_rows(state: Dict):
             '</span></span>'
             f'<span class="c" title="{html.escape(one.created_by)}">'
             f'{html.escape(one.created_by)}</span></div>')
-    more = total - SHOWN
-    remainder = (f'Showing {min(total, SHOWN):,} of {total:,}; the rest are '
-                 'in the count and will be deleted with it.' if more > 0
-                 else f'{total:,} row{"" if total == 1 else "s"}')
+    remainder = f'{total:,} row{"" if total == 1 else "s"}, all drawn'
     note = ('A ticked row will be deleted. Untick to leave it alone. '
             'Searching never changes the group.')
     n_out = len(gone)
@@ -691,7 +695,8 @@ def _draw_rows(state: Dict):
         f'<div class="bi-rhead"><button type="button" class="bi-tick" '
         f'data-bi-tickall="{"0" if all_on else "1"}" '
         f'title="{"Leave every row out" if all_on else "Put every row back"}">'
-        f'{"&#9745;" if all_on else "&#9744;"}</button>{head}</div>'
+        f'<span class="ndt-tick{" on" if all_on else ""}"></span></button>'
+        f'{head}</div>'
         + ''.join(rows)
         + '<div class="bi-none" data-bi-nomatch hidden><b>No row matches '
         'that search</b>The search only changes what is drawn here. It does '

@@ -95,7 +95,7 @@ def test_every_row_carries_its_tick_and_what_the_search_reads():
     html = grab(page._draw_rows, a_state())
     assert html.count('data-bi-row=') == 2
     assert html.count('data-bi-tick=') == 2
-    assert 'data-bi-tickall=' in html
+    assert 'data-bi-tickall="0"' in html, 'all on: a click leaves all out'
     assert 'data-hay="' in html and 'pe 42-015' in html
     assert 'BlackRhino Off' in html
     assert '<span class="bi-status confirmed">Confirmed</span>' in html
@@ -110,12 +110,29 @@ def test_a_row_left_out_is_struck_through_not_hidden():
     assert '2 found, 1 still in the group' in html
 
 
-def test_beyond_the_cap_the_rest_are_counted_not_listed():
-    rows = finder.read_all(SEARCH['inspections'] * 200)
+def test_every_row_is_drawn_however_many():
+    """
+    Markup rows are cheap; it is a control per row that stalls a page. A cap
+    of three hundred hid the rows that would be deleted with the rest.
+    """
+    rows = finder.read_all(SEARCH['inspections'] * 600)
     state = a_state(rows=rows)
     html = grab(page._draw_rows, state)
-    assert html.count('data-bi-row=') == page.SHOWN
-    assert 'Showing 300 of 400' in html
+    assert html.count('data-bi-row=') == 1200
+    assert '1,200 rows, all drawn' in html
+
+
+def test_the_ticks_are_the_site_pickers_box():
+    """So the two lists look like one tool, and the header box can be
+    ticked back: the browser flips a class, never a character."""
+    state = a_state()
+    state['excluded'] = {state['rows'][0].id}
+    html = grab(page._draw_rows, state)
+    assert html.count('<span class="ndt-tick on"></span>') == 1, 'one row on'
+    assert html.count('<span class="ndt-tick"></span>') == 2, \
+        'the other row and the header, off'
+    assert '&#9745;' not in html and '&#9744;' not in html
+    assert "el.dataset.biTickall = on ? '0' : '1'" in page.WIRING
 
 
 # -- the bar and its gate ---------------------------------------------------

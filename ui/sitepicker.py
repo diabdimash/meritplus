@@ -82,12 +82,14 @@ CSS = """
   font-size: .6rem; color: #fff; border: 1px solid #cfd4da;
   background: var(--surface);
 }
-.ndt-rig-opt.on .ndt-tick {
+/* Ticked: on the row it sits in, or on the box itself, so the same box
+   serves a list of sites and a list of rows. */
+.ndt-rig-opt.on .ndt-tick, .ndt-tick.on {
   border-color: var(--accent); background: var(--accent);
 }
 /* Drawn rather than written, so ticking a row in the browser needs only a
    class and never has to put a character into the box. */
-.ndt-rig-opt.on .ndt-tick::after {
+.ndt-rig-opt.on .ndt-tick::after, .ndt-tick.on::after {
   content: ''; width: 4px; height: 7px; margin-top: -2px;
   border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }

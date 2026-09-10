@@ -128,11 +128,13 @@ CSS = """<style>
 .bi-row { min-height: 34px; border-bottom: 1px solid var(--border); }
 .bi-row:hover { background: var(--surface-sunken); }
 .bi-row.out .c { color: var(--text-faint); text-decoration: line-through; }
+/* The tick is the site picker's box, so the two lists look like one
+   tool. The button around it is only a click target. */
 .bi-tick {
   display: flex; align-items: center; padding: 0; border: 0; background: none;
-  cursor: pointer; font-size: .9rem; color: var(--accent); line-height: 1;
+  cursor: pointer; line-height: 1;
 }
-.bi-row.out .bi-tick { color: var(--text-faint); }
+.bi-tick .ndt-tick { cursor: pointer; }
 .bi-row .c { min-width: 0; padding-right: 10px; font-size: .78rem;
              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bi-row .c.mono { font-family: ui-monospace, "SF Mono", Consolas, monospace;
@@ -153,7 +155,9 @@ CSS = """<style>
             gap: 10px; padding: 7px 16px; border-top: 1px solid var(--border);
             background: var(--surface-sunken); font-size: .72rem;
             color: var(--text-muted); }
-.bi-scroll { max-height: 560px; overflow: auto; }
+/* Every row is drawn; the box scrolls. A thousand rows of markup is
+   fine, it is a control per row that stalls. */
+.bi-scroll { max-height: 640px; overflow: auto; }
 
 /* The group bar: the number, what it is, and what can be done to it. */
 .bi-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
