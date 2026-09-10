@@ -1,0 +1,37 @@
+{
+    "boltInsert": {
+        "account": {
+            "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62",
+            "name": "HMH"
+        },
+        "assetType": 1,
+        "boltInsertManufactureDate": null,
+        "boltInsertMaterial": "4340",
+        "coating": 1,
+        "colorID": null,
+        "heatNumber": null,
+        "id": "a3b9a936-efcd-11ef-9dd2-0242ac130003",
+        "markingInformation": "NE 42-12",
+        "maximumHardnessRequired": "334",
+        "minimumHardnessRequired": null,
+        "nominalDiameter": 3.731,
+        "nominalLength": 8.55,
+        "partNumber": "H460-13-303",
+        "rfid": null,
+        "rig": {
+            "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+            "name": "Diamond BlackRhino - Offshore"
+        },
+        "riser": {
+            "id": "24182a7e-1884-11eb-bc60-0e6ba5b74c62",
+            "serialNumber": "4806464-1"
+        },
+        "riserFlangePosition": "1",
+        "riserManufacturer": "GE-Vetco Gray",
+        "riserModel": "HMF-H",
+        "serialNumber": "NE 42-12",
+        "status": 1,
+        "tagTwo": "RHI-53601-1",
+        "unitsOfMeasurement": "Rockewell C"
+    }
+}

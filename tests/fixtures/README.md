@@ -49,3 +49,17 @@ Facts these pin, which nothing else in the repo records:
   takes `{"data": {"inspection": {"id": ...}}}` (the browser's view showed
   the inner object; sent bare, Merit answers 500 with "'data'") and answers
   `{"message": "", "success": true}`.
+
+- search_bolts_inserts.json, get_bolt_insert.json and
+  save_bolt_insert_request.json are the bolt and insert *assets* (the things
+  the inspections are of), captured from Merit's own screen, for a tool not
+  yet built. Three spellings of one record: the search row is camelCase with
+  `tagtwo` lowercase and `status` as `{"id": n}`; getBoltInsert is camelCase
+  with `tagTwo` and `status` as a bare number; saveBoltInsert is all
+  lowercase (`risermodel`, `markinginformation`, `assettype`). The search
+  takes the searchRisers filter set (state, certBefore, inspectionBefore,
+  overdue, valid, expired, now) and, like searchRisers, is a `data`-wrapped
+  request whose capture shows the inner object. The save capture is partial
+  -- nine of the record's twenty-odd fields -- and whether Merit treats it
+  as a patch or as the whole record, erasing what is missing, is NOT known
+  and must be established live before anything is built on it.

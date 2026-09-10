@@ -1,0 +1,57 @@
+{
+    "boltsAndInserts": [
+        {
+            "account": {
+                "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62"
+            },
+            "assetType": 1,
+            "boltInsertState": 3,
+            "certificateExpirationDate": null,
+            "certificateIssueDate": null,
+            "id": "a3b9a936-efcd-11ef-9dd2-0242ac130003",
+            "nextInspectionDate": 1890799200,
+            "nextInspectionType": {
+                "id": 1,
+                "name": "Major"
+            },
+            "rfid": null,
+            "rig": {
+                "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+                "name": "Diamond BlackRhino - Offshore"
+            },
+            "riserModel": "HMF-H",
+            "serialNumber": "NE 42-12",
+            "status": {
+                "id": 1
+            },
+            "tagtwo": "RHI-53601-1"
+        },
+        {
+            "account": {
+                "id": "53970534-3c7c-11ea-8a10-0e6ba5b74c62"
+            },
+            "assetType": 1,
+            "boltInsertState": 3,
+            "certificateExpirationDate": null,
+            "certificateIssueDate": null,
+            "id": "a3b9a954-efcd-11ef-9dd2-0242ac130003",
+            "nextInspectionDate": 1890799200,
+            "nextInspectionType": {
+                "id": 1,
+                "name": "Major"
+            },
+            "rfid": null,
+            "rig": {
+                "id": "c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62",
+                "name": "Diamond BlackRhino - Offshore"
+            },
+            "riserModel": "HMF-H",
+            "serialNumber": "NE 25-15",
+            "status": {
+                "id": 1
+            },
+            "tagtwo": "RHI-53601-2"
+        }
+    ],
+    "total": 1202
+}
