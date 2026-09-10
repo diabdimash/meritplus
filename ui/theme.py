@@ -724,6 +724,24 @@ body, .q-page, .nicegui-content {
 """
 
 
+#: The Material Symbols a feature asks for by name, as Quasar's `sym_o_`
+#: prefix. Quasar draws those from the Material Symbols Outlined font, which
+#: is a different font from the Material Icons that everything else here
+#: uses, so it has to be asked for.
+#:
+#: Subset by name rather than loaded whole: the full family is megabytes and
+#: this is three glyphs. A test holds this list against the icons the
+#: registry actually names, so an icon added without its glyph is caught
+#: rather than drawn as its own name in words.
+SYMBOL_NAMES = ('home_improvement_and_tools', 'infrared')
+
+SYMBOLS = (
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2'
+    '?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0'
+    '&icon_names=' + ','.join(sorted(SYMBOL_NAMES)) + '&display=block">'
+)
+
+
 def apply():
     """Install the palette. Call once at startup."""
     ui.colors(primary=PRIMARY,
@@ -747,6 +765,7 @@ def apply():
         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2'
         '?family=Inter:wght@400..700'
         '&family=IBM+Plex+Mono:wght@400;500&display=swap">'
+        + SYMBOLS
     )
 
 

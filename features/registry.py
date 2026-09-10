@@ -101,7 +101,7 @@ FEATURES = [
         title='Bolts & Inserts',
         description='Find bolt and insert inspections by site, kind and '
                     'date, and delete them in bulk',
-        icon='hardware',
+        icon='sym_o_home_improvement_and_tools',
         colour='#7a6a2c',
         slug='bolts',
         build=create_bolts_page,
@@ -119,7 +119,7 @@ FEATURES = [
         title='NDT File Loader',
         description='Sort a campaign of scan files onto the joints they '
                     'belong to, and file them against the inspection',
-        icon='troubleshoot',
+        icon='sym_o_infrared',
         colour='#2b7a8c',
         slug='ndt',
         build=create_ndt_page,

@@ -62,3 +62,25 @@ def test_registry_does_not_import_home():
     import inspect
     source = inspect.getsource(registry)
     assert 'features.home' not in source
+
+
+def test_every_material_symbol_an_icon_names_is_in_the_font():
+    """
+    Quasar's `sym_o_` prefix draws from Material Symbols Outlined, which is
+    a different font from the Material Icons everything else here uses, and
+    the app asks for it by name rather than loading the whole family. An
+    icon added without its glyph draws as its own name in words.
+    """
+    from ui import theme
+    wanted = {f.icon[len('sym_o_'):] for f in registry.FEATURES
+              if f.icon.startswith('sym_o_')}
+    assert wanted, 'the two that use it'
+    for name in wanted:
+        assert name in theme.SYMBOL_NAMES, name
+        assert name in theme.SYMBOLS, name
+
+
+def test_the_symbols_font_is_subset_not_the_whole_family():
+    from ui import theme
+    assert 'icon_names=' in theme.SYMBOLS
+    assert 'Material+Symbols+Outlined' in theme.SYMBOLS
