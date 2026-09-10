@@ -214,8 +214,9 @@ def test_every_button_the_mode_draws_is_listened_for_at_both_ends():
     for name in set(re.findall(r"emitEvent\('(ba_[a-z]+)'", assets.WIRING)):
         assert f"on('{name}'" in source, name
     assert "'ba_' + pairs[i]" in assets.WIRING
-    for name in ('read', 'blank', 'filled', 'apply', 'stop', 'reset', 'log'):
+    for name in ('read', 'blank', 'filled', 'apply', 'stop', 'log'):
         assert f"on('ba_{name}'" in source, name
+    assert "on('ba_reset'" not in source,         'Start over belongs to the page, on the switch row'
 
 
 def test_the_page_has_two_modes_and_builds_both():
@@ -352,3 +353,25 @@ def test_the_write_takes_the_ticked_changes_only():
     finally:
         assets.asyncio.create_task = was
     assert a['run']['total'] == 1, 'one asset, and only its ticked change'
+
+
+def test_the_matched_records_are_read_a_batch_at_a_time():
+    """
+    One at a time, two hundred and forty rows was two hundred and forty
+    round trips end to end, and the column was redrawn every fifth of them.
+    """
+    import inspect
+    body = inspect.getsource(assets._plan)
+    assert 'api.spread(' in body
+    assert 'AT_A_TIME' in body and assets.AT_A_TIME >= 12
+
+
+def test_the_dialog_says_only_what_is_about_to_happen():
+    """
+    What the sheet asked for and could not have is on the panel behind it.
+    In the moment before typing a number it is somebody else's news.
+    """
+    import inspect
+    body = inspect.getsource(assets._confirm)
+    assert 'changes.sentence(' in body
+    assert 'changes.asides(' not in body

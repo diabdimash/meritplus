@@ -61,7 +61,7 @@ WIRING = """<script>
     if (!t.closest) { return; }
     var hit = t.closest('button');
     if (hit && hit.disabled) { return; }
-    var pairs = ['read', 'blank', 'filled', 'apply', 'stop', 'reset',
+    var pairs = ['read', 'blank', 'filled', 'apply', 'stop',
                  'log', 'putback'];
     for (var i = 0; i < pairs.length; i++) {
       if (t.closest('[data-ba-' + pairs[i] + ']')) {
@@ -146,7 +146,6 @@ def build(state: Dict):
                 with ui.element('div').classes('ndt-panel-head'):
                     ui.html('<span class="ndt-panel-name">Which sites</span>')
                     a['scope_note'] = ui.label('').classes('ndt-panel-note')
-                    a['reset_el'] = ui.element('span').classes('ndt-panel-acts')
                 with ui.element('div').classes('bi-body'):
                     with ui.element('div'):
                         ui.html('<div class="bi-label">Sites</div>')
@@ -177,7 +176,6 @@ def _wire(state: Dict):
     on('ba_sheet', lambda e: _sheet(state, getattr(e, 'args', None)))
     on('ba_apply', lambda _e: _confirm(state))
     on('ba_stop', lambda _e: state['assets'].update(stop=True))
-    on('ba_reset', lambda _e: _reset(state))
     on('ba_log', lambda _e: _log(state))
     on('ba_tick', lambda e: _tick(state, getattr(e, 'args', '')))
     on('ba_tickall', lambda e: _tick_all(state, getattr(e, 'args', 0)))
@@ -273,10 +271,10 @@ def _read(state: Dict):
             a['read'] = True
         if a['sheet'] is not None:
             await _plan(state)
-        _draw_reset(state)
         _draw_read(state)
         _draw_sheet_box(state)
         _draw_right(state)
+        _draw_over(state)
 
     asyncio.create_task(go())
 
@@ -325,11 +323,21 @@ def _sheet(state: Dict, said):
         _draw_right(state)
 
 
+#: Records read at once. The client runs six requests in parallel; a batch
+#: is four rounds of that, which is often enough to move the line and rarely
+#: enough that redrawing the column is not the cost of the read.
+AT_A_TIME = 24
+
+
 async def _plan(state: Dict):
     """
     Match the sheet to the assets, then read each matched asset whole and
     diff it. Whole records, because a search row does not carry most of the
     fields and a change is only a change against what Merit holds now.
+
+    A batch at a time, in parallel. One at a time, two hundred and forty
+    rows was two hundred and forty round trips end to end, and the column
+    was redrawn every fifth of them.
     """
     a = state['assets']
     read = a['sheet']
@@ -337,17 +345,19 @@ async def _plan(state: Dict):
         return
     plan = changes.match(read.rows, a['rows'])
     api = MeritAPIClient(session.get_auth())
+    waiting = list(plan.matched)
     done = 0
-    for planned in plan.matched:
-        if a['stop']:
-            break
-        record = await asyncio.to_thread(
-            lambda i=planned.asset_id: api.get_bolt_asset(i))
-        if record:
-            changes.settle(planned, record)
-        done += 1
+    while waiting and not a['stop']:
+        batch, waiting = waiting[:AT_A_TIME], waiting[AT_A_TIME:]
+        records = await asyncio.to_thread(
+            lambda b=batch: api.spread(
+                [(lambda i=p.asset_id: api.get_bolt_asset(i)) for p in b]))
+        for planned, record in zip(batch, records):
+            if record:
+                changes.settle(planned, record)
+        done += len(batch)
         a['planning'] = (done, len(plan.matched))
-        if done % 5 == 0:
+        if waiting:
             _draw_right(state)
     a['plan'] = plan
 
@@ -365,8 +375,9 @@ def _confirm(state: Dict):
                 'style="width:22px;height:22px;font-size:.8rem;margin-right:8px">'
                 '!</span>Change these assets in Merit</div>'
                 f'<p class="ndt-dlg-said">{html.escape(changes.sentence(plan, _site_names(a)))}</p>'
-                + ''.join(f'<p class="ndt-dlg-said">{html.escape(one)}</p>'
-                          for one in changes.asides(plan))
+                # Only what is about to happen. What the sheet asked for and
+                # could not have is on the panel behind this, and in the
+                # moment before typing a number it is somebody else's news.
                 + '<p class="ndt-dlg-said">Each asset is read, changed on a '
                 'full copy, saved, and read back. If Merit changes anything '
                 'that was not asked for, the run stops on that asset.</p>'
@@ -496,34 +507,28 @@ def _log(state: Dict):
                 f'bolt-insert-changes-{datetime.now():%Y%m%d-%H%M}.xlsx')
 
 
-def _reset(state: Dict):
+def reset(state: Dict):
+    """Start over, from the switch's own row."""
     a = state['assets']
     held = {k: a.get(k) for k in ('picker', 'right', 'read_el', 'sheet_el',
-                                  'scope_note', 'sheet_note', 'reset_el')}
+                                  'scope_note', 'sheet_note')}
     a.clear()
     a.update(fresh())
     a.update(held)
     if a['picker'] is not None:
         a['picker'].set([])
-    _draw_reset(state)
     _draw_read(state)
     _draw_sheet_box(state)
     _draw_right(state)
 
 
+def started(state: Dict) -> bool:
+    """Whether there is anything to start over from."""
+    a = state.get('assets') or {}
+    return bool(a.get('read') or a.get('sites'))
+
+
 # ------------------------------------------------------------------ drawing
-
-def _draw_reset(state: Dict):
-    a = state['assets']
-    spot = a.get('reset_el')
-    if not _alive(spot):
-        return
-    spot.clear()
-    with spot:
-        if a['read']:
-            ui.html('<button type="button" class="ndt-only" data-ba-reset>'
-                    'Start over</button>')
-
 
 def _draw_read(state: Dict):
     a = state['assets']

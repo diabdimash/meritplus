@@ -1005,9 +1005,13 @@ class MeritAPIClient:
         return self._last_total
 
     def search_bolt_assets(self, site_ids: List[str],
-                           count: int = 100) -> List[Dict]:
+                           count: int = 500) -> List[Dict]:
         """
         Every bolt and insert on these sites, whole.
+
+        Five hundred a page rather than the hundred Merit's own screen asks
+        for. Twelve hundred assets is thirteen round trips at a hundred and
+        three at five hundred, and the pages are read one after another.
 
         The searchRisers filter set, as Merit's own screen sends it: every
         lifecycle state, nothing else narrowed, and `now` for the filters
@@ -1052,12 +1056,18 @@ class MeritAPIClient:
         """
         Write a bolt or insert back, whole, in the save's own spelling.
 
-        Wrapped in `data`, like every other write. One attempt, and Merit's
-        words kept: a refusal is an answer.
+        Bare, and this one really is. Wrapped in `data` like its neighbours
+        it answered 500 with {"error":"\'action\'"}: the endpoint reads
+        `action` off the top of the body, so the wrapper hid every field
+        from it. The search and the delete want the wrapper and this does
+        not, which is why each is settled by trying it rather than by
+        reasoning from the others.
+
+        One attempt, and Merit\'s words kept: a refusal is an answer.
         """
         response = self._make_request(
             'POST', f"{self.base_url}/saveBoltInsert",
-            json={"data": record}, retries=1, keep_errors=True)
+            json=record, retries=1, keep_errors=True)
         return self._said_yes(response, 'save the asset')
 
     def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:

@@ -203,15 +203,21 @@ CSS = """<style>
 /* The switch between the two things this page does. One control, not two
    buttons: they are two views of one page, and a segmented control is what
    says so. */
-.bi-modes { margin-bottom: 16px; }
+.bi-modes {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; flex-wrap: wrap; margin-bottom: 16px;
+}
 .bi-switch {
   display: inline-flex; border: 1px solid var(--border-strong);
   border-radius: 7px; overflow: hidden; background: var(--surface);
 }
+/* The same width, both of them. Two words of different lengths made one
+   half of the switch look like the smaller thing to do, which is not what
+   is meant by either. */
 .bi-mode {
   border: 0; background: none; padding: 7px 18px; font-family: inherit;
   font-size: .82rem; font-weight: 560; color: var(--text-muted);
-  cursor: pointer; white-space: nowrap;
+  cursor: pointer; white-space: nowrap; min-width: 132px; text-align: center;
 }
 .bi-mode + .bi-mode { border-left: 1px solid var(--border); }
 .bi-mode:hover { background: var(--surface-sunken); color: var(--text); }

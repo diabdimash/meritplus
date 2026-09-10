@@ -255,16 +255,26 @@ def test_nothing_runs_javascript_from_the_server():
         assert f"state['{held}']" in source, held
 
 
-def test_the_page_draws_one_heading_and_start_over_sits_in_the_panel_head():
+def test_the_page_draws_one_heading_and_one_start_over():
     """
-    The shell draws the page's title. A second heading of the page's own,
-    with the button hung off it, was the doubled title and the stray button.
+    The shell draws the page's title. And there is one Start over, on the
+    switch's row: there is one page and one thing to start over from,
+    whichever half of it is showing.
     """
     source = pathlib.Path(page.__file__).read_text('utf-8')
     assert '_draw_head' not in source
     assert 'bi-eyebrow' not in source
-    reset = source[source.index('def _draw_reset'):source.index('def _draw_find')]
-    assert 'data-bi-reset' in reset and 'ndt-only' in reset
+    over = source[source.index('def _draw_over'):source.index('def _fresh')]
+    assert 'data-bi-reset' in over and 'ndt-only' in over
+    assert source.count('data-bi-reset') == 1
+    assert 'assets.started(state)' in over
+
+
+def test_start_over_resets_whichever_half_is_showing():
+    source = pathlib.Path(page.__file__).read_text('utf-8')
+    body = source[source.index('def _reset'):source.index('def _precount')]
+    assert "state.get('mode') == 'assets'" in body
+    assert 'assets.reset(state)' in body
 
 
 def test_the_sites_are_picked_with_the_shared_picker():

@@ -182,6 +182,13 @@ MODES = (('inspections', 'Inspections'), ('assets', 'Assets'))
 
 
 def _draw_modes(state: Dict):
+    """
+    The switch, and Start over on the far side of the same row.
+
+    One Start over rather than one per mode: there is one page and one
+    thing to start over from, whichever half of it is showing, and two
+    buttons in two panel heads were two answers to one question.
+    """
     spot = state.get('modes_el')
     if not _alive(spot):
         return
@@ -192,6 +199,21 @@ def _draw_modes(state: Dict):
             f'<button type="button" class="bi-mode'
             f'{" on" if key == mode else ""}" data-bi-mode="{key}">{label}'
             '</button>' for key, label in MODES) + '</div>')
+        state['over_el'] = ui.element('div')
+    _draw_over(state)
+
+
+def _draw_over(state: Dict):
+    spot = state.get('over_el')
+    if not _alive(spot):
+        return
+    started = (assets.started(state) if state.get('mode') == 'assets'
+               else state.get('found'))
+    spot.clear()
+    with spot:
+        if started:
+            ui.html('<button type="button" class="ndt-only" data-bi-reset>'
+                    'Start over</button>')
 
 
 def _mode(state: Dict, which):
@@ -219,8 +241,8 @@ def _fresh() -> Dict:
 
 #: The elements a page holds across a reset: built once, drawn into.
 HELD = ('right', 'facets_el', 'find_el', 'date_note', 'scope_note',
-        'rule_note', 'reset_el', 'picker', 'form', 'modes_el', 'insp_cols',
-        'assets_cols', 'assets', 'mode')
+        'rule_note', 'reset_el', 'over_el', 'picker', 'form', 'modes_el',
+        'insp_cols', 'assets_cols', 'assets', 'mode')
 
 
 # ------------------------------------------------------------------ the form
@@ -438,6 +460,11 @@ def _put_back(state: Dict):
 
 
 def _reset(state: Dict):
+    """Start over, in whichever half is showing."""
+    if state.get('mode') == 'assets':
+        assets.reset(state)
+        _draw_over(state)
+        return
     fresh = _fresh()
     for key in HELD:
         fresh[key] = state.get(key)
@@ -520,15 +547,11 @@ def _find(state: Dict):
 # ------------------------------------------------------------------ drawing
 
 def _draw_reset(state: Dict):
-    """Start over, in the head of the first panel, once there is a find."""
-    spot = state.get('reset_el')
-    if not _alive(spot):
-        return
-    spot.clear()
-    with spot:
-        if state['found']:
-            ui.html('<button type="button" class="ndt-only" data-bi-reset>'
-                    'Start over</button>')
+    """
+    Start over lives on the switch's row now, so this only keeps that in
+    step with what the inspections half has found.
+    """
+    _draw_over(state)
 
 
 def _draw_find(state: Dict):

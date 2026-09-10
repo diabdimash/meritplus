@@ -293,15 +293,21 @@ def test_one_asset_is_fetched_by_its_own_query_name_and_unwrapped(client):
     assert held['partNumber'] == 'H460-13-303'
 
 
-def test_a_save_is_wrapped_asked_once_and_keeps_merits_words(client):
+def test_a_save_goes_bare_asked_once_and_keeps_merits_words(client):
+    """
+    Bare, unlike its neighbours. Wrapped in `data` it answered 500 with
+    {"error":"'action'"}: the endpoint reads `action` off the top of the
+    body, so the wrapper hid every field from it.
+    """
     client.reply = Reply(body={'message': '', 'success': True})
     ok, said = client.save_bolt_asset({'action': 'update', 'id': 'x',
                                        'markinginformation': 'PE 1'})
     assert (ok, said) == (True, '')
     sent = client.sent[0]
     assert sent['url'].endswith('/saveBoltInsert')
-    assert sent['json'] == {'data': {'action': 'update', 'id': 'x',
-                                     'markinginformation': 'PE 1'}}
+    assert sent['json'] == {'action': 'update', 'id': 'x',
+                            'markinginformation': 'PE 1'}
+    assert 'data' not in sent['json']
     assert sent['retries'] == 1 and sent['keep_errors'] is True
     client.reply = Reply(body={'success': False, 'message': 'Locked'})
     assert client.save_bolt_asset({'id': 'x'}) == (False, 'Locked')
