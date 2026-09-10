@@ -229,11 +229,32 @@ def verify(before: Dict, after: Dict, changes: Sequence[Change]) -> List[str]:
                              f'{fields.shown(f, want)}')
         elif not fields.same(was, now):
             wrong.append(f'{f.label} moved without being asked: '
-                         f'{fields.shown(f, was)} → {fields.shown(f, now)}')
+                         f'{fields.shown(f, was)} became '
+                         f'{fields.shown(f, now)}')
     for name in fields.CARRIED:
         if (before.get(name) or None) != (after.get(name) or None):
             wrong.append(f'{name} moved without being asked')
+    # And every other key the record carries.
+    #
+    # Without this the check had the same blind spot as the save: both walk
+    # the same list of known fields, so a key `to_save` does not know is not
+    # sent, is erased if the save replaces rather than patches, and is then
+    # invisible to the very check meant to catch that. Comparing the raw
+    # keys is what makes the check independent of the list.
+    known = ({f.read for f in (fields.KEY,) + fields.FIELDS}
+             | {f.key for f in (fields.KEY,) + fields.FIELDS}
+             | set(fields.CARRIED) | {'id'})
+    for key in sorted(set(before) | set(after)):
+        if key in known:
+            continue
+        if (before.get(key) or None) != (after.get(key) or None):
+            wrong.append(f'{key} moved without being asked')
     return wrong
+
+
+def diff_said(record: Dict, asked: Dict[str, Any]) -> List[str]:
+    """What a write amounted to, against the record it was written over."""
+    return [c.said for c in diff(record, asked)] or ['nothing to change']
 
 
 def sentence(plan: Plan, site_names: Sequence[str]) -> str:

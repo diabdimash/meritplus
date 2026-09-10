@@ -183,7 +183,7 @@ def _wire(state: Dict):
     on('ba_filled', lambda _e: _download(state, filled=True))
     on('ba_sheet', lambda e: _sheet(state, getattr(e, 'args', None)))
     on('ba_apply', lambda _e: _confirm(state))
-    on('ba_stop', lambda _e: state['assets'].update(stop=True))
+    on('ba_stop', lambda _e: stop(state))
     on('ba_log', lambda _e: _log(state))
     on('ba_tick', lambda e: _tick(state, getattr(e, 'args', '')))
     on('ba_tickall', lambda e: _tick_all(state, getattr(e, 'args', 0)))
@@ -241,6 +241,15 @@ def _sites_changed(state: Dict, chosen: List[str]):
         _read(state)
 
 
+def stop(state: Dict):
+    """Stop this half's run after the request in flight."""
+    a = state.get('assets') or {}
+    stopper = a.get('stopper')
+    if stopper is not None:
+        stopper['stop'] = True
+    a['stop'] = True
+
+
 def _told(state: Dict):
     """Tell the page this half has started, or started over."""
     told = (state.get('assets') or {}).get('told')
@@ -272,25 +281,49 @@ def _read(state: Dict):
     _draw_read(state)
     _draw_right(state)
 
+    # The sites this read is about, taken now. Read inside the worker it
+    # was whatever the picker held by then, and the answer was written back
+    # whatever it had become since -- resurrecting the very rows a site
+    # change had just cleared, and calling them whole.
+    asked_for = list(a['sites'])
+
     async def go():
         try:
             api = MeritAPIClient(session.get_auth())
             rows = await asyncio.to_thread(
-                lambda: api.search_bolt_assets(a['sites']))
+                lambda: api.search_bolt_assets(asked_for))
             reading = api.last_reading
+            if a['sites'] != asked_for:
+                logger.info('Bolt asset read dropped: the sites changed '
+                            'while it was running.')
+                a['busy'] = ''
+                _draw_read(state)
+                _draw_right(state)
+                return
             a['rows'] = rows
             a['whole'] = bool(reading and reading.complete)
             a['trouble'] = (reading.trouble if reading and
                             not reading.complete else '')
+            a['read'] = True
         except Exception as exc:                              # noqa: BLE001
             logger.error(f'Bolt asset search failed: {exc}')
             a['rows'], a['whole'] = [], False
             a['trouble'] = f'The read failed: {exc}'
-        finally:
-            a['busy'] = ''
             a['read'] = True
-        if a['sheet'] is not None:
-            await _plan(state)
+        # Held through the planning that follows, not dropped between the
+        # two. Cleared here, every guard in this module stood open for the
+        # length of the planning: Apply could be pressed against the plan
+        # from before the read, and a second read or a second plan could be
+        # started on top of this one.
+        if a['sheet'] is not None and a['sheet'].ok:
+            a['busy'] = 'planning'
+            _draw_right(state)
+            try:
+                await _plan(state)
+            finally:
+                a['busy'] = ''
+        else:
+            a['busy'] = ''
         _draw_read(state)
         _draw_sheet_box(state)
         _draw_right(state)
@@ -371,6 +404,10 @@ async def _plan(state: Dict):
     if read is None or not read.ok:
         return
     plan = changes.match(read.rows, a['rows'])
+    # A Stop pressed on an earlier run left this set, and the loop below
+    # then read nothing at all: every asset kept an empty diff and the
+    # panel said "nothing on the sheet changes anything", which was untrue.
+    a['stop'] = False
     api = MeritAPIClient(session.get_auth())
     waiting = list(plan.matched)
     done = 0
@@ -444,7 +481,10 @@ def _apply(state: Dict, plan=None):
     if a['busy'] or plan is None or not plan.to_do or not a['whole']:
         return
     a['busy'] = 'applying'
-    a['stop'] = False
+    # The run's own stop flag, in an object the loop holds, for the reason
+    # the deleting side has one: Start over cleared the dict the loop read
+    # it from and the run carried on writing.
+    stopper = a['stopper'] = {'stop': False}
     a['run'] = {'total': len(plan.to_do), 'done': [], 'current': '',
                 'halted': ''}
     _draw_right(state)
@@ -456,7 +496,7 @@ def _apply(state: Dict, plan=None):
         last = 0.0
         try:
             for planned in plan.to_do:
-                if a['stop']:
+                if stopper['stop']:
                     stopped = True
                     break
                 run['current'] = planned.serial
@@ -502,9 +542,12 @@ def _change_one(api, planned: changes.Planned):
     if not after:
         return planned, 'unread', 'Saved, but Merit would not give it back to check'
     wrong = changes.verify(before, after, planned.changes)
+    # Against the record as it was a moment ago, not as it was when the
+    # sheet was planned: if somebody else moved the asset in between, the
+    # log should say what this run actually wrote over.
+    landed = changes.diff_said(before, asked)
     logger.info(f'Changed bolt/insert asset {planned.asset_id} '
-                f'({planned.serial}): '
-                + '; '.join(c.said for c in planned.changes)
+                f'({planned.serial}): ' + '; '.join(landed)
                 + (' -- BUT ' + '; '.join(wrong) if wrong else ''))
     if wrong:
         return planned, 'drifted', '; '.join(wrong)
@@ -542,6 +585,7 @@ def reset(state: Dict):
     a.clear()
     a.update(fresh())
     a.update(held)
+    a['stopper'] = None
     if a['picker'] is not None:
         a['picker'].set([])
     _draw_read(state)

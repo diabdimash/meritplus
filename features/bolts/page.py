@@ -216,6 +216,12 @@ def _draw_over(state: Dict):
                     'data-bi-reset>Start over</button>')
 
 
+def _running(state: Dict) -> bool:
+    """Whether either half is part-way through writing to Merit."""
+    return bool(state.get('busy') == 'deleting'
+                or (state.get('assets') or {}).get('busy') == 'applying')
+
+
 def _mode(state: Dict, which):
     which = str(which or '')
     if which not in dict(MODES):
@@ -321,7 +327,7 @@ def _wire(state: Dict):
     on('bi_putback', lambda _e: _put_back(state))
     on('bi_export', lambda _e: _export(state))
     on('bi_delete', lambda _e: _confirm(state))
-    on('bi_stop', lambda _e: state.update(stop=True))
+    on('bi_stop', lambda _e: _stop(state))
     on('bi_reset', lambda _e: _reset(state))
     on('bi_mode', lambda e: _mode(state, getattr(e, 'args', '')))
 
@@ -374,8 +380,25 @@ def _ordered(rows: List[finder.Found], key: str, down: bool):
 # ------------------------------------------------------------ the handlers
 
 def _sites_changed(state: Dict, chosen: List[str]):
+    """
+    The sites changed, so what was found is about other sites.
+
+    Everything read for the old ones goes: the rows, the completeness that
+    was proved about them, and anything ticked out of them. Left standing,
+    the table went on showing the old sites' inspections while the sentence
+    named the new ones, and the number typed into the dialog deleted the
+    old site's records under the new site's name. Two clicks, no race.
+    """
     state['sites'] = list(chosen)
+    state['rows'] = []
+    state['found'] = False
+    state['whole'] = False
+    state['trouble'] = ''
+    state['excluded'] = set()
+    state['outcome'] = None
     _draw_find(state)
+    _draw_reset(state)
+    _draw_right(state)
     _precount(state)
 
 
@@ -459,8 +482,25 @@ def _put_back(state: Dict):
     _draw_right(state)
 
 
+def _stop(state: Dict):
+    """Stop the run after the request in flight."""
+    stopper = state.get('stopper')
+    if stopper is not None:
+        stopper['stop'] = True
+    state['stop'] = True
+
+
 def _reset(state: Dict):
-    """Start over, in whichever half is showing."""
+    """
+    Start over, in whichever half is showing.
+
+    A run in flight is stopped first. Start over used to clear the state
+    the loop was reading its stop flag out of, which set it back to False:
+    the page went blank, the Stop button went with it, and the run carried
+    on deleting with nothing on screen saying so.
+    """
+    _stop(state)
+    assets.stop(state)
     if state.get('mode') == 'assets':
         assets.reset(state)
         _draw_over(state)
@@ -518,23 +558,37 @@ def _find(state: Dict):
     _draw_find(state)
     _draw_right(state)
 
+    # The sites this search is about, taken now. Read inside the worker it
+    # was whatever the picker held by then, and the answer was written back
+    # whatever it had become since.
+    asked_for = list(state['sites'])
+
     async def go():
         try:
             api = MeritAPIClient(session.get_auth())
             rows = await asyncio.to_thread(
-                lambda: api.search_bolt_inspections(state['sites']))
+                lambda: api.search_bolt_inspections(asked_for))
             reading = api.last_reading
+            if state['sites'] != asked_for:
+                # The sites moved while this was in the air. Its answer is
+                # about somewhere else, and `whole` would be a completeness
+                # proof about records nobody is looking at.
+                logger.info('Bolt inspection search dropped: the sites '
+                            'changed while it was running.')
+                return
             state['rows'] = finder.read_all(rows)
             state['whole'] = bool(reading and reading.complete)
             state['trouble'] = (reading.trouble if reading and
                                 not reading.complete else '')
+            state['found'] = True
         except Exception as exc:                              # noqa: BLE001
             logger.error(f'Bolt inspection search failed: {exc}')
-            state['rows'], state['whole'] = [], False
-            state['trouble'] = f'The search failed: {exc}'
+            if state['sites'] == asked_for:
+                state['rows'], state['whole'] = [], False
+                state['trouble'] = f'The search failed: {exc}'
+                state['found'] = True
         finally:
             state['busy'] = ''
-            state['found'] = True
         _draw_reset(state)
         _draw_facets(state)
         _draw_date_note(state)
@@ -928,7 +982,11 @@ def _delete_all(state: Dict, group: List[finder.Found]):
     if state['busy'] or not group or not state['whole']:
         return
     state['busy'] = 'deleting'
-    state['stop'] = False
+    # The run's own stop flag, in an object the loop holds. Read off `state`
+    # it was cleared by Start over, which set it back to False mid-run: the
+    # page said nothing was happening, the Stop button was gone, and the
+    # deleting carried on. Reset flips this instead.
+    stopper = state['stopper'] = {'stop': False}
     state['run'] = {'total': len(group), 'done': [], 'current': ''}
     state['outcome'] = None
     _draw_right(state)
@@ -940,7 +998,7 @@ def _delete_all(state: Dict, group: List[finder.Found]):
         last = 0.0
         try:
             for one in group:
-                if state['stop']:
+                if stopper['stop']:
                     stopped = True
                     break
                 run['current'] = one.serial or one.id

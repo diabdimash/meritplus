@@ -124,10 +124,20 @@ def find(heading) -> Optional[Field]:
 
 
 def current(record: Dict, field: Field):
-    """What the record holds for a field, as getBoltInsert gives it."""
+    """
+    What the record holds for a field.
+
+    Either spelling. getBoltInsert answers camelCase and the inspection's
+    own copy of the same asset answers all-lowercase, and a reader that
+    knew one would read the other as blank -- which on the way in means
+    sending a blank, and on the way back means a wipe reading as no change
+    at all. `finder.read` looks for both for the same reason.
+    """
     if field.key == 'status' and isinstance(record.get('status'), dict):
         return record['status'].get('id')
-    return record.get(field.read)
+    if field.read in record:
+        return record[field.read]
+    return record.get(field.key)
 
 
 def parse(field: Field, raw) -> Tuple[bool, Any, str]:

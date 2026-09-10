@@ -1567,7 +1567,14 @@ class MeritAPIClient:
         while page <= PAGE_CAP:
             found = self._search(endpoint, _with_page(payload, page, count),
                                  holds, sites)
-            total = self._last_total
+            # The largest total any page reported, not the last. A total
+            # that shrinks part-way -- somebody else deleting, or this tool
+            # on a second pass -- would otherwise let a short read clear the
+            # smaller late figure and be stamped complete, which is the one
+            # flag a deletion is gated on.
+            if self._last_total is not None:
+                total = (self._last_total if total is None
+                         else max(total, self._last_total))
 
             fresh = []
             for row in found:

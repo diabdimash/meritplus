@@ -131,8 +131,13 @@ JS = """<script>
          the row somebody clicked should answer now, and the list must not be
          rebuilt or the box they typed in would go with it. */
       var now = opt.classList.toggle('on');
-      count(opt.closest('[data-sp-picker]'));
-      emitEvent(now ? 'sp_pick' : 'sp_unpick', opt.dataset.spOpt);
+      var box = opt.closest('[data-sp-picker]');
+      count(box);
+      /* Which picker, as well as which site. A page can carry two of these
+         -- one per mode -- and every handler bound to a name is called, so
+         a bare site id had each picker answering the other's clicks. */
+      emitEvent(now ? 'sp_pick' : 'sp_unpick',
+                {picker: box.dataset.spPicker, site: opt.dataset.spOpt});
       return;
     }
     var off = t.closest('[data-sp-unpick]');
@@ -141,7 +146,9 @@ JS = """<script>
       var row = picker && picker.querySelector(
         '.ndt-rig-opt[data-sp-opt="' + off.dataset.spUnpick.replace(/"/g, '\\\\"') + '"]');
       if (row) { row.classList.remove('on'); count(picker); }
-      emitEvent('sp_unpick', off.dataset.spUnpick);
+      emitEvent('sp_unpick',
+                {picker: picker.dataset.spPicker,
+                 site: off.dataset.spUnpick});
       return;
     }
     var shut = t.closest('[data-sp-shut]');
@@ -196,11 +203,23 @@ class Picker:
     is expected to keep it.
     """
 
+    #: Every picker made in this process, so each gets a name of its own.
+    _made = 0
+
     def __init__(self, roster: Dict[str, str], chosen: List[str],
                  on_change: Callable[[List[str]], None],
                  counts: Optional[Dict[str, int]] = None,
                  add_label: str = 'Add a site',
                  empty_words: str = 'No site chosen. Nothing can be found.'):
+        Picker._made += 1
+        #: This picker's name, sent with every pick.
+        #:
+        #: A page can carry two of these -- the Bolts page has one per mode
+        #: -- and NiceGUI calls every handler bound to an event name. Sent a
+        #: bare site id, each picker answered the other's clicks: choosing a
+        #: site in one mode silently rewrote the other mode's sites, cleared
+        #: what it had read, and could start a read of its own.
+        self.name = f'sp{Picker._made}'
         self.roster = dict(roster)
         self.chosen = [c for c in chosen if c in self.roster]
         self.on_change = on_change
@@ -211,13 +230,20 @@ class Picker:
 
     def draw(self):
         """The chips, the box and the list. Call once, inside a container."""
-        with ui.element('div').classes('ndt-rigs').props('data-sp-picker'):
+        with ui.element('div').classes('ndt-rigs') \
+                .props(f'data-sp-picker={self.name}'):
             self.chips = ui.element('div').classes('ndt-chips')
             self._draw_chips()
             ui.html(self._list_html())
-        ui.on('sp_pick', lambda e: self._picked(getattr(e, 'args', ''), True))
-        ui.on('sp_unpick', lambda e: self._picked(getattr(e, 'args', ''),
-                                                  False))
+        ui.on('sp_pick', lambda e: self._told(getattr(e, 'args', None), True))
+        ui.on('sp_unpick',
+              lambda e: self._told(getattr(e, 'args', None), False))
+
+    def _told(self, said, on: bool):
+        """A pick, if it was this picker that was clicked."""
+        if not isinstance(said, dict) or said.get('picker') != self.name:
+            return
+        self._picked(said.get('site'), on)
 
     def set(self, chosen: List[str]):
         """Change what is chosen from the server side; redraws the chips."""

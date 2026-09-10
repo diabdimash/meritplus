@@ -162,8 +162,9 @@ def test_a_field_that_moved_unasked_is_named_and_is_the_thing_that_stops_a_run()
     after['partNumber'] = None
     after['maximumHardnessRequired'] = None
     wrong = changes.verify(RECORD, after, asked(markinginformation='NE 42-13'))
-    assert wrong == ['Part number moved without being asked: H460-13-303 → empty',
-                     'Max hardness moved without being asked: 334 → empty']
+    assert wrong == [
+        'Part number moved without being asked: H460-13-303 became empty',
+        'Max hardness moved without being asked: 334 became empty']
 
 
 def test_a_lost_riser_link_is_named_too():
