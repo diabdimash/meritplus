@@ -38,9 +38,11 @@ Facts these pin, which nothing else in the repo records:
   thumbnail for each photograph.
 
 - search_bolts_inspections.json and get_bolts_inspection.json are the bolt
-  and insert family, captured from Merit's own screen. The search takes its
-  page, count and filters at the top of the request -- no `data` wrapper --
-  and answers the same way: `inspections` beside `total` at the top. The
+  and insert family, captured from Merit's own screen. The search wraps its
+  request in `data` like every other search (sent bare, Merit answers 500
+  with {"error":"'data'"}; the browser's "Request Payload" view shows only
+  the inner object) and answers with `inspections` beside `total` at the
+  top, unwrapped. The
   row's asset spells it `assetType` and `serialNumber`; the full record
   spells the same things `assettype` and `serialnumber`. Only asset type 0
   has been seen; its serials read like bolts. deleteBoltsAndInsertsInspection

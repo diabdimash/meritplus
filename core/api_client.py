@@ -182,10 +182,10 @@ def _with_page(payload: Dict, page: int, count: int) -> Dict:
     """
     The same payload, asking for one particular page of it.
 
-    Where the payload keeps its page. searchInspections and searchRisers
-    wrap everything in `data`; searchBoltsAndInsertsInspections takes the
-    page and the count at the top, and putting them under `data` there asks
-    for page one eleven times over and calls the eleventh copy a fleet.
+    Where the payload keeps its page: under `data` where it has one, at the
+    top where it has not. Every search so far wraps in `data`; a payload
+    that did not would otherwise be asked for page one on every page and
+    the last copy called a fleet.
     """
     asked = dict(payload)
     if isinstance(asked.get('data'), dict):
@@ -942,8 +942,9 @@ class MeritAPIClient:
     # ------------------------------------------------- bolts and inserts
     #
     # A separate family of records with its own three endpoints. The search
-    # takes its page and its filters at the top of the payload rather than
-    # under `data`, and answers the same way; the reader looks for both.
+    # wraps its request in `data` like every other search -- sent bare it
+    # answers 500 with {"error":"'data'"}, a KeyError -- and answers with
+    # the list and the total at the top, which the reader looks for.
 
     def search_bolt_inspections(self, site_ids: List[str],
                                 asset_type: Optional[int] = None,
@@ -956,27 +957,27 @@ class MeritAPIClient:
         the site clean. Any shortfall is on `shortfalls` afterwards and the
         caller is expected to look before acting.
 
-        Both kinds, always. The search has an `assettype` filter and every
-        capture of Merit's own screen sends null there; sent a 0 it answered
-        500 three times. The kind is chosen from what comes back, in
-        `finder.of_kind`, which costs the inserts on a bolt run and cannot
-        be refused. `asset_type` is kept on the signature for the day the
-        filter's shape is known, and ignored until then.
+        `asset_type` is Merit's own code, or None for both kinds. It is
+        asked of Merit and checked again on what comes back, in
+        `finder.of_kind`: Merit has been seen to ignore a filter on some
+        deployments, and this list feeds a deletion.
         """
         payload = {
-            "term": "",
-            "count": count,
-            "page": 1,
-            "sortDir": "asc",
-            "sortCol": "assettype",
-            "filters": {
-                "state": [],
-                "status": [],
-                "type": [],
-                "submittedAfter": None,
-                "siteids": list(site_ids),
-                "assettype": None,
-            },
+            "data": {
+                "term": "",
+                "count": count,
+                "page": 1,
+                "sortDir": "asc",
+                "sortCol": "assettype",
+                "filters": {
+                    "state": [],
+                    "status": [],
+                    "type": [],
+                    "submittedAfter": None,
+                    "siteids": list(site_ids),
+                    "assettype": asset_type,
+                },
+            }
         }
         return self._kept(self._pages('searchBoltsAndInsertsInspections',
                                       payload, 'inspections',
@@ -1518,7 +1519,10 @@ class MeritAPIClient:
                 # `is None`, not falsiness: a 500 is falsy, and the trap
                 # this file already documents said "did not answer" for a
                 # refusal Merit had answered.
-                why = ('Merit did not answer' if response is None
+                # None here is the end of the retries, not silence: the
+                # request loop has already logged what Merit said each time.
+                why = ('Merit refused it on every attempt; its reason is in '
+                       'the log' if response is None
                        else f'Merit answered {response.status_code}')
                 logger.error(f"{endpoint} failed: {why}")
                 self._last_total = None

@@ -1,12 +1,11 @@
 """
 The three bolt-and-insert calls, beside what Merit's own screen sends.
 
-The request shapes are the captured ones. The search takes its page, count
-and filters at the top of the payload -- no `data` wrapper -- and answers the
-same way, and the paged reader used to put the page under `data` regardless,
-which would have asked for page one eleven times and called the eleventh
-copy every inspection on the site. That matters more here than anywhere:
-this search feeds a deletion.
+The search wraps its request in `data` like every other search: sent bare,
+Merit answers 500 with {"error":"'data'"}, the KeyError this app has met
+before on changeInspectionStatus. The browser's "Request Payload" view shows
+the inner object, which is how the wrapper was missed the first time. The
+response has the list and the total at the top, as captured.
 """
 
 import json
@@ -102,24 +101,31 @@ def test_the_search_is_shaped_as_merit_sends_it(client):
     client.search_bolt_inspections([SITE], asset_type=0)
     sent = client.sent[0]
     assert sent['url'].endswith('/searchBoltsAndInsertsInspections')
-    body = sent['json']
-    assert 'data' not in body, 'no wrapper: the page and filters sit on top'
+    assert set(sent['json']) == {'data'}, \
+        'wrapped: sent bare, Merit answers 500 {"error":"\'data\'"}'
+    body = sent['json']['data']
     assert body['term'] == '' and body['sortCol'] == 'assettype'
     assert body['sortDir'] == 'asc' and body['page'] == 1
     assert body['filters'] == {
         'state': [], 'status': [], 'type': [], 'submittedAfter': None,
-        'siteids': [SITE], 'assettype': None}
+        'siteids': [SITE], 'assettype': 0}
 
 
-def test_the_kind_is_never_asked_of_merit(client):
-    """
-    Every capture of Merit's own screen sends null for `assettype`; sent a
-    0 it answered 500 three times. Both kinds are fetched and the kind is
-    chosen from what came back.
-    """
+def test_both_kinds_is_asked_as_no_kind(client):
     client.reply = Reply(body={'inspections': [], 'total': 0})
-    client.search_bolt_inspections([SITE], asset_type=0)
-    assert client.sent[0]['json']['filters']['assettype'] is None
+    client.search_bolt_inspections([SITE])
+    assert client.sent[0]['json']['data']['filters']['assettype'] is None
+
+
+def test_the_pages_are_asked_under_data(client):
+    """Where the payload keeps its page."""
+    asked = _with_page(client_payload(), 4, 100)
+    assert asked['data']['page'] == 4
+    assert 'page' not in asked
+
+
+def client_payload():
+    return {'data': {'term': '', 'count': 100, 'page': 1, 'filters': {}}}
 
 
 def test_a_refused_search_says_so_rather_than_finding_nothing(client):

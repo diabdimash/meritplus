@@ -118,11 +118,10 @@ def of_kind(found: Iterable[Found],
     """
     The ones of this kind, or all of them for None.
 
-    Done here rather than asked of Merit. Its search takes an `assettype`
-    filter, and every capture of its own screen sends null there; sent a 0
-    it answered 500 three times and said nothing this tool kept. Both kinds
-    are fetched and the kind is chosen from what came back, which costs the
-    inserts on a bolt run and cannot be refused.
+    Checked here as well as asked of Merit. Merit has been seen to ignore a
+    filter on some deployments, and this list feeds a deletion: a row of
+    the other kind that slipped through the search must not slip through
+    to the request.
     """
     if asset_type is None:
         return list(found)
