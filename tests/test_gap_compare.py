@@ -391,3 +391,46 @@ def test_a_part_only_one_inspection_recorded_carries_only_that_note():
     shift = shift_for('Kill Line', gap)
     assert shift.notes == ''
     assert shift.notes_before != ''
+
+
+# -- the same parts the inspection form holds ---------------------------------
+
+def test_a_part_nobody_recorded_anything_against_is_still_listed():
+    """
+    Dropped for one release, and wrong: this panel stands beside the
+    inspection form and the two have to hold the same parts. A row present
+    in one and missing from the other is a person checking whether they
+    misread it.
+    """
+    gap = gap_of(detail(), detail())
+    parts = [s.part for s in gap.shifts]
+    assert 'NDT' in parts, 'no grade, no note, still a part of the joint'
+    ndt = shift_for('NDT', gap)
+    assert (ndt.before, ndt.after) == (None, None)
+    assert ndt.verdict == SAME
+
+
+def test_weld_conditions_are_the_one_thing_left_out():
+    """
+    Graded from scan results rather than from what an inspector can see,
+    and a run of Weld A / Weld B / Weld C was most of the height of a
+    joint. Counted, so the panel says how many.
+    """
+    latest, previous = detail(), detail()
+    for envelope in (latest, previous):
+        body = envelope.get('data', envelope)
+        body = body.get('inspection', body)
+        subs = body['components']['mainTube']['subComponents']
+        subs['weldA'] = {'name': 'Weld A Pin-End', 'condition': {'id': '2'}}
+        subs['weldB'] = {'name': 'Weld B Intermediate', 'condition': {'id': None}}
+    gap = gap_of(latest, previous)
+    assert [s.part for s in gap.shifts if 'Weld' in s.part] == []
+    assert gap.welds == 2, 'both of them, graded or not'
+
+
+def test_the_skip_list_is_one_tuple():
+    """So putting welds back is one line rather than an archaeology exercise."""
+    assert compare.SKIP_PARTS == ('weld',)
+    assert compare.is_skipped('Weld C Box-End') is True
+    assert compare.is_skipped('weld a') is True
+    assert compare.is_skipped('Riser Hardware') is False

@@ -88,12 +88,10 @@ def _cover(book: Workbook, site: str, gaps: Sequence[Gap],
          'compare two different kinds of inspection'),
         ('', ''),
         ('Not listed',
-         'A sub-component neither inspection recorded anything against -- no '
-         'grade, no note -- is left out. Merit lists every component a joint '
-         'could have, and an empty row is not a finding.'),
-        ('', 'Weld conditions are left out as well: they are graded from '
-             'scan results rather than from what an inspector can see. The '
-             'Joints sheet counts what was passed over per joint.'),
+         'Weld conditions, which are graded from scan results rather than '
+         'from what an inspector can see. Every other part the inspection '
+         'carries is listed, graded or not. The Joints sheet counts what was '
+         'passed over per joint.'),
         ('', ''),
         ('How to read a grade',
          'Merit grades a sub-component 1 (no damage) to 5 (severe). 0 means '
@@ -117,7 +115,7 @@ def _joints(book: Workbook, gaps: Sequence[Gap]):
         'Joint', 'Serial', 'Site', 'Previous', 'Previous type', 'Latest',
         'Latest type', 'Days between', 'Like for like', 'Worse',
         'Not reached', 'No longer recorded', 'Newly recorded', 'Better',
-        'Unchanged', 'Worst grade now', 'Left out', 'What happened',
+        'Unchanged', 'Worst grade now', 'Welds left out', 'What happened',
     ), (14, 24, 26, 12, 14, 12, 14, 13, 13, 8, 12, 18, 15, 8, 10, 10, 60))
 
     for gap in gaps:
@@ -132,7 +130,7 @@ def _joints(book: Workbook, gaps: Sequence[Gap]):
             counts[compare.DROPPED], counts[compare.ADDED],
             counts[compare.BETTER], counts[compare.SAME],
             gap.worst_grade_now,
-            (gap.untouched + gap.welds) or None,
+            gap.welds or None,
             gap.headline,
         ])
         row = page.max_row

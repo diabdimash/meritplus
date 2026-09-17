@@ -413,10 +413,6 @@ class Gap:
     latest: Seen
     previous: Seen
     shifts: List[Shift] = field(default_factory=list)
-    #: Parts neither inspection recorded anything against -- no grade, no
-    #: note. Counted rather than listed, so the panel can say how many were
-    #: passed over without printing a row for each.
-    untouched: int = 0
     #: Weld conditions, which are not compared. See SKIP_PARTS.
     welds: int = 0
 
@@ -672,21 +668,6 @@ def pair_up(rows: Sequence[Dict], confirmed_only: bool = True) -> Pairing:
     return Pairing(pairs, lone)
 
 
-def _said_anything(before_grade, after_grade, before, after) -> bool:
-    """
-    Whether either inspection recorded anything at all about a part.
-
-    A grade counts, and 0 counts: "nobody could reach it" is a finding
-    about the joint. A note counts on its own -- an inspector who wrote
-    "connector previously polished" and left the grade blank has still said
-    something worth carrying.
-    """
-    if before_grade is not None or after_grade is not None:
-        return True
-    return bool((after.notes if after is not None else '').strip()
-                or (before.notes if before is not None else '').strip())
-
-
 def compare(riser: Dict, latest: Seen, previous: Seen,
             latest_detail: Optional[Dict],
             previous_detail: Optional[Dict]) -> Gap:
@@ -700,7 +681,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
     then = Inspection.from_merit(previous_detail) if previous_detail else None
     here, there = _parts(now), _parts(then)
 
-    shifts, untouched, welds = [], 0, 0
+    shifts, welds = [], 0
     for where in sorted(set(here) | set(there)):
         after = here.get(where)
         before = there.get(where)
@@ -714,14 +695,11 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
                        if after is not None and after.was_graded else None)
         before_grade = (before.condition.grade
                         if before is not None and before.was_graded else None)
-        # Merit lists every component a joint could have, so a comparison
-        # carries parts with no grade, no note and nothing to say on either
-        # visit. An empty row is not a finding, and a screen of them is how
-        # a joint comes to look inspected when it was not. Counted, so the
-        # panel can say how many rather than pretend there were none.
-        if not _said_anything(before_grade, after_grade, before, after):
-            untouched += 1
-            continue
+        # Every part the inspection carries is kept, graded or not. A part
+        # nobody recorded anything against is shown as that, because this
+        # stands beside the inspection form and the two have to hold the
+        # same parts: a row missing from one and present in the other is a
+        # person checking whether they misread it.
         shifts.append(Shift(
             component=named.component, part=named.name,
             before=before_grade, after=after_grade,
@@ -735,7 +713,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
                                if s.verdict in VERDICT_ORDER else 99,
                                -s.steps, s.component, s.part))
     return Gap(
-        untouched=untouched, welds=welds,
+        welds=welds,
         riser_id=str(riser.get('id') or ''),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber')

@@ -97,7 +97,7 @@ def test_a_joint_gets_one_row_with_its_counts_and_its_headline():
     assert row[3] == datetime(2024, 3, 12) and row[5] == datetime(2026, 1, 8)
     assert row[7] == gap.days_between
     assert row[9] == 2, 'two parts worse'
-    assert row[16] == gap.untouched, 'and how many it passed over'
+    assert row[16] == (gap.welds or None), 'welds passed over, blank at none'
     assert row[17] == gap.headline
 
 
@@ -225,12 +225,13 @@ def test_the_cover_names_every_site_it_covers():
 
 def test_the_cover_says_what_was_left_out_of_the_comparison():
     """
-    A workbook that silently drops the parts nobody graded reads as a full
-    survey of each joint. The count is per joint on the Joints sheet; why
-    is here.
+    Welds are the only thing left out, and the cover says so. Every other
+    part the inspection carries is listed, graded or not, so this holds the
+    same parts the inspection form does -- a row in one and missing from
+    the other is a person checking whether they misread it.
     """
     said = ' '.join(str(c.value or '')
                     for row in book_of([a_gap()])['What this is'].iter_rows()
                     for c in row)
-    assert 'an empty row is not a finding' in said.lower()
-    assert 'Weld conditions are left out' in said
+    assert 'Weld conditions' in said
+    assert 'listed, graded or not' in said

@@ -474,9 +474,10 @@ def _intro(state: Dict):
                 '<p class="ig-intro">Joints inspected only once are listed '
                 'too, on their own, because a report that quietly drops them '
                 'reads as though the whole site were covered.</p>'
-                '<p class="ig-intro">A part neither inspection recorded '
-                'anything against is left out, and so are weld conditions. '
-                'Each joint says how many it passed over.</p>')
+                '<p class="ig-intro">Every part the inspection carries is '
+                'listed, graded or not, so this holds the same parts the '
+                'inspection form does. Weld conditions are the exception '
+                'and each joint says how many it passed over.</p>')
 
 
 def _waiting(state: Dict):
@@ -685,10 +686,6 @@ def _detail(gap: compare.Gap) -> str:
     # Said rather than hidden. A panel that quietly drops the parts nobody
     # graded reads as though the joint had only these parts on it.
     aside = []
-    if gap.untouched:
-        aside.append(f'{gap.untouched} part'
-                     f'{"s" if gap.untouched != 1 else ""} with nothing '
-                     'recorded either time')
     if gap.welds:
         aside.append(f'{gap.welds} weld condition'
                      f'{"s" if gap.welds != 1 else ""}, not compared')
