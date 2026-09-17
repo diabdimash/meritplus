@@ -243,23 +243,21 @@ CSS = """<style>
             gap: 1px; background: var(--border);
             border-top: 1px solid var(--border);
             border-bottom: 1px solid var(--border); }
-.ig-stat { background: var(--surface); padding: 12px 16px; }
+.ig-stat { background: var(--surface); padding: 12px 16px; cursor: help; }
+.ig-stat:hover { background: var(--surface-sunken); }
 .ig-stat .v { font-family: ui-monospace, "SF Mono", Consolas, monospace;
               font-size: 1.1rem; font-weight: 600; letter-spacing: -.01em;
               font-variant-numeric: tabular-nums; }
 .ig-stat .l { font-size: .68rem; color: var(--text-faint); margin-top: 2px; }
-.ig-bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-          padding: 12px 16px; }
-.ig-big { font-size: 1.5rem; font-weight: 650; letter-spacing: -.01em;
-          font-variant-numeric: tabular-nums; }
-.ig-bar-words { font-size: .8rem; color: var(--text-muted); }
-.ig-bar-acts { margin-left: auto; display: flex; gap: 9px; flex-wrap: wrap; }
+/* The actions sit in the panel's head beside its name, not on a strip
+   along the foot -- the export button was at the bottom of a list somebody
+   had just scrolled to the end of in order to reach it. */
+.ig-head-acts { display: flex; align-items: center; gap: 8px; }
+.ig-head-acts .ig-act { height: 30px; padding: 0 13px; font-size: .76rem; }
 .ig-eyebrow { font-size: .62rem; font-weight: 650; letter-spacing: .09em;
               text-transform: uppercase; color: var(--text-faint); }
 .ig-intro { font-size: .85rem; color: var(--text-muted); margin: 3px 0 0; }
-.ig-legend { display: flex; gap: 12px; flex-wrap: wrap; padding: 10px 16px;
-             border-top: 1px solid var(--border); font-size: .7rem;
-             color: var(--text-faint); align-items: center; }
-.ig-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.ig-legend .ig-hint { margin-left: auto; color: var(--text-muted); }
+/* The colour key and the hint that were under the rows are gone: the
+   chips are the app's own and carry their wording on hover, and the hint
+   is a note beside the panel's name. */
 </style>"""

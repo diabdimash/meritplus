@@ -499,3 +499,94 @@ def test_the_confirmer_is_carried_as_well_as_the_inspector():
     facts = page._facts(seen)
     assert facts.inspector == 'Dinmukhammed Abdimash'
     assert facts.approved_by == 'David Alatorre'
+
+
+# -- a number that explains itself ---------------------------------------------
+
+def test_every_figure_on_the_panel_says_what_it_counts():
+    """
+    A number on its own is a number somebody has to guess at, and three of
+    these four are easy to guess wrong -- "parts not reached" most of all,
+    which reads as good news and is the opposite of it.
+    """
+    assert set(page.FIGURE_WHY) == {'risers', 'worsened', 'blocked', 'lone'}
+    for key, why in page.FIGURE_WHY.items():
+        assert len(why) > 40, key
+    assert 'not an improvement' in page.FIGURE_WHY['blocked'].lower()
+    assert 'Access Not Permitted' in page.FIGURE_WHY['blocked']
+    assert 'Higher is worse' in page.FIGURE_WHY['worsened']
+    assert 'nothing to compare' in page.FIGURE_WHY['lone']
+    body = inspect.getsource(page._figures)
+    assert 'title="{html.escape(why)}"' in body
+    assert body.count('FIGURE_WHY[') == 4
+
+
+def test_the_figures_look_like_something_worth_hovering():
+    from features.gap import look
+    assert '.ig-stat { background: var(--surface); padding: 12px 16px;' \
+        ' cursor: help; }' in look.CSS
+
+
+# -- the actions are in the head, and the foot is empty ------------------------
+
+def test_what_can_be_done_to_the_list_is_in_the_head_of_it():
+    """
+    It was a strip along the foot. The count said how many joints were
+    ticked, which the ticks already say, and the export button sat at the
+    bottom of a list somebody had scrolled to the end of to reach it.
+    """
+    body = inspect.getsource(page._rows)
+    assert "state['bar'] = ui.element('div').classes('ig-head-acts')" in body
+    assert body.index("ndt-panel-head") < body.index("state['bar']")
+    assert 'ig-bar' not in body
+
+
+def test_the_foot_of_the_table_is_gone_entirely():
+    source = inspect.getsource(page)
+    for gone in ('ig-bar', 'ig-big', 'ig-bar-words', 'ig-bar-acts'):
+        assert gone not in source, gone
+    from features.gap import look
+    assert 'ig-bar' not in look.CSS
+
+
+def test_the_search_box_is_not_redrawn_when_a_joint_is_ticked():
+    """Rebuilt under the pointer it loses the caret somebody is typing in."""
+    rows = inspect.getsource(page._rows)
+    bar = inspect.getsource(page._draw_bar)
+    assert 'data-ig-look' in rows
+    assert 'data-ig-look' not in bar
+
+
+def test_the_head_carries_the_export_and_the_way_back():
+    bar = inspect.getsource(page._draw_bar)
+    assert 'data-ig-export' in bar
+    assert 'data-ig-putback' in bar
+    assert 'ig-act go' in bar, 'the export is the one being offered'
+    assert 'joint' in bar, 'and says how many it will write'
+
+
+def test_there_is_nothing_at_all_under_the_rows():
+    """
+    The colour key went with the action strip. The chips are the app's own
+    now and each carries its wording on hover, so a key was a second
+    answer to a question already answered in place.
+    """
+    body = inspect.getsource(page._rows)
+    assert 'ig-legend' not in body
+    assert body.rstrip().endswith('_draw_bar(state)')
+    from features.gap import look
+    assert 'ig-legend' not in look.CSS
+    assert 'ig-hint' not in look.CSS
+
+
+def test_how_to_open_a_thing_is_said_beside_the_panels_name():
+    """
+    Matched on one line of the source, not on the phrase: the note is
+    written across two string literals, so the sentence a reader sees is
+    not a substring of the code that writes it.
+    """
+    body = inspect.getsource(page._rows)
+    assert 'ndt-panel-note' in body
+    assert 'a date opens that ' in body
+    assert 'opens what moved' in body
+    assert body.index('ndt-panel-note') < body.index("state['bar']")

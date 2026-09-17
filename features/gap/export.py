@@ -57,7 +57,11 @@ DATE_FORMAT = 'dd-mmm-yy'
 RULE = Side(style='thin', color='D8DCE1')
 
 #: The columns that name the joint, before the lines begin.
-LEADS = ('Joint', 'Serial', 'Previous', 'Latest', 'Worse')
+#:
+#: No count of what worsened. The cells say which lines moved and the fill
+#: says which way, so a column totalling them was a number beside its own
+#: working -- and one more thing to keep in step with the row.
+LEADS = ('Joint', 'Serial', 'Previous', 'Latest')
 
 
 def columns_for(gaps: Sequence[Gap]) -> List[Tuple[str, str, str]]:
@@ -204,7 +208,7 @@ def _heads(page, first: int, columns, with_site: bool):
     if last is not None:
         _group_cell(page, group_row, start, at - 1, last)
 
-    widths = [14, 24, 26, 12, 12, 8] if with_site else [14, 24, 12, 12, 8]
+    widths = [14, 24, 26, 12, 12] if with_site else [14, 24, 12, 12]
     for index, width in enumerate(widths, start=1):
         page.column_dimensions[get_column_letter(index)].width = width
     page.row_dimensions[head_row].height = 30
@@ -221,16 +225,13 @@ def _rows(page, at: int, gaps: Sequence[Gap], columns, leads: int,
         lead = [gap.joint, gap.serial]
         if with_site:
             lead.append(gap.site)
-        lead += [gap.previous.when, gap.latest.when,
-                 gap.counts[compare.WORSE] or None]
+        lead += [gap.previous.when, gap.latest.when]
         for index, value in enumerate(lead, start=1):
             cell = page.cell(row=at, column=index, value=value)
             cell.border = Border(left=RULE, right=RULE, top=RULE, bottom=RULE)
         dates = 4 if with_site else 3
         page.cell(row=at, column=dates).number_format = DATE_FORMAT
         page.cell(row=at, column=dates + 1).number_format = DATE_FORMAT
-        page.cell(row=at, column=leads).alignment = Alignment(
-            horizontal='center')
 
         column = leads + 1
         for _component, _part, key in columns:

@@ -507,6 +507,28 @@ def _waiting(state: Dict):
                     f'style="width:{width}%"></div></div>')
 
 
+#: What each figure on the panel counts, said on hover. "Parts not
+#: reached" is the one that most needs it: a number going up there reads as
+#: good news and is the opposite of it.
+FIGURE_WHY = {
+    'risers':
+        'Joints with two inspections that qualify. Each is compared against '
+        'its own previous inspection, not against the fleet.',
+    'worsened':
+        'Joints where at least one part is graded higher than it was. Higher '
+        'is worse: 1 is no damage, 5 is severe.',
+    'blocked':
+        'Parts that were graded before and could not be reached this time '
+        '(grade 0, Access Not Permitted). Counted across every joint. This '
+        'is not an improvement \u2014 nobody looked at the part.',
+    'lone':
+        'Joints with only one qualifying inspection, so there is nothing to '
+        'compare them against. They are listed at the foot of the export, '
+        'because a report that drops them reads as though the whole site '
+        'were covered.',
+}
+
+
 def _figures(state: Dict):
     gaps = state.get('gaps') or []
     pairing = state.get('pairing')
@@ -520,18 +542,21 @@ def _figures(state: Dict):
                     if state.get('confirmed_only') else 'any status but '
                     'rejected')
             ui.label(said).classes('ndt-panel-note')
-        ui.html(
-            '<div class="ig-stats">'
-            f'<div class="ig-stat"><div class="v">{figures["risers"]}</div>'
-            '<div class="l">Joints compared</div></div>'
-            f'<div class="ig-stat"><div class="v">{figures["worsened"]}</div>'
-            '<div class="l">With something worse</div></div>'
-            '<div class="ig-stat"><div class="v">'
-            f'{figures[compare.BLOCKED]}</div>'
-            '<div class="l">Parts not reached</div></div>'
-            f'<div class="ig-stat"><div class="v">{len(lone)}</div>'
-            '<div class="l">Not compared</div></div>'
-            '</div>')
+        # A number on its own is a number somebody has to guess at, and
+        # three of these four are easy to guess wrong -- "not reached" most
+        # of all, which reads as good news and is the opposite.
+        ui.html('<div class="ig-stats">' + ''.join(
+            f'<div class="ig-stat" title="{html.escape(why)}">'
+            f'<div class="v">{value}</div>'
+            f'<div class="l">{label}</div></div>'
+            for value, label, why in (
+                (figures['risers'], 'Joints compared', FIGURE_WHY['risers']),
+                (figures['worsened'], 'With something worse',
+                 FIGURE_WHY['worsened']),
+                (figures[compare.BLOCKED], 'Parts not reached',
+                 FIGURE_WHY['blocked']),
+                (len(lone), 'Not compared', FIGURE_WHY['lone']),
+            )) + '</div>')
         # Nothing under the figures. "Not compared" is one of the four
         # above, and a row that is not like for like says so on the row --
         # spelling either out again was two paragraphs of what the panel
@@ -766,10 +791,16 @@ def _rows(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
             ui.html('<span class="ndt-panel-name">Joint by joint</span>')
-            ui.html('<div class="ndt-panel-acts">'
-                    '<input class="ndt-look" data-ig-look '
-                    'placeholder="Find a joint">'
-                    '</div>')
+            ui.html('<span class="ndt-panel-note">a date opens that '
+                    'inspection &middot; &#8646; opens both &middot; the row '
+                    'opens what moved</span>')
+            with ui.element('div').classes('ndt-panel-acts'):
+                # The search box is drawn once and never redrawn: rebuilt
+                # under the pointer it loses the caret somebody is typing
+                # into. Only the buttons beside it change.
+                ui.html('<input class="ndt-look" data-ig-look '
+                        'placeholder="Find a joint">')
+                state['bar'] = ui.element('div').classes('ig-head-acts')
         if not gaps:
             ui.html('<div class="ig-none"><b>Nothing to compare</b>'
                     'No joint on this site has two inspections that '
@@ -789,19 +820,22 @@ def _rows(state: Dict):
             + '<div class="ig-none" data-ig-nomatch hidden>'
               'No joint matches that.</div>'
             '</div>')
-        ui.html('<div class="ig-legend">'
-                + ''.join(f'<span>{_chip(n)} {html.escape(name)}</span>'
-                          for n, name in ((1, 'no damage'), (3, 'moderate'),
-                                          (5, 'severe'), (0, 'not reached')))
-                + '<span class="ig-hint">Press a date to open that '
-                  'inspection, or &#8646; for both side by side. Press the '
-                  'row itself for what moved.</span>'
-                + '</div>')
-        state['bar'] = ui.element('div')
+        # Nothing under the rows. The colour key went with it: the chips
+        # are the app's own now and each carries its wording on hover, so a
+        # key was a second answer to a question already answered in place.
         _draw_bar(state)
 
 
 def _draw_bar(state: Dict):
+    """
+    What can be done to the list, in the head of the panel that holds it.
+
+    It was a strip along the foot carrying a count and two buttons. The
+    count said how many joints were ticked, which the ticks already say,
+    and the export button was at the bottom of a list somebody had just
+    scrolled to the end of to reach it. Both are in the head now, where
+    the panel is named and where the eye starts.
+    """
     spot = state.get('bar')
     if not _alive(spot):
         return
@@ -809,20 +843,15 @@ def _draw_bar(state: Dict):
     kept = _wanted(state)
     left_out = len(state.get('gaps') or []) - len(kept)
     with spot:
-        # The number and what can be done to it. The sentence beside it
-        # restated three figures the panel above already shows.
-        said = (f'joint{"s" if len(kept) != 1 else ""}'
-                + (f', {left_out} left out by hand' if left_out else ''))
         ui.html(
-            '<div class="ig-bar">'
-            f'<span class="ig-big">{len(kept)}</span>'
-            f'<span class="ig-bar-words">{html.escape(said)}</span>'
-            '<span class="ig-bar-acts">'
-            + ('<button type="button" class="ndt-only" data-ig-putback>'
-               'Put them all back</button>' if left_out else '')
-            + '<button type="button" class="ndt-top-btn" data-ig-export'
-            + ('' if kept else ' disabled') + '>Export to Excel</button>'
-            '</span></div>')
+            ('<button type="button" class="ig-act" data-ig-putback '
+             f'title="{left_out} left out by hand">Put back</button>'
+             if left_out else '')
+            + '<button type="button" class="ig-act go" data-ig-export'
+            + ('' if kept else ' disabled')
+            + f' title="Write the {len(kept)} ticked joint'
+            + ('' if len(kept) == 1 else 's')
+            + ' to one sheet">Export to Excel</button>')
 
 
 # ------------------------------------------------------------------- the file

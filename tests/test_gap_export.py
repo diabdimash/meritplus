@@ -128,15 +128,18 @@ def test_a_joint_is_a_row_and_a_line_is_a_column():
     gap = a_gap(now={'ariserHardware': 4}, then={'ariserHardware': 2})
     page = book_of([gap])['Gap analysis']
     where = named(page)
-    assert list(where)[:5] == ['Joint', 'Serial', 'Previous', 'Latest',
-                              'Worse']
+    assert list(where)[:4] == ['Joint', 'Serial', 'Previous', 'Latest']
+    assert 'Worse' not in where, (
+        'the cells say which lines moved and the fill says which way, so a '
+        'column totalling them was a number beside its own working')
     assert 'Riser Hardware' in where and 'Choke Line' in where
     first = head_row(page) + 1
     assert page.cell(row=first, column=where['Joint']).value == 'AMS-106'
     assert page.cell(row=first, column=where['Serial']).value == '2009-10632'
     assert page.cell(row=first,
                      column=where['Previous']).value == datetime(2024, 3, 12)
-    assert page.cell(row=first, column=where['Worse']).value == 1
+    assert page.cell(row=first,
+                     column=where['Latest']).value == datetime(2026, 1, 8)
 
 
 def test_the_columns_run_box_end_then_body_then_pin_end():
@@ -169,9 +172,11 @@ def test_the_worst_joints_are_at_the_top():
 
 
 def test_the_joint_columns_stay_put_while_the_lines_are_read_across():
+    """Frozen at the first line column, whatever the lead columns come to."""
     page = book_of([a_gap()])['Gap analysis']
     assert page.freeze_panes is not None
-    assert page.freeze_panes.startswith('F'), page.freeze_panes
+    assert page.freeze_panes.startswith('E'), page.freeze_panes
+    assert named(page)['Joint'] == 1
 
 
 # -- what a cell says ----------------------------------------------------------
