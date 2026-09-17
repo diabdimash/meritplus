@@ -21,6 +21,7 @@ Nothing here knows which tool it is drawing for.
 
 import html
 import re
+from dataclasses import dataclass
 from typing import Dict, Optional
 
 from nicegui import ui
@@ -1160,41 +1161,60 @@ PAIR_JS = """<script>
 (function () {
   if (window.RecPair) { return; }
 
+  /* Looked up once and kept. Asking the document for them on every scroll
+     event, and writing scrollTop from inside that event, is what made the
+     second pane stutter: each write forced a reflow the browser then had
+     to redo for the frame it was already painting. */
+  var panes = [];
+  function sides() {
+    if (!panes.length || !document.contains(panes[0])) {
+      panes = Array.prototype.slice.call(
+        document.querySelectorAll('[data-rec-side]'));
+    }
+    return panes;
+  }
+
   /* Cards in the same position on both sides are the same part -- the panes
      are handed one agreed order, with a placeholder where a side lacks a
      part. Levelling them is what makes a linked scroll mean anything: left
      to their own heights, a part with four photographs on one visit and
      none on the other pushes everything below it out of step. */
   function level() {
-    var panes = document.querySelectorAll('[data-rec-pane]');
-    if (panes.length < 2) { return; }
+    var found = document.querySelectorAll('[data-rec-pane]');
+    if (found.length < 2) { return; }
     var rows = {};
-    panes.forEach(function (pane) {
+    found.forEach(function (pane) {
       pane.querySelectorAll('[data-rec-card]').forEach(function (card) {
         var at = card.dataset.recCard;
         card.style.minHeight = '';
         (rows[at] = rows[at] || []).push(card);
       });
     });
+    /* Measured for every row first, then written, so the reads are not
+       interleaved with the writes that invalidate them. */
+    var tall = {};
     Object.keys(rows).forEach(function (at) {
-      var cards = rows[at];
-      if (cards.length < 2) { return; }
-      var tallest = 0;
-      cards.forEach(function (card) {
-        tallest = Math.max(tallest, card.getBoundingClientRect().height);
+      var high = 0;
+      rows[at].forEach(function (card) {
+        high = Math.max(high, card.getBoundingClientRect().height);
       });
-      cards.forEach(function (card) {
-        card.style.minHeight = Math.ceil(tallest) + 'px';
+      tall[at] = Math.ceil(high);
+    });
+    Object.keys(rows).forEach(function (at) {
+      if (rows[at].length < 2) { return; }
+      rows[at].forEach(function (card) {
+        card.style.minHeight = tall[at] + 'px';
       });
     });
+    panes = [];
   }
 
   /* Photographs arrive after the cards do, and a strip that has just been
      filled is taller than the one that was measured. */
-  var timer = null;
+  var later = null;
   function levelSoon() {
-    if (timer) { clearTimeout(timer); }
-    timer = setTimeout(level, 120);
+    if (later) { clearTimeout(later); }
+    later = setTimeout(level, 120);
   }
   window.RecPair = {level: levelSoon, now: level};
   document.addEventListener('load', function (e) {
@@ -1202,22 +1222,35 @@ PAIR_JS = """<script>
   }, true);
   window.addEventListener('resize', levelSoon);
 
-  /* Released on the next frame rather than at the end of this handler:
-     setting scrollTop fires scroll on the other pane, which would set it
-     back on this one, for ever. */
-  var holding = false;
+  /* The scroll itself: noted in the event, acted on in the frame. Passive,
+     so the browser never waits on this handler before it scrolls. */
+  var lead = null;
+  var frame = null;
+  function follow() {
+    frame = null;
+    var from = lead;
+    lead = null;
+    if (!from) { return; }
+    var top = from.scrollTop;
+    var left = from.scrollLeft;
+    sides().forEach(function (other) {
+      if (other === from) { return; }
+      if (other.scrollTop !== top) { other.scrollTop = top; }
+      if (other.scrollLeft !== left) { other.scrollLeft = left; }
+    });
+  }
   document.addEventListener('scroll', function (e) {
     var from = e.target;
     if (!from || !from.dataset || from.dataset.recSide === undefined) {
       return;
     }
-    if (holding) { return; }
-    holding = true;
-    document.querySelectorAll('[data-rec-side]').forEach(function (other) {
-      if (other !== from) { other.scrollTop = from.scrollTop; }
-    });
-    requestAnimationFrame(function () { holding = false; });
-  }, true);
+    /* The newest scroll wins. No flag is needed to stop the two chasing
+       each other: the pane we write to is only ever followed, never
+       promoted to lead, because a write that changes nothing fires no
+       scroll and one that does is answered by setting the same number. */
+    lead = from;
+    if (frame === null) { frame = requestAnimationFrame(follow); }
+  }, {passive: true, capture: true});
 
   /* And the ends move together. Left on its own, one pane could show the
      box end while the other showed the pin, which is two inspections of
@@ -1254,15 +1287,32 @@ PAIR_CSS = """<style>
                      font-variant-numeric: tabular-nums; }
 .rec-pane-head .kd { font-size: .68rem; letter-spacing: .05em;
                      text-transform: uppercase; color: var(--text-faint); }
+.rec-pane-head .st { font-size: .68rem; letter-spacing: .05em;
+                     text-transform: uppercase; color: var(--text-faint); }
 .rec-pane-head .nw { margin-left: auto; font-size: .63rem; font-weight: 650;
                      letter-spacing: .05em; text-transform: uppercase;
                      color: var(--accent); }
+/* Who inspected it and who signed it off, under the date they belong to.
+   These were in the window's head, where a pair showed one record's and
+   not the other's. */
+.rec-pane-who { display: flex; flex-wrap: wrap; gap: 4px 18px;
+                padding: 6px 14px 8px; background: var(--rec-inset);
+                border-bottom: 1px solid var(--rec-edge); }
+.rec-pane-who span.lb { font-size: .6rem; font-weight: 650;
+                        letter-spacing: .07em; text-transform: uppercase;
+                        color: var(--text-faint); margin-right: 6px; }
+.rec-pane-who span.vl { font-size: .74rem; color: var(--text); }
+.rec-pair > div.then .rec-pane-who { background: var(--surface-sunken); }
 .rec-pair > div.then .rec-pane-head { background: var(--surface-sunken); }
 .rec-pair > div.then .rec-pane-head .wh { color: var(--text-muted); }
 /* A part one visit recorded and the other did not. Shown, because the two
    panes have to hold the same rows in the same order and the gap is itself
    the finding. */
 .rec-absent { opacity: .62; }
+/* A second control in the foot, smaller than the way out and pushed to it
+   rather than sitting in the middle of the strip. */
+.rec-btn-sm { padding: 4px 10px !important; font-size: .72rem !important; }
+.rec-btn-right { margin-left: auto; }
 .rec-absent .rec-word { color: var(--text-faint); font-style: italic; }
 @media (max-width: 1100px) {
   .rec-pair { grid-template-columns: 1fr; }
@@ -1272,20 +1322,49 @@ PAIR_CSS = """<style>
 </style>"""
 
 
-def pane_head(when: str, kind: str, newest: bool):
+@dataclass(frozen=True)
+class PaneFacts:
     """
-    Which of the two inspections this column is.
+    One inspection, as its own column describes it.
 
-    Three elements, not one block of markup with three spans in it: the row
-    is a flex with a gap, and a gap is between children. Emitted whole the
-    three were one child, and the words ran together -- "14 Jun
-    2026Annualthis one".
+    Per inspection and not per window, which is the point. The window's head
+    carried a single set of these, so a pair showed the newer one's
+    inspector and date above both columns and the older one's above
+    neither -- the head describing one of the two records under it.
+    """
+
+    when: str = ''
+    kind: str = ''
+    state: str = ''
+    inspector: str = ''
+    approved_by: str = ''
+
+
+def pane_head(facts: PaneFacts, newest: bool):
+    """
+    Which of the two inspections this column is, and who did it.
+
+    Separate children, not one block of markup: the row is a flex with a
+    gap, and a gap is between children. Emitted whole they were one child
+    and the words ran together -- "14 Jun 2026Annualthis one".
     """
     with ui.element('div').classes('rec-pane-head'):
-        ui.label(when or 'undated').classes('wh')
-        ui.label(kind or 'unknown kind').classes('kd')
+        ui.label(facts.when or 'undated').classes('wh')
+        ui.label(facts.kind or 'unknown kind').classes('kd')
+        if facts.state:
+            ui.label(facts.state.title()).classes('st')
         if newest:
             ui.label('the newer').classes('nw')
+    if facts.inspector or facts.approved_by:
+        with ui.element('div').classes('rec-pane-who'):
+            if facts.inspector:
+                ui.html('<span class="lb">Inspector</span>'
+                        f'<span class="vl">{html.escape(facts.inspector)}'
+                        '</span>')
+            if facts.approved_by:
+                ui.html('<span class="lb">Approved by</span>'
+                        f'<span class="vl">{html.escape(facts.approved_by)}'
+                        '</span>')
 
 
 def pair_plan(newer, older):
@@ -1329,7 +1408,8 @@ def pair_plan(newer, older):
     return plan
 
 
-def paired_pages(newer, older, api, newer_said, older_said):
+def paired_pages(newer, older, api, newer_facts: PaneFacts,
+                 older_facts: PaneFacts):
     """
     Two inspections side by side, scrolling and tabbing together.
 
@@ -1344,13 +1424,13 @@ def paired_pages(newer, older, api, newer_said, older_said):
     plan = pair_plan(newer, older)
     with ui.element('div').classes('rec-pair w-full'):
         with ui.element('div').classes('then').props('data-rec-pane=then'):
-            pane_head(older_said[0], older_said[1], False)
+            pane_head(older_facts, False)
             if older is None:
                 _pane_trouble('That inspection could not be read.')
             else:
                 inspection_page(older, api, side='then', plan=plan)
         with ui.element('div').props('data-rec-pane=now'):
-            pane_head(newer_said[0], newer_said[1], True)
+            pane_head(newer_facts, True)
             inspection_page(newer, api, side='now', plan=plan)
 
 

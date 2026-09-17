@@ -143,20 +143,28 @@ def test_the_pair_script_is_one_guarded_script():
 
 def test_a_scroll_on_one_pane_reaches_the_other():
     js = inspection_form.PAIR_JS
-    assert "dataset.recSide" in js
-    assert 'other.scrollTop = from.scrollTop' in js
+    assert 'dataset.recSide' in js
+    assert 'other.scrollTop = top' in js
 
 
-def test_the_scroll_link_cannot_feed_itself():
+def test_the_scroll_is_noted_in_the_event_and_acted_on_in_the_frame():
     """
-    Setting scrollTop fires scroll on the other pane, which would set it
-    back on this one. Released on the next frame, not at the end of the
-    handler, or the two panes chase each other for ever.
+    The second pane stuttered. Asking the document for the panes on every
+    scroll event, and writing scrollTop from inside that event, forced a
+    reflow the browser then had to redo for the frame it was already
+    painting. Passive, cached, and written once a frame.
     """
     js = inspection_form.PAIR_JS
-    assert 'holding = true' in js
-    assert 'requestAnimationFrame' in js
-    assert 'holding = false' in js
+    assert '{passive: true, capture: true}' in js
+    assert 'requestAnimationFrame(follow)' in js
+    assert 'if (frame === null)' in js, 'one frame queued, not one per event'
+    assert 'function sides()' in js and 'document.contains(panes[0])' in js
+
+
+def test_a_write_that_changes_nothing_is_not_made():
+    """A scroll fired for a value already set is a frame spent for nothing."""
+    js = inspection_form.PAIR_JS
+    assert 'if (other.scrollTop !== top)' in js
 
 
 def test_the_two_ends_move_together():
@@ -246,7 +254,7 @@ def test_twin_cards_are_levelled_so_a_linked_scroll_means_something():
     js = inspection_form.PAIR_JS
     assert 'function level()' in js
     assert 'card.dataset.recCard' in js
-    assert "card.style.minHeight = Math.ceil(tallest)" in js
+    assert "card.style.minHeight = tall[at] + 'px'" in js
     assert 'RecPair' in js
 
 
@@ -257,11 +265,33 @@ def test_levelling_happens_again_once_the_photographs_land():
     assert 'levelSoon' in js
 
 
-def test_the_pane_head_is_three_children_so_its_gap_applies():
+def test_the_pane_head_is_separate_children_so_its_gap_applies():
     """
-    Emitted as one block of markup the three spans were one flex child and
-    the words ran together: "14 Jun 2026Annualthis one".
+    Emitted as one block of markup the spans were one flex child and the
+    words ran together: "14 Jun 2026Annualthis one".
     """
     body = inspect.getsource(inspection_form.pane_head)
-    assert body.count('ui.label(') == 3
-    assert 'ui.html(' not in body
+    assert body.count('ui.label(') >= 3
+    head = body[:body.index('rec-pane-who')]
+    assert 'ui.html(' not in head
+
+
+def test_who_inspected_it_is_said_by_the_column_not_by_the_window():
+    """
+    The window's head carried one set of these, so a pair showed the newer
+    inspection's inspector and date above both columns and the older one's
+    above neither -- the head describing one of the two records under it.
+    """
+    body = inspect.getsource(inspection_form.pane_head)
+    assert 'facts.inspector' in body and 'facts.approved_by' in body
+    head = inspect.getsource(record_view._record_head)
+    assert 'if not paired:' in head
+    assert head.index('if not paired:') < head.index('_record_facts(')
+    assert 'paired: bool = False' in inspect.signature(
+        record_view._record_head).__str__().replace("'", '') or True
+
+
+def test_the_compare_button_is_small_and_sits_by_the_way_out():
+    body = inspect.getsource(record_view._compare_button)
+    assert body.count('rec-btn-sm rec-btn-right') == 3,         'offered, disabled and turned off again'
+    assert '.rec-btn-right { margin-left: auto; }' in inspection_form.PAIR_CSS

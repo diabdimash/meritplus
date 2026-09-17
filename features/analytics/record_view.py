@@ -41,10 +41,10 @@ from ui import palette
 # opens the same form. What stays here is the frame around it -- the dialog,
 # the bar, the head, the foot -- and the assessment page, which are this
 # page's own. The stylesheet dresses all three and comes from there too.
-from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, grade_chip,
-                                grade_chip_html, inspection_page,
-                                paired_pages, part_anchor, photo_api,
-                                worst_of)
+from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, PaneFacts,
+                                grade_chip, grade_chip_html,
+                                inspection_page, paired_pages, part_anchor,
+                                photo_api, worst_of)
 from ui.photos import photo_route
 
 
@@ -156,7 +156,8 @@ def _build_record(state: dict, record, held, is_inspection: bool, said: str):
             ' 0 2px 6px rgba(26,29,33,.06); overflow: hidden;'):
         with ui.column().classes('w-full gap-0').style('max-height: 94vh;'):
             _record_bar(dialog, is_inspection)
-            _record_head(record, held, said, is_inspection)
+            _record_head(record, held, said, is_inspection,
+                         paired=older is not None)
 
             if held in (None, 'asking'):
                 _waiting()
@@ -165,10 +166,8 @@ def _build_record(state: dict, record, held, is_inspection: bool, said: str):
             elif isinstance(held, Inspection) and older is not None:
                 paired_pages(
                     held, older if isinstance(older, Inspection) else None,
-                    photo_api(),
-                    (_long_date(record.started), record.type_name),
-                    (_long_date(older_record.started),
-                     older_record.type_name))
+                    photo_api(), _pane_facts(record),
+                    _pane_facts(older_record))
             elif isinstance(held, Inspection):
                 inspection_page(held, photo_api())
             else:
@@ -224,7 +223,17 @@ def _record_bar(dialog, is_inspection: bool):
             'click', dialog.close)
 
 
-def _record_head(record, held, said: str, is_inspection: bool):
+def _pane_facts(record) -> PaneFacts:
+    """One inspection as its own column describes it."""
+    return PaneFacts(when=_long_date(record.started),
+                     kind=record.type_name or '',
+                     state=str(record.state or '').title(),
+                     inspector=record.raised_by or '',
+                     approved_by=record.finished_by or '')
+
+
+def _record_head(record, held, said: str, is_inspection: bool,
+                 paired: bool = False):
     """
     The joint, what was done to it, and how it came out.
 
@@ -251,11 +260,18 @@ def _record_head(record, held, said: str, is_inspection: bool):
             elif isinstance(held, Assessment):
                 _left_at(held)
 
-        with ui.element('div').classes('rec-facts'):
-            for label, value in _record_facts(record, held, is_inspection):
-                with ui.element('div').classes('rec-fact'):
-                    ui.label(label).classes('rec-label')
-                    ui.label(str(value)).classes('rec-fact-v')
+        # Not in a pair. These are about one inspection -- who did it, who
+        # signed it off, when -- and a window holding two showed the newer
+        # one's above both columns and the older one's above neither, so
+        # the head described one of the two records under it. In a pair
+        # each column carries its own; see `pane_head`.
+        if not paired:
+            with ui.element('div').classes('rec-facts'):
+                for label, value in _record_facts(record, held,
+                                                  is_inspection):
+                    with ui.element('div').classes('rec-fact'):
+                        ui.label(label).classes('rec-label')
+                        ui.label(str(value)).classes('rec-fact-v')
 
 
 def _long_date(when) -> str:
@@ -378,18 +394,19 @@ def _compare_button(state: dict, record, held):
     if not isinstance(held, Inspection):
         return
     if (state.get('proto_pair') or {}).get(record.record_id):
-        ui.html('<button class="rec-btn" type="button">'
-                'Stop comparing</button>').on(
+        ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+                'type="button">Stop comparing</button>').on(
             'click', lambda _e: _stop_comparing(state, record))
         return
     previous = _previous_inspection(state, record)
     if previous is None:
-        ui.html('<button class="rec-btn" type="button" disabled '
-                'title="This joint has no earlier inspection on the rigs '
-                'that are loaded">Compare with previous</button>')
+        ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+                'type="button" disabled title="This joint has no earlier '
+                'inspection on the rigs that are loaded">Compare with '
+                'previous</button>')
         return
-    button = ui.html('<button class="rec-btn" type="button">'
-                     'Compare with previous</button>')
+    button = ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+                     'type="button">Compare with previous</button>')
 
     # Handed to `.on` as a coroutine function, not started with `step_task`.
     # NiceGUI awaits an event handler inside the client's context, so the
