@@ -514,7 +514,8 @@ async def _open_part(state: dict, part):
     riser_id = state.get('ws_picked')
     if not part or not riser_id:
         return
-    life = (state.get('proto_side') or 'worst') == 'life'
+    side = state.get('proto_side') or 'worst'
+    life = side == 'life'
     kind = workflow.ASSESSMENTS if life else workflow.INSPECTIONS
     record = _newest(state, riser_id, kind)
     if record is None:
@@ -522,7 +523,12 @@ async def _open_part(state: dict, part):
             f'No {"assessment" if life else "inspection"} on file for this '
             f'joint', type='warning')
         return
-    await show_record(state, record, part=str(part))
+    # Which end the drawing was showing, so the form opens on the part
+    # that was clicked rather than on the one of that name that happens to
+    # come first. "Worst" names no end, and the form resolves that to the
+    # end the part is worst on -- which is the reading the drawing showed.
+    await show_record(state, record, part=str(part),
+                      end=side if side in ('box', 'pin') else '')
 
 
 def _rack(state: dict, shown):

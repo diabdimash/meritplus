@@ -121,7 +121,7 @@ def show(*, subject: Subject, held=None, facts: Optional[PaneFacts] = None,
          older=None, older_facts: Optional[PaneFacts] = None, api=None,
          facts_rows=(), under_title: Optional[Callable] = None,
          body: Optional[Callable] = None,
-         foot: Optional[Callable] = None):
+         foot: Optional[Callable] = None, open_at=None):
     """
     Draw the window and open it. Returns the dialog, so a caller can keep it.
 
@@ -162,7 +162,7 @@ def show(*, subject: Subject, held=None, facts: Optional[PaneFacts] = None,
                              else None, api, facts or PaneFacts(),
                              older_facts or PaneFacts())
             else:
-                inspection_page(held, api)
+                inspection_page(held, api, open_at=open_at)
 
             with ui.element('div').classes('rec-foot w-full'):
                 if foot is not None:

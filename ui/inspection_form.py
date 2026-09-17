@@ -215,7 +215,7 @@ def _words_for(key: str) -> str:
 
 def inspection_page(held, api, side: str = '', plan=None, twins=None,
                     pair_said=('earlier', 'this visit'),
-                    strip_into=None):
+                    strip_into=None, open_at=None):
     """
     What the inspector recorded, one end at a time, in as much depth as asked.
 
@@ -278,7 +278,8 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
     # adds later, so the test is "not an annual" rather than a list of the
     # kinds that happen to exist today.
     major = not is_annual(held.type)
-    held_tab = {'end': made[0][0]}
+    first = _tab_for(made, open_at)
+    held_tab = {'end': first}
     # Into the caller's block where it has one, so a pair's dates and
     # ends stick to the top of the scroller as one piece rather than as
     # three rows arriving and leaving at three different moments.
@@ -323,17 +324,80 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
                 for part in sorted(here, key=lambda p: -(p.grade or 0)):
                     _component_card(part, api, major)
         ui.run_javascript('RecStrips.sweep()')
+        if open_at and name == first:
+            _scroll_to_part(open_at, dict(made)[name], side)
         if plan:
             # Watch first: switching an end replaces every card, so the
             # ones the observer held are gone.
             ui.run_javascript('RecPair.watch(); RecPair.level();')
 
-    show(made[0][0])
+    show(first)
 
 
 def end_slug(title: str) -> str:
     """A tab's name as an attribute value: no spaces for props to trip on."""
     return re.sub(r'[^a-z0-9]+', '-', str(title or '').lower()).strip('-')
+
+
+#: Which tab an end of the riser is drawn on.
+_END_TAB = {'box': 'Box end', 'pin': 'Pin end', 'maintube': 'Main tube'}
+
+
+def _tab_for(made, open_at) -> str:
+    """
+    Which end to open on.
+
+    The first tab unless somebody named a part, which the drawing does: a
+    click on the choke line is a click on one specific choke line, and
+    opening the box end because it is first showed a different part with a
+    different grade.
+
+    Where the end was named, that end. Where it was not -- the drawing's
+    "worst" view does not name one -- the end where the part is worst,
+    which is the reading the drawing was showing.
+    """
+    if not made:
+        return ''
+    want, end = (open_at or ('', ''))
+    if not want:
+        return made[0][0]
+    key = plain(want)
+    hits = [(title, one) for title, parts in made for one in parts
+            if plain(one.name) == key]
+    if not hits:
+        return made[0][0]
+    wanted_tab = _END_TAB.get(plain(end))
+    for title, _one in hits:
+        if title == wanted_tab:
+            return title
+    return max(hits, key=lambda pair: pair[1].grade or 0)[0]
+
+
+def _scroll_to_part(open_at, parts, side: str):
+    """
+    Bring the part somebody clicked into view, once it has been drawn.
+
+    On a timer, because the dialog is still being put on the page when this
+    returns and scrolling to an element that is not there yet scrolls
+    nothing. The id is worked out here rather than by the caller: this is
+    the code that drew the card, so it is the only place that knows which
+    end and which side the card ended up on.
+    """
+    want = plain((open_at or ('', ''))[0])
+    found = next((one for one in parts if plain(one.name) == want), None)
+    if found is None:
+        return
+    anchor = part_anchor(found.name, found.component, side)
+    ui.run_javascript(
+        'setTimeout(function () {'
+        f'  var found = document.getElementById({anchor!r});'
+        '  if (!found) { return; }'
+        "  found.scrollIntoView({block: 'start', behavior: 'smooth'});"
+        "  found.classList.add('rec-part-came-for');"
+        '  setTimeout(function () {'
+        "    found.classList.remove('rec-part-came-for');"
+        '  }, 2400);'
+        '}, 260);')
 
 
 def _end_tab(title: str, parts, on: bool, pick):
@@ -478,14 +542,22 @@ def _field_words(key: str, major: bool = False) -> str:
     return _words_for(key)
 
 
-def part_anchor(name) -> str:
+def part_anchor(name, component='', side='') -> str:
     """
     A name a component's section can be reached by.
 
     So the drawing can open a record at the part somebody clicked rather
     than at the top of a page of eight of them.
+
+    The end is part of the name. A riser carries a choke line at the box
+    end and a choke line at the pin end, and on the name alone the two
+    shared an id -- so a click on one of them scrolled to the other. The
+    side is in it too, because in a pair both columns draw the same part
+    and `getElementById` answers with whichever came first.
     """
-    plain = re.sub(r'[^a-z0-9]+', '-', str(name or '').lower()).strip('-')
+    bits = [one for one in (component, name, side) if one]
+    plain = re.sub(r'[^a-z0-9]+', '-',
+                   ' '.join(str(one) for one in bits).lower()).strip('-')
     return f'rec-part-{plain or "unnamed"}'
 
 
@@ -521,7 +593,7 @@ def _component_card(part, api, major: bool = False, index=None,
             if part.was_graded and part.grade else palette.CONDITION_UNKNOWN)
 
     card = ui.element('section').classes('rec-part w-full').props(
-        f'id="{part_anchor(part.name)}"')
+        f'id="{part_anchor(part.name, part.component, side)}"')
     if index is not None:
         card.props(f'data-rec-card={index}')
     with card:

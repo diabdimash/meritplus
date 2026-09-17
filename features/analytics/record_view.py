@@ -74,26 +74,34 @@ async def load_record(state: dict, record):
         cache[record.record_id] = f'failed: {type(exc).__name__}: {exc}'[:160]
 
 
-async def show_record(state: dict, record, part: str = ''):
+async def show_record(state: dict, record, part: str = '',
+                      end: str = ''):
     """
     Fetch if it is new, then draw. One request, remembered for the session.
 
-    `part` is a component name. Given one, the window opens scrolled to that
-    component rather than at the top: a joint has eight of them, and somebody
-    who clicked the choke line on the drawing has already said which one they
-    came for.
+    `part` is a component name and `end` is 'box' or 'pin' where the caller
+    knows which. Given a part the window opens at it rather than at the top:
+    a joint has eight of them, and somebody who clicked the choke line on
+    the drawing has already said which one they came for.
+
+    The end matters because a riser carries a choke line at each end. Given
+    neither, the form opens at whichever end that part is worst on, which is
+    what the drawing's "worst" view was showing.
     """
     if record.record_id not in (state.get('proto_detail') or {}):
         await load_record(state, record)
     state['proto_record'] = record.record_id
-    record_window(state, record)
-    if part:
-        _scroll_to_part(part)
+    record_window(state, record, open_at=(part, end) if part else None)
 
 
 def _scroll_to_part(name: str):
     """
-    Bring one component into view, once the window has been drawn.
+    Bring one row of an assessment's table into view.
+
+    The inspection form does its own scrolling now: it is the code that
+    draws the card, so it is the only place that knows which end and which
+    side the card ended up on. This is left for the assessment tables,
+    whose row names are unique on the page they are drawn on.
 
     Run on a timer rather than at once: the dialog is still being put on the
     page when this returns, and scrolling to an element that is not there yet
@@ -113,7 +121,7 @@ def _scroll_to_part(name: str):
     """)
 
 
-def record_window(state: dict, record):
+def record_window(state: dict, record, open_at=None):
     """
     Put this record in the shared window.
 
@@ -151,7 +159,7 @@ def record_window(state: dict, record):
             older=older, older_facts=(_pane_facts(older_record)
                                       if older_record else None),
             facts_rows=_record_facts(record, held, is_inspection),
-            under_title=under, body=body,
+            under_title=under, body=body, open_at=open_at,
             foot=lambda dialog: _foot_extras(dialog, state, record, held))
 
 

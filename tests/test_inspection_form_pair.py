@@ -121,7 +121,7 @@ def test_one_frame_holds_all_three_things_a_record_can_be():
     body = inspect.getsource(record_window.show)
     assert 'if body is not None:' in body, 'an assessment brings its own'
     assert 'elif paired:' in body
-    assert 'inspection_page(held, api)' in body
+    assert 'inspection_page(held, api, open_at=open_at)' in body
     assert '_waiting()' in body and '_record_trouble(held)' in body
 
 
@@ -695,3 +695,96 @@ def test_the_inspector_row_is_ruled_off_from_the_ends_below_it():
     css = inspection_form.PAIR_CSS
     assert '.rec-pair .rec-pane-who { border-bottom: 1px solid var(--border); }'\
         in css
+
+
+# -- opening at the part that was clicked --------------------------------------
+
+def tabs_of(held):
+    """The tabs the form would draw for this inspection."""
+    by_end = {}
+    for part in held.sub_components:
+        if inspection_form.is_skipped(part.name):
+            continue
+        by_end.setdefault(part.component or 'Other', []).append(part)
+    made = []
+    for title, keys in inspection_form.END_TABS:
+        parts = [one for key in keys for one in by_end.get(key, [])]
+        if parts:
+            made.append((title, parts))
+    return made
+
+
+def test_a_click_on_one_end_opens_that_end():
+    """
+    The form opened on the first tab whatever was clicked, so a pin-end
+    line landed on the box-end part of the same name -- a different part
+    with a different grade -- or on nothing at all.
+    """
+    made = tabs_of(two_ended())
+    assert inspection_form._tab_for(made, ('Choke Line', 'box')) == 'Box end'
+    assert inspection_form._tab_for(made, ('Choke Line', 'pin')) == 'Pin end'
+
+
+def test_with_no_end_named_it_opens_where_the_part_is_worst():
+    """
+    Which is the reading the drawing's "worst" view was showing, and that
+    view names no end.
+    """
+    made = tabs_of(two_ended())
+    hits = [(title, one) for title, parts in made for one in parts
+            if one.name == 'Choke Line']
+    assert len(hits) == 2, 'a choke line at each end'
+    worst = max(hits, key=lambda pair: pair[1].grade or 0)
+    best = min(hits, key=lambda pair: pair[1].grade or 0)
+    assert worst[1].grade != best[1].grade, 'graded differently'
+    assert inspection_form._tab_for(made, ('Choke Line', '')) == worst[0]
+
+
+def test_a_part_nobody_named_opens_the_first_tab_as_before():
+    made = tabs_of(two_ended())
+    assert inspection_form._tab_for(made, None) == made[0][0]
+    assert inspection_form._tab_for(made, ('', '')) == made[0][0]
+    assert inspection_form._tab_for(made, ('Not A Part', '')) == made[0][0]
+
+
+def test_an_anchor_names_the_end_as_well_as_the_part():
+    """
+    A riser carries a choke line at the box end and a choke line at the pin
+    end. On the name alone the two shared an id, so a click on one scrolled
+    to the other.
+    """
+    box = inspection_form.part_anchor('Choke Line', 'Box-End')
+    pin = inspection_form.part_anchor('Choke Line', 'Pin-End')
+    assert box != pin
+    assert box == 'rec-part-box-end-choke-line'
+    assert pin == 'rec-part-pin-end-choke-line'
+
+
+def test_an_anchor_names_the_side_too_so_a_pair_has_no_duplicates():
+    """In a pair both columns draw the same part, and getElementById
+    answers with whichever came first."""
+    now = inspection_form.part_anchor('Choke Line', 'Box-End', 'now')
+    then = inspection_form.part_anchor('Choke Line', 'Box-End', 'then')
+    assert now != then
+    assert now.endswith('-now') and then.endswith('-then')
+
+
+def test_the_card_and_the_scroll_agree_about_the_anchor():
+    """
+    The form scrolls itself now. It is the code that drew the card, so it
+    is the only place that knows which end and which side the card ended
+    up on -- the caller was guessing from the part's name alone.
+    """
+    card = inspect.getsource(inspection_form._component_card)
+    assert 'part_anchor(part.name, part.component, side)' in card
+    scroll = inspect.getsource(inspection_form._scroll_to_part)
+    assert 'part_anchor(found.name, found.component, side)' in scroll
+    page = inspect.getsource(inspection_form.inspection_page)
+    assert '_scroll_to_part(open_at, dict(made)[name], side)' in page
+
+
+def test_the_end_the_drawing_showed_travels_with_the_part():
+    from features.analytics.workspace import fleet
+    body = inspect.getsource(fleet._open_part)
+    assert "side = state.get('proto_side') or 'worst'" in body
+    assert "end=side if side in ('box', 'pin') else ''" in body
