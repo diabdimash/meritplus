@@ -462,3 +462,40 @@ def test_the_page_carries_everything_the_form_needs():
     source = inspect.getsource(page)
     assert 'inspection_form.head_html()' in source
     assert 'inspection_form.body_html()' in source
+
+
+def test_the_form_looks_the_same_wherever_it_was_opened_from():
+    """
+    A form opened from this page and one opened from the analytics rail
+    should not differ. Both go through record_window.show, and this page
+    hands it the same four facts and the same foot control.
+    """
+    body = inspect.getsource(page._draw_form)
+    assert "('Inspector'" in body and "('Approved by'" in body
+    assert "('Dated'" in body and "('Rig'" in body
+    assert 'foot=lambda dialog: _form_foot(' in body
+
+
+def test_a_single_inspection_can_be_paired_and_a_pair_put_back_to_one():
+    foot = inspect.getsource(page._form_foot)
+    assert 'Show just this one' in foot
+    assert 'Compare with previous' in foot
+    assert foot.index('if both:') < foot.index('Compare with previous')
+
+
+def test_the_confirmer_is_carried_as_well_as_the_inspector():
+    """
+    Who inspected it and who accepted the finding are two questions, and a
+    form answering one of them invites the wrong answer to the other. The
+    search row has both; only one was being read.
+    """
+    from domain import comparison
+    seen = comparison._seen_of({
+        'id': 'i1', 'dateCreated': 100, 'createdBy': 'Dinmukhammed Abdimash',
+        'confirmedBy': 'David Alatorre', 'status': {'name': 'CONFIRMED'},
+        'type': {'name': 'Annual'}})
+    assert seen.by == 'Dinmukhammed Abdimash'
+    assert seen.confirmed_by == 'David Alatorre'
+    facts = page._facts(seen)
+    assert facts.inspector == 'Dinmukhammed Abdimash'
+    assert facts.approved_by == 'David Alatorre'

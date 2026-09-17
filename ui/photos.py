@@ -180,6 +180,38 @@ async def photo_token(api, attachment: dict, thumb: bool = False
 _PHOTO_IDS: Dict[str, str] = {}
 
 
+def held_token(attachment: dict, thumb: bool = True) -> Optional[str]:
+    """
+    The address one photograph is already being served at, or None.
+
+    No fetch. The strip has the thumbnail before anything is clicked, so
+    the viewer can put it up at once and let the full one arrive over it --
+    which is the difference between a window that appears and a window
+    somebody waits several seconds in front of.
+    """
+    file_id = str(attachment.get('id') or '')
+    if not file_id:
+        return None
+    return _PHOTO_IDS.get(file_id + (':thumb' if thumb else ''))
+
+
+def warm(api, attachments, at: int, reach: int = 1):
+    """
+    Fetch the photographs either side of this one, quietly.
+
+    Stepping through a component's photographs is the common thing to do
+    with this window, and each step was a full download somebody waited
+    for. The neighbours are asked for once the one in view is up, so the
+    next step is a cache hit.
+    """
+    async def go():
+        for step in range(1, reach + 1):
+            for index in (at + step, at - step):
+                if 0 <= index < len(attachments):
+                    await photo_token(api, attachments[index], thumb=False)
+    return go()
+
+
 async def photo_gallery(part, api, twin=None, side: str = '',
                         said=('earlier', 'this visit')):
     """
@@ -317,7 +349,15 @@ async def _photo_viewer(thumbs, at: int, api):
         with stage:
             caption.text = (f"{shot.get('originalFilename') or 'photograph'}"
                             f"   {held['at'] + 1} of {len(thumbs)}")
-            ui.run_javascript('PV.waiting()')
+            # The thumbnail first, which the strip already has, so the
+            # window has a picture in it while the full one is fetched.
+            # Merit sends the real thing at several megabytes and it used
+            # to be several seconds of an empty stage.
+            small = held_token(shot)
+            if small:
+                ui.run_javascript(f'PV.show("/riser-photo/{small}")')
+            else:
+                ui.run_javascript('PV.waiting()')
 
         token = await photo_token(api, shot, thumb=False)
 
@@ -330,6 +370,8 @@ async def _photo_viewer(thumbs, at: int, api):
                 'click', lambda _e=None, tok=token, sh=shot: ui.download(
                     f'/riser-photo/{tok}',
                     str(sh.get('originalFilename') or 'photograph.jpg')))
+            # The next one and the one before, so a step is a cache hit.
+            step_task(warm(api, [one for _t, one in thumbs], held['at']))
 
     def step(by: int):
         held['at'] = (held['at'] + by) % len(thumbs)
@@ -660,13 +702,19 @@ async def photo_compare(sides, api, at: int = 0):
             captions[suffix].text = (
                 f"{shot.get('originalFilename') or 'photograph'}"
                 f"   {held[suffix] + 1} of {len(mine)}")
-            ui.run_javascript(f'PV.waiting("{suffix}")')
+            small = held_token(shot)
+            if small:
+                ui.run_javascript(
+                    f'PV.show("/riser-photo/{small}", "{suffix}")')
+            else:
+                ui.run_javascript(f'PV.waiting("{suffix}")')
         token = await photo_token(api, shot, thumb=False)
         with stage:
             if token is None:
                 ui.run_javascript(f'PV.failed("{suffix}")')
                 return
             ui.run_javascript(f'PV.show("/riser-photo/{token}", "{suffix}")')
+            step_task(warm(api, mine, held[suffix]))
 
     def _step(suffix: str, by: int):
         mine = shots[suffix]

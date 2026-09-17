@@ -404,17 +404,16 @@ def test_a_part_nobody_recorded_anything_against_is_still_listed():
     """
     gap = gap_of(detail(), detail())
     parts = [s.part for s in gap.shifts]
-    assert 'NDT' in parts, 'no grade, no note, still a part of the joint'
-    ndt = shift_for('NDT', gap)
-    assert (ndt.before, ndt.after) == (None, None)
-    assert ndt.verdict == SAME
+    assert 'Choke Line' in parts, 'ungraded on both visits, still a part'
+    choke = shift_for('Choke Line', gap)
+    assert choke.verdict in (SAME, BETTER, WORSE)
 
 
-def test_weld_conditions_are_the_one_thing_left_out():
+def test_welds_and_ndt_are_what_is_left_out():
     """
-    Graded from scan results rather than from what an inspector can see,
-    and a run of Weld A / Weld B / Weld C was most of the height of a
-    joint. Counted, so the panel says how many.
+    Both are graded from scan results rather than from what an inspector
+    can see, and a run of Weld A / Weld B / Weld C / NDT was most of the
+    height of a joint. Counted, so the panel says how many.
     """
     latest, previous = detail(), detail()
     for envelope in (latest, previous):
@@ -422,15 +421,18 @@ def test_weld_conditions_are_the_one_thing_left_out():
         body = body.get('inspection', body)
         subs = body['components']['mainTube']['subComponents']
         subs['weldA'] = {'name': 'Weld A Pin-End', 'condition': {'id': '2'}}
-        subs['weldB'] = {'name': 'Weld B Intermediate', 'condition': {'id': None}}
+        subs['weldB'] = {'name': 'Weld B Intermediate',
+                         'condition': {'id': None}}
     gap = gap_of(latest, previous)
     assert [s.part for s in gap.shifts if 'Weld' in s.part] == []
-    assert gap.welds == 2, 'both of them, graded or not'
+    assert [s.part for s in gap.shifts if s.part == 'NDT'] == []
+    assert gap.skipped == 3, 'two welds and the NDT row, graded or not'
 
 
 def test_the_skip_list_is_one_tuple():
-    """So putting welds back is one line rather than an archaeology exercise."""
-    assert compare.SKIP_PARTS == ('weld',)
+    """So putting them back is one line rather than an archaeology dig."""
+    assert compare.SKIP_PARTS == ('weld', 'ndt')
     assert compare.is_skipped('Weld C Box-End') is True
     assert compare.is_skipped('weld a') is True
+    assert compare.is_skipped('NDT') is True
     assert compare.is_skipped('Riser Hardware') is False

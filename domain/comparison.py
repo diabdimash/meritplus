@@ -117,12 +117,13 @@ VERDICT_WORDS = {
 
 #: Sub-components not compared, by the start of their name.
 #:
-#: Weld conditions are NDT territory: they are graded from scan results
-#: rather than from what an inspector can see, they turn up on some
-#: inspections and not others, and a run of "Weld A / Weld B / Weld C" with
-#: nothing recorded against any of them was most of the height of a joint.
-#: One tuple, so putting them back is one line.
-SKIP_PARTS = ('weld',)
+#: Both are NDT territory: graded from scan results rather than from what an
+#: inspector can see, and turning up on some inspections and not others. A
+#: run of "Weld A / Weld B / Weld C / NDT" with nothing recorded against any
+#: of them was most of the height of a joint, and where something *is*
+#: recorded it is a scan result that does not belong beside a visual
+#: condition. One tuple, so putting them back is one line.
+SKIP_PARTS = ('weld', 'ndt')
 
 
 def is_skipped(part) -> bool:
@@ -371,7 +372,11 @@ class Seen:
     when: Optional[datetime] = None
     kind: str = ''
     status: str = ''
+    #: Who raised the inspection, and who signed it off. Both, because
+    #: "who inspected it" and "who accepted the finding" are two questions
+    #: and a form showing one of them invites the wrong answer to the other.
     by: str = ''
+    confirmed_by: str = ''
 
     @property
     def day(self) -> str:
@@ -419,8 +424,8 @@ class Gap:
     latest: Seen
     previous: Seen
     shifts: List[Shift] = field(default_factory=list)
-    #: Weld conditions, which are not compared. See SKIP_PARTS.
-    welds: int = 0
+    #: Parts not compared at all -- welds and NDT. See SKIP_PARTS.
+    skipped: int = 0
 
     @property
     def kinds(self) -> str:
@@ -600,6 +605,7 @@ def _seen_of(row: Dict) -> Seen:
         kind=_named(row.get('type')),
         status=_named(row.get('status')),
         by=str(row.get('createdBy') or '').strip(),
+        confirmed_by=str(row.get('confirmedBy') or '').strip(),
     )
 
 
@@ -687,7 +693,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
     then = Inspection.from_merit(previous_detail) if previous_detail else None
     here, there = _parts(now), _parts(then)
 
-    shifts, welds = [], 0
+    shifts, skipped = [], 0
     for where in sorted(set(here) | set(there)):
         after = here.get(where)
         before = there.get(where)
@@ -695,7 +701,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
         # spelling somebody comparing against Merit will be looking at.
         named = after if after is not None else before
         if is_skipped(named.name):
-            welds += 1
+            skipped += 1
             continue
         after_grade = (after.condition.grade
                        if after is not None and after.was_graded else None)
@@ -719,7 +725,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
                                if s.verdict in VERDICT_ORDER else 99,
                                -s.steps, s.component, s.part))
     return Gap(
-        welds=welds,
+        skipped=skipped,
         riser_id=str(riser.get('id') or ''),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber')

@@ -1192,24 +1192,16 @@ PAIR_JS = """<script>
 (function () {
   if (window.RecPair) { return; }
 
-  /* Looked up once and kept. Asking the document for them on every scroll
-     event, and writing scrollTop from inside that event, is what made the
-     second pane stutter: each write forced a reflow the browser then had
-     to redo for the frame it was already painting. */
-  var panes = [];
-  function sides() {
-    if (!panes.length || !document.contains(panes[0])) {
-      panes = Array.prototype.slice.call(
-        document.querySelectorAll('[data-rec-side]'));
-    }
-    return panes;
-  }
+  /* No scroll to pass across any more: both columns are inside one
+     scroller, so there is nothing to keep in step. What is left is the
+     ends, and the heights that make a shared scroll worth having.
 
-  /* Cards in the same position on both sides are the same part -- the panes
-     are handed one agreed order, with a placeholder where a side lacks a
-     part. Levelling them is what makes a linked scroll mean anything: left
-     to their own heights, a part with four photographs on one visit and
-     none on the other pushes everything below it out of step. */
+     Cards in the same position on both sides are the same part -- the
+     panes are handed one agreed order, with a placeholder where a side
+     lacks a part. Levelling them is what makes one scroll over two
+     columns mean anything: left to their own heights, a part with four
+     photographs on one visit and none on the other pushes everything
+     below it out of step. */
   var settling = false;
   function level() {
     var found = document.querySelectorAll('[data-rec-pane]');
@@ -1239,7 +1231,6 @@ PAIR_JS = """<script>
         card.style.minHeight = tall[at] + 'px';
       });
     });
-    panes = [];
     /* Released after the frame the writes land in, so the observer does
        not read them back as a change worth levelling again. */
     requestAnimationFrame(function () {
@@ -1256,8 +1247,7 @@ PAIR_JS = """<script>
      again, which is a resize.
 
      So the browser is asked to say when a card changes size, rather than
-     being predicted. One observer, watching every card, levelling shortly
-     after the last change rather than on each one. */
+     being predicted. */
   var later = null;
   function levelSoon() {
     if (later) { clearTimeout(later); }
@@ -1268,8 +1258,6 @@ PAIR_JS = """<script>
   function watch() {
     if (typeof ResizeObserver === 'undefined') { return; }
     if (watching === null) {
-      /* Its own callback changes heights, so it would wake itself for
-         ever. `settling` holds it off for the frame the write lands in. */
       watching = new ResizeObserver(function () {
         if (settling) { return; }
         levelSoon();
@@ -1283,36 +1271,6 @@ PAIR_JS = """<script>
 
   window.RecPair = {level: levelSoon, now: level, watch: watch};
   window.addEventListener('resize', levelSoon);
-
-  /* The scroll itself: noted in the event, acted on in the frame. Passive,
-     so the browser never waits on this handler before it scrolls. */
-  var lead = null;
-  var frame = null;
-  function follow() {
-    frame = null;
-    var from = lead;
-    lead = null;
-    if (!from) { return; }
-    var top = from.scrollTop;
-    var left = from.scrollLeft;
-    sides().forEach(function (other) {
-      if (other === from) { return; }
-      if (other.scrollTop !== top) { other.scrollTop = top; }
-      if (other.scrollLeft !== left) { other.scrollLeft = left; }
-    });
-  }
-  document.addEventListener('scroll', function (e) {
-    var from = e.target;
-    if (!from || !from.dataset || from.dataset.recSide === undefined) {
-      return;
-    }
-    /* The newest scroll wins. No flag is needed to stop the two chasing
-       each other: the pane we write to is only ever followed, never
-       promoted to lead, because a write that changes nothing fires no
-       scroll and one that does is answered by setting the same number. */
-    lead = from;
-    if (frame === null) { frame = requestAnimationFrame(follow); }
-  }, {passive: true, capture: true});
 
   /* And the ends move together. Left on its own, one pane could show the
      box end while the other showed the pin, which is two inspections of
@@ -1353,10 +1311,25 @@ def body_html() -> str:
 
 
 PAIR_CSS = """<style>
-.rec-pair { display: grid; grid-template-columns: 1fr 1fr; min-height: 0;
-            min-width: 0; }
-.rec-pair > div { display: flex; flex-direction: column; min-width: 0;
-                  min-height: 0; }
+/* One scroll container over both columns, and not two kept in step.
+   Two panes scrolling independently cannot be in step: whichever is
+   followed is written a frame after the one that led, and a frame is
+   exactly the lag that was reported. There is nothing to synchronise
+   here -- both columns are inside the thing that scrolls.
+
+   The cost is that the ends and the dates have to stay put on their own,
+   which is what `position: sticky` is for. */
+.rec-pair { display: grid; grid-template-columns: 1fr 1fr; min-width: 0;
+            max-height: 74vh; overflow-y: auto; background: var(--surface); }
+.rec-pair > div { display: flex; flex-direction: column; min-width: 0; }
+/* The body inside a pair is not its own scroller: the pair is. */
+.rec-pair [data-rec-side] { max-height: none; overflow: visible; }
+.rec-pair .rec-pane-head, .rec-pair .rec-pane-who, .rec-pair .rec-tabs {
+  position: sticky; background: var(--surface); z-index: 2;
+}
+.rec-pair .rec-pane-head { top: 0; }
+.rec-pair .rec-pane-who { top: 31px; }
+.rec-pair .rec-tabs { top: 62px; }
 .rec-pair > div + div { border-left: 1px solid var(--rec-edge); }
 /* Which of the two this is, said once at the top of its own column. The
    older one is quieter: somebody comparing is looking at the newer. */
@@ -1393,6 +1366,9 @@ PAIR_CSS = """<style>
    rather than sitting in the middle of the strip. */
 .rec-btn-sm { padding: 4px 10px !important; font-size: .72rem !important; }
 .rec-btn-out { margin-left: auto; }
+/* A pair's head carries what the two panes share and nothing per-record,
+   so it is not spread from edge to edge with nothing in the middle. */
+.rec-head-pair { justify-content: flex-start !important; gap: 44px; }
 .rec-absent .rec-word { color: var(--text-faint); font-style: italic; }
 @media (max-width: 1100px) {
   .rec-pair { grid-template-columns: 1fr; }

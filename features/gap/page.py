@@ -704,9 +704,9 @@ def _detail(gap: compare.Gap) -> str:
     # Said rather than hidden. A panel that quietly drops the parts nobody
     # graded reads as though the joint had only these parts on it.
     aside = []
-    if gap.welds:
-        aside.append(f'{gap.welds} weld condition'
-                     f'{"s" if gap.welds != 1 else ""}, not compared')
+    if gap.skipped:
+        aside.append(f'{gap.skipped} weld and NDT condition'
+                     f'{"s" if gap.skipped != 1 else ""}, not compared')
     said = ('<div class="ig-aside">Left out: ' + html.escape(
         '; '.join(aside)) + '</div>') if aside else ''
     return ('<div class="ig-shifts"><div class="ig-parts">'
@@ -904,7 +904,7 @@ def _facts(seen) -> inspection_form.PaneFacts:
     return inspection_form.PaneFacts(
         when=seen.when.strftime('%d %b %Y') if seen.when else 'undated',
         kind=seen.kind or '', state=(seen.status or '').title(),
-        inspector=seen.by or '')
+        inspector=seen.by or '', approved_by=seen.confirmed_by or '')
 
 
 def _draw_form(state: Dict, gap, which: str, read, photos):
@@ -940,6 +940,39 @@ def _draw_form(state: Dict, gap, which: str, read, photos):
             older_facts=_facts(gap.previous) if both else None,
             facts_rows=() if both else (
                 ('Inspector', one.by or '-'),
+                ('Approved by', one.confirmed_by or '-'),
                 ('Dated', _facts(one).when),
                 ('Rig', gap.site or '-'),
-            ))
+            ),
+            # The same control the analytics window offers, so the form
+            # behaves the same wherever it was opened from: one inspection
+            # can be paired with its predecessor, and a pair can be put
+            # back to one.
+            foot=lambda dialog: _form_foot(state, gap, which, both))
+
+
+def _form_foot(state: Dict, gap, which: str, both: bool):
+    """
+    The same control the analytics window puts here.
+
+    A form opened from this page and one opened from the rail should not
+    differ, so a single inspection can be paired with the one before it and
+    a pair can be put back to one. The button is on the far left, which is
+    where the thing somebody reaches for while reading belongs.
+    """
+    if both:
+        ui.html('<button class="rec-btn rec-btn-sm" type="button">'
+                'Show just this one</button>').on(
+            'click', lambda _e: _reopen(state, gap, 'now'))
+        return
+    if gap.previous.id:
+        ui.html('<button class="rec-btn rec-btn-sm" type="button">'
+                'Compare with previous</button>').on(
+            'click', lambda _e: _reopen(state, gap, ''))
+
+
+def _reopen(state: Dict, gap, which: str):
+    """Open the same joint the other way round."""
+    return _open_form(state, f'{gap.riser_id}|{which}' if which
+                      else gap.riser_id)
+

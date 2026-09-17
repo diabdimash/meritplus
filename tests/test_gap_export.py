@@ -304,25 +304,19 @@ def test_nothing_is_written_that_was_not_handed_over():
 
 def test_a_line_no_joint_recorded_gets_no_column_at_all():
     """
-    Merit lists every part a riser could have, so NDT took a column on a
-    rig where nobody recorded it once -- and a reader scanned past it on
-    every row. A column empty for every joint is width and nothing else.
+    Merit lists every part a riser could have, so a line nobody graded
+    once still took a column -- and a reader scanned past it on every row.
+    A column empty for every joint is width and nothing else.
     """
-    page = book_of([a_gap()])['Gap analysis']
-    where = named(page)
-    assert 'NDT' not in where, 'ungraded on both visits, everywhere'
+    bare = a_gap(now={'killLine': None}, then={'killLine': None})
+    where = named(book_of([bare])['Gap analysis'])
+    assert 'Kill Line' not in where, 'on neither visit, anywhere'
     assert 'Riser Hardware' in where, 'and the ones with a grade stay'
 
 
-def test_a_line_one_joint_recorded_keeps_its_column():
-    """One joint's reading is a reason for the column; none is not."""
-    graded_ndt = copy.deepcopy(DETAIL)
-    body = graded_ndt.get('data', graded_ndt)
-    body = body.get('inspection', body)
-    body['components']['box']['subComponents']['zndt']['condition'] = {'id': '2'}
-    gap = compare.compare(
-        A_RISER, compare.Seen('i2', datetime(2026, 1, 8), 'Major'),
-        compare.Seen('i1', datetime(2024, 3, 12), 'Major'),
-        graded_ndt, graded())
-    page = book_of([gap, a_gap()])['Gap analysis']
-    assert 'NDT' in named(page)
+def test_ndt_is_not_a_column_at_all():
+    """
+    It is graded from scan results rather than from what an inspector can
+    see, so it is left out of the comparison before it reaches here.
+    """
+    assert 'NDT' not in named(book_of([a_gap()])['Gap analysis'])

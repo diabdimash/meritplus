@@ -167,10 +167,13 @@ def show(*, subject: Subject, held=None, facts: Optional[PaneFacts] = None,
             with ui.element('div').classes('rec-foot w-full'):
                 if foot is not None:
                     foot(dialog)
-                # Pushed right whatever the foot put on the left, rather
-                # than left to space-between to spread three things evenly.
-                ui.html('<button class="rec-btn go rec-btn-out" '
-                        'type="button">Close</button>').on(
+                # `ui.html` wraps what it is given in a div, and the div
+                # is the flex child -- so the margin that pushes the way
+                # out to the right belongs on the element, not on the
+                # button inside it. Written into the markup it did nothing,
+                # and with one thing in the foot, Close sat on the left.
+                ui.html('<button class="rec-btn go" type="button">Close'
+                        '</button>').classes('rec-btn-out').on(
                     'click', dialog.close)
 
     dialog.open()
@@ -187,7 +190,12 @@ def _head(subject: Subject, held, facts_rows, under_title,
     working.
     """
     name, tint = state_words(str(subject.state or 'UNKNOWN').upper())
-    with ui.element('div').classes('rec-head w-full'):
+    # A pair's head has no per-record facts to put on the right, and left
+    # spreading it opened a hand's width of nothing between the joint
+    # number and the edge. It holds what the two panes share instead: the
+    # rig, which the columns have no room for and is the same on both.
+    with ui.element('div').classes(
+            'rec-head w-full' + (' rec-head-pair' if paired else '')):
         with ui.element('div'):
             # In a pair this said the newer inspection's kind and state over
             # both columns, and each column already says its own -- so it
@@ -216,3 +224,8 @@ def _head(subject: Subject, held, facts_rows, under_title,
                     with ui.element('div').classes('rec-fact'):
                         ui.label(label).classes('rec-label')
                         ui.label(str(value)).classes('rec-fact-v')
+        elif paired and subject.rig:
+            with ui.element('div').classes('rec-facts'):
+                with ui.element('div').classes('rec-fact'):
+                    ui.label('Rig').classes('rec-label')
+                    ui.label(subject.rig).classes('rec-fact-v')

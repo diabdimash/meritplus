@@ -155,30 +155,33 @@ def test_the_pair_script_is_one_guarded_script():
                      inspection_form.PAIR_JS)
 
 
-def test_a_scroll_on_one_pane_reaches_the_other():
-    js = inspection_form.PAIR_JS
-    assert 'dataset.recSide' in js
-    assert 'other.scrollTop = top' in js
-
-
-def test_the_scroll_is_noted_in_the_event_and_acted_on_in_the_frame():
+def test_the_two_columns_share_one_scroller_rather_than_being_kept_in_step():
     """
-    The second pane stuttered. Asking the document for the panes on every
-    scroll event, and writing scrollTop from inside that event, forced a
-    reflow the browser then had to redo for the frame it was already
-    painting. Passive, cached, and written once a frame.
+    Two panes scrolling independently cannot be in step: whichever is
+    followed is written a frame after the one that led, and a frame is
+    exactly the lag that was reported. So there is nothing to synchronise
+    -- both columns are inside the thing that scrolls, and the script that
+    passed a scroll across is gone.
     """
     js = inspection_form.PAIR_JS
-    assert '{passive: true, capture: true}' in js
-    assert 'requestAnimationFrame(follow)' in js
-    assert 'if (frame === null)' in js, 'one frame queued, not one per event'
-    assert 'function sides()' in js and 'document.contains(panes[0])' in js
+    assert "addEventListener('scroll'" not in js
+    assert 'scrollTop' not in js
+    css = inspection_form.PAIR_CSS
+    assert '.rec-pair { display: grid' in css
+    assert 'overflow-y: auto' in css, 'the pair is the scroller'
+    assert '.rec-pair [data-rec-side] { max-height: none; overflow: visible; }'        in css, 'and a body inside it is not'
 
 
-def test_a_write_that_changes_nothing_is_not_made():
-    """A scroll fired for a value already set is a frame spent for nothing."""
-    js = inspection_form.PAIR_JS
-    assert 'if (other.scrollTop !== top)' in js
+def test_the_dates_and_the_ends_stay_put_while_the_parts_scroll():
+    """
+    What one scroller costs: the column heads would leave with the
+    content, so they hold their place instead.
+    """
+    css = inspection_form.PAIR_CSS
+    for one in ('.rec-pair .rec-pane-head', '.rec-pair .rec-pane-who',
+                '.rec-pair .rec-tabs'):
+        assert one in css, one
+    assert 'position: sticky' in css
 
 
 def test_the_two_ends_move_together():
@@ -344,7 +347,13 @@ def test_the_compare_button_is_small_and_sits_on_the_far_left():
     assert extras.index('_compare_button(') < extras.index(
         '_back_to_inspection(')
     assert '.rec-btn-out { margin-left: auto; }' in inspection_form.PAIR_CSS
-    assert 'rec-btn go rec-btn-out' in inspect.getsource(record_window.show)
+    # The class goes on the element, not into the markup: `ui.html` wraps
+    # what it is given in a div, and the div is the flex child. Written
+    # inside the button it did nothing, and with one thing in the foot --
+    # which is what Gap Analysis had -- Close sat on the left.
+    body = inspect.getsource(record_window.show)
+    assert ".classes('rec-btn-out')" in body
+    assert 'rec-btn go rec-btn-out' not in body
 
 
 def test_the_kind_and_state_are_not_said_a_third_time_in_a_pair():
@@ -474,3 +483,42 @@ def test_the_facts_rows_the_head_is_handed_are_built_too():
     rows = record_view._record_facts(NOW, None, True)
     labels = [label for label, _value in rows]
     assert labels == ['Inspector', 'Approved by', 'Dated', 'Rig']
+
+
+# -- a photograph that appears rather than one somebody waits for --------------
+
+def test_the_thumbnail_goes_up_while_the_full_one_is_fetched():
+    """
+    Merit sends the real thing at several megabytes, and that was several
+    seconds of an empty stage. The strip already holds the thumbnail before
+    anything is clicked, so the window has a picture in it at once.
+    """
+    from ui import photos
+    for name in ('_photo_viewer', 'photo_compare'):
+        body = inspect.getsource(getattr(photos, name))
+        assert 'small = held_token(shot)' in body, name
+        assert 'PV.show' in body
+        assert body.index('small = held_token(shot)') < body.index(
+            'await photo_token(api, shot, thumb=False)'), name
+
+
+def test_the_cached_address_is_looked_up_without_fetching_anything():
+    from ui import photos
+    body = inspect.getsource(photos.held_token)
+    assert 'await' not in body
+    assert '_PHOTO_IDS.get(' in body
+    assert photos.held_token({}) is None, 'no id, no address'
+    assert photos.held_token({'id': 'never-seen'}) is None
+
+
+def test_the_photographs_either_side_are_fetched_once_this_one_is_up():
+    """
+    Stepping through a component's photographs is the common thing to do
+    here, and each step was a full download somebody waited for.
+    """
+    from ui import photos
+    body = inspect.getsource(photos.warm)
+    assert 'at + step' in body and 'at - step' in body
+    assert '0 <= index < len(attachments)' in body, 'and not off either end'
+    for name in ('_photo_viewer', 'photo_compare'):
+        assert 'step_task(warm(' in inspect.getsource(getattr(photos, name))
