@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from features.analytics import questions, record_view, riser_facts
-from ui import inspection_form
+from ui import record_window
+from ui import inspection_form, record_window
 from ui import palette
 
 
@@ -211,17 +212,17 @@ def test_a_filename_in_a_reading_cannot_break_out_of_the_markup():
 # -- the state on the record's header --------------------------------------
 
 def test_a_confirmed_record_reads_as_settled_and_a_rejected_one_as_critical():
-    name, tint = record_view._state_words('CONFIRMED')
+    name, tint = record_window._state_words('CONFIRMED')
     assert name == 'Confirmed'
     assert tint == questions.CONDITION_COLOURS[1]
 
-    name, tint = record_view._state_words('REJECTED')
+    name, tint = record_window._state_words('REJECTED')
     assert name == 'Rejected'
     assert tint == questions.CONDITION_COLOURS[5]
 
 
 def test_a_state_nobody_planned_for_still_reads_as_words():
-    name, tint = record_view._state_words('SOMETHING_NEW')
+    name, tint = record_window._state_words('SOMETHING_NEW')
     assert name == 'Something_New'
     assert tint == palette.FAINT
 

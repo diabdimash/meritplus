@@ -16,7 +16,8 @@ import pytest
 
 from domain.assessment import Assessment
 from features.analytics import workflow, record_view
-from ui import inspection_form
+from ui import record_window
+from ui import inspection_form, record_window
 from ui import palette
 
 FIXTURE = pathlib.Path('tests/fixtures/get_assessment_wrapped.json')
@@ -228,7 +229,7 @@ def test_the_record_body_scrolls_in_one_place_only():
     an overflow each -- so it grew two scrollbars side by side.
     """
     import inspect
-    build = inspect.getsource(record_view._build_record)
+    build = inspect.getsource(record_window.show)
     assert build.count("classes('rec-body") == 0
     page = inspect.getsource(record_view._assessment_page)
     assert page.count("'rec-body w-full'") == 1

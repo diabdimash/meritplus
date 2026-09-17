@@ -196,3 +196,23 @@ def test_the_inspection_form_belongs_to_no_feature():
             f'ui/inspection_form.py imports {one}'
     for name in ('inspection_page', 'part_anchor', 'grade_chip', 'CSS'):
         assert f'def {name}' in source or f'{name} = ' in source, name
+
+
+def test_the_record_window_frame_belongs_to_no_feature_either():
+    """
+    Two tools open an inspection, and for one commit only one of them had
+    the frame -- so the other grew a smaller window of its own. Two windows
+    for one record is two answers to what an inspection looks like.
+    """
+    source = (ROOT / 'ui' / 'record_window.py').read_text(encoding='utf-8')
+    for one in imports(source):
+        assert not one.startswith('features'), \
+            f'ui/record_window.py imports {one}'
+    for path, text in modules('features'):
+        if 'ui.record_window' not in text and 'record_window.show' not in text:
+            continue
+        built = [one for one in text.splitlines()
+                 if 'ui.dialog()' in one and not one.lstrip().startswith('#')]
+        assert built == [], (
+            f'{named(path)} builds its own window as well as using the '
+            f'shared one: {built}')

@@ -11,7 +11,7 @@ import re
 from datetime import datetime
 
 from features.analytics import record_view, workflow
-from ui import inspection_form
+from ui import inspection_form, record_window
 
 
 def a_record(rid: str, riser: str, when: datetime, state: str = 'CONFIRMED',
@@ -104,11 +104,25 @@ def test_the_window_is_built_wide_when_it_holds_two():
     The width is settled before the card is built, because a card cannot be
     widened once it is on the page.
     """
-    body = inspect.getsource(record_view._build_record)
-    assert 'older, older_record = _paired_with(' in body
-    assert 'wide = PAIR_WIDE if older is not None else ONE_WIDE' in body
+    body = inspect.getsource(record_window.show)
+    assert 'paired = older is not None' in body
+    assert 'wide = PAIR_WIDE if paired else ONE_WIDE' in body
     assert body.index('wide =') < body.index('ui.card()')
     assert inspection_form.PAIR_WIDE > inspection_form.ONE_WIDE
+
+
+def test_one_frame_holds_all_three_things_a_record_can_be():
+    """
+    A single inspection, a pair of them, and an assessment. Two tools open
+    an inspection, and for one commit only one of them had a frame, so the
+    other grew a smaller window of its own -- two answers to what an
+    inspection looks like.
+    """
+    body = inspect.getsource(record_window.show)
+    assert 'if body is not None:' in body, 'an assessment brings its own'
+    assert 'elif paired:' in body
+    assert 'inspection_page(held, api)' in body
+    assert '_waiting()' in body and '_record_trouble(held)' in body
 
 
 def test_the_older_inspection_is_on_the_left():
@@ -284,11 +298,11 @@ def test_who_inspected_it_is_said_by_the_column_not_by_the_window():
     """
     body = inspect.getsource(inspection_form.pane_head)
     assert 'facts.inspector' in body and 'facts.approved_by' in body
-    head = inspect.getsource(record_view._record_head)
-    assert 'if not paired:' in head
-    assert head.index('if not paired:') < head.index('_record_facts(')
-    assert 'paired: bool = False' in inspect.signature(
-        record_view._record_head).__str__().replace("'", '') or True
+    # The frame is handed no facts rows at all when it holds two.
+    body = inspect.getsource(record_window.show)
+    assert 'facts_rows if not paired else ()' in body
+    head = inspect.getsource(record_window._head)
+    assert 'if facts_rows:' in head
 
 
 def test_the_compare_button_is_small_and_sits_by_the_way_out():

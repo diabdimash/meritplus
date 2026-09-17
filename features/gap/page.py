@@ -40,7 +40,7 @@ from core.logger import logger
 from domain import catalog
 from domain import comparison as compare
 from features.gap import export, look
-from ui import blocks, inspection_form, sitepicker
+from ui import blocks, inspection_form, record_window, sitepicker
 from ui.layout import app_shell, require_sign_in
 
 #: Risers per batch. Each costs two requests and the client runs six at
@@ -727,10 +727,22 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
              'of riser, so a part can read as improved when it was simply '
              'looked at harder')
     days = gap.days_between
-    span = (f'{gap.previous.short_day} <span class="to">to</span> '
-            f'{gap.latest.short_day}'
-            + (f' <span class="to">&middot; {days}d</span>'
-               if days is not None else ''))
+    rid = html.escape(gap.riser_id)
+    # Each date opens its own inspection and the pair between them opens
+    # both. One control for all three was a guess at which was wanted.
+    span = (
+        f'<button type="button" class="ig-date" data-ig-form="{rid}|then" '
+        f'title="Open the {html.escape(gap.previous.kind or "earlier")} '
+        f'inspection of {gap.previous.short_day} on its own">'
+        f'{gap.previous.short_day}</button>'
+        f'<button type="button" class="ig-both" data-ig-form="{rid}" '
+        'title="Open both inspections side by side">&#8646;</button>'
+        f'<button type="button" class="ig-date" data-ig-form="{rid}|now" '
+        f'title="Open the {html.escape(gap.latest.kind or "newer")} '
+        f'inspection of {gap.latest.short_day} on its own">'
+        f'{gap.latest.short_day}</button>'
+        + (f'<span class="to">&middot; {days}d</span>'
+           if days is not None else ''))
     quiet = '' if gap.moved else ' quiet'
     return (
         f'<div class="ig-row{quiet}{" out" if left_out else ""}" data-ig-row '
@@ -745,9 +757,7 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
         '</div>'
         f'<div class="c faint">{html.escape(gap.serial)}</div>'
         '</div>'
-        f'<button type="button" class="ig-span" data-ig-form='
-        f'"{html.escape(gap.riser_id)}" title="Open both inspections side '
-        f'by side">{span}</button>'
+        f'<div class="ig-span">{span}</div>'
         f'<div class="ig-kinds{"" if gap.like_for_like else " odd"}" '
         f'title="{html.escape(kind_title)}">{html.escape(gap.kinds)}</div>'
         f'{_badges(gap)}'
@@ -791,9 +801,9 @@ def _rows(state: Dict):
                 + ''.join(f'<span>{_chip(n)} {html.escape(name)}</span>'
                           for n, name in ((1, 'no damage'), (3, 'moderate'),
                                           (5, 'severe'), (0, 'not reached')))
-                + '<span class="ig-hint">Press a joint&rsquo;s dates to open '
-                  'both inspections side by side. Press the row itself for '
-                  'what moved.</span>'
+                + '<span class="ig-hint">Press a date to open that '
+                  'inspection, or &#8646; for both side by side. Press the '
+                  'row itself for what moved.</span>'
                 + '</div>')
         state['bar'] = ui.element('div')
         _draw_bar(state)
@@ -850,21 +860,23 @@ def _export(state: Dict):
 
 async def _open_form(state: Dict, said):
     """
-    Open a joint's two inspections, side by side, in the shared form.
+    Open a joint's inspections in the shared window.
 
-    The comparison says which parts moved; this is the rest of the answer --
-    the readings, the notes, the photographs. It is the same form the
-    analytics record window draws, out of ui/, because a joint that needs
-    looking at should not be looked at two different ways depending on
-    which page found it.
+    `said` is the riser id, optionally with which of the two is wanted:
+    "<id>" for both side by side, "<id>|now" or "<id>|then" for one on its
+    own. The comparison says which parts moved; the form is the rest of the
+    answer -- the readings, the notes, the photographs.
 
-    Both details are read again rather than kept from the comparison. They
-    were read once already, and keeping a hundred joints' worth of
-    inspections -- every reading and every attachment on both visits -- to
-    save two requests on the few somebody opens is the wrong side of that
-    trade.
+    The window is ui/record_window.py, the same frame the analytics record
+    rail opens. This page had a smaller one of its own for a commit, which
+    is two answers to what an inspection looks like.
+
+    Details are read again rather than kept from the comparison. They were
+    read once already, but keeping a hundred joints' worth of inspections --
+    every reading and every attachment on both visits -- to save two
+    requests on the few somebody opens is the wrong side of that trade.
     """
-    rid = str(said or '')
+    rid, _, which = str(said or '').partition('|')
     gap = next((one for one in state.get('gaps') or []
                 if one.riser_id == rid), None)
     if gap is None or state.get('form_busy'):
@@ -872,31 +884,40 @@ async def _open_form(state: Dict, said):
     state['form_busy'] = True
     api = MeritAPIClient(session.get_auth())
     photos = inspection_form.photo_api()
+    wanted = [gap.latest.id] if which == 'now' else (
+        [gap.previous.id] if which == 'then'
+        else [gap.latest.id, gap.previous.id])
     try:
-        newer, older = await asyncio.to_thread(
-            lambda: (api.get_inspection_detail(gap.latest.id),
-                     api.get_inspection_detail(gap.previous.id)))
+        read = await asyncio.to_thread(
+            lambda: [api.get_inspection_detail(one) for one in wanted])
     except Exception as exc:                              # noqa: BLE001
         logger.error(f'Could not open the inspection form: {exc}')
-        newer = older = None
+        read = []
     finally:
         state['form_busy'] = False
-    _draw_form(state, gap, newer, older, photos)
+    _draw_form(state, gap, which, read, photos)
 
 
-def _draw_form(state: Dict, gap, newer, older, photos):
-    """The window itself: a bar saying which joint, and the two forms."""
+def _facts(seen) -> inspection_form.PaneFacts:
+    """One inspection as its own column describes it."""
+    return inspection_form.PaneFacts(
+        when=seen.when.strftime('%d %b %Y') if seen.when else 'undated',
+        kind=seen.kind or '', state=(seen.status or '').title(),
+        inspector=seen.by or '')
+
+
+def _draw_form(state: Dict, gap, which: str, read, photos):
+    """The window: one inspection, or both of them side by side."""
     from domain.model import Inspection
-    held = Inspection.from_merit(newer) if newer else None
-    if held is None:
+    held = [Inspection.from_merit(one) if one else None for one in read]
+    if not held or held[0] is None:
         ui.notify('Merit did not answer for that inspection. '
                   'The log has the status.', type='warning')
         return
-    was = Inspection.from_merit(older) if older else None
 
     # Replaced rather than stacked: opening a second joint while the first
-    # is still on screen left two windows, and closing the top one revealed
-    # a joint somebody had stopped looking at.
+    # was still on screen left two windows, and closing the top one
+    # revealed a joint somebody had stopped looking at.
     previous = state.pop('form_dialog', None)
     if previous is not None:
         try:
@@ -904,19 +925,20 @@ def _draw_form(state: Dict, gap, newer, older, photos):
         except Exception:                                 # noqa: BLE001
             pass
 
-    with ui.dialog() as dialog, ui.card().classes('rec p-0').style(
-            f'width: {inspection_form.PAIR_WIDE}px; max-width: 96vw;'
-            'max-height: 94vh; border: 1px solid var(--rec-edge);'
-            'border-radius: 10px; overflow: hidden;'):
-        with ui.column().classes('w-full gap-0').style('max-height: 94vh;'):
-            with ui.element('div').classes('rec-bar w-full'):
-                ui.label(f'Joint {gap.joint or gap.serial}').classes('rec-kind')
-                ui.html('<button class="rec-shut" type="button" '
-                        'aria-label="Close">&times;</button>').on(
-                    'click', dialog.close)
-            inspection_form.paired_pages(
-                held, was, photos,
-                (gap.latest.short_day, gap.latest.kind),
-                (gap.previous.short_day, gap.previous.kind))
-    state['form_dialog'] = dialog
-    dialog.open()
+    one = gap.latest if which != 'then' else gap.previous
+    subject = record_window.Subject(
+        joint=gap.joint, serial=gap.serial, rig=gap.site,
+        kind=one.kind or '', state=(one.status or 'UNKNOWN').upper(),
+        what='inspection')
+    both = which == '' and len(held) > 1 and held[1] is not None
+    with record_window.page_root():
+        state['form_dialog'] = record_window.show(
+            subject=subject, held=held[0], api=photos,
+            facts=_facts(gap.latest),
+            older=held[1] if both else None,
+            older_facts=_facts(gap.previous) if both else None,
+            facts_rows=() if both else (
+                ('Inspector', one.by or '-'),
+                ('Dated', _facts(one).when),
+                ('Rig', gap.site or '-'),
+            ))

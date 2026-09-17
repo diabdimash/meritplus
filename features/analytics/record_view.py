@@ -46,6 +46,7 @@ from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, PaneFacts,
                                 inspection_page, paired_pages, part_anchor,
                                 photo_api, worst_of)
 from ui.photos import photo_route
+from ui.record_window import Subject, page_root, show as show_window
 
 
 async def load_record(state: dict, record):
@@ -112,115 +113,51 @@ def _scroll_to_part(name: str):
 
 
 def record_window(state: dict, record):
+    """
+    Put this record in the shared window.
+
+    The frame -- dialog, bar, head, foot -- is ui/record_window.py, because
+    Gap Analysis opens an inspection too and for one commit it had a
+    smaller window of its own. Two windows for one record is two answers to
+    what an inspection looks like.
+    """
     held = (state.get('proto_detail') or {}).get(record.record_id)
     is_inspection = record.kind == workflow.INSPECTIONS
-    said = str(record.state or 'UNKNOWN').upper()
+    older, older_record = _paired_with(state, record, is_inspection)
 
     previous = state.pop('_record_dialog', None)
     if previous is not None:
         try:
             previous.delete()
-        except Exception:
+        except Exception:                                 # noqa: BLE001
             pass
 
-    # Built into the page's own root rather than into whichever slot the click
-    # arrived from. A record opened from the rail comes from the page body and
-    # worked; one opened from a link inside another record came from the
-    # dialog the two lines above have just deleted, so the replacement was
-    # parented to a dead element and simply never appeared -- no error, no
-    # window. `client.content` is the page's own container and outlives every
-    # dialog opened on it.
-    with _page_root():
-        _build_record(state, record, held, is_inspection, said)
+    subject = Subject(
+        joint=record.joint, serial=record.serial, rig=record.rig,
+        kind=record.type_name or '', state=str(record.state or 'UNKNOWN'),
+        what='inspection' if is_inspection else 'assessment')
+
+    body = None
+    under = None
+    if isinstance(held, Assessment):
+        body = lambda: _assessment_page(held, record)     # noqa: E731
+        under = lambda: _left_at(held)                    # noqa: E731
+
+    with page_root():
+        state['_record_dialog'] = show_window(
+            subject=subject, held=held, api=photo_api(),
+            facts=_pane_facts(record),
+            older=older, older_facts=(_pane_facts(older_record)
+                                      if older_record else None),
+            facts_rows=_record_facts(record, held, is_inspection),
+            under_title=under, body=body,
+            foot=lambda dialog: _foot_extras(dialog, state, record, held))
 
 
-def _page_root():
-    """The page's own container, to hang a dialog on."""
-    try:
-        return ui.context.client.content
-    except Exception:
-        return contextlib.nullcontext()
-
-
-def _build_record(state: dict, record, held, is_inspection: bool, said: str):
-    """Draw the window itself, in whatever slot the caller has entered."""
-    # The one before it, where somebody has asked for the comparison. Read
-    # here rather than inside the drawing so the window knows how wide to be
-    # before it is built: a card cannot be widened once it is on the page.
-    older, older_record = _paired_with(state, record, is_inspection)
-    wide = PAIR_WIDE if older is not None else ONE_WIDE
-    with ui.dialog() as dialog, ui.card().classes('rec p-0').style(
-            f'width: {wide}px; max-width: 96vw; max-height: 94vh;'
-            'border: 1px solid var(--rec-edge); border-radius: 10px;'
-            'box-shadow: 0 14px 38px rgba(26,29,33,.15),'
-            ' 0 2px 6px rgba(26,29,33,.06); overflow: hidden;'):
-        with ui.column().classes('w-full gap-0').style('max-height: 94vh;'):
-            _record_bar(dialog, is_inspection)
-            _record_head(record, held, said, is_inspection,
-                         paired=older is not None)
-
-            if held in (None, 'asking'):
-                _waiting()
-            elif isinstance(held, str):
-                _record_trouble(held)
-            elif isinstance(held, Inspection) and older is not None:
-                paired_pages(
-                    held, older if isinstance(older, Inspection) else None,
-                    photo_api(), _pane_facts(record),
-                    _pane_facts(older_record))
-            elif isinstance(held, Inspection):
-                inspection_page(held, photo_api())
-            else:
-                # Both pages make their own scrolling body. Wrapping this one
-                # in a second put a `.rec-body` inside a `.rec-body`, each
-                # with its own overflow, and the window grew two scrollbars.
-                _assessment_page(held, record)
-
-            _record_foot(dialog, state, record, held)
-
-    state['_record_dialog'] = dialog
-    dialog.open()
-
-
-def _overall_fact(held):
-    """The worst grade on the inspection, said once, under the joint number."""
-    worst, _carriers = worst_of(held)
-    if not worst:
-        return
-    tint = questions.CONDITION_COLOURS.get(worst, palette.FAINT)
-    with ui.element('div').classes('rec-overall'):
-        grade_chip(worst, big=True)
-        ui.label(questions.condition_words(worst) or '').style(
-            f'font-size: .86rem; font-weight: 600; color: {tint};')
-        ui.label('Overall condition').classes('rec-label')
-
-
-
-
-RECORD_STATE = {
-    'CONFIRMED': ('Confirmed', 1),
-    'PENDING': ('Pending', 3),
-    'DRAFT': ('Draft', 3),
-    'NEW': ('New', 3),
-    'REJECTED': ('Rejected', 5),
-}
-
-
-def _state_words(said: str):
-    name, grade = RECORD_STATE.get(said, (said.title(), None))
-    tint = (questions.CONDITION_COLOURS.get(grade) if grade
-            else palette.FAINT)
-    return name, tint or palette.FAINT
-
-
-def _record_bar(dialog, is_inspection: bool):
-    """The strip along the top: what this window is, and a way out of it."""
-    with ui.element('div').classes('rec-bar w-full'):
-        ui.label('Inspection record' if is_inspection
-                 else 'Assessment record').classes('rec-kind')
-        ui.html('<button class="rec-shut" type="button" '
-                'aria-label="Close">&times;</button>').on(
-            'click', dialog.close)
+def _foot_extras(dialog, state: dict, record, held):
+    """What this page adds to the window's foot, beside the way out."""
+    _back_to_inspection(state, record, held)
+    _compare_button(state, record, held)
 
 
 def _pane_facts(record) -> PaneFacts:
@@ -232,57 +169,8 @@ def _pane_facts(record) -> PaneFacts:
                      approved_by=record.finished_by or '')
 
 
-def _record_head(record, held, said: str, is_inspection: bool,
-                 paired: bool = False):
-    """
-    The joint, what was done to it, and how it came out.
-
-    The overall condition sits here, under the joint number, because it is the
-    one thing the whole record adds up to and everything below is the working.
-    """
-    name, tint = _state_words(said)
-    with ui.element('div').classes('rec-head w-full'):
-        with ui.element('div'):
-            with ui.element('div').classes('rec-eyebrow'):
-                ui.label(f'{record.type_name or "Record"} '
-                         f'{"inspection" if is_inspection else "assessment"}'
-                         ).classes('rec-label')
-                ui.element('div').classes('rec-split')
-                ui.label(name).classes('rec-label').style(f'color: {tint};')
-
-            with ui.element('h1').classes('rec-title'):
-                ui.label(f'Joint {record.joint or record.riser_id}')
-                if record.serial:
-                    ui.label(record.serial).classes('rec-serial')
-
-            if isinstance(held, Inspection):
-                _overall_fact(held)
-            elif isinstance(held, Assessment):
-                _left_at(held)
-
-        # Not in a pair. These are about one inspection -- who did it, who
-        # signed it off, when -- and a window holding two showed the newer
-        # one's above both columns and the older one's above neither, so
-        # the head described one of the two records under it. In a pair
-        # each column carries its own; see `pane_head`.
-        if not paired:
-            with ui.element('div').classes('rec-facts'):
-                for label, value in _record_facts(record, held,
-                                                  is_inspection):
-                    with ui.element('div').classes('rec-fact'):
-                        ui.label(label).classes('rec-label')
-                        ui.label(str(value)).classes('rec-fact-v')
 
 
-def _long_date(when) -> str:
-    """
-    A date with its century, for a record that is about dates.
-
-    An inspection's date is incidental to it and reads fine as "23 Aug 26".
-    An assessment sets a date five years out and is read against others, so
-    the year is written in full.
-    """
-    return when.strftime('%d %b %Y') if when else '-'
 
 
 def _record_facts(record, held, is_inspection: bool):
@@ -328,13 +216,6 @@ def _left_at(held):
             ui.label(state).classes('rec-label')
 
 
-def _record_foot(dialog, state: dict, record, held):
-    """The way back to the inspection this was decided on, and the way out."""
-    with ui.element('div').classes('rec-foot w-full'):
-        _back_to_inspection(state, record, held)
-        _compare_button(state, record, held)
-        ui.html('<button class="rec-btn go" type="button">Close</button>').on(
-            'click', dialog.close)
 
 
 def _previous_inspection(state: dict, record):
@@ -499,22 +380,6 @@ def _as_record(inspection, about):
         raised_by=str(getattr(inspection, 'inspector', '') or ''))
 
 
-def _waiting():
-    with ui.column().classes('w-full items-center gap-2').style(
-            'padding: 60px 0;'):
-        ui.spinner(size='lg').props(f'color=primary')
-        ui.label('Asking Merit for this record...').style(
-            'font-size: 0.8rem; color: var(--text-muted);')
-
-
-def _record_trouble(held: str):
-    with ui.column().classes('w-full items-center gap-2').style(
-            'padding: 50px 24px;'):
-        ui.icon('cloud_off').style(
-            f'font-size: 2rem; color: {palette.CONDITION[5]};')
-        ui.label(held.replace('failed: ', 'Could not read it - ')).style(
-            f'font-size: 0.8rem; color: {palette.CONDITION[5]};'
-            'text-align: center; line-height: 1.5;')
 
 
 

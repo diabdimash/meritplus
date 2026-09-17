@@ -75,25 +75,31 @@ CSS = """<style>
    Drawn as something to press. Left as plain text it was a button nobody
    could see: the question asked of this page first was how to open an
    inspection from it, and the answer was that the dates were already it. */
-.ig-span {
-  display: flex; align-items: center; gap: 5px; width: 100%; padding: 4px 6px;
-  border: 1px solid transparent; border-radius: 6px; background: none;
-  cursor: pointer; font-family: inherit; text-align: left;
-  font-size: .74rem; color: var(--text-muted); min-width: 0;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
+.ig-span { display: flex; align-items: center; gap: 2px; min-width: 0;
+           font-size: .74rem; color: var(--text-muted); white-space: nowrap;
+           overflow: hidden; font-variant-numeric: tabular-nums; }
+.ig-span .to { color: var(--text-faint); margin-left: 4px; }
+/* Each date opens its own inspection, and the pair between them opens
+   both. Drawn as something to press: left as plain text they were buttons
+   nobody could see, and the first question asked of this page was how to
+   open an inspection from it. */
+.ig-date, .ig-both {
+  padding: 2px 5px; border: 1px solid transparent; border-radius: 5px;
+  background: none; cursor: pointer; font-family: inherit;
+  font-size: .74rem; color: var(--text-muted); white-space: nowrap;
+  font-variant-numeric: tabular-nums; text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
 }
-.ig-span::after {
-  content: 'open'; margin-left: auto; padding: 0 5px; border-radius: 4px;
-  font-size: .6rem; font-weight: 700; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--accent);
-  background: var(--accent-soft); opacity: 0; transition: opacity .12s ease;
+.ig-both { color: var(--text-faint); text-decoration: none;
+           font-size: .8rem; line-height: 1; }
+.ig-date:hover, .ig-both:hover {
+  border-color: var(--border-strong); background: var(--surface);
+  color: var(--accent); text-decoration-color: var(--accent);
 }
-.ig-span:hover { border-color: var(--border-strong);
-                 background: var(--surface); color: var(--text); }
-.ig-span:hover::after { opacity: 1; }
-.ig-span:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ig-span .to { color: var(--text-faint); }
+.ig-date:focus-visible, .ig-both:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
 
 /* The grade chips. Green to red, and 0 outside the run. */
 .ig-grade {

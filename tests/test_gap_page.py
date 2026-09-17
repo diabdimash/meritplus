@@ -390,16 +390,51 @@ def test_the_form_is_opened_inside_the_click_rather_than_beside_it():
     assert 'await asyncio.to_thread' in body
 
 
-def test_both_inspections_are_read_again_rather_than_kept():
+def test_the_inspections_are_read_again_rather_than_kept():
     """
     Keeping a hundred joints' worth of inspections -- every reading and
     every attachment on both visits -- to save two requests on the few
     somebody opens is the wrong side of that trade.
     """
     body = inspect.getsource(page._open_form)
-    assert 'get_inspection_detail(gap.latest.id)' in body
-    assert 'get_inspection_detail(gap.previous.id)' in body
+    assert 'api.get_inspection_detail(one) for one in wanted' in body
     assert 'asyncio.to_thread' in body
+
+
+def test_either_inspection_can_be_opened_on_its_own():
+    """
+    A date opens that inspection; the pair between them opens both. One
+    control for all three was a guess at which was wanted.
+    """
+    body = inspect.getsource(page._open_form)
+    assert "rid, _, which = str(said or '').partition('|')" in body
+    assert "[gap.latest.id] if which == 'now'" in body
+    assert "[gap.previous.id] if which == 'then'" in body
+    markup = page._row(a_gap('r1'), False)
+    assert 'data-ig-form="r1|then"' in markup
+    assert 'data-ig-form="r1|now"' in markup
+    assert 'data-ig-form="r1"' in markup
+
+
+def test_gap_opens_the_same_window_the_analytics_rail_does():
+    """
+    Two windows for one record is two answers to what an inspection looks
+    like. This page had a smaller frame of its own for a commit.
+    """
+    body = inspect.getsource(page._draw_form)
+    assert 'record_window.show(' in body
+    assert 'record_window.page_root()' in body
+    assert 'ui.dialog()' not in body, 'the frame builds the dialog'
+    assert 'rec-bar' not in body, 'and the bar'
+
+
+def test_a_single_inspection_still_gets_its_facts_in_the_head():
+    """
+    They belong to a column only when there are two columns. With one
+    record under it the head is the place for them.
+    """
+    body = inspect.getsource(page._draw_form)
+    assert 'facts_rows=() if both else (' in body
 
 
 def test_a_second_window_replaces_the_first_rather_than_stacking():
@@ -414,9 +449,8 @@ def test_a_second_window_replaces_the_first_rather_than_stacking():
 
 def test_the_newer_inspection_is_handed_over_as_the_newer_one():
     body = inspect.getsource(page._draw_form)
-    at_latest = body.index('gap.latest.short_day')
-    at_previous = body.index('gap.previous.short_day')
-    assert at_latest < at_previous, 'paired_pages takes newer first'
+    assert 'facts=_facts(gap.latest)' in body
+    assert 'older_facts=_facts(gap.previous) if both else None' in body
 
 
 def test_the_page_carries_the_form_and_the_pair_with_it():
