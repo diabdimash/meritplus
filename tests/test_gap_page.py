@@ -11,7 +11,8 @@ what was found after the question changed -- and both are tested for here.
 import inspect
 from typing import Dict
 
-from features.gap import compare, page
+from domain import comparison as compare
+from features.gap import page
 
 A_SITE = 'site-a'
 B_SITE = 'site-b'

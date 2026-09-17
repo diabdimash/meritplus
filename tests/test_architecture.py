@@ -165,3 +165,19 @@ def test_every_browser_script_is_one_script_tag_and_guards_itself():
         assert source.count('<script') == 1, name
         assert source.count('</script>') == 1, name
         assert re.search(r'if \(window\.\w+\) \{ return; \}', source), name
+
+
+# -- what two features share lives under them, not in one of them --------------
+
+def test_the_inspection_comparison_is_domain_rather_than_one_feature_s():
+    """
+    Two tools compare two inspections now: the Gap Analysis page does it for
+    every joint on a site, and the inspection form does it for the one on
+    screen. Features must not import each other, and a comparison of two
+    inspections is not a fact about either page -- it is a fact about the
+    risers, so it lives with them.
+    """
+    assert (ROOT / 'domain' / 'comparison.py').exists()
+    assert not (ROOT / 'features' / 'gap' / 'compare.py').exists()
+    for path, source in modules('features'):
+        assert 'features.gap.compare' not in source, named(path)

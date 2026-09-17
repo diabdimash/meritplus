@@ -12,8 +12,8 @@ import copy
 import json
 import pathlib
 
-from features.gap import compare
-from features.gap.compare import BETTER, BLOCKED, DROPPED, FIRST, SAME, WORSE
+from domain import comparison as compare
+from domain.comparison import BETTER, BLOCKED, DROPPED, FIRST, SAME, WORSE
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
 ROWS = json.loads(

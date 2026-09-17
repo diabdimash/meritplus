@@ -38,7 +38,8 @@ from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
-from features.gap import compare, export, look
+from domain import comparison as compare
+from features.gap import export, look
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 

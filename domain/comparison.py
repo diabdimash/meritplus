@@ -1,6 +1,12 @@
 """
 What changed between a riser's last two inspections.
 
+Here in domain/ rather than in the tool that first needed it, because two
+of them need it now: the Gap Analysis page compares every joint on a site,
+and the inspection form compares the one on screen with the one before it.
+Features must not import each other, and a comparison of two inspections is
+not a fact about either page -- it is a fact about the risers.
+
 Merit records a condition against each sub-component, every time somebody
 looks. It never puts two of those side by side, so "is this joint getting
 worse?" is a question the system of record cannot answer: you open one

@@ -10,7 +10,8 @@ from datetime import datetime
 
 from openpyxl import load_workbook
 
-from features.gap import compare, export
+from domain import comparison as compare
+from features.gap import export
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
 DETAIL = json.loads((FIXTURES / 'get_inspection_full.json').read_text())

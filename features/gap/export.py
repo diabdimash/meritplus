@@ -28,8 +28,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from features.gap import compare
-from features.gap.compare import Gap, Lone
+from domain import comparison as compare
+from domain.comparison import Gap, Lone
 
 HEADER_FILL = PatternFill('solid', fgColor='4A4A8A')
 HEADER_FONT = Font(color='FFFFFF', bold=True, size=10)
