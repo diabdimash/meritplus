@@ -356,30 +356,59 @@ def _life_source(state: dict, joint):
     Only when the newest recorded nothing at all does an older one stand in --
     an assessment that measured no lives is silent rather than authoritative.
     """
-    for held in _assessments_newest_first(state, joint):
+    held, _record = life_source(state, joint)
+    return held.anomalies if held is not None else ()
+
+
+def life_source(state: dict, joint):
+    """
+    The assessment the drawing's remaining life came from, and its record.
+
+    Both, because the figure and the record behind it can be years apart.
+    The Life view opened the newest assessment whatever it was showing, so
+    a joint whose latest examination measured nothing put an older year's
+    figures on the picture and then opened a record with no mention of
+    them -- which reads as the window having lost the number that was
+    clicked.
+
+    None where no assessment measured a life at all.
+    """
+    for held, record in _assessments_newest_first(state, joint):
         if any(a.remaining_life is not None for a in held.anomalies):
-            return held.anomalies
-    return ()
+            return held, record
+    return None, None
 
 
 def _assessments_newest_first(state: dict, joint):
-    """Every assessment fetched for this joint, newest first."""
+    """
+    Every assessment fetched for this joint, newest first, with its record.
+
+    The record comes along because a caller that wants to open one needs
+    it, and this is the only place that knows which of them was chosen.
+    The newest is cached by riser rather than by record id, so its record
+    is looked up the same way `fetch_assessment` found it.
+    """
     belongs = {r.record_id: r for r in (state.get('records') or ())}
+    mine = sorted((r for r in (state.get('records') or ())
+                   if r.kind == workflow.ASSESSMENTS
+                   and r.riser_id == joint.riser_id),
+                  key=lambda r: r.started or datetime.min, reverse=True)
     found = []
     newest = (state.get('proto_assess') or {}).get(joint.riser_id)
     if isinstance(newest, Assessment):
-        found.append((newest.assessed_date or datetime.min, newest))
+        found.append((newest.assessed_date or datetime.min, newest,
+                      mine[0] if mine else None))
     for record_id, held in (state.get('proto_detail') or {}).items():
         if not isinstance(held, Assessment):
             continue
         record = belongs.get(record_id)
         if record is None or record.riser_id != joint.riser_id:
             continue
-        if any(held is other for _when, other in found):
+        if any(held is other for _when, other, _r in found):
             continue
-        found.append((held.assessed_date or datetime.min, held))
-    found.sort(key=lambda pair: pair[0], reverse=True)
-    return [held for _when, held in found]
+        found.append((held.assessed_date or datetime.min, held, record))
+    found.sort(key=lambda one: one[0], reverse=True)
+    return [(held, record) for _when, held, record in found]
 
 
 def grade_of(line, side: str):

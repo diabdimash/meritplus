@@ -22,7 +22,7 @@ from ui import palette
 from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
 from features.analytics.record_view import show_record
 from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
+                                            is_pup, learn_shape, life_source)
 from features.analytics.workspace.common import (FAR, _WIRING, _again,
     _any_filter, _asof, _badge_html, _days_html, _html, _long,
     _month_index, _month_start, _name_of, _naturally, _owed, _rigs_shown,
@@ -498,6 +498,15 @@ def _newest(state: dict, riser_id: str, kind, finished: bool = True):
                default=None)
 
 
+def _joint_of(state: dict, riser_id: str):
+    """The joint on the rack with this riser id, or None."""
+    for rig in (state.get('rigs') or ()):
+        for joint in rig.joints:
+            if joint.riser_id == riser_id:
+                return joint
+    return None
+
+
 async def _open_part(state: dict, part):
     """
     Open the record behind one part of the drawing.
@@ -518,6 +527,17 @@ async def _open_part(state: dict, part):
     life = side == 'life'
     kind = workflow.ASSESSMENTS if life else workflow.INSPECTIONS
     record = _newest(state, riser_id, kind)
+    if life:
+        # Not necessarily the newest. A remaining life comes from the newest
+        # assessment that measured one, which on a joint whose latest
+        # examination scanned nothing is an earlier year's -- and opening
+        # the newest showed a record with no mention of the figure that was
+        # clicked.
+        joint = _joint_of(state, riser_id)
+        if joint is not None:
+            _held, from_record = life_source(state, joint)
+            if from_record is not None:
+                record = from_record
     if record is None:
         ui.notify(
             f'No {"assessment" if life else "inspection"} on file for this '
