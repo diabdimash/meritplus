@@ -40,7 +40,7 @@ from core.logger import logger
 from domain import catalog
 from domain import comparison as compare
 from features.gap import export, look
-from ui import blocks, sitepicker
+from ui import blocks, inspection_form, sitepicker
 from ui.layout import app_shell, require_sign_in
 
 #: Risers per batch. Each costs two requests and the client runs six at
@@ -69,6 +69,14 @@ WIRING = """<script>
       if (tick) { tick.classList.toggle('on', !out); }
       el.title = out ? 'Put back' : 'Leave this one out';
       emitEvent('ig_tick', el.dataset.igTick);
+      e.stopPropagation();
+      return;
+    }
+    /* The dates open the two inspections they name. Answered before the
+       row, which opens on click, and stopped, or opening the form would
+       unfold the summary underneath it at the same time. */
+    if ((el = t.closest('[data-ig-form]'))) {
+      emitEvent('ig_form', el.dataset.igForm);
       e.stopPropagation();
       return;
     }
@@ -134,9 +142,13 @@ def create_gap_page():
               'inspection, and export what moved.', current='/gap')
     # The picker's stylesheet carries the tick box as well as the picker, and
     # this page draws its own ticks in its own markup from the same rules.
+    # The inspection form's own stylesheet, because a joint's dates open it
+    # here as well as on the analytics page. It dresses the whole record
+    # window; the pair rules and the pair's handlers come with it.
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
-                     + look.CSS)
-    ui.add_body_html(sitepicker.JS + WIRING)
+                     + look.CSS + inspection_form.CSS
+                     + inspection_form.PAIR_CSS)
+    ui.add_body_html(sitepicker.JS + WIRING + inspection_form.PAIR_JS)
 
     state: Dict = _fresh()
     with ui.element('div').classes('page-width w-full'):
@@ -159,6 +171,7 @@ def _wire(state: Dict):
     on('ig_tick', lambda e: _tick(state, getattr(e, 'args', '')))
     on('ig_tickall', lambda e: _tick_all(state, getattr(e, 'args', 0)))
     on('ig_putback', lambda _e: _put_back(state))
+    on('ig_form', lambda e: _open_form(state, getattr(e, 'args', '')))
 
 
 def _alive(element) -> bool:
@@ -729,7 +742,9 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
         '</div>'
         f'<div class="c faint">{html.escape(gap.serial)}</div>'
         '</div>'
-        f'<div class="ig-span">{span}</div>'
+        f'<button type="button" class="ig-span" data-ig-form='
+        f'"{html.escape(gap.riser_id)}" title="Open both inspections side '
+        f'by side">{span}</button>'
         f'<div class="ig-kinds{"" if gap.like_for_like else " odd"}" '
         f'title="{html.escape(kind_title)}">{html.escape(gap.kinds)}</div>'
         f'{_badges(gap)}'
@@ -823,3 +838,83 @@ def _export(state: Dict):
                         now=now)
     ui.download(blob, export.filename(site, now))
     logger.info(f'Gap analysis exported: {len(kept)} joints on {site}')
+
+
+# ----------------------------------------------------------------- the form
+
+def _open_form(state: Dict, said):
+    """
+    Open a joint's two inspections, side by side, in the shared form.
+
+    The comparison says which parts moved; this is the rest of the answer --
+    the readings, the notes, the photographs. It is the same form the
+    analytics record window draws, out of ui/, because a joint that needs
+    looking at should not be looked at two different ways depending on
+    which page found it.
+
+    Both details are read again rather than kept from the comparison. They
+    were read once already, and keeping a hundred joints' worth of
+    inspections -- every reading and every attachment on both visits -- to
+    save two requests on the few somebody opens is the wrong side of that
+    trade.
+    """
+    rid = str(said or '')
+    gap = next((one for one in state.get('gaps') or []
+                if one.riser_id == rid), None)
+    if gap is None or state.get('form_busy'):
+        return
+    state['form_busy'] = True
+    api = MeritAPIClient(session.get_auth())
+    photos = inspection_form.photo_api()
+
+    async def go():
+        try:
+            newer, older = await asyncio.to_thread(
+                lambda: (api.get_inspection_detail(gap.latest.id),
+                         api.get_inspection_detail(gap.previous.id)))
+        except Exception as exc:                          # noqa: BLE001
+            logger.error(f'Could not open the inspection form: {exc}')
+            newer = older = None
+        finally:
+            state['form_busy'] = False
+        _draw_form(state, gap, newer, older, photos)
+
+    asyncio.create_task(go())
+
+
+def _draw_form(state: Dict, gap, newer, older, photos):
+    """The window itself: a bar saying which joint, and the two forms."""
+    from domain.model import Inspection
+    held = Inspection.from_merit(newer) if newer else None
+    if held is None:
+        ui.notify('Merit did not answer for that inspection. '
+                  'The log has the status.', type='warning')
+        return
+    was = Inspection.from_merit(older) if older else None
+
+    # Replaced rather than stacked: opening a second joint while the first
+    # is still on screen left two windows, and closing the top one revealed
+    # a joint somebody had stopped looking at.
+    previous = state.pop('form_dialog', None)
+    if previous is not None:
+        try:
+            previous.delete()
+        except Exception:                                 # noqa: BLE001
+            pass
+
+    with ui.dialog() as dialog, ui.card().classes('rec p-0').style(
+            f'width: {inspection_form.PAIR_WIDE}px; max-width: 96vw;'
+            'max-height: 94vh; border: 1px solid var(--rec-edge);'
+            'border-radius: 10px; overflow: hidden;'):
+        with ui.column().classes('w-full gap-0').style('max-height: 94vh;'):
+            with ui.element('div').classes('rec-bar w-full'):
+                ui.label(f'Joint {gap.joint or gap.serial}').classes('rec-kind')
+                ui.html('<button class="rec-shut" type="button" '
+                        'aria-label="Close">&times;</button>').on(
+                    'click', dialog.close)
+            inspection_form.paired_pages(
+                held, was, photos,
+                (gap.latest.short_day, gap.latest.kind),
+                (gap.previous.short_day, gap.previous.kind))
+    state['form_dialog'] = dialog
+    dialog.open()

@@ -334,3 +334,79 @@ def test_the_detail_labels_the_notes_with_the_two_inspection_dates():
     body = inspect.getsource(page._detail)
     assert 'gap.previous.short_day' in body
     assert 'gap.latest.short_day' in body
+
+
+# -- the way into the inspection form ------------------------------------------
+
+def test_a_joints_dates_are_the_way_into_the_form():
+    """
+    The comparison says which parts moved; the form is the rest of the
+    answer. It is the same form the analytics record window draws, out of
+    ui/, so a joint is not looked at two different ways depending on which
+    page found it.
+    """
+    markup = page._row(a_gap('r1'), False)
+    assert 'data-ig-form="r1"' in markup
+    assert 'side by side' in markup, 'and says what it will open'
+    assert markup.count('<button') == markup.count('</button>')
+    assert markup.count('<div') == markup.count('</div>')
+
+
+def test_opening_the_form_does_not_also_unfold_the_row():
+    """
+    The dates sit inside the row, and the row opens on click. Answered
+    before the row and stopped, or one click would do both.
+    """
+    at_form = page.WIRING.index('data-ig-form]')
+    at_open = page.WIRING.index('data-ig-open]')
+    assert at_form < at_open
+    assert page.WIRING.count('e.stopPropagation();') >= 3
+
+
+def test_a_joint_nobody_is_showing_opens_nothing():
+    """The id arrives from the browser, so it is looked up rather than used."""
+    state = a_page()
+    page._open_form(state, 'not-a-riser')
+    assert state.get('form_busy') in (None, False)
+
+
+def test_a_second_open_cannot_start_while_the_first_is_reading():
+    state = a_page(form_busy=True)
+    page._open_form(state, 'r1')
+    assert state['form_busy'] is True, 'and the first read is left alone'
+
+
+def test_both_inspections_are_read_again_rather_than_kept():
+    """
+    Keeping a hundred joints' worth of inspections -- every reading and
+    every attachment on both visits -- to save two requests on the few
+    somebody opens is the wrong side of that trade.
+    """
+    body = inspect.getsource(page._open_form)
+    assert 'get_inspection_detail(gap.latest.id)' in body
+    assert 'get_inspection_detail(gap.previous.id)' in body
+    assert 'asyncio.to_thread' in body
+
+
+def test_a_second_window_replaces_the_first_rather_than_stacking():
+    """
+    Two windows left the one underneath showing a joint somebody had
+    stopped looking at.
+    """
+    body = inspect.getsource(page._draw_form)
+    assert "state.pop('form_dialog', None)" in body
+    assert 'previous.delete()' in body
+
+
+def test_the_newer_inspection_is_handed_over_as_the_newer_one():
+    body = inspect.getsource(page._draw_form)
+    at_latest = body.index('gap.latest.short_day')
+    at_previous = body.index('gap.previous.short_day')
+    assert at_latest < at_previous, 'paired_pages takes newer first'
+
+
+def test_the_page_carries_the_form_and_the_pair_with_it():
+    source = inspect.getsource(page)
+    assert 'inspection_form.CSS' in source
+    assert 'inspection_form.PAIR_CSS' in source
+    assert 'inspection_form.PAIR_JS' in source

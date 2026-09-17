@@ -25,11 +25,13 @@ from typing import Dict, Optional
 
 from nicegui import ui
 
+from core import session
+from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
 from domain.model import Inspection, InspectionType
 from ui import palette
-from ui.photos import photo_gallery
+from ui.photos import photo_gallery, photo_route
 from ui.tasks import step_task
 
 #: The condition ramp, by grade. 1 to 5; nought is not on the ramp because
@@ -37,6 +39,21 @@ from ui.tasks import step_task
 #: of one.
 CONDITION_COLOURS = {grade: palette.condition(grade)
                      for grade in (1, 2, 3, 4, 5)}
+
+
+def photo_api():
+    """
+    A client for fetching photographs, or None where there is no session.
+
+    Built in the page's own context, because the strips fetch in background
+    tasks which have no request to read a session out of.
+    """
+    photo_route()
+    try:
+        return MeritAPIClient(session.get_auth())
+    except Exception as exc:                              # noqa: BLE001
+        logger.error(f"No session for photographs: {exc}")
+        return None
 
 
 def condition_words(code: Optional[int]) -> str:

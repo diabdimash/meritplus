@@ -43,7 +43,8 @@ from ui import palette
 # page's own. The stylesheet dresses all three and comes from there too.
 from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, grade_chip,
                                 grade_chip_html, inspection_page,
-                                paired_pages, part_anchor, worst_of)
+                                paired_pages, part_anchor, photo_api,
+                                worst_of)
 from ui.photos import photo_route
 from ui.tasks import step_task
 
@@ -165,12 +166,12 @@ def _build_record(state: dict, record, held, is_inspection: bool, said: str):
             elif isinstance(held, Inspection) and older is not None:
                 paired_pages(
                     held, older if isinstance(older, Inspection) else None,
-                    _photo_api(),
+                    photo_api(),
                     (_long_date(record.started), record.type_name),
                     (_long_date(older_record.started),
                      older_record.type_name))
             elif isinstance(held, Inspection):
-                inspection_page(held, _photo_api())
+                inspection_page(held, photo_api())
             else:
                 # Both pages make their own scrolling body. Wrapping this one
                 # in a second put a `.rec-body` inside a `.rec-body`, each
@@ -471,21 +472,6 @@ def _as_record(inspection, about):
         rig=about.rig, account=about.account,
         type_name=str(getattr(inspection, 'type', '') or '').title(),
         raised_by=str(getattr(inspection, 'inspector', '') or ''))
-
-
-def _photo_api():
-    """
-    A client for fetching photographs, or None where there is no session.
-
-    Built in the page's own context, because the strips fetch in background
-    tasks which have no request to read a session out of.
-    """
-    photo_route()
-    try:
-        return MeritAPIClient(session.get_auth())
-    except Exception as exc:
-        logger.error(f"No session for photographs: {exc}")
-        return None
 
 
 def _waiting():
