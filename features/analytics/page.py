@@ -122,11 +122,12 @@ def create_analytics_page():
         # rather than by one module importing another's stylesheet, which is
         # how a cycle gets made that works only while the imports happen to
         # fall in one particular order.
-        ui.add_head_html(joint_icon.CSS + photos.CSS + record_view.CSS
-                         + inspection_form.PAIR_CSS + workspace.CSS)
-        # The pair's own handlers: two forms that scroll and tab together.
-        # It guards itself, so a page rebuilt adds no second copy.
-        ui.add_body_html(inspection_form.PAIR_JS)
+        # Everything the inspection form needs, from one name. Adding its
+        # parts by hand is how Gap Analysis came to have the stylesheet and
+        # not the zoom engine, so a photograph opened onto nothing.
+        ui.add_head_html(joint_icon.CSS + inspection_form.head_html()
+                         + workspace.CSS)
+        ui.add_body_html(inspection_form.body_html())
         state['body'] = ui.element('div').classes('w-full')
 
     _draw(state)

@@ -453,8 +453,12 @@ def test_the_newer_inspection_is_handed_over_as_the_newer_one():
     assert 'older_facts=_facts(gap.previous) if both else None' in body
 
 
-def test_the_page_carries_the_form_and_the_pair_with_it():
+def test_the_page_carries_everything_the_form_needs():
+    """
+    Adding its parts by hand is how this page came to have the stylesheet
+    and not the zoom engine, so a photograph opened onto a viewer with
+    nothing behind it and never loaded.
+    """
     source = inspect.getsource(page)
-    assert 'inspection_form.CSS' in source
-    assert 'inspection_form.PAIR_CSS' in source
-    assert 'inspection_form.PAIR_JS' in source
+    assert 'inspection_form.head_html()' in source
+    assert 'inspection_form.body_html()' in source

@@ -211,13 +211,19 @@ def test_only_a_paired_body_is_marked_as_a_side():
     assert 'data-rec-side={side}' in body
 
 
-def test_the_pair_stylesheet_and_script_are_on_the_analytics_page():
-    source = inspect.getsource(record_view).split('\n')[0]  # touch the module
-    page = __import__('features.analytics.page', fromlist=['x'])
-    text = inspect.getsource(page)
-    assert 'inspection_form.PAIR_CSS' in text
-    assert 'ui.add_body_html(inspection_form.PAIR_JS)' in text
-    assert source is not None
+def test_every_page_that_opens_the_form_takes_its_whole_head():
+    """
+    Three stylesheets and a zoom engine. Added by hand, Gap Analysis got
+    two of the three, so a photograph opened onto a viewer with no engine
+    behind it and no stage to draw on -- it never loaded. Both pages take
+    the lot from one name now.
+    """
+    for dotted in ('features.analytics.page', 'features.gap.page'):
+        text = inspect.getsource(__import__(dotted, fromlist=['x']))
+        assert 'inspection_form.head_html()' in text, dotted
+        assert 'inspection_form.body_html()' in text, dotted
+        assert 'inspection_form.PAIR_CSS' not in text, dotted
+        assert 'inspection_form.PAIR_JS' not in text, dotted
 
 
 def test_the_pair_falls_to_one_column_on_a_narrow_page():
@@ -272,11 +278,32 @@ def test_twin_cards_are_levelled_so_a_linked_scroll_means_something():
     assert 'RecPair' in js
 
 
-def test_levelling_happens_again_once_the_photographs_land():
-    """A strip that has just been filled is taller than one measured empty."""
+def test_the_browser_says_when_a_card_changes_size():
+    """
+    Cards do not finish their size when drawn: photographs arrive after,
+    a filled strip is taller than the one measured, a note wraps
+    differently once its font loads. Waiting on `load` for every image was
+    a guess at which of those mattered, and it was wrong -- panels stayed
+    ragged until opening a photograph and closing it forced a reflow.
+    """
     js = inspection_form.PAIR_JS
-    assert "e.target.tagName === 'IMG'" in js
-    assert 'levelSoon' in js
+    assert 'new ResizeObserver(' in js
+    assert "typeof ResizeObserver === 'undefined'" in js, 'and a way out'
+    assert 'watching.observe(card)' in js
+    assert 'watching.disconnect()' in js, 'the old cards go when a tab does'
+
+
+def test_the_observer_does_not_wake_itself_for_ever():
+    """Its callback changes heights, which is a resize."""
+    js = inspection_form.PAIR_JS
+    assert 'if (settling) { return; }' in js
+    assert 'settling = true' in js
+    assert js.count('requestAnimationFrame') >= 2, 'released after the frame'
+
+
+def test_switching_an_end_watches_the_cards_that_replaced_the_old_ones():
+    body = inspect.getsource(inspection_form.inspection_page)
+    assert 'RecPair.watch(); RecPair.level();' in body
 
 
 def test_the_pane_head_is_separate_children_so_its_gap_applies():
@@ -305,10 +332,40 @@ def test_who_inspected_it_is_said_by_the_column_not_by_the_window():
     assert 'if facts_rows:' in head
 
 
-def test_the_compare_button_is_small_and_sits_by_the_way_out():
+def test_the_compare_button_is_small_and_sits_on_the_far_left():
+    """
+    It is the thing somebody reaches for while reading the record, where
+    the link out to an assessment's inspection is a way out of it.
+    """
     body = inspect.getsource(record_view._compare_button)
-    assert body.count('rec-btn-sm rec-btn-right') == 3,         'offered, disabled and turned off again'
-    assert '.rec-btn-right { margin-left: auto; }' in inspection_form.PAIR_CSS
+    assert body.count('rec-btn rec-btn-sm') == 3,         'offered, disabled and turned off again'
+    assert 'rec-btn-right' not in body
+    extras = inspect.getsource(record_view._foot_extras)
+    assert extras.index('_compare_button(') < extras.index(
+        '_back_to_inspection(')
+    assert '.rec-btn-out { margin-left: auto; }' in inspection_form.PAIR_CSS
+    assert 'rec-btn go rec-btn-out' in inspect.getsource(record_window.show)
+
+
+def test_the_kind_and_state_are_not_said_a_third_time_in_a_pair():
+    """
+    The eyebrow said the newer inspection's kind and state over both
+    columns, and each column already says its own.
+    """
+    head = inspect.getsource(record_window._head)
+    assert 'if not paired:' in head
+    assert head.index('if not paired:') < head.index('rec-eyebrow')
+
+
+def test_a_records_state_reads_as_a_state_rather_than_as_grey_text():
+    """Confirmed is the one that is good news, so it is coloured like it."""
+    name, tint = inspection_form.state_words('CONFIRMED')
+    assert name == 'Confirmed'
+    assert tint == inspection_form.CONDITION_COLOURS[1]
+    assert inspection_form.state_words('REJECTED')[1] ==         inspection_form.CONDITION_COLOURS[5]
+    assert inspection_form.state_words('SOMETHING NEW')[0] == 'Something New'
+    body = inspect.getsource(inspection_form.pane_head)
+    assert 'name, tint = state_words(facts.state)' in body
 
 
 # -- the photographs, both visits at one zoom -----------------------------------

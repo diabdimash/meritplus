@@ -156,9 +156,15 @@ def record_window(state: dict, record):
 
 
 def _foot_extras(dialog, state: dict, record, held):
-    """What this page adds to the window's foot, beside the way out."""
-    _back_to_inspection(state, record, held)
+    """
+    What this page adds to the window's foot.
+
+    Comparing comes first, on the far left. It is the thing somebody
+    reaches for while reading the record, where the link to the inspection
+    an assessment was decided on is a way out of it.
+    """
     _compare_button(state, record, held)
+    _back_to_inspection(state, record, held)
 
 
 def _pane_facts(record) -> PaneFacts:
@@ -276,18 +282,18 @@ def _compare_button(state: dict, record, held):
     if not isinstance(held, Inspection):
         return
     if (state.get('proto_pair') or {}).get(record.record_id):
-        ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+        ui.html('<button class="rec-btn rec-btn-sm" '
                 'type="button">Stop comparing</button>').on(
             'click', lambda _e: _stop_comparing(state, record))
         return
     previous = _previous_inspection(state, record)
     if previous is None:
-        ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+        ui.html('<button class="rec-btn rec-btn-sm" '
                 'type="button" disabled title="This joint has no earlier '
                 'inspection on the rigs that are loaded">Compare with '
                 'previous</button>')
         return
-    button = ui.html('<button class="rec-btn rec-btn-sm rec-btn-right" '
+    button = ui.html('<button class="rec-btn rec-btn-sm" '
                      'type="button">Compare with previous</button>')
 
     # Handed to `.on` as a coroutine function, not started with `step_task`.

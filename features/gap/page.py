@@ -142,13 +142,14 @@ def create_gap_page():
               'inspection, and export what moved.', current='/gap')
     # The picker's stylesheet carries the tick box as well as the picker, and
     # this page draws its own ticks in its own markup from the same rules.
-    # The inspection form's own stylesheet, because a joint's dates open it
-    # here as well as on the analytics page. It dresses the whole record
-    # window; the pair rules and the pair's handlers come with it.
+    # The inspection form's own assets, because a joint's dates open it
+    # here as well as on the analytics page. From one name: adding its
+    # parts by hand is how this page came to have the stylesheet and not
+    # the zoom engine, and a photograph opened onto a viewer with nothing
+    # behind it.
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
-                     + look.CSS + inspection_form.CSS
-                     + inspection_form.PAIR_CSS)
-    ui.add_body_html(sitepicker.JS + WIRING + inspection_form.PAIR_JS)
+                     + look.CSS + inspection_form.head_html())
+    ui.add_body_html(sitepicker.JS + WIRING + inspection_form.body_html())
 
     state: Dict = _fresh()
     with ui.element('div').classes('page-width w-full'):

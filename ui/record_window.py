@@ -25,7 +25,8 @@ from nicegui import ui
 from ui import palette
 from ui.inspection_form import (CONDITION_COLOURS, ONE_WIDE, PAIR_WIDE,
                                 PaneFacts, condition_words, grade_chip,
-                                paired_pages, inspection_page, worst_of)
+                                inspection_page, paired_pages, state_words,
+                                worst_of)
 
 
 @dataclass(frozen=True)
@@ -78,21 +79,6 @@ def _overall_fact(held):
         ui.label(condition_words(worst) or '').style(
             f'font-size: .86rem; font-weight: 600; color: {tint};')
         ui.label('Overall condition').classes('rec-label')
-
-RECORD_STATE = {
-    'CONFIRMED': ('Confirmed', 1),
-    'PENDING': ('Pending', 3),
-    'DRAFT': ('Draft', 3),
-    'NEW': ('New', 3),
-    'REJECTED': ('Rejected', 5),
-}
-
-
-def _state_words(said: str):
-    name, grade = RECORD_STATE.get(said, (said.title(), None))
-    tint = (CONDITION_COLOURS.get(grade) if grade
-            else palette.FAINT)
-    return name, tint or palette.FAINT
 
 def _record_bar(dialog, is_inspection: bool):
     """The strip along the top: what this window is, and a way out of it."""
@@ -163,7 +149,7 @@ def show(*, subject: Subject, held=None, facts: Optional[PaneFacts] = None,
         with ui.column().classes('w-full gap-0').style('max-height: 94vh;'):
             _record_bar(dialog, subject.what == 'inspection')
             _head(subject, held, facts_rows if not paired else (),
-                  under_title)
+                  under_title, paired)
 
             if body is not None:
                 body()
@@ -181,14 +167,18 @@ def show(*, subject: Subject, held=None, facts: Optional[PaneFacts] = None,
             with ui.element('div').classes('rec-foot w-full'):
                 if foot is not None:
                     foot(dialog)
-                ui.html('<button class="rec-btn go" type="button">Close'
-                        '</button>').on('click', dialog.close)
+                # Pushed right whatever the foot put on the left, rather
+                # than left to space-between to spread three things evenly.
+                ui.html('<button class="rec-btn go rec-btn-out" '
+                        'type="button">Close</button>').on(
+                    'click', dialog.close)
 
     dialog.open()
     return dialog
 
 
-def _head(subject: Subject, held, facts_rows, under_title):
+def _head(subject: Subject, held, facts_rows, under_title,
+          paired: bool = False):
     """
     The joint, what was done to it, and how it came out.
 
@@ -196,14 +186,19 @@ def _head(subject: Subject, held, facts_rows, under_title):
     the one thing the whole record adds up to and everything below is the
     working.
     """
-    name, tint = _state_words(str(subject.state or 'UNKNOWN').upper())
+    name, tint = state_words(str(subject.state or 'UNKNOWN').upper())
     with ui.element('div').classes('rec-head w-full'):
         with ui.element('div'):
-            with ui.element('div').classes('rec-eyebrow'):
-                ui.label(f'{subject.kind or "Record"} '
-                         f'{subject.what}').classes('rec-label')
-                ui.element('div').classes('rec-split')
-                ui.label(name).classes('rec-label').style(f'color: {tint};')
+            # In a pair this said the newer inspection's kind and state over
+            # both columns, and each column already says its own -- so it
+            # was a third answer to a question answered twice below.
+            if not paired:
+                with ui.element('div').classes('rec-eyebrow'):
+                    ui.label(f'{subject.kind or "Record"} '
+                             f'{subject.what}').classes('rec-label')
+                    ui.element('div').classes('rec-split')
+                    ui.label(name).classes('rec-label').style(
+                        f'color: {tint};')
 
             with ui.element('h1').classes('rec-title'):
                 ui.label(subject.title)

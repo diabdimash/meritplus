@@ -33,6 +33,7 @@ from domain import catalog
 from domain.comparison import plain
 from domain.model import Inspection, InspectionType
 from ui import palette
+from ui import photos
 from ui.photos import photo_gallery, photo_route
 from ui.tasks import step_task
 
@@ -97,6 +98,26 @@ def grade_rules() -> str:
                        f' border: 1px solid var(--border);'
                        f' border-bottom: 2px solid {tint}; color: {tint}; }}')
     return '\n'.join(out)
+
+
+#: How far along a record is, and how loudly to say so. Confirmed is the
+#: one that is good news, so it borrows the bottom of the condition ramp
+#: rather than being left the colour of everything else.
+RECORD_STATE = {
+    'CONFIRMED': ('Confirmed', 1),
+    'PENDING': ('Pending', 3),
+    'DRAFT': ('Draft', 3),
+    'NEW': ('New', 3),
+    'REJECTED': ('Rejected', 5),
+}
+
+
+def state_words(said: str):
+    """A record's state, in words and in a colour."""
+    name, grade = RECORD_STATE.get(str(said or '').upper(),
+                                   (str(said or '').title(), None))
+    tint = CONDITION_COLOURS.get(grade) if grade else palette.FAINT
+    return name, tint or palette.FAINT
 
 
 def is_annual(kind) -> bool:
@@ -286,7 +307,9 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
                     _component_card(part, api, major)
         ui.run_javascript('RecStrips.sweep()')
         if plan:
-            ui.run_javascript('RecPair.level()')
+            # Watch first: switching an end replaces every card, so the
+            # ones the observer held are gone.
+            ui.run_javascript('RecPair.watch(); RecPair.level();')
 
     show(made[0][0])
 
@@ -1187,9 +1210,11 @@ PAIR_JS = """<script>
      part. Levelling them is what makes a linked scroll mean anything: left
      to their own heights, a part with four photographs on one visit and
      none on the other pushes everything below it out of step. */
+  var settling = false;
   function level() {
     var found = document.querySelectorAll('[data-rec-pane]');
     if (found.length < 2) { return; }
+    settling = true;
     var rows = {};
     found.forEach(function (pane) {
       pane.querySelectorAll('[data-rec-card]').forEach(function (card) {
@@ -1215,19 +1240,48 @@ PAIR_JS = """<script>
       });
     });
     panes = [];
+    /* Released after the frame the writes land in, so the observer does
+       not read them back as a change worth levelling again. */
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { settling = false; });
+    });
   }
 
-  /* Photographs arrive after the cards do, and a strip that has just been
-     filled is taller than the one that was measured. */
+  /* Cards do not finish their size when they are drawn. Photographs
+     arrive afterwards, a strip that has just been filled is taller than
+     the one that was measured, and a note wraps differently once its font
+     has loaded. Waiting on `load` for every image was a guess at which of
+     those mattered, and the guess was wrong: panels stayed ragged until
+     something else forced a reflow -- opening a photograph and closing it
+     again, which is a resize.
+
+     So the browser is asked to say when a card changes size, rather than
+     being predicted. One observer, watching every card, levelling shortly
+     after the last change rather than on each one. */
   var later = null;
   function levelSoon() {
     if (later) { clearTimeout(later); }
-    later = setTimeout(level, 120);
+    later = setTimeout(level, 90);
   }
-  window.RecPair = {level: levelSoon, now: level};
-  document.addEventListener('load', function (e) {
-    if (e.target && e.target.tagName === 'IMG') { levelSoon(); }
-  }, true);
+
+  var watching = null;
+  function watch() {
+    if (typeof ResizeObserver === 'undefined') { return; }
+    if (watching === null) {
+      /* Its own callback changes heights, so it would wake itself for
+         ever. `settling` holds it off for the frame the write lands in. */
+      watching = new ResizeObserver(function () {
+        if (settling) { return; }
+        levelSoon();
+      });
+    }
+    watching.disconnect();
+    document.querySelectorAll('[data-rec-card]').forEach(function (card) {
+      watching.observe(card);
+    });
+  }
+
+  window.RecPair = {level: levelSoon, now: level, watch: watch};
   window.addEventListener('resize', levelSoon);
 
   /* The scroll itself: noted in the event, acted on in the frame. Passive,
@@ -1280,6 +1334,24 @@ PAIR_JS = """<script>
 })();
 </script>"""
 
+def head_html() -> str:
+    """
+    Everything the form needs in a page's head, in one string.
+
+    Three stylesheets and a zoom engine, and a page that opens this form
+    needs all of them. Gap Analysis added two of the three, so a
+    photograph opened onto a viewer with no engine behind it and no stage
+    to draw on -- it simply never loaded. One name, so there is nothing
+    left to half-remember.
+    """
+    return photos.CSS + CSS + PAIR_CSS
+
+
+def body_html() -> str:
+    """And what it needs in the body: the pair's handlers, guarded."""
+    return PAIR_JS
+
+
 PAIR_CSS = """<style>
 .rec-pair { display: grid; grid-template-columns: 1fr 1fr; min-height: 0;
             min-width: 0; }
@@ -1320,7 +1392,7 @@ PAIR_CSS = """<style>
 /* A second control in the foot, smaller than the way out and pushed to it
    rather than sitting in the middle of the strip. */
 .rec-btn-sm { padding: 4px 10px !important; font-size: .72rem !important; }
-.rec-btn-right { margin-left: auto; }
+.rec-btn-out { margin-left: auto; }
 .rec-absent .rec-word { color: var(--text-faint); font-style: italic; }
 @media (max-width: 1100px) {
   .rec-pair { grid-template-columns: 1fr; }
@@ -1360,7 +1432,9 @@ def pane_head(facts: PaneFacts, newest: bool):
         ui.label(facts.when or 'undated').classes('wh')
         ui.label(facts.kind or 'unknown kind').classes('kd')
         if facts.state:
-            ui.label(facts.state.title()).classes('st')
+            name, tint = state_words(facts.state)
+            ui.label(name).classes('st').style(
+                f'color: {tint}; font-weight: 650;')
         if newest:
             ui.label('the newer').classes('nw')
     if facts.inspector or facts.approved_by:
