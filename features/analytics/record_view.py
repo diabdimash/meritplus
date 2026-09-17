@@ -41,9 +41,11 @@ from ui import palette
 # opens the same form. What stays here is the frame around it -- the dialog,
 # the bar, the head, the foot -- and the assessment page, which are this
 # page's own. The stylesheet dresses all three and comes from there too.
-from ui.inspection_form import (CSS, grade_chip, grade_chip_html,
-                                inspection_page, part_anchor, worst_of)
+from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, grade_chip,
+                                grade_chip_html, inspection_page,
+                                paired_pages, part_anchor, worst_of)
 from ui.photos import photo_route
+from ui.tasks import step_task
 
 
 async def load_record(state: dict, record):
@@ -142,8 +144,13 @@ def _page_root():
 
 def _build_record(state: dict, record, held, is_inspection: bool, said: str):
     """Draw the window itself, in whatever slot the caller has entered."""
+    # The one before it, where somebody has asked for the comparison. Read
+    # here rather than inside the drawing so the window knows how wide to be
+    # before it is built: a card cannot be widened once it is on the page.
+    older, older_record = _paired_with(state, record, is_inspection)
+    wide = PAIR_WIDE if older is not None else ONE_WIDE
     with ui.dialog() as dialog, ui.card().classes('rec p-0').style(
-            'width: 780px; max-width: 96vw; max-height: 94vh;'
+            f'width: {wide}px; max-width: 96vw; max-height: 94vh;'
             'border: 1px solid var(--rec-edge); border-radius: 10px;'
             'box-shadow: 0 14px 38px rgba(26,29,33,.15),'
             ' 0 2px 6px rgba(26,29,33,.06); overflow: hidden;'):
@@ -155,8 +162,15 @@ def _build_record(state: dict, record, held, is_inspection: bool, said: str):
                 _waiting()
             elif isinstance(held, str):
                 _record_trouble(held)
+            elif isinstance(held, Inspection) and older is not None:
+                paired_pages(
+                    held, older if isinstance(older, Inspection) else None,
+                    _photo_api(),
+                    (_long_date(record.started), record.type_name),
+                    (_long_date(older_record.started),
+                     older_record.type_name))
             elif isinstance(held, Inspection):
-                inspection_page(held, record, _photo_api())
+                inspection_page(held, _photo_api())
             else:
                 # Both pages make their own scrolling body. Wrapping this one
                 # in a second put a `.rec-body` inside a `.rec-body`, each
@@ -302,8 +316,94 @@ def _record_foot(dialog, state: dict, record, held):
     """The way back to the inspection this was decided on, and the way out."""
     with ui.element('div').classes('rec-foot w-full'):
         _back_to_inspection(state, record, held)
+        _compare_button(state, record, held)
         ui.html('<button class="rec-btn go" type="button">Close</button>').on(
             'click', dialog.close)
+
+
+def _previous_inspection(state: dict, record):
+    """
+    The inspection before this one on the same riser, or None.
+
+    Out of the rows already read for the workflow view, so finding it costs
+    nothing. Rejected records are skipped for the reason the comparison
+    itself skips them: a rejected finding is one somebody threw out, and
+    comparing against it reports damage that was decided not to be there.
+    """
+    if record is None or record.kind != workflow.INSPECTIONS:
+        return None
+    mine = sorted((one for one in (state.get('records') or ())
+                   if one.kind == workflow.INSPECTIONS
+                   and one.riser_id == record.riser_id
+                   and one.state != 'REJECTED'),
+                  key=lambda one: one.started or datetime.min, reverse=True)
+    for index, one in enumerate(mine):
+        if one.record_id == record.record_id:
+            return mine[index + 1] if index + 1 < len(mine) else None
+    # Not in the list at all -- opened from somewhere that holds a record
+    # the workflow read did not. The newest that is not this one is still
+    # the right answer.
+    return next((one for one in mine
+                 if one.record_id != record.record_id), None)
+
+
+def _paired_with(state: dict, record, is_inspection: bool):
+    """
+    The inspection this window is paired with, and the record naming it.
+
+    None unless somebody has asked: the pair is a mode the window is put
+    into, not what it does by default. Two forms at once is a wider window
+    and twice the reading, and most of the time one is what was wanted.
+    """
+    if not is_inspection or record is None:
+        return None, None
+    wanted = (state.get('proto_pair') or {}).get(record.record_id)
+    if not wanted:
+        return None, None
+    older = (state.get('proto_detail') or {}).get(wanted.record_id)
+    if older in (None, 'asking'):
+        return None, None
+    return older, wanted
+
+
+def _compare_button(state: dict, record, held):
+    """
+    Put the window into its paired mode, or take it out again.
+
+    Only for an inspection, and only where there is an earlier one to
+    compare against. A button that explains it is disabled is better than
+    one that is missing, so where a joint has been inspected once it says
+    so rather than leaving somebody to wonder where the button went.
+    """
+    if not isinstance(held, Inspection):
+        return
+    if (state.get('proto_pair') or {}).get(record.record_id):
+        ui.html('<button class="rec-btn" type="button">'
+                'Stop comparing</button>').on(
+            'click', lambda _e: _stop_comparing(state, record))
+        return
+    previous = _previous_inspection(state, record)
+    if previous is None:
+        ui.html('<button class="rec-btn" type="button" disabled '
+                'title="This joint has no earlier inspection on the rigs '
+                'that are loaded">Compare with previous</button>')
+        return
+    ui.html('<button class="rec-btn" type="button">'
+            'Compare with previous</button>').on(
+        'click', lambda _e: step_task(_compare(state, record, previous)))
+
+
+def _stop_comparing(state: dict, record):
+    (state.get('proto_pair') or {}).pop(record.record_id, None)
+    record_window(state, record)
+
+
+async def _compare(state: dict, record, previous):
+    """Read the earlier inspection, then rebuild the window around both."""
+    state.setdefault('proto_pair', {})[record.record_id] = previous
+    if previous.record_id not in (state.get('proto_detail') or {}):
+        await load_record(state, previous)
+    record_window(state, record)
 
 
 def _back_to_inspection(state: dict, record, held):

@@ -29,6 +29,7 @@ from core.logger import logger
 from core import files
 from features.analytics import (
     documents, export, joint_icon, merit, questions, record_view, riser_facts, workflow, workspace)
+from ui import inspection_form
 from ui import palette
 from ui import photos
 from ui.controls import Segmented, group, hint
@@ -122,7 +123,10 @@ def create_analytics_page():
         # how a cycle gets made that works only while the imports happen to
         # fall in one particular order.
         ui.add_head_html(joint_icon.CSS + photos.CSS + record_view.CSS
-                         + workspace.CSS)
+                         + inspection_form.PAIR_CSS + workspace.CSS)
+        # The pair's own handlers: two forms that scroll and tab together.
+        # It guards itself, so a page rebuilt adds no second copy.
+        ui.add_body_html(inspection_form.PAIR_JS)
         state['body'] = ui.element('div').classes('w-full')
 
     _draw(state)

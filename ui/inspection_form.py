@@ -173,7 +173,7 @@ def _words_for(key: str) -> str:
     return spaced[:1].upper() + spaced[1:].lower()
 
 
-def inspection_page(held, record, api):
+def inspection_page(held, api, side: str = ''):
     """
     What the inspector recorded, one end at a time, in as much depth as asked.
 
@@ -225,6 +225,10 @@ def inspection_page(held, record, api):
     held_tab = {'end': made[0][0]}
     strip = ui.element('div').classes('rec-tabs w-full')
     body = ui.element('div').classes('rec-body w-full')
+    if side:
+        # Marked so the browser half can pass one pane's scroll to the
+        # other. Only in a pair: a single form has nothing to keep up with.
+        body.props(f'data-rec-side={side}')
 
     def show(name: str):
         held_tab['end'] = name
@@ -241,10 +245,18 @@ def inspection_page(held, record, api):
     show(made[0][0])
 
 
+def end_slug(title: str) -> str:
+    """A tab's name as an attribute value: no spaces for props to trip on."""
+    return re.sub(r'[^a-z0-9]+', '-', str(title or '').lower()).strip('-')
+
+
 def _end_tab(title: str, parts, on: bool, pick):
     """One end of the riser, carrying the worst grade recorded on it."""
     worst = max((p.grade or 0) for p in parts) if parts else 0
-    tab = ui.element('div').classes(f'rec-tab{" on" if on else ""}')
+    # Named in an attribute rather than left to be read off the label: the
+    # label carries the worst grade beside the words, so matching on its
+    # text would have the paired panes hunting for "Box end 4".
+    tab = ui.element('div').classes(f'rec-tab{" on" if on else ""}')         .props(f'data-rec-end={end_slug(title)}')
     with tab:
         ui.label(title)
         grade_chip(worst)
@@ -1068,3 +1080,122 @@ window.RecStrips = (function () {
 CSS = (_RECORD_STYLE
        .replace('/* GRADES */', grade_rules())
        .replace('/* FAIL */', CONDITION_COLOURS.get(5, palette.CONDITION[5])))
+
+
+#: How wide the window wants to be for one form, and for two.
+ONE_WIDE = 780
+PAIR_WIDE = 1480
+
+#: The pair's own browser half: two forms that scroll and tab together.
+#:
+#: Both are the whole form, unchanged, which is the point -- nothing about
+#: reading one inspection changes because a second is beside it. What the
+#: script buys is that the two stay in step; what it cannot buy is the rows
+#: lining up, because the panes are different heights. Where a part has
+#: three photographs on one visit and none on the other, its card is taller
+#: on one side, and everything below it sits lower.
+PAIR_JS = """<script>
+(function () {
+  if (window.recPaired) { return; }
+  window.recPaired = true;
+
+  /* Released on the next frame rather than at the end of this handler:
+     setting scrollTop fires scroll on the other pane, which would set it
+     back on this one, for ever. */
+  var holding = false;
+  document.addEventListener('scroll', function (e) {
+    var from = e.target;
+    if (!from || !from.dataset || from.dataset.recSide === undefined) {
+      return;
+    }
+    if (holding) { return; }
+    holding = true;
+    document.querySelectorAll('[data-rec-side]').forEach(function (other) {
+      if (other !== from) { other.scrollTop = from.scrollTop; }
+    });
+    requestAnimationFrame(function () { holding = false; });
+  }, true);
+
+  /* And the ends move together. Left on its own, one pane could show the
+     box end while the other showed the pin, which is two inspections of
+     two different things side by side pretending to be a comparison. */
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest) { return; }
+    var tab = e.target.closest('[data-rec-end]');
+    if (!tab) { return; }
+    var pane = tab.closest('[data-rec-pane]');
+    if (!pane) { return; }
+    var want = tab.dataset.recEnd;
+    document.querySelectorAll('[data-rec-pane]').forEach(function (other) {
+      if (other === pane) { return; }
+      var twin = other.querySelector('[data-rec-end="' + want + '"]');
+      if (twin && !twin.classList.contains('on')) { twin.click(); }
+    });
+  });
+})();
+</script>"""
+
+PAIR_CSS = """<style>
+.rec-pair { display: grid; grid-template-columns: 1fr 1fr; min-height: 0;
+            min-width: 0; }
+.rec-pair > div { display: flex; flex-direction: column; min-width: 0;
+                  min-height: 0; }
+.rec-pair > div + div { border-left: 1px solid var(--rec-edge); }
+/* Which of the two this is, said once at the top of its own column. The
+   older one is quieter: somebody comparing is looking at the newer. */
+.rec-pane-head { display: flex; align-items: baseline; gap: 8px;
+                 padding: 7px 14px; background: var(--rec-inset);
+                 border-bottom: 1px solid var(--rec-edge); }
+.rec-pane-head .wh { font-size: .78rem; font-weight: 650; color: var(--text);
+                     font-variant-numeric: tabular-nums; }
+.rec-pane-head .kd { font-size: .68rem; letter-spacing: .05em;
+                     text-transform: uppercase; color: var(--text-faint); }
+.rec-pane-head .nw { margin-left: auto; font-size: .63rem; font-weight: 650;
+                     letter-spacing: .05em; text-transform: uppercase;
+                     color: var(--accent); }
+.rec-pair > div.then .rec-pane-head { background: var(--surface-sunken); }
+.rec-pair > div.then .rec-pane-head .wh { color: var(--text-muted); }
+@media (max-width: 1100px) {
+  .rec-pair { grid-template-columns: 1fr; }
+  .rec-pair > div + div { border-left: 0;
+                          border-top: 1px solid var(--rec-edge); }
+}
+</style>"""
+
+
+def pane_head(when: str, kind: str, newest: bool):
+    """Which of the two inspections this column is."""
+    with ui.element('div').classes('rec-pane-head'):
+        ui.html(f'<span class="wh">{html.escape(when or "undated")}</span>'
+                f'<span class="kd">{html.escape(kind or "unknown kind")}</span>'
+                + ('<span class="nw">this one</span>' if newest else ''))
+
+
+def paired_pages(newer, older, api, newer_said, older_said):
+    """
+    Two inspections side by side, scrolling and tabbing together.
+
+    Older on the left and newer on the right, because that is the direction
+    a change is read in -- 2 became 4, not 4 came from 2.
+
+    Each column is the whole form. Nothing about reading one inspection
+    changes because a second is beside it, which is worth more than making
+    the rows line up: they cannot line up, since a part with three
+    photographs on one visit and none on the other is taller on one side.
+    """
+    with ui.element('div').classes('rec-pair w-full'):
+        with ui.element('div').classes('then').props('data-rec-pane=then'):
+            pane_head(older_said[0], older_said[1], False)
+            if older is None:
+                _pane_trouble('That inspection could not be read.')
+            else:
+                inspection_page(older, api, side='then')
+        with ui.element('div').props('data-rec-pane=now'):
+            pane_head(newer_said[0], newer_said[1], True)
+            inspection_page(newer, api, side='now')
+
+
+def _pane_trouble(said: str):
+    with ui.element('div').classes('rec-body w-full'):
+        with ui.element('div').style('padding: 30px 26px;'):
+            ui.label(said).style('font-size: .84rem; color: var(--text-muted);')
