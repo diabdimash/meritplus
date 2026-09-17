@@ -12,7 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from features.analytics import palette, questions, record_view, riser_facts
+from features.analytics import questions, record_view, riser_facts
+from ui import palette
 
 
 def part(name='Choke Line', component='Box-End', grade=None, notes=None,

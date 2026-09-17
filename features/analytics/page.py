@@ -27,9 +27,10 @@ from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
-from features.analytics import (documents, export, joint_icon, merit,
-                                palette, photos, questions, record_view,
-                                riser_facts, workflow, workspace)
+from features.analytics import (
+    documents, export, joint_icon, merit, questions, record_view, riser_facts, workflow, workspace)
+from ui import palette
+from ui import photos
 from ui.controls import Segmented, group, hint
 from ui.layout import app_shell, require_sign_in
 

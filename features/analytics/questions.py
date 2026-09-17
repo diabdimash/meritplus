@@ -36,7 +36,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
-from features.analytics import palette
+from ui import palette
 
 MONTHS_AHEAD = 12
 

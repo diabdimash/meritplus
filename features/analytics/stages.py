@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 
-from features.analytics import palette, rules, workflow
+from features.analytics import rules, workflow
+from ui import palette
 
 #: The stages, in the order a joint travels them.
 OUT = 'out'

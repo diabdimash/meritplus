@@ -23,7 +23,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient, all_at_once
 from core.logger import logger
 from domain import catalog
-from features.analytics import palette
+from ui import palette
 
 CERTIFICATES, DATA_BOOKS, DISPOSITIONS, OTHER = (
     'certificates', 'data books', 'dispositions', 'other')

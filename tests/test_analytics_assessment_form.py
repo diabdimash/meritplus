@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from domain.assessment import Assessment
-from features.analytics import workflow, palette, record_view
+from features.analytics import workflow, record_view
+from ui import palette
 
 FIXTURE = pathlib.Path('tests/fixtures/get_assessment_wrapped.json')
 

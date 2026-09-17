@@ -25,7 +25,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.analytics import palette
+from ui import palette
 
 #: The states a record moves through, in the order the diagrams draw them.
 #: NEW is in the workflow diagrams but not in Merit's catalogue, which holds

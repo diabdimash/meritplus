@@ -752,7 +752,7 @@ def test_only_four_and_five_are_filled_in():
     distinguishing". One and two in white-on-green shout about a joint with
     nothing wrong with it.
     """
-    from features.analytics import palette
+    from ui import palette
     assert ws_common.LOUD == (4, 5)
     for grade in (0, 1, 2, 3):
         face = ws_common._grade_face(grade, False)

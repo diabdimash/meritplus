@@ -16,8 +16,9 @@ from typing import Dict, List, Optional, Sequence
 from nicegui import background_tasks, ui
 
 from core.logger import logger
-from features.analytics import (merit, palette, questions, reconcile, stages,
-                                todo, workflow)
+from features.analytics import (
+    merit, questions, reconcile, stages, todo, workflow)
+from ui import palette
 from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
 from features.analytics.record_view import show_record
 from features.analytics.riser_facts import (buoyant, date, fetch_assessment,

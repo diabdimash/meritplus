@@ -33,8 +33,9 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain.assessment import Assessment
 from domain.model import Inspection
-from features.analytics import (merit, palette, questions, stages, todo,
-                                workflow)
+from features.analytics import merit, questions, stages, todo, workflow
+from ui import palette
+from ui.tasks import step_task
 
 
 VARIANTS = {'D': 'Workspace'}
@@ -431,22 +432,6 @@ def buoyant(state: dict, joint) -> bool:
     """
     return shape_of(state, joint).get('buoyancy') == 1
 
-
-def step_task(work):
-    """
-    Start work that will finish after the click that asked for it.
-
-    NiceGUI finds the client through whichever slot is current, and a slot is
-    only current inside a `with`. This does NOT carry one: the slot stack is a
-    list the page build pushes to and pops from, and by the time a task like
-    this runs the build has finished and emptied it. `background_tasks` over
-    `asyncio.create_task` only buys a logged traceback instead of a silent
-    one -- it was a mistake to write that it kept the context.
-
-    So anything started here must enter a slot of its own before it touches
-    `ui`, with `with some_element:`. Both callers do.
-    """
-    background_tasks.create(work)
 
 
 LOUD_GRADES = (4, 5)

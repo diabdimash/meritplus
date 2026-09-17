@@ -34,11 +34,11 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain.assessment import Assessment
 from domain.model import Inspection
-from features.analytics import (merit, palette, questions, stages, todo,
-                                workflow)
+from features.analytics import merit, questions, stages, todo, workflow
+from ui import palette
 from features.analytics.riser_facts import (date, grade_rules,
     shared_client, step_task)
-from features.analytics.photos import (photo_gallery, photo_route)
+from ui.photos import (photo_gallery, photo_route)
 
 
 async def load_record(state: dict, record):

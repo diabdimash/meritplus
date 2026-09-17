@@ -22,9 +22,12 @@ import pytest
 #: The calls that start work in a task of its own.
 STARTERS = ('create_task', 'create', 'step_task')
 
+#: riser_facts.py was here while it held `step_task`. That moved to
+#: ui/tasks.py, which two features start work through now, and a module
+#: holding only the starter has no coroutine of its own to check -- the
+#: files that hand it one are the ones worth watching.
 WATCHED = ('features/analytics/record_view.py',
-           'features/analytics/photos.py',
-           'features/analytics/riser_facts.py',
+           'ui/photos.py',
            'features/analytics/page.py')
 
 

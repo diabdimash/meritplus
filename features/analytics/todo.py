@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 
-from features.analytics import palette, questions, rules, stages, workflow
+from features.analytics import questions, rules, stages, workflow
+from ui import palette
 
 #: What a piece of work can be, named the way Merit names things rather than
 #: with an invented verb. "Book inspection" was asked about and fairly: Merit

@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 
 from core.api_client import MeritAPIClient
-from features.analytics import photos
+from ui import photos
 
 
 class FakeAuth:

@@ -31,8 +31,8 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain.assessment import Assessment
 from domain.model import Inspection
-from features.analytics import (merit, palette, questions, stages, todo,
-                                workflow)
+from features.analytics import merit, questions, stages, todo, workflow
+from ui import palette
 from features.analytics.riser_facts import (buoyant, grade_of, is_pup,
     per_line, refresh, short)
 

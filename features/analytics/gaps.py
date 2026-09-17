@@ -35,7 +35,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain.serials import strip_dashes
-from features.analytics import documents, palette
+from features.analytics import documents
+from ui import palette
 
 #: The paperwork a joint is expected to have.
 CERTIFICATE, DATA_BOOK = 'certificate', 'data book'
