@@ -26,34 +26,20 @@ CSS = """<style>
 .ig-note { font-size: .73rem; color: var(--text-muted); line-height: 1.5; }
 .ig-note.faint { color: var(--text-faint); }
 
-/* Which site. One at a time: the report is about a site, and two
-   sites side by side in one workbook is two reports in a trench coat. */
-.ig-sites { display: flex; flex-direction: column; gap: 2px;
-            max-height: 268px; overflow: auto; }
-.ig-site {
-  display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px;
-  border: 1px solid transparent; border-radius: 7px; background: none;
-  cursor: pointer; font-family: inherit; font-size: .78rem; color: var(--text);
-  text-align: left;
-}
-.ig-site:hover { background: var(--surface-sunken); }
-.ig-site.on { border-color: var(--accent); background: var(--surface-sunken);
-              font-weight: 600; }
-.ig-site .dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
-                background: var(--border-strong); }
-.ig-site.on .dot { background: var(--accent); }
-.ig-site .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis;
-               white-space: nowrap; }
 .ig-find { display: flex; flex-direction: column; gap: 8px; }
 
 /* The rows. A grid, one block of markup, one delegated handler. */
 .ig-rows { }
 .ig-rhead, .ig-row-top {
   display: grid; align-items: center; padding: 0 16px;
-  grid-template-columns: 40px minmax(0, .8fr) minmax(0, 1.1fr)
-    minmax(0, 1.25fr) minmax(0, .9fr) minmax(0, 2.2fr) 26px;
-  gap: 8px;
+  grid-template-columns: 40px minmax(0, 1.25fr) minmax(0, 1.3fr)
+    minmax(0, 1fr) minmax(0, 2.3fr) 26px;
+  gap: 10px;
 }
+/* The joint number with its serial under it rather than beside it: one
+   column back, and the sentence on the right gets the room. */
+.ig-who { min-width: 0; padding: 7px 0; }
+.ig-who .c { line-height: 1.35; }
 .ig-rhead { background: var(--surface-sunken); padding-top: 8px;
             padding-bottom: 8px; border-bottom: 1px solid var(--border-strong);
             font-size: .64rem; font-weight: 650; letter-spacing: .06em;
@@ -75,9 +61,11 @@ CSS = """<style>
             transition: transform .12s ease; }
 .ig-row.open .ig-caret { transform: rotate(90deg); }
 
-/* Between the dates: what the interval was. */
-.ig-span { display: flex; align-items: center; gap: 6px; font-size: .74rem;
-           color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* Between the dates: what the interval was. One line, always -- wrapped,
+   it made its row twice the height of the ones either side of it. */
+.ig-span { font-size: .74rem; color: var(--text-muted); min-width: 0;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+           font-variant-numeric: tabular-nums; }
 .ig-span .to { color: var(--text-faint); }
 
 /* The grade chips. Green to red, and 0 outside the run. */
@@ -113,26 +101,51 @@ CSS = """<style>
 .ig-row.quiet .ig-said { color: var(--text-muted); }
 
 /* The detail, opened by clicking the row. Drawn with the row and hidden,
-   so opening one costs the browser a class and the server nothing. */
-.ig-shifts { display: none; padding: 2px 16px 14px 56px; }
+   so opening one costs the browser a class and the server nothing.
+
+   A riser is two ends and a body, so the parts sit in a column each --
+   Box-End, Main Tube, Pin-End -- rather than in one list sorted by
+   severity. Every part is shown, moved or not: grouped this way the panel
+   is a picture of the joint, and the changes stand out of it. */
+.ig-shifts { display: none; padding: 4px 16px 16px 50px;
+             background: var(--surface-sunken); }
 .ig-row.open .ig-shifts { display: block; }
-.ig-shift { display: grid; grid-template-columns: minmax(0, 1.5fr) 74px
-              minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: center;
-            padding: 5px 0; border-top: 1px solid var(--border);
-            font-size: .75rem; }
-.ig-shift:first-child { border-top: 0; }
-.ig-shift .part { color: var(--text); overflow: hidden;
-                  text-overflow: ellipsis; white-space: nowrap; }
-.ig-shift .part small { color: var(--text-faint); }
-.ig-shift .pair { display: flex; align-items: center; gap: 4px; }
-.ig-shift .pair .arrow { color: var(--text-faint); font-size: .7rem; }
-.ig-shift .verdict { color: var(--text-muted); font-size: .72rem; }
-.ig-shift .notes { color: var(--text-faint); font-size: .72rem;
-                   overflow: hidden; text-overflow: ellipsis;
-                   white-space: nowrap; }
-.ig-unlike { display: inline-block; margin-left: 6px; padding: 0 6px;
-             border-radius: 9px; font-size: .64rem; font-weight: 650;
-             background: #fbf1da; color: #8a6414; }
+.ig-parts { display: grid; gap: 10px; align-items: start;
+            grid-template-columns: repeat(auto-fit, minmax(252px, 1fr)); }
+.ig-partcol { background: var(--surface); border: 1px solid var(--border);
+              border-radius: 8px; padding: 0 0 4px; min-width: 0; }
+.ig-partcol.still { opacity: .72; }
+.ig-partcol-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 8px; padding: 8px 11px; border-bottom: 1px solid var(--border);
+}
+.ig-partcol-head .nm { font-size: .72rem; font-weight: 650;
+                       letter-spacing: .04em; text-transform: uppercase;
+                       color: var(--text); }
+.ig-partcol-head .ct { font-size: .67rem; color: var(--text-faint);
+                       white-space: nowrap; }
+.ig-part { display: grid; grid-template-columns: minmax(0, 1fr) 72px;
+           gap: 4px 10px; align-items: center; padding: 6px 11px;
+           border-top: 1px solid var(--border); }
+.ig-part:first-of-type { border-top: 0; }
+.ig-part .nm { font-size: .76rem; color: var(--text-muted); min-width: 0;
+               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-part.moved .nm { color: var(--text); font-weight: 600; }
+.ig-part .pair { display: flex; align-items: center; gap: 4px;
+                 justify-content: flex-end; }
+.ig-part .pair .arrow { color: var(--text-faint); font-size: .7rem; }
+.ig-part .vd { grid-column: 1 / -1; font-size: .68rem; color: var(--text-faint); }
+.ig-part.moved .vd { font-weight: 650; }
+.ig-part .vd.worse { color: #97231c; }
+.ig-part .vd.blocked { color: #8a6414; }
+.ig-part .vd.better { color: #1f6b43; }
+.ig-part .vd.dropped, .ig-part .vd.added, .ig-part .vd.first { color: #4a4a8a; }
+.ig-part .vd.same { display: none; }
+.ig-part .nt { grid-column: 1 / -1; font-size: .71rem; color: var(--text-faint);
+               line-height: 1.45; white-space: normal;
+               border-left: 2px solid var(--border); padding-left: 7px; }
+
+.ig-badge.unlike { background: #f3f0e6; color: #7a6a2c; font-weight: 600; }
 
 .ig-scroll { max-height: 620px; overflow: auto; }
 .ig-rfoot { display: flex; align-items: center; justify-content: space-between;

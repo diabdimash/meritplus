@@ -77,13 +77,14 @@ def test_a_joint_gets_one_row_with_its_counts_and_its_headline():
     gap = a_gap(now={'ariserHardware': 4, 'chokeLine': 5},
                 then={'ariserHardware': 2, 'chokeLine': 4})
     page = book_of([gap])['Joints']
-    assert [c.value for c in page[1]][:2] == ['Joint', 'Serial']
+    assert [c.value for c in page[1]][:3] == ['Joint', 'Serial', 'Site']
     row = rows_of(page)[0]
     assert row[0] == 'AMS-106'
-    assert row[2] == datetime(2024, 3, 12) and row[4] == datetime(2026, 1, 8)
-    assert row[6] == gap.days_between
-    assert row[8] == 2, 'two parts worse'
-    assert row[15] == gap.headline
+    assert row[2] == 'Deepwater Luanda', 'which rig it is on'
+    assert row[3] == datetime(2024, 3, 12) and row[5] == datetime(2026, 1, 8)
+    assert row[7] == gap.days_between
+    assert row[9] == 2, 'two parts worse'
+    assert row[16] == gap.headline
 
 
 def test_the_changes_sheet_leaves_out_the_parts_that_did_not_move():
@@ -93,7 +94,7 @@ def test_the_changes_sheet_leaves_out_the_parts_that_did_not_move():
     """
     gap = a_gap(now={'ariserHardware': 4}, then={'ariserHardware': 2})
     rows = rows_of(book_of([gap])['Changes'])
-    verdicts = {row[7] for row in rows}
+    verdicts = {row[8] for row in rows}
     assert 'Unchanged' not in verdicts
     assert 'Worse' in verdicts
     moved = [s for s in gap.shifts if s.verdict != compare.SAME]
@@ -103,18 +104,18 @@ def test_the_changes_sheet_leaves_out_the_parts_that_did_not_move():
 def test_a_part_nobody_could_reach_is_named_that_and_not_subtracted():
     gap = a_gap(now={'ariserHardware': 0}, then={'ariserHardware': 4})
     row = next(r for r in rows_of(book_of([gap])['Changes'])
-               if r[3] == 'Riser Hardware')
-    assert row[4] == '4' and row[5] == 'not reached'
-    assert row[6] is None, 'no number of grades moved'
-    assert row[7] == 'Not reached this time'
+               if r[4] == 'Riser Hardware')
+    assert row[5] == '4' and row[6] == 'not reached'
+    assert row[7] is None, 'no number of grades moved'
+    assert row[8] == 'Not reached this time'
 
 
 def test_the_inspectors_own_words_travel_with_the_grade():
     """A grade without the note sends somebody back into Merit to ask why."""
     gap = a_gap(now={'ariserHardware': 4}, then={'ariserHardware': 2})
     row = next(r for r in rows_of(book_of([gap])['Changes'])
-               if r[3] == 'Riser Hardware')
-    assert 'Corrosion on fasteners' in str(row[8])
+               if r[4] == 'Riser Hardware')
+    assert 'Corrosion on fasteners' in str(row[9])
 
 
 def test_the_joints_that_could_not_be_compared_are_written_down():
@@ -123,8 +124,9 @@ def test_the_joints_that_could_not_be_compared_are_written_down():
                                       'CONFIRMED'))]
     rows = rows_of(book_of([a_gap()], lone)['Not compared'])
     assert rows[0][0] == 'AMS-9'
-    assert rows[0][2] == 'one inspection only'
-    assert rows[0][3] == datetime(2025, 5, 1)
+    assert rows[0][2] == 'Deepwater Luanda'
+    assert rows[0][3] == 'one inspection only'
+    assert rows[0][4] == datetime(2025, 5, 1)
 
 
 def test_the_worst_joints_are_written_first():
@@ -132,14 +134,32 @@ def test_the_worst_joints_are_written_first():
     small = a_gap(now={'ariserHardware': 3}, then={'ariserHardware': 2})
     quiet = a_gap()
     rows = rows_of(book_of([quiet, small, big])['Joints'])
-    assert [row[8] for row in rows] == [1, 1, 0]
-    assert rows[0][15].startswith('Riser Hardware 1 to 5')
+    assert [row[9] for row in rows] == [1, 1, 0]
+    assert rows[0][16].startswith('Riser Hardware 1 to 5')
 
 
 def test_the_filename_carries_the_site_and_the_moment():
     name = export.filename('Deepwater Luanda (DSL) - Onshore', WHEN)
     assert name == 'inspection-gaps-Deepwater_Luanda-20260108-0930.xlsx'
     assert export.filename('', WHEN).startswith('inspection-gaps-site-')
+
+
+def test_several_sites_are_counted_rather_than_spelled_out_in_the_name():
+    """The cover sheet holds the names; a filename nobody can read is worse
+    than a count."""
+    name = export.filename('Deepwater Luanda, Brava Star, Ocean King', WHEN)
+    assert name == 'inspection-gaps-3-sites-20260108-0930.xlsx'
+
+
+def test_the_changes_sheet_walks_a_joint_box_body_pin():
+    """
+    The same order as the panel, so the sheet and the screen read the same
+    way round for anybody holding both.
+    """
+    gap = a_gap(now={'ariserHardware': 4, 'buoyancy': 5},
+                then={'ariserHardware': 2, 'buoyancy': 3})
+    seen = [row[3] for row in rows_of(book_of([gap])['Changes'])]
+    assert seen == ['Box-End', 'Main Tube']
 
 
 def test_nothing_is_written_that_was_not_handed_over():
@@ -152,3 +172,10 @@ def test_nothing_is_written_that_was_not_handed_over():
     book = book_of([kept])
     assert len(rows_of(book['Joints'])) == 1
     assert {row[0] for row in rows_of(book['Changes'])} == {'AMS-106'}
+
+
+def test_the_cover_names_every_site_it_covers():
+    book = book_of([a_gap()], site='Deepwater Luanda, Brava Star')
+    said = ' '.join(str(c.value or '')
+                    for row in book['What this is'].iter_rows() for c in row)
+    assert 'Deepwater Luanda, Brava Star' in said

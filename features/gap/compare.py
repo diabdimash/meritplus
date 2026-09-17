@@ -56,6 +56,22 @@ ADDED = 'added'
 #: Recorded by the older inspection and not by the newer one.
 DROPPED = 'dropped'
 
+#: The parts of a riser, in the order somebody walks one: the box end, the
+#: body, then the pin end. Merit sends the components in whatever order its
+#: record happens to hold, and a joint read box, pin, main tube, box reads
+#: as three joints. Anything Merit sends that is not one of these keeps its
+#: own name and sorts after them rather than being dropped.
+COMPONENT_ORDER = ('Box-End', 'Main Tube', 'Pin-End')
+
+
+def component_key(name: str):
+    """Sort key putting the two ends around the body, strangers last."""
+    try:
+        return (COMPONENT_ORDER.index(name), '')
+    except ValueError:
+        return (len(COMPONENT_ORDER), str(name))
+
+
 #: Reading order for a person: the ones that need doing something about
 #: first, then the quiet ones.
 VERDICT_ORDER = (WORSE, BLOCKED, DROPPED, ADDED, FIRST, BETTER, SAME)
@@ -186,6 +202,17 @@ class Seen:
     def day(self) -> str:
         return self.when.strftime('%Y-%m-%d') if self.when else 'undated'
 
+    @property
+    def short_day(self) -> str:
+        """
+        The date as it goes in a row: 12 Mar 24.
+
+        Two ISO dates and an interval in one cell is nineteen characters of
+        digits and hyphens, and a person reads none of it at a glance. The
+        month as a word is what makes a pair of dates scan as a pair.
+        """
+        return self.when.strftime('%d %b %y') if self.when else 'undated'
+
 
 def _parts(inspection: Optional[Inspection]) -> Dict[Tuple[str, str], object]:
     """
@@ -280,6 +307,35 @@ class Gap:
         landed = int(worst.after) if worst and is_graded(worst.after) else 0
         return (fell, landed, counts[WORSE], counts[BLOCKED], counts[DROPPED],
                 self.worst_grade_now or 0, counts[ADDED])
+
+    @property
+    def by_component(self) -> List[Tuple[str, List['Shift']]]:
+        """
+        The parts grouped under the component they belong to, in walking
+        order: box end, main tube, pin end.
+
+        A riser is two ends and a body, and that is how an inspector holds
+        it in their head. A flat list sorted by severity mixes the three,
+        so reading it means sorting the joint back into its parts by eye
+        every time -- which is the work this tool exists to save.
+
+        Every part is here, unchanged ones included. Grouped this way the
+        panel stops being a list of changes and becomes the joint itself,
+        then and now, with the changes standing out of it.
+        """
+        held: Dict[str, List[Shift]] = {}
+        for shift in self.shifts:
+            held.setdefault(shift.component, []).append(shift)
+        out = []
+        for name in sorted(held, key=component_key):
+            # Within a component, the parts that moved come first; the rest
+            # keep a stable alphabetical order so a joint looks the same
+            # every time it is opened.
+            parts = sorted(held[name], key=lambda s: (
+                VERDICT_ORDER.index(s.verdict)
+                if s.verdict in VERDICT_ORDER else 99, -s.steps, s.part))
+            out.append((name, parts))
+        return out
 
     @property
     def headline(self) -> str:

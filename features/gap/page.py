@@ -92,9 +92,6 @@ WIRING = """<script>
       el.closest('[data-ig-row]').classList.toggle('open');
       return;
     }
-    if ((el = t.closest('[data-ig-site]'))) {
-      emitEvent('ig_site', el.dataset.igSite); return;
-    }
     var pairs = [['ig-read', 'ig_read'], ['ig-stop', 'ig_stop'],
                  ['ig-reset', 'ig_reset'], ['ig-export', 'ig_export'],
                  ['ig-putback', 'ig_putback']];
@@ -121,7 +118,7 @@ WIRING = """<script>
 
 
 def _fresh() -> Dict:
-    return {'site': None, 'confirmed_only': True,
+    return {'sites': [], 'confirmed_only': True,
             'pairing': None, 'gaps': [], 'out': set(),
             'found': False, 'stopped': False, 'trouble': '',
             'busy': '', 'stopper': None, 'step': (0, 0)}
@@ -134,11 +131,11 @@ def create_gap_page():
     app_shell('Inspection Gap Analysis',
               'Compare each joint on a site against its own previous '
               'inspection, and export what moved.', current='/gap')
-    # sitepicker's stylesheet, not its script: the tick box is defined
-    # there and this page draws its own ticks in its own markup.
+    # The picker's stylesheet carries the tick box as well as the picker, and
+    # this page draws its own ticks in its own markup from the same rules.
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
                      + look.CSS)
-    ui.add_body_html(WIRING)
+    ui.add_body_html(sitepicker.JS + WIRING)
 
     state: Dict = _fresh()
     with ui.element('div').classes('page-width w-full'):
@@ -148,14 +145,12 @@ def create_gap_page():
                 _read_panel(state)
             state['right'] = ui.element('div').classes('ig-col')
     _wire(state)
-    _draw_sites(state)
     _draw_find(state)
     _draw_right(state)
 
 
 def _wire(state: Dict):
     on = ui.on
-    on('ig_site', lambda e: _pick(state, getattr(e, 'args', '')))
     on('ig_read', lambda _e: _read(state))
     on('ig_stop', lambda _e: _stop(state))
     on('ig_reset', lambda _e: _reset(state))
@@ -190,8 +185,14 @@ def _site_panel(state: Dict):
             ui.html('<span class="ndt-panel-name">Which site</span>')
             state['site_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
-            ui.html('<div class="ig-label">Site</div>')
-            state['sites_el'] = ui.element('div')
+            ui.html('<div class="ig-label">Sites</div>')
+            # The house picker, the same one the NDT loader and the bolts
+            # page use. It draws itself, and tells us after.
+            state['picker'] = sitepicker.Picker(
+                sites.options(), [],
+                lambda chosen: _sites_changed(state, chosen),
+                empty_words='No site chosen. Nothing can be compared.')
+            state['picker'].draw()
             # Quasar, and outside anything that redraws: a checkbox rebuilt
             # under the pointer loses the click that was being made.
             state['confirmed_box'] = ui.checkbox(
@@ -215,37 +216,12 @@ def _read_panel(state: Dict):
             state['find_el'] = ui.element('div').classes('ig-find')
 
 
-def _draw_sites(state: Dict):
-    spot = state.get('sites_el')
-    if not _alive(spot):
-        return
-    roster = sites.options()
-    spot.clear()
-    with spot:
-        if not roster:
-            ui.html('<div class="ig-note">No sites are on file. Sign in '
-                    'again, or open another tool once to fetch the roster.'
-                    '</div>')
-            return
-        chosen = state.get('site')
-        ui.html('<div class="ig-sites">' + ''.join(
-            f'<button type="button" class="ig-site'
-            f'{" on" if sid == chosen else ""}" data-ig-site="{html.escape(sid)}">'
-            f'<span class="dot"></span>'
-            f'<span class="nm">{html.escape(label)}</span></button>'
-            for sid, label in sorted(roster.items(),
-                                     key=lambda kv: kv[1].lower())) + '</div>')
-    note = state.get('site_note')
-    if _alive(note):
-        note.set_text(f'{len(roster)} on file')
-
-
 def _draw_find(state: Dict):
     spot = state.get('find_el')
     if not _alive(spot):
         return
     spot.clear()
-    busy, site = state.get('busy'), state.get('site')
+    busy, site = state.get('busy'), bool(state.get('sites'))
     with spot:
         if busy:
             done, all_of = state.get('step') or (0, 0)
@@ -259,7 +235,7 @@ def _draw_find(state: Dict):
             ui.html(
                 '<button type="button" class="ndt-top-btn" data-ig-read'
                 f'{"" if site else " disabled"}>Read and compare</button>')
-            if not site:
+            if not state.get('sites'):
                 ui.html('<div class="ig-note faint">Choose a site '
                         'first.</div>')
         if state.get('trouble'):
@@ -270,19 +246,21 @@ def _draw_find(state: Dict):
                     'Start over</button>')
 
 
-def _pick(state: Dict, said):
-    """A site was chosen. What was found is about a different one."""
-    sid = str(said or '')
-    if state.get('busy') or not sid:
-        return
-    roster = sites.options()
-    if sid not in roster:
-        return
-    state['site'] = None if sid == state.get('site') else sid
+def _sites_changed(state: Dict, chosen: List[str]):
+    """
+    The sites changed, so what was found is about other sites.
+
+    Thrown away rather than left on screen: the rows would go on showing one
+    rig's joints while the panel named another, and the export would carry
+    the first rig's findings under the second one's filename.
+    """
+    state['sites'] = list(chosen)
     _forget(state)
-    _draw_sites(state)
     _draw_find(state)
     _draw_right(state)
+    note = state.get('site_note')
+    if _alive(note):
+        note.set_text(f'{len(chosen)} chosen' if chosen else 'none chosen')
 
 
 def _confirmed_changed(state: Dict, value):
@@ -342,12 +320,11 @@ def _details(api: MeritAPIClient, group: Sequence[Tuple]) -> List[compare.Gap]:
 
 def _read(state: Dict):
     """Read every inspection on the site, then compare joint by joint."""
-    site = state.get('site')
-    if state.get('busy') or not site:
+    if state.get('busy') or not state.get('sites'):
         return
-    # Taken at the click. Read inside the worker, a site changed while
-    # Merit was answering would have the answer filed under the new name.
-    asked_for = site
+    # Taken at the click. Read inside the worker, sites changed while Merit
+    # was answering would have the answer filed under the new names.
+    asked_for = list(state['sites'])
     confirmed_only = bool(state.get('confirmed_only'))
     _forget(state)
     state['busy'] = 'reading'
@@ -362,9 +339,9 @@ def _read(state: Dict):
     async def go():
         try:
             rows = await asyncio.to_thread(
-                lambda: api.inspection_rows([asked_for]))
-            if state.get('site') != asked_for:
-                logger.info('Gap read dropped: the site changed while '
+                lambda: api.inspection_rows(asked_for))
+            if state.get('sites') != asked_for:
+                logger.info('Gap read dropped: the sites changed while '
                             'Merit was answering')
                 return
             pairing = compare.pair_up(rows, confirmed_only)
@@ -379,7 +356,7 @@ def _read(state: Dict):
                     break
                 group = pairing.pairs[start:start + AT_A_TIME]
                 gaps.extend(await asyncio.to_thread(_details, api, group))
-                if state.get('site') != asked_for:
+                if state.get('sites') != asked_for:
                     return
                 state['gaps'] = sorted(gaps, key=lambda g: g.rank,
                                        reverse=True)
@@ -413,13 +390,18 @@ def _reset(state: Dict):
     """Start over. A read in flight is told to stop before its state goes."""
     _stop(state)
     state['busy'] = ''
-    state['site'] = None
+    state['sites'] = []
     state['confirmed_only'] = True
     _forget(state)
     box = state.get('confirmed_box')
     if _alive(box):
         box.set_value(True)
-    _draw_sites(state)
+    picker = state.get('picker')
+    if picker is not None:
+        picker.set([])
+    note = state.get('site_note')
+    if _alive(note):
+        note.set_text('none chosen')
     _draw_find(state)
     _draw_right(state)
 
@@ -567,9 +549,9 @@ def _chip(grade: Optional[int]) -> str:
     return f'<span class="ig-grade {kind}" title="{title}">{text}</span>'
 
 
-def _badges(gap: compare.Gap) -> str:
+def _badges(gap: compare.Gap, extra: str = '') -> str:
     counts = gap.counts
-    out = []
+    out = [extra] if extra else []
     if counts[compare.WORSE]:
         out.append(f'<span class="ig-badge worse">{counts[compare.WORSE]} '
                    'worse</span>')
@@ -587,41 +569,77 @@ def _badges(gap: compare.Gap) -> str:
     return '<div class="ig-badges">' + ''.join(out) + '</div>'
 
 
-def _shift_lines(gap: compare.Gap) -> str:
-    lines = []
-    for shift in gap.shifts:
-        if shift.verdict == compare.SAME:
-            continue
-        notes = (shift.notes or '').replace('\n', ' ').strip()
-        lines.append(
-            '<div class="ig-shift">'
-            f'<div class="part">{html.escape(shift.part)}'
-            f' <small>{html.escape(shift.component)}</small></div>'
-            f'<div class="pair">{_chip(shift.before)}'
-            '<span class="arrow">&rarr;</span>'
-            f'{_chip(shift.after)}</div>'
-            '<div class="verdict">'
-            f'{html.escape(compare.VERDICT_WORDS.get(shift.verdict, ""))}</div>'
-            f'<div class="notes" title="{html.escape(notes)}">'
-            f'{html.escape(notes)}</div>'
-            '</div>')
-    if not lines:
-        quiet = len(gap.of(compare.SAME))
-        lines.append('<div class="ig-shift"><div class="part">Nothing moved. '
-                     f'<small>{quiet} parts read the same both times.</small>'
-                     '</div><div></div><div></div><div></div></div>')
-    return '<div class="ig-shifts">' + ''.join(lines) + '</div>'
+def _part_line(shift) -> str:
+    """One sub-component: its name, then and now, and what that was."""
+    moved = shift.verdict != compare.SAME
+    # An inspector's note runs to several lines. On one row it wants to be
+    # one line, and the title carries the whole of it.
+    notes = ' '.join((shift.notes or '').split())
+    said = compare.VERDICT_WORDS.get(shift.verdict, '')
+    return (
+        f'<div class="ig-part{" moved" if moved else ""}">'
+        f'<div class="nm" title="{html.escape(shift.part)}">'
+        f'{html.escape(shift.part)}</div>'
+        f'<div class="pair">{_chip(shift.before)}'
+        '<span class="arrow">&rarr;</span>'
+        f'{_chip(shift.after)}</div>'
+        f'<div class="vd {html.escape(shift.verdict)}">{html.escape(said)}</div>'
+        + (f'<div class="nt" title="{html.escape(notes)}">'
+           f'{html.escape(notes)}</div>' if notes else '')
+        + '</div>')
+
+
+def _detail(gap: compare.Gap) -> str:
+    """
+    The joint itself, then and now, laid out as the thing it is.
+
+    A riser is two ends and a body, and that is how somebody holds one in
+    their head. So the parts sit under Box-End, Main Tube and Pin-End
+    rather than in one list sorted by severity -- a flat list mixes the
+    three, and reading it means sorting the joint back into its parts by
+    eye, which is the work this tool exists to save.
+
+    Every part is here, not only the ones that moved. Grouped this way the
+    panel stops being a list of changes and becomes a picture of the joint,
+    with the changes standing out of it.
+    """
+    columns = []
+    for name, parts in gap.by_component:
+        moved = sum(1 for one in parts if one.verdict != compare.SAME)
+        said = (f'{moved} of {len(parts)} moved' if moved
+                else f'{len(parts)} unchanged')
+        columns.append(
+            f'<div class="ig-partcol{" still" if not moved else ""}">'
+            '<div class="ig-partcol-head">'
+            f'<span class="nm">{html.escape(name)}</span>'
+            f'<span class="ct">{said}</span></div>'
+            + ''.join(_part_line(one) for one in parts)
+            + '</div>')
+    if not columns:
+        columns.append('<div class="ig-partcol"><div class="ig-partcol-head">'
+                     '<span class="nm">Nothing recorded</span></div>'
+                     '<div class="ig-part"><div class="nm">Neither '
+                     'inspection recorded a sub-component.</div></div></div>')
+    return ('<div class="ig-shifts"><div class="ig-parts">'
+            + ''.join(columns) + '</div></div>')
 
 
 def _row(gap: compare.Gap, left_out: bool) -> str:
     hay = f'{gap.joint} {gap.serial} {gap.headline}'.lower()
+    # The marker belongs with the badges, not in the dates: wedged into that
+    # cell it wrapped the interval onto three lines and made the row twice
+    # as tall as the ones either side of it.
     unlike = ('' if gap.like_for_like else
-              '<span class="ig-unlike" title="Two different kinds of '
-              'inspection">not like for like</span>')
+              '<span class="ig-badge unlike" title="' + html.escape(
+                  f'{gap.latest.kind or "one kind"} against '
+                  f'{gap.previous.kind or "another"}: different kinds of '
+                  'inspection do not examine the same amount of riser'
+              ) + '">not like for like</span>')
     days = gap.days_between
-    span = (f'{gap.previous.day} <span class="to">to</span> {gap.latest.day}'
-            + (f' <span class="to">({days}d)</span>' if days is not None
-               else ''))
+    span = (f'{gap.previous.short_day} <span class="to">to</span> '
+            f'{gap.latest.short_day}'
+            + (f' <span class="to">&middot; {days}d</span>'
+               if days is not None else ''))
     quiet = '' if gap.moved else ' quiet'
     return (
         f'<div class="ig-row{quiet}{" out" if left_out else ""}" data-ig-row '
@@ -631,15 +649,17 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
         f'"{html.escape(gap.riser_id)}" title='
         f'"{"Put back" if left_out else "Leave this one out"}">'
         f'<span class="ndt-tick{"" if left_out else " on"}"></span></button>'
+        '<div class="ig-who">'
         f'<div class="c mono">{html.escape(gap.joint or "no joint number")}'
         '</div>'
         f'<div class="c faint">{html.escape(gap.serial)}</div>'
-        f'<div class="ig-span">{span}{unlike}</div>'
-        f'{_badges(gap)}'
+        '</div>'
+        f'<div class="ig-span">{span}</div>'
+        f'{_badges(gap, unlike)}'
         f'<div class="ig-said">{html.escape(gap.headline)}</div>'
         '<div class="ig-caret">&#9656;</div>'
         '</div>'
-        f'{_shift_lines(gap)}'
+        f'{_detail(gap)}'
         '</div>')
 
 
@@ -664,7 +684,7 @@ def _rows(state: Dict):
             f'<button type="button" class="ig-tick" data-ig-tickall="'
             f'{"0" if not out else "1"}" title="Leave every joint out">'
             f'<span class="ndt-tick{"" if out else " on"}"></span></button>'
-            '<div>Joint</div><div>Serial</div><div>Then and now</div>'
+            '<div>Joint</div><div>Then and now</div>'
             '<div>What moved</div><div>Worst of it</div><div></div>'
             '</div>'
             '<div class="ig-scroll">'
@@ -717,7 +737,8 @@ def _export(state: Dict):
     if not kept:
         return
     pairing = state.get('pairing')
-    site = sites.options().get(state.get('site') or '', '')
+    roster = sites.options()
+    site = ', '.join(roster.get(one, one) for one in state.get('sites') or [])
     now = datetime.now()
     blob = export.write(site, kept,
                         list(pairing.lone) if pairing else [],

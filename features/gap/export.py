@@ -68,7 +68,7 @@ def _cover(book: Workbook, site: str, gaps: Sequence[Gap],
     said = [
         ('Merit Plus', 'Inspection gap analysis'),
         ('Written', now.strftime('%d %b %Y at %H:%M')),
-        ('Site', site or 'not named'),
+        ('Sites', site or 'not named'),
         ('', ''),
         ('Compared', f'{figures["risers"]} joints, each against its own '
                      'previous inspection'),
@@ -106,16 +106,16 @@ def _cover(book: Workbook, site: str, gaps: Sequence[Gap],
 
 def _joints(book: Workbook, gaps: Sequence[Gap]):
     page = _sheet(book, 'Joints', (
-        'Joint', 'Serial', 'Previous', 'Previous type', 'Latest',
+        'Joint', 'Serial', 'Site', 'Previous', 'Previous type', 'Latest',
         'Latest type', 'Days between', 'Like for like', 'Worse',
         'Not reached', 'No longer recorded', 'Newly recorded', 'Better',
         'Unchanged', 'Worst grade now', 'What happened',
-    ), (14, 24, 12, 14, 12, 14, 13, 13, 8, 12, 18, 15, 8, 10, 15, 60))
+    ), (14, 24, 26, 12, 14, 12, 14, 13, 13, 8, 12, 18, 15, 8, 10, 15, 60))
 
     for gap in gaps:
         counts = gap.counts
         page.append([
-            gap.joint, gap.serial,
+            gap.joint, gap.serial, gap.site,
             gap.previous.when, gap.previous.kind,
             gap.latest.when, gap.latest.kind,
             gap.days_between,
@@ -126,16 +126,16 @@ def _joints(book: Workbook, gaps: Sequence[Gap]):
             gap.worst_grade_now, gap.headline,
         ])
         row = page.max_row
-        for column in (3, 5):
+        for column in (4, 6):
             page.cell(row=row, column=column).number_format = DATE_FORMAT
-        page.cell(row=row, column=16).alignment = Alignment(vertical='center')
+        page.cell(row=row, column=17).alignment = Alignment(vertical='center')
         if counts[compare.WORSE]:
             fill = WORSE_FILL
         elif counts[compare.BLOCKED]:
             fill = BLOCKED_FILL
         else:
             continue
-        for column in range(1, 17):
+        for column in range(1, 18):
             page.cell(row=row, column=column).fill = fill
     return page
 
@@ -149,16 +149,20 @@ def _changes(book: Workbook, gaps: Sequence[Gap]):
     the Joints sheet counts them, which is all an unchanged part earns.
     """
     page = _sheet(book, 'Changes', (
-        'Joint', 'Serial', 'Component', 'Sub-component', 'Before', 'After',
-        'Grades moved', 'What happened', 'Inspector notes, latest',
-    ), (14, 24, 18, 30, 10, 10, 13, 24, 70))
+        'Joint', 'Serial', 'Site', 'Component', 'Sub-component', 'Before',
+        'After', 'Grades moved', 'What happened', 'Inspector notes, latest',
+    ), (14, 24, 26, 18, 30, 10, 10, 13, 24, 70))
 
+    # Box-End, Main Tube, Pin-End -- the order the panel shows and the order
+    # somebody walks a joint, so the sheet and the screen read the same way
+    # round for anybody holding both.
     for gap in gaps:
-        for shift in gap.shifts:
-            if shift.verdict == compare.SAME:
-                continue
+        moved = [one for _component, parts in gap.by_component
+                 for one in parts if one.verdict != compare.SAME]
+        for shift in moved:
             page.append([
-                gap.joint, gap.serial, shift.component, shift.part,
+                gap.joint, gap.serial, gap.site, shift.component,
+                shift.part,
                 compare.grade_words(shift.before),
                 compare.grade_words(shift.after),
                 shift.steps or None,
@@ -166,29 +170,30 @@ def _changes(book: Workbook, gaps: Sequence[Gap]):
                 shift.notes,
             ])
             row = page.max_row
-            page.cell(row=row, column=9).alignment = Alignment(
+            page.cell(row=row, column=10).alignment = Alignment(
                 vertical='top', wrap_text=True)
             fill = (WORSE_FILL if shift.verdict == compare.WORSE else
                     BLOCKED_FILL if shift.verdict == compare.BLOCKED else None)
             if fill is None:
                 continue
-            for column in range(1, 10):
+            for column in range(1, 11):
                 page.cell(row=row, column=column).fill = fill
     return page
 
 
 def _not_compared(book: Workbook, lone: Sequence[Lone]):
     page = _sheet(book, 'Not compared', (
-        'Joint', 'Serial', 'Why', 'Only inspection', 'Type', 'Status',
-    ), (14, 24, 26, 16, 14, 14))
+        'Joint', 'Serial', 'Site', 'Why', 'Only inspection', 'Type',
+        'Status',
+    ), (14, 24, 26, 26, 16, 14, 14))
     for one in lone:
         page.append([
-            one.joint, one.serial, one.why,
+            one.joint, one.serial, one.site, one.why,
             one.only.when if one.only else None,
             one.only.kind if one.only else '',
             one.only.status if one.only else '',
         ])
-        page.cell(row=page.max_row, column=4).number_format = DATE_FORMAT
+        page.cell(row=page.max_row, column=5).number_format = DATE_FORMAT
     return page
 
 
@@ -211,7 +216,18 @@ def write(site: str, gaps: Sequence[Gap], lone: Sequence[Lone],
 
 
 def filename(site: str, now: Optional[datetime] = None) -> str:
+    """
+    A name that says which sites and when.
+
+    More than one site and the names are not worth the length: the cover
+    sheet holds them, and a filename nobody can read is worse than a count.
+    """
     now = now or datetime.now()
-    short = (site or 'site').split('(')[0].strip().replace(' ', '_')
-    keep = ''.join(c for c in short if c.isalnum() or c in '-_')
+    names = [one.strip() for one in (site or '').split(',') if one.strip()]
+    if len(names) > 1:
+        keep = f'{len(names)}-sites'
+    else:
+        short = (names[0] if names else 'site').split('(')[0].strip()
+        keep = ''.join(c for c in short.replace(' ', '_')
+                       if c.isalnum() or c in '-_')
     return f'inspection-gaps-{keep or "site"}-{now:%Y%m%d-%H%M}.xlsx'

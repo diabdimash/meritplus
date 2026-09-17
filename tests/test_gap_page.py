@@ -51,10 +51,20 @@ def a_gap(rid: str, worse: bool = True) -> compare.Gap:
                        previous=compare.Seen('i1'), shifts=[shift])
 
 
+class Deaf:
+    """A site picker that records what it was set to and draws nothing."""
+
+    def __init__(self):
+        self.chosen = [A_SITE]
+
+    def set(self, chosen):
+        self.chosen = list(chosen)
+
+
 def a_page(**more) -> Dict:
     state = page._fresh()
     state.update({
-        'site': A_SITE, 'found': True,
+        'sites': [A_SITE], 'found': True, 'picker': Deaf(),
         'gaps': [a_gap('r1'), a_gap('r2', worse=False)],
         'pairing': compare.Pairing([], []),
         'right': Quiet(), 'find_el': Quiet(), 'sites_el': Quiet(),
@@ -67,68 +77,54 @@ def a_page(**more) -> Dict:
 
 def hushed(fn, *args, **kw):
     """Run something that draws, with the drawing turned off."""
-    was = (page._draw_right, page._draw_find, page._draw_sites, page._draw_bar)
-    page._draw_right = page._draw_find = lambda st: None
-    page._draw_sites = page._draw_bar = lambda st: None
+    was = (page._draw_right, page._draw_find, page._draw_bar)
+    page._draw_right = page._draw_find = page._draw_bar = lambda st: None
     try:
         return fn(*args, **kw)
     finally:
-        (page._draw_right, page._draw_find, page._draw_sites,
-         page._draw_bar) = was
-
-
-def with_roster(fn, *args, **kw):
-    was = page.sites.options
-    page.sites.options = lambda: dict(ROSTER)
-    try:
-        return hushed(fn, *args, **kw)
-    finally:
-        page.sites.options = was
+        (page._draw_right, page._draw_find, page._draw_bar) = was
 
 
 # -- what is shown and what it is about must be the same site -------------
 
-def test_choosing_another_site_throws_away_what_was_found():
+def test_choosing_other_sites_throws_away_what_was_found():
     """
     Two clicks, no race. The table went on showing one rig's joints while
     the panel named another, and the export would have carried the first
     rig's findings under the second one's filename.
     """
     state = a_page()
-    with_roster(page._pick, state, B_SITE)
-    assert state['site'] == B_SITE
+    hushed(page._sites_changed, state, [B_SITE])
+    assert state['sites'] == [B_SITE]
     assert state['gaps'] == []
     assert state['found'] is False
     assert state['pairing'] is None
     assert state['out'] == set()
 
 
-def test_clicking_the_chosen_site_again_unchooses_it():
+def test_choosing_no_site_at_all_throws_it_away_too():
     state = a_page()
-    with_roster(page._pick, state, A_SITE)
-    assert state['site'] is None
-    assert state['gaps'] == []
+    hushed(page._sites_changed, state, [])
+    assert state['sites'] == [] and state['gaps'] == []
 
 
-def test_a_site_not_on_the_roster_is_ignored():
-    """The id arrives from the browser, so it is checked rather than trusted."""
-    state = a_page()
-    with_roster(page._pick, state, 'made-up')
-    assert state['site'] == A_SITE and state['found'] is True
+def test_the_house_picker_is_what_chooses_them():
+    """
+    The same picker as the NDT loader and the bolts page, so a site is
+    chosen the same way in every tool. It also means the id is checked
+    against the roster there rather than trusted here.
+    """
+    source = inspect.getsource(page)
+    assert 'sitepicker.Picker(' in source
+    assert 'sitepicker.JS + WIRING' in source, 'and its script is on the page'
 
 
-def test_a_site_cannot_be_changed_part_way_through_a_read():
-    state = a_page(busy='reading')
-    with_roster(page._pick, state, B_SITE)
-    assert state['site'] == A_SITE
-
-
-def test_a_read_that_lands_after_the_site_moved_is_dropped():
+def test_a_read_that_lands_after_the_sites_moved_is_dropped():
     """Its answer is about somewhere else."""
     body = inspect.getsource(page._read)
-    assert 'asked_for = site' in body
-    assert "if state.get('site') != asked_for:" in body
-    assert 'inspection_rows([asked_for])' in body
+    assert "asked_for = list(state['sites'])" in body
+    assert "if state.get('sites') != asked_for:" in body
+    assert 'inspection_rows(asked_for)' in body
 
 
 # -- and the same rule ---------------------------------------------------------
@@ -164,7 +160,8 @@ def test_start_over_stops_a_read_rather_than_freeing_it():
     state['busy'] = 'reading'
     hushed(page._reset, state)
     assert stopper['stop'] is True
-    assert state['site'] is None and state['gaps'] == []
+    assert state['sites'] == [] and state['gaps'] == []
+    assert state['picker'].chosen == [], 'and the picker is emptied with it'
 
 
 def test_stop_reaches_a_run_that_has_already_started():
@@ -192,7 +189,7 @@ def test_a_second_read_cannot_start_on_top_of_the_first():
 
 
 def test_reading_without_a_site_does_nothing():
-    state = a_page(site=None)
+    state = a_page(sites=[])
     page._read(state)
     assert state['busy'] == ''
 
@@ -256,7 +253,7 @@ def test_the_markup_a_row_is_made_of_closes_itself():
     for name, markup in (('row', page._row(gap, False)),
                          ('row left out', page._row(gap, True)),
                          ('badges', page._badges(gap)),
-                         ('detail', page._shift_lines(gap)),
+                         ('detail', page._detail(gap)),
                          ('chip', page._chip(4)),
                          ('chip, not reached', page._chip(0)),
                          ('chip, absent', page._chip(None))):
