@@ -103,7 +103,7 @@ def _record_bar(dialog, is_inspection: bool):
                 'aria-label="Close">&times;</button>').on(
             'click', dialog.close)
 
-def _long_date(when) -> str:
+def long_date(when) -> str:
     """
     A date with its century, for a record that is about dates.
 

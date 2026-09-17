@@ -46,7 +46,8 @@ from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, PaneFacts,
                                 inspection_page, paired_pages, part_anchor,
                                 photo_api, worst_of)
 from ui.photos import photo_route
-from ui.record_window import Subject, page_root, show as show_window
+from ui.record_window import (Subject, long_date,
+                              page_root, show as show_window)
 
 
 async def load_record(state: dict, record):
@@ -162,7 +163,7 @@ def _foot_extras(dialog, state: dict, record, held):
 
 def _pane_facts(record) -> PaneFacts:
     """One inspection as its own column describes it."""
-    return PaneFacts(when=_long_date(record.started),
+    return PaneFacts(when=long_date(record.started),
                      kind=record.type_name or '',
                      state=str(record.state or '').title(),
                      inspector=record.raised_by or '',
@@ -183,7 +184,7 @@ def _record_facts(record, held, is_inspection: bool):
     """
     when = date(record.started)
     if isinstance(held, Assessment) and held.assessed_date:
-        when = _long_date(held.assessed_date)
+        when = long_date(held.assessed_date)
     return (
         ('Inspector' if is_inspection else 'Assessor', record.raised_by or '-'),
         ('Approved by', record.finished_by or '-'),
@@ -332,7 +333,7 @@ def _back_to_inspection(state: dict, record, held):
     when = getattr(latest, 'date', None)
     link = ui.html(
         f'<a class="rec-link">Open the {html.escape(words)} inspection'
-        + (f' of {_long_date(when)}' if when else '') + '</a>')
+        + (f' of {long_date(when)}' if when else '') + '</a>')
 
     async def go(_event=None):
         await show_record(state, _as_record(latest, record))
@@ -417,7 +418,7 @@ def _due_next(held):
     with ui.element('div').classes('rec-sec'):
         ui.label('Next inspection due').classes('rec-block-title')
         with ui.element('div').classes('rec-due'):
-            ui.label(_long_date(held.next_inspection)).classes('rec-due-date')
+            ui.label(long_date(held.next_inspection)).classes('rec-due-date')
             if kind:
                 ui.label(kind).classes('rec-due-kind')
 
@@ -438,7 +439,7 @@ def _cycle(held):
         with ui.element('div').classes('rec-cycle'):
             for name, when in dates:
                 with ui.element('div'):
-                    ui.label(_long_date(when)).classes('rec-cycle-v')
+                    ui.label(long_date(when)).classes('rec-cycle-v')
                     ui.label(name).classes('rec-cycle-k')
         _driver(held)
 

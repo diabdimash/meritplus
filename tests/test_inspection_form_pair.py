@@ -389,3 +389,31 @@ def test_the_two_visits_are_labelled_by_their_dates():
     body = inspect.getsource(inspection_form.paired_pages)
     assert "said = (older_facts.when or 'earlier'" in body
     assert 'pair_said=said' in body
+
+
+def test_a_records_facts_are_built_without_reaching_for_a_stranded_name():
+    """
+    The line that broke it. `_pane_facts` is called on every window open,
+    and nothing in the suite called it -- so when the date formatter moved
+    to the frame, five callers were left behind and a click raised
+    NameError. Called here, with a record, so it cannot happen quietly.
+    """
+    facts = record_view._pane_facts(NOW)
+    assert facts.when and facts.when != ''
+    assert facts.kind == 'Major'
+    assert facts.state == 'Confirmed'
+
+
+def test_a_record_with_no_date_still_builds_its_facts():
+    undated = workflow.Record(kind=workflow.INSPECTIONS, record_id='i0',
+                              state='PENDING', started=None, riser_id='r1')
+    facts = record_view._pane_facts(undated)
+    assert facts.state == 'Pending'
+    assert isinstance(facts.when, str)
+
+
+def test_the_facts_rows_the_head_is_handed_are_built_too():
+    """The other caller of the same formatter."""
+    rows = record_view._record_facts(NOW, None, True)
+    labels = [label for label, _value in rows]
+    assert labels == ['Inspector', 'Approved by', 'Dated', 'Rig']
