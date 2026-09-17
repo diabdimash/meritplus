@@ -473,7 +473,10 @@ def _intro(state: Dict):
                 'never counted as an improvement.</p>'
                 '<p class="ig-intro">Joints inspected only once are listed '
                 'too, on their own, because a report that quietly drops them '
-                'reads as though the whole site were covered.</p>')
+                'reads as though the whole site were covered.</p>'
+                '<p class="ig-intro">A part neither inspection recorded '
+                'anything against is left out, and so are weld conditions. '
+                'Each joint says how many it passed over.</p>')
 
 
 def _waiting(state: Dict):
@@ -538,20 +541,22 @@ def _figures(state: Dict):
 _GRADE_CLASS = {0: 'g0', 1: 'g1', 2: 'g2', 3: 'g3', 4: 'g4', 5: 'g5'}
 
 
-def _chip(grade: Optional[int]) -> str:
+def _chip(grade: Optional[int], small: bool = False) -> str:
     """One grade as a coloured chip; 0 outside the colour run, absence empty."""
+    tiny = ' sm' if small else ''
     if grade is None:
-        return '<span class="ig-grade none" title="not recorded">&ndash;</span>'
-    kind = _GRADE_CLASS.get(int(grade), '')
+        return (f'<span class="ig-grade none{tiny}" title="not recorded">'
+                '&ndash;</span>')
+    kind = _GRADE_CLASS.get(int(grade), '') + tiny
     text = ('&ndash;' if int(grade) == 0 else str(int(grade)))
     title = ('Access Not Permitted' if int(grade) == 0
              else html.escape(catalog.condition_summary(int(grade)) or ''))
     return f'<span class="ig-grade {kind}" title="{title}">{text}</span>'
 
 
-def _badges(gap: compare.Gap, extra: str = '') -> str:
+def _badges(gap: compare.Gap) -> str:
     counts = gap.counts
-    out = [extra] if extra else []
+    out = []
     if counts[compare.WORSE]:
         out.append(f'<span class="ig-badge worse">{counts[compare.WORSE]} '
                    'worse</span>')
@@ -569,40 +574,62 @@ def _badges(gap: compare.Gap, extra: str = '') -> str:
     return '<div class="ig-badges">' + ''.join(out) + '</div>'
 
 
-def _one_line(text) -> str:
-    """An inspector's note, which runs to several lines, as one."""
-    return ' '.join(str(text or '').split())
+def _findings_html(findings, then: bool) -> str:
+    """
+    One inspector's note as the findings it is made of.
+
+    A note is not a paragraph. Merit keeps the inspector's own lines, and
+    several findings to a line besides -- "Condition 5: Spirolox - #8 not
+    engaged Condition 3: Thrust Collar - ..." -- so shown as one string it
+    is a wall nobody reads. Each finding gets its own line, its own grade
+    where it stated one, and its subject in front of it.
+    """
+    out = []
+    for one in findings:
+        said = compare.said_shortly(one)
+        grade = _chip(one.grade, small=True) if one.grade is not None else ''
+        about = (f'<b>{html.escape(one.about)}</b> '
+                 if one.about else '')
+        where = (f'<span class="fe">{html.escape(one.end)}</span> '
+                 if one.end else '')
+        out.append(f'<div class="f{" quiet" if one.is_boilerplate else ""}">'
+                   f'{grade}<span class="ft">{where}{about}'
+                   f'{html.escape(said)}</span></div>')
+    return ''.join(out)
 
 
 def _notes_block(shift, then_said: str, now_said: str) -> str:
     """
-    What both inspectors wrote, each against the date they wrote it.
+    What both inspectors wrote, each under the date they wrote it.
 
     Both, because one alone does not say what changed. A part reading 3 on
     each visit, noted "slight crack at booster line pocket" then and
     "crack, 40mm, monitored" now, has not moved a grade and is not the same
-    part it was -- and the newest note by itself gives no way to tell.
+    part it was.
 
     Written once when the two are the same word for word: an inspector who
     copied the note forward is not saying it twice, and printing it twice
     reads as though something had changed.
     """
-    now, then = _one_line(shift.notes), _one_line(shift.notes_before)
+    now, then = shift.findings, shift.findings_before
     if not now and not then:
         return ''
-    if now and now == then:
-        return ('<div class="nt"><div class="nt-one">'
-                f'<span class="lb">both</span>{html.escape(now)}</div></div>')
-    lines = []
-    if now:
-        lines.append('<div class="nt-one">'
-                     f'<span class="lb">{html.escape(now_said)}</span>'
-                     f'{html.escape(now)}</div>')
-    if then:
-        lines.append('<div class="nt-one then">'
-                     f'<span class="lb">{html.escape(then_said)}</span>'
-                     f'{html.escape(then)}</div>')
-    return '<div class="nt">' + ''.join(lines) + '</div>'
+    same = (compare.plain_words(shift.notes)
+            == compare.plain_words(shift.notes_before))
+    out = ['<div class="nt">']
+    if now and same:
+        out.append('<div class="nt-when">both</div>')
+        out.append(_findings_html(now, False))
+    else:
+        if now:
+            out.append(f'<div class="nt-when">{html.escape(now_said)}</div>')
+            out.append(_findings_html(now, False))
+        if then:
+            out.append('<div class="nt-when then">'
+                       f'{html.escape(then_said)}</div>')
+            out.append(_findings_html(then, True))
+    out.append('</div>')
+    return ''.join(out)
 
 
 def _part_line(shift, then_said: str = 'then', now_said: str = 'now') -> str:
@@ -651,24 +678,40 @@ def _detail(gap: compare.Gap) -> str:
             + '</div>')
     if not columns:
         columns.append('<div class="ig-partcol"><div class="ig-partcol-head">'
-                     '<span class="nm">Nothing recorded</span></div>'
-                     '<div class="ig-part"><div class="nm">Neither '
-                     'inspection recorded a sub-component.</div></div></div>')
+                       '<span class="nm">Nothing recorded</span></div>'
+                       '<div class="ig-part"><div class="nm">Neither '
+                       'inspection recorded anything about this joint.'
+                       '</div></div></div>')
+    # Said rather than hidden. A panel that quietly drops the parts nobody
+    # graded reads as though the joint had only these parts on it.
+    aside = []
+    if gap.untouched:
+        aside.append(f'{gap.untouched} part'
+                     f'{"s" if gap.untouched != 1 else ""} with nothing '
+                     'recorded either time')
+    if gap.welds:
+        aside.append(f'{gap.welds} weld condition'
+                     f'{"s" if gap.welds != 1 else ""}, not compared')
+    said = ('<div class="ig-aside">Left out: ' + html.escape(
+        '; '.join(aside)) + '</div>') if aside else ''
     return ('<div class="ig-shifts"><div class="ig-parts">'
-            + ''.join(columns) + '</div></div>')
+            + ''.join(columns) + '</div>' + said + '</div>')
 
 
 def _row(gap: compare.Gap, left_out: bool) -> str:
     hay = f'{gap.joint} {gap.serial} {gap.headline}'.lower()
-    # The marker belongs with the badges, not in the dates: wedged into that
-    # cell it wrapped the interval onto three lines and made the row twice
-    # as tall as the ones either side of it.
-    unlike = ('' if gap.like_for_like else
-              '<span class="ig-badge unlike" title="' + html.escape(
-                  f'{gap.latest.kind or "one kind"} against '
-                  f'{gap.previous.kind or "another"}: different kinds of '
-                  'inspection do not examine the same amount of riser'
-              ) + '">not like for like</span>')
+    # The kind has a column of its own rather than a badge. It is the first
+    # thing asked about a comparison -- an annual against a major is not the
+    # same question as two majors -- and putting it in the row means the
+    # not-like-for-like case needs no badge: the column says it, and says
+    # which two kinds.
+    # The kinds lead the tooltip as well, because the cell is the one that
+    # truncates first on a narrow page and a hover should still answer it.
+    kind_title = gap.kinds + (
+        '. Both the same kind of inspection' if gap.like_for_like
+        else '. Different kinds of inspection do not examine the same amount '
+             'of riser, so a part can read as improved when it was simply '
+             'looked at harder')
     days = gap.days_between
     span = (f'{gap.previous.short_day} <span class="to">to</span> '
             f'{gap.latest.short_day}'
@@ -689,7 +732,9 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
         f'<div class="c faint">{html.escape(gap.serial)}</div>'
         '</div>'
         f'<div class="ig-span">{span}</div>'
-        f'{_badges(gap, unlike)}'
+        f'<div class="ig-kinds{"" if gap.like_for_like else " odd"}" '
+        f'title="{html.escape(kind_title)}">{html.escape(gap.kinds)}</div>'
+        f'{_badges(gap)}'
         f'<div class="ig-said">{html.escape(gap.headline)}</div>'
         '<div class="ig-caret">&#9656;</div>'
         '</div>'
@@ -718,7 +763,7 @@ def _rows(state: Dict):
             f'<button type="button" class="ig-tick" data-ig-tickall="'
             f'{"0" if not out else "1"}" title="Leave every joint out">'
             f'<span class="ndt-tick{"" if out else " on"}"></span></button>'
-            '<div>Joint</div><div>Then and now</div>'
+            '<div>Joint</div><div>Then and now</div><div>Inspections</div>'
             '<div>What moved</div><div>Worst of it</div><div></div>'
             '</div>'
             '<div class="ig-scroll">'

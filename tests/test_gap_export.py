@@ -97,7 +97,8 @@ def test_a_joint_gets_one_row_with_its_counts_and_its_headline():
     assert row[3] == datetime(2024, 3, 12) and row[5] == datetime(2026, 1, 8)
     assert row[7] == gap.days_between
     assert row[9] == 2, 'two parts worse'
-    assert row[16] == gap.headline
+    assert row[16] == gap.untouched, 'and how many it passed over'
+    assert row[17] == gap.headline
 
 
 def test_the_changes_sheet_leaves_out_the_parts_that_did_not_move():
@@ -176,7 +177,7 @@ def test_the_worst_joints_are_written_first():
     quiet = a_gap()
     rows = rows_of(book_of([quiet, small, big])['Joints'])
     assert [row[9] for row in rows] == [1, 1, 0]
-    assert rows[0][16].startswith('Riser Hardware 1 to 5')
+    assert rows[0][17].startswith('Riser Hardware 1 to 5')
 
 
 def test_the_filename_carries_the_site_and_the_moment():
@@ -220,3 +221,16 @@ def test_the_cover_names_every_site_it_covers():
     said = ' '.join(str(c.value or '')
                     for row in book['What this is'].iter_rows() for c in row)
     assert 'Deepwater Luanda, Brava Star' in said
+
+
+def test_the_cover_says_what_was_left_out_of_the_comparison():
+    """
+    A workbook that silently drops the parts nobody graded reads as a full
+    survey of each joint. The count is per joint on the Joints sheet; why
+    is here.
+    """
+    said = ' '.join(str(c.value or '')
+                    for row in book_of([a_gap()])['What this is'].iter_rows()
+                    for c in row)
+    assert 'an empty row is not a finding' in said.lower()
+    assert 'Weld conditions are left out' in said

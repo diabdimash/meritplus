@@ -32,10 +32,17 @@ CSS = """<style>
 .ig-rows { }
 .ig-rhead, .ig-row-top {
   display: grid; align-items: center; padding: 0 16px;
-  grid-template-columns: 40px minmax(0, 1.25fr) minmax(0, 1.3fr)
-    minmax(0, 1fr) minmax(0, 2.3fr) 26px;
+  grid-template-columns: 40px minmax(0, 1.15fr) minmax(0, 1.2fr)
+    minmax(0, .95fr) minmax(0, .95fr) minmax(0, 2fr) 26px;
   gap: 10px;
 }
+/* Which two kinds of inspection were compared. The first thing asked about
+   a comparison: an annual against a major is not the same question as two
+   majors, and this is also where not-like-for-like is said, which is why
+   that no longer needs a badge of its own. */
+.ig-kinds { font-size: .73rem; color: var(--text-muted); min-width: 0;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ig-kinds.odd { color: #8a6414; font-weight: 600; }
 /* The joint number with its serial under it rather than beside it: one
    column back, and the sentence on the right gets the room. */
 .ig-who { min-width: 0; padding: 7px 0; }
@@ -144,20 +151,32 @@ CSS = """<style>
 /* Both inspectors' words, each against the date it was written. The label
    is what makes two notes readable as then and now rather than as one long
    note somebody has to guess the halves of. */
-.ig-part .nt { grid-column: 1 / -1; display: flex; flex-direction: column;
-               gap: 3px; }
-.ig-part .nt-one { font-size: .71rem; color: var(--text-muted);
-                   line-height: 1.45; white-space: normal;
-                   border-left: 2px solid var(--border-strong);
-                   padding-left: 7px; }
-.ig-part .nt-one.then { color: var(--text-faint);
-                        border-left-color: var(--border); }
-.ig-part .nt-one .lb { display: inline-block; margin-right: 6px;
-                       padding: 0 5px; border-radius: 4px;
-                       background: var(--surface-sunken);
-                       color: var(--text-faint); font-size: .64rem;
-                       font-weight: 650; white-space: nowrap;
-                       font-variant-numeric: tabular-nums; }
+/* The note, read rather than dumped. A finding a line, its own grade in
+   front of it where it stated one, under the date it was written. */
+.ig-part .nt { grid-column: 1 / -1; margin-top: 2px; }
+.ig-part .nt-when { font-size: .63rem; font-weight: 650; letter-spacing: .05em;
+                    text-transform: uppercase; color: var(--text-faint);
+                    margin: 5px 0 2px; font-variant-numeric: tabular-nums; }
+.ig-part .nt-when.then { margin-top: 7px; }
+.ig-part .f { display: flex; align-items: flex-start; gap: 6px;
+              padding: 1px 0 1px 7px;
+              border-left: 2px solid var(--border-strong); }
+.ig-part .f.quiet { border-left-color: var(--border); }
+.ig-part .f .ft { font-size: .72rem; color: var(--text-muted);
+                  line-height: 1.45; min-width: 0; }
+.ig-part .f.quiet .ft { color: var(--text-faint); font-style: italic; }
+.ig-part .f .ft b { color: var(--text); font-weight: 600; }
+.ig-part .f .fe { display: inline-block; margin-right: 4px; padding: 0 4px;
+                  border-radius: 3px; background: var(--surface-sunken);
+                  color: var(--text-faint); font-size: .62rem;
+                  font-weight: 650; }
+/* A grade inside a finding sits beside the words, not over them. */
+.ig-grade.sm { min-width: 15px; height: 15px; padding: 0 3px;
+               border-radius: 3px; font-size: .61rem; margin-top: 1px;
+               flex: none; }
+
+/* What was passed over, said rather than hidden. */
+.ig-aside { margin-top: 9px; font-size: .68rem; color: var(--text-faint); }
 
 .ig-badge.unlike { background: #f3f0e6; color: #7a6a2c; font-weight: 600; }
 

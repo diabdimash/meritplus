@@ -33,6 +33,7 @@ first time. The pairing does not refuse -- often it is all there is -- but
 every pair carries whether it is like for like, and the report says so.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -108,6 +109,20 @@ VERDICT_WORDS = {
 }
 
 
+#: Sub-components not compared, by the start of their name.
+#:
+#: Weld conditions are NDT territory: they are graded from scan results
+#: rather than from what an inspector can see, they turn up on some
+#: inspections and not others, and a run of "Weld A / Weld B / Weld C" with
+#: nothing recorded against any of them was most of the height of a joint.
+#: One tuple, so putting them back is one line.
+SKIP_PARTS = ('weld',)
+
+
+def is_skipped(part) -> bool:
+    return plain(part).startswith(SKIP_PARTS)
+
+
 def is_graded(grade: Optional[int]) -> bool:
     """
     Whether a grade says anything about damage.
@@ -132,6 +147,124 @@ def _plural(n: int, word: str) -> str:
     return f'{n} {word}' if n == 1 else f'{n} {word}s'
 
 
+#: Merit's own wording for a part with nothing wrong with it. Eighty-eight
+#: characters, verbatim, on every part that passed -- so a joint in good
+#: order reads as a wall of text saying nothing. Shortened, not dropped:
+#: "no finding" is what it says, and that a part was looked at and passed is
+#: worth knowing.
+BOILERPLATE = ('this subcomponent was found fit for its intended service '
+               'at the time of the inspection')
+
+#: Which end of the joint the inspector was writing about. Merit's notes
+#: carry these as a line of their own above the findings they head.
+#: A colon, and not a dash: "Box:" heads the findings under it, where
+#: "Box-End" and "Box connector damaged" are findings of their own.
+_END_HEAD = re.compile(r'^(box|pin)\s*:\s*', re.I)
+
+#: The same heading part-way along a line. Merit's notes carry it both ways
+#: -- on a line of its own, and as "Box: ... Pin: ..." in one run -- and
+#: read as one string the second half lands inside the first finding.
+_END_SPLIT = re.compile(r'(?=\b(?:box|pin)\s*:)', re.I)
+
+#: "Condition 3:" -- the grade an inspector put against one finding, which
+#: is not always the grade on the sub-component as a whole.
+_GRADED = re.compile(r'^condition\s*([0-5])\s*[:.\-]?\s*', re.I)
+
+#: Several findings on one line, which happens as often as one each.
+_SPLIT = re.compile(r'(?=condition\s*[0-5]\s*[:.\-])', re.I)
+
+
+@dataclass(frozen=True)
+class Finding:
+    """
+    One thing an inspector wrote, out of a note that held several.
+
+    Merit stores the note as a single string with the findings on separate
+    lines, and sometimes several to a line. Shown as it is sent it is a
+    paragraph nobody reads; the findings are already there to be separated.
+    """
+
+    said: str
+    grade: Optional[int] = None
+    #: What the finding is about -- "Thrust Collar" -- where the inspector
+    #: wrote it as "Thrust Collar - corrosion on fasteners".
+    about: str = ''
+    #: 'Box' or 'Pin' where a heading above the finding said which end.
+    end: str = ''
+
+    @property
+    def is_boilerplate(self) -> bool:
+        return BOILERPLATE in plain_words(self.said)
+
+
+def plain_words(text) -> str:
+    """Words only, for comparing wording rather than punctuation."""
+    return ' '.join(re.sub(r'[^a-z0-9 ]', ' ', str(text or '').lower()).split())
+
+
+def read_note(text) -> List[Finding]:
+    """
+    An inspector's note as the findings it is made of.
+
+    The lines are the inspector's own -- Merit keeps them -- and flattening
+    them into one string is what made a note unreadable. A line reading
+    "Box:" or "Pin:" heads the findings under it rather than being one. A
+    line starting "Condition 3:" carries that grade. "Thrust Collar -
+    corrosion on fasteners" is a subject and a finding.
+
+    Anything that does not match is still returned, whole and unlabelled:
+    an inspector writing "Connector previously polished." is telling
+    somebody something, and a parser that only keeps what it recognises
+    loses exactly the notes nobody anticipated.
+    """
+    out: List[Finding] = []
+    end = ''
+    for line in str(text or '').splitlines():
+        for segment in _END_SPLIT.split(line):
+            segment = ' '.join(segment.split())
+            head = _END_HEAD.match(segment)
+            if head:
+                end = head.group(1).title()
+                segment = segment[head.end():].strip()
+            if not segment:
+                continue
+            out.extend(_findings_in(segment, end))
+    return out
+
+
+def _findings_in(segment: str, end: str) -> List[Finding]:
+    """The findings in one segment, which may hold several."""
+    out = []
+    for piece in _SPLIT.split(segment):
+        piece = piece.strip(' .;')
+        if not piece:
+            continue
+        grade = None
+        found = _GRADED.match(piece)
+        if found:
+            grade = int(found.group(1))
+            piece = piece[found.end():].strip(' .;')
+        about = ''
+        if ' - ' in piece:
+            left, right = piece.split(' - ', 1)
+            # Only where the left side reads as a name rather than as the
+            # first half of a sentence somebody hyphenated.
+            if len(left) <= 40 and right.strip():
+                about, piece = left.strip(), right.strip()
+        if not piece and not about:
+            continue
+        out.append(Finding(said=piece or about, grade=grade,
+                           about=about if piece else '', end=end))
+    return out
+
+
+def said_shortly(finding: Finding) -> str:
+    """A finding as short as it can be said without losing it."""
+    if finding.is_boilerplate:
+        return 'no finding'
+    return finding.said
+
+
 @dataclass(frozen=True)
 class Shift:
     """One sub-component, then and now."""
@@ -151,6 +284,15 @@ class Shift:
     #: same part it was.
     notes: str = ''
     notes_before: str = ''
+
+    @property
+    def findings(self) -> List[Finding]:
+        """The newest note, as the findings it is made of."""
+        return read_note(self.notes)
+
+    @property
+    def findings_before(self) -> List[Finding]:
+        return read_note(self.notes_before)
 
     @property
     def steps(self) -> int:
@@ -271,6 +413,19 @@ class Gap:
     latest: Seen
     previous: Seen
     shifts: List[Shift] = field(default_factory=list)
+    #: Parts neither inspection recorded anything against -- no grade, no
+    #: note. Counted rather than listed, so the panel can say how many were
+    #: passed over without printing a row for each.
+    untouched: int = 0
+    #: Weld conditions, which are not compared. See SKIP_PARTS.
+    welds: int = 0
+
+    @property
+    def kinds(self) -> str:
+        """The two inspections by kind: "Major to Ad Hoc"."""
+        then = self.previous.kind or 'unknown'
+        now = self.latest.kind or 'unknown'
+        return f'{then} to {now}'
 
     @property
     def like_for_like(self) -> bool:
@@ -517,6 +672,21 @@ def pair_up(rows: Sequence[Dict], confirmed_only: bool = True) -> Pairing:
     return Pairing(pairs, lone)
 
 
+def _said_anything(before_grade, after_grade, before, after) -> bool:
+    """
+    Whether either inspection recorded anything at all about a part.
+
+    A grade counts, and 0 counts: "nobody could reach it" is a finding
+    about the joint. A note counts on its own -- an inspector who wrote
+    "connector previously polished" and left the grade blank has still said
+    something worth carrying.
+    """
+    if before_grade is not None or after_grade is not None:
+        return True
+    return bool((after.notes if after is not None else '').strip()
+                or (before.notes if before is not None else '').strip())
+
+
 def compare(riser: Dict, latest: Seen, previous: Seen,
             latest_detail: Optional[Dict],
             previous_detail: Optional[Dict]) -> Gap:
@@ -530,17 +700,28 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
     then = Inspection.from_merit(previous_detail) if previous_detail else None
     here, there = _parts(now), _parts(then)
 
-    shifts = []
+    shifts, untouched, welds = [], 0, 0
     for where in sorted(set(here) | set(there)):
         after = here.get(where)
         before = there.get(where)
+        # Shown the way the newest inspection spells it, since that is the
+        # spelling somebody comparing against Merit will be looking at.
+        named = after if after is not None else before
+        if is_skipped(named.name):
+            welds += 1
+            continue
         after_grade = (after.condition.grade
                        if after is not None and after.was_graded else None)
         before_grade = (before.condition.grade
                         if before is not None and before.was_graded else None)
-        # Shown the way the newest inspection spells it, since that is the
-        # spelling somebody comparing against Merit will be looking at.
-        named = after if after is not None else before
+        # Merit lists every component a joint could have, so a comparison
+        # carries parts with no grade, no note and nothing to say on either
+        # visit. An empty row is not a finding, and a screen of them is how
+        # a joint comes to look inspected when it was not. Counted, so the
+        # panel can say how many rather than pretend there were none.
+        if not _said_anything(before_grade, after_grade, before, after):
+            untouched += 1
+            continue
         shifts.append(Shift(
             component=named.component, part=named.name,
             before=before_grade, after=after_grade,
@@ -554,6 +735,7 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
                                if s.verdict in VERDICT_ORDER else 99,
                                -s.steps, s.component, s.part))
     return Gap(
+        untouched=untouched, welds=welds,
         riser_id=str(riser.get('id') or ''),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber')
