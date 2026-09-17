@@ -1,0 +1,288 @@
+"""
+The page's state machine: what it throws away, and when.
+
+This tool only reads, so nothing here can delete or overwrite anything in
+Merit. What it can still do is show one site's joints under another
+site's name, or let a workbook be exported from figures that were
+gathered under a different rule. Both come from the same mistake -- keeping
+what was found after the question changed -- and both are tested for here.
+"""
+
+import inspect
+from typing import Dict
+
+from features.gap import compare, page
+
+A_SITE = 'site-a'
+B_SITE = 'site-b'
+ROSTER = {A_SITE: 'Deepwater Luanda', B_SITE: 'Constellation Brava Star'}
+
+
+class Quiet:
+    """An element that is alive and draws nothing."""
+
+    client = object()
+
+    def __init__(self):
+        self.value = None
+        self.text = ''
+
+    def clear(self):
+        pass
+
+    def set_value(self, value):
+        self.value = value
+
+    def set_text(self, text):
+        self.text = text
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+def a_gap(rid: str, worse: bool = True) -> compare.Gap:
+    shift = compare.Shift('Box-End', 'Riser Hardware', 2, 4,
+                          compare.WORSE if worse else compare.SAME)
+    return compare.Gap(riser_id=rid, joint=rid.upper(), serial='S',
+                       site='A rig', latest=compare.Seen('i2'),
+                       previous=compare.Seen('i1'), shifts=[shift])
+
+
+def a_page(**more) -> Dict:
+    state = page._fresh()
+    state.update({
+        'site': A_SITE, 'found': True,
+        'gaps': [a_gap('r1'), a_gap('r2', worse=False)],
+        'pairing': compare.Pairing([], []),
+        'right': Quiet(), 'find_el': Quiet(), 'sites_el': Quiet(),
+        'site_note': Quiet(), 'find_note': Quiet(), 'bar': Quiet(),
+        'confirmed_box': Quiet(),
+    })
+    state.update(more)
+    return state
+
+
+def hushed(fn, *args, **kw):
+    """Run something that draws, with the drawing turned off."""
+    was = (page._draw_right, page._draw_find, page._draw_sites, page._draw_bar)
+    page._draw_right = page._draw_find = lambda st: None
+    page._draw_sites = page._draw_bar = lambda st: None
+    try:
+        return fn(*args, **kw)
+    finally:
+        (page._draw_right, page._draw_find, page._draw_sites,
+         page._draw_bar) = was
+
+
+def with_roster(fn, *args, **kw):
+    was = page.sites.options
+    page.sites.options = lambda: dict(ROSTER)
+    try:
+        return hushed(fn, *args, **kw)
+    finally:
+        page.sites.options = was
+
+
+# -- what is shown and what it is about must be the same site -------------
+
+def test_choosing_another_site_throws_away_what_was_found():
+    """
+    Two clicks, no race. The table went on showing one rig's joints while
+    the panel named another, and the export would have carried the first
+    rig's findings under the second one's filename.
+    """
+    state = a_page()
+    with_roster(page._pick, state, B_SITE)
+    assert state['site'] == B_SITE
+    assert state['gaps'] == []
+    assert state['found'] is False
+    assert state['pairing'] is None
+    assert state['out'] == set()
+
+
+def test_clicking_the_chosen_site_again_unchooses_it():
+    state = a_page()
+    with_roster(page._pick, state, A_SITE)
+    assert state['site'] is None
+    assert state['gaps'] == []
+
+
+def test_a_site_not_on_the_roster_is_ignored():
+    """The id arrives from the browser, so it is checked rather than trusted."""
+    state = a_page()
+    with_roster(page._pick, state, 'made-up')
+    assert state['site'] == A_SITE and state['found'] is True
+
+
+def test_a_site_cannot_be_changed_part_way_through_a_read():
+    state = a_page(busy='reading')
+    with_roster(page._pick, state, B_SITE)
+    assert state['site'] == A_SITE
+
+
+def test_a_read_that_lands_after_the_site_moved_is_dropped():
+    """Its answer is about somewhere else."""
+    body = inspect.getsource(page._read)
+    assert 'asked_for = site' in body
+    assert "if state.get('site') != asked_for:" in body
+    assert 'inspection_rows([asked_for])' in body
+
+
+# -- and the same rule ---------------------------------------------------------
+
+def test_changing_which_inspections_count_throws_away_the_pairs():
+    """
+    The rule decides which two inspections each joint is compared by, so
+    what is on screen was paired under the old one. In places it is a
+    different pair; in places a different joint entirely.
+    """
+    state = a_page()
+    hushed(page._confirmed_changed, state, False)
+    assert state['confirmed_only'] is False
+    assert state['gaps'] == [] and state['found'] is False
+
+
+def test_the_rule_cannot_be_changed_part_way_through_a_read():
+    """And the box goes back, rather than sitting there describing a read
+    it had no part in."""
+    state = a_page(busy='reading', confirmed_only=True)
+    state['confirmed_box'].value = False
+    hushed(page._confirmed_changed, state, False)
+    assert state['confirmed_only'] is True
+    assert state['confirmed_box'].value is True
+    assert state['gaps'] != []
+
+
+# -- a run must be stoppable, and Start over must stop it ---------------------
+
+def test_start_over_stops_a_read_rather_than_freeing_it():
+    state = a_page()
+    stopper = state['stopper'] = {'stop': False}
+    state['busy'] = 'reading'
+    hushed(page._reset, state)
+    assert stopper['stop'] is True
+    assert state['site'] is None and state['gaps'] == []
+
+
+def test_stop_reaches_a_run_that_has_already_started():
+    state = a_page()
+    stopper = state['stopper'] = {'stop': False}
+    page._stop(state)
+    assert stopper['stop'] is True
+
+
+def test_the_loop_reads_the_flag_it_was_handed_not_the_one_in_state():
+    """
+    Start over empties the state dict. A loop reading its flag from there
+    would find False, carry on, and leave nothing on screen saying so.
+    """
+    body = inspect.getsource(page._read)
+    assert "stopper = state['stopper'] = {'stop': False}" in body
+    assert "if stopper['stop']:" in body
+
+
+def test_a_second_read_cannot_start_on_top_of_the_first():
+    state = a_page(busy='reading')
+    before = dict(state)
+    page._read(state)
+    assert state['busy'] == before['busy'] and state['stopper'] is None
+
+
+def test_reading_without_a_site_does_nothing():
+    state = a_page(site=None)
+    page._read(state)
+    assert state['busy'] == ''
+
+
+# -- which joints go in the file ----------------------------------------------
+
+def test_a_joint_left_out_is_left_out_of_what_is_counted():
+    state = a_page()
+    hushed(page._tick, state, 'r1')
+    assert state['out'] == {'r1'}
+    assert [g.riser_id for g in page._wanted(state)] == ['r2']
+    hushed(page._tick, state, 'r1')
+    assert page._wanted(state) == state['gaps'], 'and ticking puts it back'
+
+
+def test_the_header_box_leaves_every_joint_out_or_puts_them_all_back():
+    state = a_page()
+    hushed(page._tick_all, state, 0)
+    assert page._wanted(state) == []
+    hushed(page._tick_all, state, 1)
+    assert len(page._wanted(state)) == 2
+
+
+def test_put_them_all_back_does():
+    state = a_page(out={'r1', 'r2'})
+    hushed(page._put_back, state)
+    assert state['out'] == set()
+
+
+def test_nothing_ticked_writes_no_file():
+    """The button is drawn disabled; the path refuses as well."""
+    state = a_page(out={'r1', 'r2'})
+    wrote = []
+    was = page.ui
+    page.ui = type('U', (), {'download': staticmethod(
+        lambda *a, **k: wrote.append(a))})
+    try:
+        page._export(state)
+    finally:
+        page.ui = was
+    assert wrote == []
+
+
+def test_the_export_is_handed_exactly_what_is_ticked():
+    body = inspect.getsource(page._export)
+    assert 'kept = _wanted(state)' in body
+    assert 'export.write(site, kept,' in body
+
+
+# -- what a page may not do ----------------------------------------------------
+
+def test_the_markup_a_row_is_made_of_closes_itself():
+    """
+    Every row is one string of HTML. A div left open does not fail: the
+    browser closes it wherever the chunk ends, and whatever came next --
+    the bar, the next row -- silently moves outside the box it was meant to
+    be in. It is a bug that only ever shows up on screen, so it is counted
+    here instead.
+    """
+    gap = a_gap('r1')
+    for name, markup in (('row', page._row(gap, False)),
+                         ('row left out', page._row(gap, True)),
+                         ('badges', page._badges(gap)),
+                         ('detail', page._shift_lines(gap)),
+                         ('chip', page._chip(4)),
+                         ('chip, not reached', page._chip(0)),
+                         ('chip, absent', page._chip(None))):
+        assert markup.count('<div') == markup.count('</div>'), name
+        assert markup.count('<span') == markup.count('</span>'), name
+        assert markup.count('<button') == markup.count('</button>'), name
+
+
+def test_a_row_carries_what_the_browser_search_matches_on():
+    markup = page._row(a_gap('r1'), False)
+    assert 'data-hay="r1 s ' in markup.lower()
+    assert 'data-ig-row' in markup and 'data-ig-open' in markup
+
+
+def test_the_browser_half_is_one_guarded_script():
+    assert page.WIRING.count('<script') == 1
+    assert 'if (window.igWired) { return; }' in page.WIRING
+
+
+def test_a_tick_does_not_also_open_the_row_it_is_inside():
+    """
+    The tick sits inside the row, and the row opens on click. Without the
+    handler answering the tick first and stopping, leaving a joint out also
+    unfolded it.
+    """
+    at_tick = page.WIRING.index("data-ig-tick]")
+    at_open = page.WIRING.index("data-ig-open]")
+    assert at_tick < at_open
+    assert 'e.stopPropagation();' in page.WIRING

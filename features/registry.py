@@ -24,6 +24,7 @@ from features.databook.page import create_databook_page
 from features.disposition.page import create_disposition_page
 from features.ndt.page import create_ndt_page
 from features.bolts.page import create_bolts_page
+from features.gap.page import create_gap_page
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,16 @@ FEATURES = [
         colour='#2b7a8c',
         slug='ndt',
         build=create_ndt_page,
+        status='active',
+    ),
+    Feature(
+        title='Inspection Gap Analysis',
+        description='Compare every joint on a site against its own '
+                    'previous inspection, and export what moved',
+        icon='compare_arrows',
+        colour='#4a4a8a',
+        slug='gap',
+        build=create_gap_page,
         status='active',
     ),
     Feature(

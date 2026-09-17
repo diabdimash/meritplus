@@ -117,6 +117,21 @@ sub-component condition controls only which notes are shown.
 Certificate of Service. A one-page letter certifying that a riser has been
 inspected and is fit for service, issued per riser and filed back to Merit.
 
+**Inspection Gap Analysis**:
+A workbook comparing every riser on a site against its own previous
+inspection, sub-component by sub-component. Says which parts are worse,
+which could not be reached this time, and which stopped being recorded.
+_Avoid_: gap report, delta report, trend report
+
+**Shift**:
+What one sub-component's Condition did between two inspections. Seven
+outcomes, and only three of them are arithmetic: worse, better, unchanged,
+*not reached this time* (graded before, 0 now), *reached for the first time*
+(0 before, graded now), *newly recorded* and *no longer recorded*. The four
+that are not arithmetic exist because Condition 0 is the absence of a result
+and because two inspections do not record the same parts.
+_Avoid_: delta, diff, change (used for a bolt or insert edit)
+
 **Databook**:
 A compiled document pack for a riser, uploaded to that riser's library in Merit.
 

@@ -123,8 +123,9 @@ def test_the_bolts_page_runs_no_javascript_from_the_server():
     task has not been established here; naming them as safe would be a
     claim this test cannot make.
     """
-    for path, source in modules('features/bolts'):
-        assert 'run_javascript' not in source, named(path)
+    for where in ('features/bolts', 'features/gap'):
+        for path, source in modules(where):
+            assert 'run_javascript' not in source, named(path)
 
 
 def test_the_ndt_row_patch_survives_having_no_page_to_run_in():
@@ -155,9 +156,11 @@ def test_every_browser_script_is_one_script_tag_and_guards_itself():
     no second handler.
     """
     from features.bolts import assets, page as bolts_page
+    from features.gap import page as gap_page
     from ui import sitepicker
     for name, source in (('bolts', bolts_page.WIRING),
                          ('assets', assets.WIRING),
+                         ('gap', gap_page.WIRING),
                          ('sitepicker', sitepicker.JS)):
         assert source.count('<script') == 1, name
         assert source.count('</script>') == 1, name
