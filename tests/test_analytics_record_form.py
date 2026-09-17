@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from features.analytics import questions, record_view, riser_facts
+from ui import inspection_form
 from ui import palette
 
 
@@ -35,7 +36,7 @@ def part(name='Choke Line', component='Box-End', grade=None, notes=None,
     [],
 ])
 def test_empty_and_zero_readings_say_nothing(value):
-    assert not record_view._worth_showing(value)
+    assert not inspection_form._worth_showing(value)
 
 
 @pytest.mark.parametrize('value', [
@@ -43,7 +44,7 @@ def test_empty_and_zero_readings_say_nothing(value):
     {'degree0': {'A': '0', 'B1': '6.009'}},
 ])
 def test_a_real_reading_says_something(value):
-    assert record_view._worth_showing(value)
+    assert inspection_form._worth_showing(value)
 
 
 # -- the repair rule --------------------------------------------------------
@@ -58,7 +59,7 @@ def test_after_repair_is_dropped_when_nothing_was_repaired():
                                  'scoring': {'A': {'id': None}}},
         postRepairCondition={'id': None})
 
-    shown = record_view._shown_readings(subject)
+    shown = inspection_form._shown_readings(subject)
 
     assert set(shown) == {'preRepairReading'}
 
@@ -69,37 +70,37 @@ def test_after_repair_is_kept_when_something_was_repaired():
         preRepairReading={'degree0': {'A': '6.006'}},
         postRepairReading={'degree0': {'A': '6.001'}})
 
-    shown = record_view._shown_readings(subject)
+    shown = inspection_form._shown_readings(subject)
 
     assert 'postRepairReading' in shown
 
 
 def test_the_repair_flag_itself_is_not_a_reading():
-    assert 'repairPerformed' not in record_view._shown_readings(
+    assert 'repairPerformed' not in inspection_form._shown_readings(
         part(repairPerformed=True, wallThickness='0.512'))
 
 
 def test_a_measurement_recorded_as_zero_is_not_shown():
     """Merit writes 0 for a wall thickness nobody took."""
-    assert record_view._shown_readings(part(wallThickness='0')) == {}
+    assert inspection_form._shown_readings(part(wallThickness='0')) == {}
 
 
 # -- the qualifier on a heading --------------------------------------------
 
 def test_before_repair_is_dropped_from_headings_when_there_was_no_repair():
-    assert record_view._reading_title('preRepairReading', False) == 'Dimensions'
-    assert record_view._reading_title('preRepair', False) == 'Wall conditions'
+    assert inspection_form._reading_title('preRepairReading', False) == 'Dimensions'
+    assert inspection_form._reading_title('preRepair', False) == 'Wall conditions'
 
 
 def test_before_repair_is_kept_when_there_is_an_after_to_tell_it_from():
-    assert record_view._reading_title('preRepairReading', True) == (
+    assert inspection_form._reading_title('preRepairReading', True) == (
         'Dimensions, before repair')
 
 
 # -- components with nothing on them ---------------------------------------
 
 def test_a_component_with_nothing_recorded_is_not_shown():
-    assert not record_view._has_anything(part(name='NDT'))
+    assert not inspection_form._has_anything(part(name='NDT'))
 
 
 @pytest.mark.parametrize('subject', [
@@ -109,11 +110,11 @@ def test_a_component_with_nothing_recorded_is_not_shown():
     part(wallThickness='0.512'),
 ])
 def test_a_component_with_anything_at_all_is_shown(subject):
-    assert record_view._has_anything(subject)
+    assert inspection_form._has_anything(subject)
 
 
 def test_a_component_holding_only_empty_readings_is_not_shown():
-    assert not record_view._has_anything(
+    assert not inspection_form._has_anything(
         part(name='NDT', repairPerformed=False,
              postRepairCondition={'id': None}))
 
@@ -128,7 +129,7 @@ def test_the_overall_condition_is_the_worst_grade_and_what_carries_it():
         part(name='NDT'),
     ])
 
-    worst, carriers = record_view._overall(held)
+    worst, carriers = inspection_form.worst_of(held)
 
     assert worst == 4
     assert [p.name for p in carriers] == ['Choke Line', 'Riser Hardware']
@@ -136,14 +137,14 @@ def test_the_overall_condition_is_the_worst_grade_and_what_carries_it():
 
 def test_an_inspection_with_no_grades_has_no_overall_condition():
     held = SimpleNamespace(sub_components=[part(name='NDT')])
-    assert record_view._overall(held) == (None, [])
+    assert inspection_form.worst_of(held) == (None, [])
 
 
 # -- words -----------------------------------------------------------------
 
 def test_a_flag_reads_as_yes_or_no():
-    assert record_view._plain_words('sealChanged', True) == 'Yes'
-    assert record_view._plain_words('sealChanged', False) == 'No'
+    assert inspection_form._plain_words('sealChanged', True) == 'Yes'
+    assert inspection_form._plain_words('sealChanged', False) == 'No'
 
 
 def test_the_manual_ndt_test_passes_or_fails():
@@ -152,9 +153,9 @@ def test_the_manual_ndt_test_passes_or_fails():
     test", which was an expansion nobody recognised -- so the code is kept
     beside the words rather than replaced by a guess at them.
     """
-    assert record_view._words_for('lP') == 'Manual NDT (LP)'
-    assert record_view._plain_words('lP', True) == 'Passed'
-    assert record_view._plain_words('lP', False) == 'Failed'
+    assert inspection_form._words_for('lP') == 'Manual NDT (LP)'
+    assert inspection_form._plain_words('lP', True) == 'Passed'
+    assert inspection_form._plain_words('lP', False) == 'Failed'
 
 
 def test_a_failed_test_is_marked_and_a_passed_one_is_not():
@@ -162,10 +163,10 @@ def test_a_failed_test_is_marked_and_a_passed_one_is_not():
     A failed NDT is a finding, not a reading. In a column of dimensions it is
     the one value that must not be read past.
     """
-    assert 'rec-fail' in record_view._reading_html('Failed')
-    assert 'rec-fail' not in record_view._reading_html('Passed')
-    assert '.rec-fail' in record_view.CSS
-    assert questions.CONDITION_COLOURS[5] in record_view.CSS.split(
+    assert 'rec-fail' in inspection_form._reading_html('Failed')
+    assert 'rec-fail' not in inspection_form._reading_html('Passed')
+    assert '.rec-fail' in inspection_form.CSS
+    assert questions.CONDITION_COLOURS[5] in inspection_form.CSS.split(
         '.rec-fail')[1].split('}')[0]
 
 
@@ -177,32 +178,32 @@ def test_only_a_bad_grade_is_filled_in():
     distinguishing, never as decoration". One and two in white-on-green said
     "look at me" about a joint with nothing wrong with it.
     """
-    assert riser_facts.LOUD_GRADES == (4, 5)
-    assert 1 not in riser_facts.LOUD_GRADES
+    assert inspection_form.LOUD_GRADES == (4, 5)
+    assert 1 not in inspection_form.LOUD_GRADES
 
 
 # -- how a reading is drawn -------------------------------------------------
 
 def test_a_grade_is_drawn_as_a_badge_and_a_dimension_as_a_number():
-    assert record_view._reading_html('4') == '<span class="gr g4">4</span>'
-    assert 'rec-reading' in record_view._reading_html('6.006')
-    assert '6.006' in record_view._reading_html('6.006')
+    assert inspection_form._reading_html('4') == '<span class="gr g4">4</span>'
+    assert 'rec-reading' in inspection_form._reading_html('6.006')
+    assert '6.006' in inspection_form._reading_html('6.006')
 
 
 def test_a_zone_with_no_reading_is_a_dash_not_a_grade():
     for empty in (None, ''):
-        assert 'gr g' not in record_view._reading_html(empty)
-        assert '-' in record_view._reading_html(empty)
+        assert 'gr g' not in inspection_form._reading_html(empty)
+        assert '-' in inspection_form._reading_html(empty)
 
 
 def test_a_reading_that_looks_like_a_grade_is_only_taken_as_one_in_range():
     """A wall thickness of 7 is not condition 7."""
-    assert 'gr g' not in record_view._reading_html('7')
-    assert 'gr g' not in record_view._reading_html('12')
+    assert 'gr g' not in inspection_form._reading_html('7')
+    assert 'gr g' not in inspection_form._reading_html('12')
 
 
 def test_a_filename_in_a_reading_cannot_break_out_of_the_markup():
-    out = record_view._reading_html('<script>alert(1)</script>')
+    out = inspection_form._reading_html('<script>alert(1)</script>')
     assert '<script>' not in out
     assert '&lt;script&gt;' in out
 
@@ -228,7 +229,7 @@ def test_a_state_nobody_planned_for_still_reads_as_words():
 # -- the ends, named as the design names them ------------------------------
 
 def test_the_ends_are_named_for_the_connector_not_the_side():
-    assert [title for title, _keys in record_view.END_TABS] == [
+    assert [title for title, _keys in inspection_form.END_TABS] == [
         'Box end', 'Main tube', 'Pin end']
 
 
@@ -253,9 +254,9 @@ TAKEN = ('xs', 'sm', 'md', 'lg', 'xl', 'none', 'hidden', 'block', 'flex',
 
 
 def test_a_grade_is_marked_with_names_this_app_owns():
-    for markup in (record_view._grade_html(4, big=True),
-                   record_view._grade_html(2),
-                   record_view._grade_html(None, big=True)):
+    for markup in (inspection_form.grade_chip_html(4, big=True),
+                   inspection_form.grade_chip_html(2),
+                   inspection_form.grade_chip_html(None, big=True)):
         classes = markup.split('class="')[1].split('"')[0].split()
         assert classes[0] == 'gr'
         for name in classes:
@@ -264,8 +265,8 @@ def test_a_grade_is_marked_with_names_this_app_owns():
 
 
 def test_the_big_grade_carries_its_own_size_class():
-    assert 'gr-big' in record_view._grade_html(4, big=True)
-    assert 'gr-big' not in record_view._grade_html(4)
+    assert 'gr-big' in inspection_form.grade_chip_html(4, big=True)
+    assert 'gr-big' not in inspection_form.grade_chip_html(4)
 
 
 def test_every_class_the_record_styles_is_namespaced():
@@ -275,7 +276,7 @@ def test_every_class_the_record_styles_is_namespaced():
     """
     import re
     selectors = re.findall(r'^\s*(\.[a-zA-Z][\w.\- ]*)\s*\{',
-                           record_view._RECORD_STYLE, re.M)
+                           inspection_form._RECORD_STYLE, re.M)
     stray = []
     for selector in selectors:
         for one in re.findall(r'\.([\w-]+)', selector):
@@ -290,8 +291,8 @@ def test_headings_inside_the_record_are_sized_here():
     Setting only a font-size leaves that inherited, which is what put "Choke
     Line" in a box three lines tall and broke the header's spacing.
     """
-    assert ':where(h1, h2, h3)' in record_view._RECORD_STYLE
-    reset = record_view._RECORD_STYLE.split(':where(h1, h2, h3)')[1]
+    assert ':where(h1, h2, h3)' in inspection_form._RECORD_STYLE
+    reset = inspection_form._RECORD_STYLE.split(':where(h1, h2, h3)')[1]
     assert 'line-height' in reset.split('}')[0]
 
 
@@ -303,7 +304,7 @@ def test_the_heading_reset_cannot_outrank_the_rules_it_makes_room_for():
     every rule below wins. This has now been the bug twice.
     """
     import re
-    style = record_view._RECORD_STYLE
+    style = inspection_form._RECORD_STYLE
     # The comment above the reset quotes the bad selector to explain itself.
     rules = re.sub(r'/\*.*?\*/', '', style, flags=re.S)
     assert '.rec h1' not in rules, 'the reset outranks .rec-title again'
@@ -324,7 +325,7 @@ def test_a_heading_sits_on_the_same_baseline_as_the_words_beside_it():
     beside a 12.5px condition word sat two and a half pixels lower, which
     reads as a mistake rather than as a choice.
     """
-    row = record_view._RECORD_STYLE.split('.rec-part-head {')[1].split('}')[0]
+    row = inspection_form._RECORD_STYLE.split('.rec-part-head {')[1].split('}')[0]
     assert 'align-items: baseline' in row
 
 
@@ -334,7 +335,7 @@ def test_the_condition_pill_is_centred_on_its_own_wording():
     a pill beside its wording rather than two runs of text, and a pill hung
     off a baseline sits high.
     """
-    overall = record_view._RECORD_STYLE.split('.rec-overall {')[1].split('}')[0]
+    overall = inspection_form._RECORD_STYLE.split('.rec-overall {')[1].split('}')[0]
     assert 'align-items: center' in overall
 
 
@@ -346,17 +347,17 @@ def test_on_a_major_the_finish_rows_are_two_surfaces():
     they are the seal groove and the through bore -- different parts of a
     connector, graded over their own zones, so they never share a table.
     """
-    assert record_view._field_words('pitting', True) == 'Seal groove'
-    assert record_view._field_words('scoring', True) == 'Through bore'
-    assert 'preRepairSurfaceFinish' in record_view.SPLIT_MATRICES
-    assert 'postRepairSurfaceFinish' in record_view.SPLIT_MATRICES
+    assert inspection_form._field_words('pitting', True) == 'Seal groove'
+    assert inspection_form._field_words('scoring', True) == 'Through bore'
+    assert 'preRepairSurfaceFinish' in inspection_form.SPLIT_MATRICES
+    assert 'postRepairSurfaceFinish' in inspection_form.SPLIT_MATRICES
 
 
 def test_on_an_annual_they_keep_merits_own_words():
     """An annual is a different job and reads these as Merit names them."""
-    assert record_view._field_words('pitting') == 'Pitting'
-    assert record_view._field_words('scoring') == 'Scoring'
-    assert record_view._words_for('pitting') == 'Pitting'
+    assert inspection_form._field_words('pitting') == 'Pitting'
+    assert inspection_form._field_words('scoring') == 'Scoring'
+    assert inspection_form._words_for('pitting') == 'Pitting'
 
 
 def test_the_seal_readings_are_read_one_way_per_job():
@@ -368,8 +369,8 @@ def test_the_seal_readings_are_read_one_way_per_job():
     fields = {'innerSealDepth', 'innerSealWidth', 'outerSealDepth',
               'outerSealWidth', 'innerThirdSeal1', 'innerThirdSeal2',
               'outerThirdSeal1', 'outerThirdSeal2'}
-    major = {f for _n, a, b in record_view.SEAL_GROOVE for f in (a, b)}
-    annual = {field for _t, _r, cols, layout in record_view.MEASURE_TABLES
+    major = {f for _n, a, b in inspection_form.SEAL_GROOVE for f in (a, b)}
+    annual = {field for _t, _r, cols, layout in inspection_form.MEASURE_TABLES
               for row in layout.values() for c in cols
               if (field := row.get(c))}
     assert major == fields
@@ -378,7 +379,7 @@ def test_the_seal_readings_are_read_one_way_per_job():
 
 def test_rows_measured_over_different_zones_are_not_merged():
     """The real payload: A/B/C1/C2 against A/B1/B2/C."""
-    assert record_view._ragged({
+    assert inspection_form._ragged({
         'pitting': {'A': {'id': '1'}, 'B': {'id': '1'},
                     'C1': {'id': '1'}, 'C2': {'id': '1'}},
         'scoring': {'A': {'id': '2'}, 'B1': {'id': '2'},
@@ -386,15 +387,15 @@ def test_rows_measured_over_different_zones_are_not_merged():
 
 
 def test_rows_measured_over_the_same_zones_can_share_a_table():
-    assert not record_view._ragged({
+    assert not inspection_form._ragged({
         'degree0': {'A': '6.006', 'B1': '6.009'},
         'degree90': {'A': '6.008', 'B1': '6.008'}})
 
 
 def test_a_wall_reading_is_named_for_what_a_major_inspection_measures():
-    assert record_view._reading_title('preRepairReading', False, True) == (
+    assert inspection_form._reading_title('preRepairReading', False, True) == (
         'Wall ID Dimensions')
-    assert record_view._reading_title('preRepairReading', False, False) == (
+    assert inspection_form._reading_title('preRepairReading', False, False) == (
         'Dimensions')
 
 
@@ -405,7 +406,7 @@ def test_every_seal_groove_reading_lands_in_the_one_table():
     Six field names that say depth, width and third seal, holding one set of
     readings: each groove measured across its bore at nought and ninety.
     """
-    assert record_view.SEAL_GROOVE == (
+    assert inspection_form.SEAL_GROOVE == (
         ('Primary', 'innerSealDepth', 'innerSealWidth'),
         ('Secondary', 'outerSealDepth', 'outerSealWidth'),
         ('Tertiary 1', 'innerThirdSeal1', 'outerThirdSeal1'),
@@ -416,16 +417,16 @@ def test_no_seal_field_is_left_to_fall_through_to_also_recorded():
     seal = {'innerSealDepth': '6.500', 'innerSealWidth': '6.500',
             'outerSealDepth': '6.499', 'outerSealWidth': '6.499',
             'innerThirdSeal1': '6.749', 'innerThirdSeal2': '6.497'}
-    claimed = {f for _name, a, b in record_view.SEAL_GROOVE for f in (a, b)}
+    claimed = {f for _name, a, b in inspection_form.SEAL_GROOVE for f in (a, b)}
     assert set(seal) <= claimed
 
 
 def test_a_groove_merit_sent_nothing_for_is_not_given_a_row():
     """Tertiary 2 exists on some connectors and not on others."""
     seal = {'innerSealDepth': '6.500', 'innerSealWidth': '6.500'}
-    rows = [name for name, a, b in record_view.SEAL_GROOVE
-            if record_view._worth_showing(seal.get(a))
-            or record_view._worth_showing(seal.get(b))]
+    rows = [name for name, a, b in inspection_form.SEAL_GROOVE
+            if inspection_form._worth_showing(seal.get(a))
+            or inspection_form._worth_showing(seal.get(b))]
     assert rows == ['Primary']
 
 
@@ -437,8 +438,8 @@ def test_the_two_letter_code_survives_next_to_the_words():
     invent a better expansion but to say what it is and keep the code that
     ties the row back to Merit and to the rig.
     """
-    assert 'LP' in record_view.FIELD_WORDS['lP']
-    assert 'pressure' not in record_view.FIELD_WORDS['lP'].lower()
+    assert 'LP' in inspection_form.FIELD_WORDS['lP']
+    assert 'pressure' not in inspection_form.FIELD_WORDS['lP'].lower()
 
 
 # -- which layout an inspection gets ----------------------------------------
@@ -461,19 +462,19 @@ def test_only_an_annual_reads_its_own_way(kind, major_layout):
 # -- the order the blocks are read in ---------------------------------------
 
 def test_the_wall_comes_before_the_finish_found_on_it_on_an_annual():
-    order = record_view._in_order(
+    order = inspection_form._in_order(
         ['preRepairSurfaceFinish', 'preRepairReading', 'preRepair'], False)
     assert order.index('preRepair') < order.index('preRepairSurfaceFinish')
 
 
 def test_a_major_keeps_the_order_it_was_signed_off_with():
-    assert record_view._in_order(
+    assert inspection_form._in_order(
         ['preRepair', 'preRepairReading', 'preRepairSurfaceFinish'], True) == [
         'preRepairSurfaceFinish', 'preRepairReading', 'preRepair']
 
 
 def test_a_block_nobody_ordered_keeps_merits_own_place_at_the_end():
-    order = record_view._in_order(
+    order = inspection_form._in_order(
         ['somethingNew', 'preRepair', 'anotherNew'], False)
     assert order[0] == 'preRepair'
     assert order[1:] == ['somethingNew', 'anotherNew']
@@ -487,7 +488,7 @@ def test_the_order_spans_both_shapes_merit_stores_blocks_in():
     for.
     """
     import inspect
-    body = inspect.getsource(record_view._component_readings)
+    body = inspect.getsource(inspection_form._component_readings)
     assert body.count('for key in _in_order') == 1
     assert 'blocks = {**matrices, **rows}' in body
 
@@ -499,9 +500,9 @@ def test_four_photographs_are_sized_to_fill_the_width():
     Sized off the strip, not fixed in pixels, so a narrower or wider window
     still shows whole photographs rather than four and a sliver of a fifth.
     """
-    strip = record_view.CSS.split('.rec-strip {')[1].split('}')[0]
+    strip = inspection_form.CSS.split('.rec-strip {')[1].split('}')[0]
     assert '--across: 4' in strip
-    shot = record_view.CSS.split('.rec-shot {')[1].split('}')[0]
+    shot = inspection_form.CSS.split('.rec-shot {')[1].split('}')[0]
     assert 'var(--across)' in shot
     assert '100%' in shot
 
@@ -516,16 +517,16 @@ def test_a_grade_of_nought_is_a_reading_not_an_absence():
     which reads as "nothing was recorded".
     """
     blocked = {zone: {'id': '0'} for zone in ('A', 'B1', 'B2', 'C')}
-    assert record_view._worth_showing(blocked)
-    assert 'preRepair' in record_view._shown_readings(part(preRepair=blocked))
+    assert inspection_form._worth_showing(blocked)
+    assert 'preRepair' in inspection_form._shown_readings(part(preRepair=blocked))
 
 
 def test_a_grade_merit_never_filled_in_is_still_nothing():
     """`{"id": null}` is an empty wrapper; `{"id": "0"}` is a grade."""
-    assert not record_view._worth_showing({'id': None})
-    assert not record_view._worth_showing({'id': ''})
-    assert record_view._worth_showing({'id': '0'})
-    assert record_view._worth_showing({'id': 0})
+    assert not inspection_form._worth_showing({'id': None})
+    assert not inspection_form._worth_showing({'id': ''})
+    assert inspection_form._worth_showing({'id': '0'})
+    assert inspection_form._worth_showing({'id': 0})
 
 
 def test_a_dimension_of_zero_is_still_treated_as_not_taken():
@@ -533,9 +534,9 @@ def test_a_dimension_of_zero_is_still_treated_as_not_taken():
     A bore of nought inches is not a measurement. Only grades get the
     benefit of the doubt, because only grades have a meaningful zero.
     """
-    assert not record_view._worth_showing('0')
-    assert not record_view._worth_showing('0.000')
-    assert not record_view._worth_showing({'degree0': {'A': '0', 'B1': '0'}})
+    assert not inspection_form._worth_showing('0')
+    assert not inspection_form._worth_showing('0.000')
+    assert not inspection_form._worth_showing({'degree0': {'A': '0', 'B1': '0'}})
 
 
 def test_the_repair_rule_still_drops_merits_block_of_nulls():
@@ -545,7 +546,7 @@ def test_the_repair_rule_still_drops_merits_block_of_nulls():
         postRepairSurfaceFinish={'pitting': {'A': {'id': None}},
                                  'scoring': {'A': {'id': None}}},
         postRepairReading={'degree0': {'A': '0', 'B1': '0'}})
-    assert record_view._shown_readings(subject) == {}
+    assert inspection_form._shown_readings(subject) == {}
 
 
 def test_the_three_lines_of_the_header_are_evenly_spaced():
@@ -554,7 +555,7 @@ def test_the_three_lines_of_the_header_are_evenly_spaced():
     condition -- the design's two separate numbers, 9px and 16px, rather than
     one rhythm. One variable, used twice, so they cannot drift apart again.
     """
-    style = record_view._RECORD_STYLE
+    style = inspection_form._RECORD_STYLE
     assert '--rec-step:' in style
     title = style.split('.rec-title {')[1].split('}')[0]
     overall = style.split('.rec-overall {')[1].split('}')[0]

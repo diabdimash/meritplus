@@ -35,6 +35,7 @@ from domain.assessment import Assessment
 from domain.model import Inspection
 from features.analytics import merit, questions, stages, todo, workflow
 from ui import palette
+from ui.inspection_form import LOUD_GRADES, grade_rules  # noqa: F401
 from ui.tasks import step_task
 
 
@@ -434,20 +435,8 @@ def buoyant(state: dict, joint) -> bool:
 
 
 
-LOUD_GRADES = (4, 5)
-
-
-def grade_rules() -> str:
-    """One CSS rule per grade, so no colour is written into a style string."""
-    out = []
-    for grade, tint in sorted(questions.CONDITION_COLOURS.items()):
-        if grade in LOUD_GRADES:
-            out.append(f'.gr.g{grade} {{ background: {tint};'
-                       f' border: 1px solid {tint}; color: #fff; }}')
-        else:
-            out.append(f'.gr.g{grade} {{ background: var(--rec-inset);'
-                       f' border: 1px solid var(--border);'
-                       f' border-bottom: 2px solid {tint}; color: {tint}; }}')
-    return '\n'.join(out)
+# The grade rules moved with the form they dress, to ui/inspection_form.py.
+# Re-exported here because this module's own callers and tests ask for them
+# by these names, and one definition is the point of the move.
 
 

@@ -26,7 +26,7 @@ STARTERS = ('create_task', 'create', 'step_task')
 #: ui/tasks.py, which two features start work through now, and a module
 #: holding only the starter has no coroutine of its own to check -- the
 #: files that hand it one are the ones worth watching.
-WATCHED = ('features/analytics/record_view.py',
+WATCHED = ('ui/inspection_form.py',
            'ui/photos.py',
            'features/analytics/page.py')
 

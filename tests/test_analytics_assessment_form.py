@@ -16,6 +16,7 @@ import pytest
 
 from domain.assessment import Assessment
 from features.analytics import workflow, record_view
+from ui import inspection_form
 from ui import palette
 
 FIXTURE = pathlib.Path('tests/fixtures/get_assessment_wrapped.json')
@@ -200,7 +201,7 @@ def test_the_elements_column_is_headed_component():
 def test_the_service_history_section_is_gone():
     """Dropped on request: it was kept from the drawing, and not wanted."""
     assert not hasattr(record_view, '_service')
-    assert 'Since the last assessment' not in record_view.CSS
+    assert 'Since the last assessment' not in inspection_form.CSS
     import inspect
     assert '_service' not in inspect.getsource(record_view._assessment_page)
 
@@ -214,7 +215,7 @@ def test_the_facts_are_closed_up_to_end_where_the_heading_does():
     ended below it too, because four rows of anything are taller than three.
     Closing up the rows is what makes the two columns finish together.
     """
-    facts = record_view._RECORD_STYLE.split('.rec-facts {')[1].split('}')[0]
+    facts = inspection_form._RECORD_STYLE.split('.rec-facts {')[1].split('}')[0]
     assert 'align-content: space-between' not in facts
     gap = facts.split('gap:')[1].split(';')[0].strip()
     assert gap.startswith('4px'), gap
@@ -238,4 +239,4 @@ def test_the_left_half_keeps_its_own_rhythm():
     Spreading the left column to fill the height as well pulled its three
     lines apart by different amounts, undoing the even spacing it was given.
     """
-    assert '.rec-head > div:first-child' not in record_view._RECORD_STYLE
+    assert '.rec-head > div:first-child' not in inspection_form._RECORD_STYLE

@@ -181,3 +181,18 @@ def test_the_inspection_comparison_is_domain_rather_than_one_feature_s():
     assert not (ROOT / 'features' / 'gap' / 'compare.py').exists()
     for path, source in modules('features'):
         assert 'features.gap.compare' not in source, named(path)
+
+
+def test_the_inspection_form_belongs_to_no_feature():
+    """
+    Two tools open it: the analytics record window, and Gap Analysis on a
+    joint whose condition moved. A feature cannot import another feature, so
+    the form and the stylesheet that dresses it live in ui/ and neither tool
+    owns them.
+    """
+    source = (ROOT / 'ui' / 'inspection_form.py').read_text(encoding='utf-8')
+    for one in imports(source):
+        assert not one.startswith('features'), \
+            f'ui/inspection_form.py imports {one}'
+    for name in ('inspection_page', 'part_anchor', 'grade_chip', 'CSS'):
+        assert f'def {name}' in source or f'{name} = ' in source, name

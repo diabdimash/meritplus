@@ -1,0 +1,1070 @@
+"""
+The inspection form: what an inspector recorded, drawn as a page.
+
+Lifted out of the analytics record window because a second tool needs it.
+Gap Analysis finds the joints whose condition moved and then has nothing to
+show for it beyond two grades; this is the rest of the answer, and a feature
+cannot import another feature to get at it.
+
+A tab per end -- box, main tube, pin -- because that is the order an
+inspector walks a joint, and one card per sub-component that opens to show
+everything Merit recorded about it: the grade, the notes, the photographs,
+surface finish by zone, dimensional readings, seal depths.
+
+`CSS` dresses the whole record window and not only this half of it: the
+frame around it and the assessment page share the same rules, and splitting
+three hundred and eighty lines of stylesheet by eye is how a page ends up
+half-dressed. Both callers add the same one.
+
+Nothing here knows which tool it is drawing for.
+"""
+
+import html
+import re
+from typing import Dict, Optional
+
+from nicegui import ui
+
+from core.logger import logger
+from domain import catalog
+from domain.model import Inspection, InspectionType
+from ui import palette
+from ui.photos import photo_gallery
+from ui.tasks import step_task
+
+#: The condition ramp, by grade. 1 to 5; nought is not on the ramp because
+#: Access Not Permitted is the absence of a reading rather than the mild end
+#: of one.
+CONDITION_COLOURS = {grade: palette.condition(grade)
+                     for grade in (1, 2, 3, 4, 5)}
+
+
+def condition_words(code: Optional[int]) -> str:
+    """
+    Damage severity, in words somebody can read.
+
+    Merit calls the best grade NONE, meaning no damage found. Title-cased
+    that becomes "None", which on a page of dates and numbers reads as a
+    missing value -- so the one grade that is good news looked like absent
+    data. It is spelled out instead.
+
+    Reads the RiserStatus catalogue rather than the Condition one, which is
+    deliberate and was so before this moved: the two scales run in parallel
+    and it is RiserStatus that carries the single words.
+    """
+    if code is None:
+        return ''
+    if code == 1:
+        return 'No damage'
+    name = catalog.riser_status_name(code)
+    return name.title() if name else ''
+
+
+#: Grades loud enough to be filled rather than underlined. ui/theme.py
+#: allows a status colour only where a state genuinely needs
+#: distinguishing, and four and five are the two that do.
+LOUD_GRADES = (4, 5)
+
+
+def grade_rules() -> str:
+    """One CSS rule per grade, so no colour is written into a style string."""
+    out = []
+    for grade, tint in sorted(CONDITION_COLOURS.items()):
+        if grade in LOUD_GRADES:
+            out.append(f'.gr.g{grade} {{ background: {tint};'
+                       f' border: 1px solid {tint}; color: #fff; }}')
+        else:
+            out.append(f'.gr.g{grade} {{ background: var(--rec-inset);'
+                       f' border: 1px solid var(--border);'
+                       f' border-bottom: 2px solid {tint}; color: {tint}; }}')
+    return '\n'.join(out)
+
+
+def is_annual(kind) -> bool:
+    """
+    Whether an inspection reads its own way.
+
+    A major and an ad hoc record the same things in the same shape, and so
+    does anything Merit adds later, so the test is "is it an annual" rather
+    than a list of the kinds that happen to exist today.
+    """
+    return InspectionType.of(str(kind or '')) == InspectionType.ANNUAL
+
+
+def grade_chip_html(grade, big: bool = False) -> str:
+    """A grade as markup, for the places built as one piece."""
+    size = ' gr-big' if big else ''
+    if grade in (None, 0) or grade is False:
+        return f'<span class="gr gr-absent{size}">-</span>'
+    return f'<span class="gr g{grade}{size}">{html.escape(str(grade))}</span>'
+
+
+def grade_chip(grade, big: bool = False):
+    """
+    A grade, filled at 4 and 5 and ruled below that.
+
+    Every colour is in the stylesheet: this only picks the class. The version
+    before wrote the hex into a style string at each of nine call sites.
+    """
+    size = ' gr-big' if big else ''
+    if grade in (None, 0) or grade is False:
+        ui.label('-').classes(f'gr gr-absent{size}')
+        return
+    ui.label(str(grade)).classes(f'gr g{grade}{size}')
+
+END_TABS = (
+    ('Box end', ('Box-End', 'Box')),
+    ('Main tube', ('Main Tube', 'Main-Tube')),
+    ('Pin end', ('Pin-End', 'Pin')),
+)
+
+FIELD_WORDS = {
+    'preRepair': 'Wall conditions, before repair',
+    'preRepairSurfaceFinish': 'Surface finish, before repair',
+    'postRepairSurfaceFinish': 'Surface finish, after repair',
+    'preRepairReading': 'Dimensions, before repair',
+    'postRepairReading': 'Dimensions, after repair',
+    'postRemovedReading': 'Dimensions, seal sub removed',
+    'preRepairThreadCondition': 'Thread condition',
+    'preRepairBallCamCondition': 'Ball cam condition',
+    'preRepairCamRing': 'Cam ring',
+    'preRepairLockingDogProfile': 'Locking dog profile',
+    'preRepairMudSealCondition': 'Mud seal condition',
+    'preRepairSecondaryLatch': 'Secondary latch',
+    'preRepairAlignmentKey': 'Alignment key',
+    'postRepairCondition': 'Condition after repair',
+    'liftingToolProfile': 'Lifting tool profile',
+    'liftingToolId': 'Lifting tool bore',
+    'throughBoreId': 'Through bore',
+    'sealGrooveDepth': 'Seal groove depth',
+    'innerSealDepth': 'Inner seal depth',
+    'innerSealWidth': 'Inner seal width',
+    'innerThirdSeal1': 'Inner third seal 1',
+    'innerThirdSeal2': 'Inner third seal 2',
+    'outerSealDepth': 'Outer seal depth',
+    'outerSealWidth': 'Outer seal width',
+    'outerThirdSeal1': 'Outer third seal 1',
+    'outerThirdSeal2': 'Outer third seal 2',
+    'wallThickness': 'Wall thickness',
+    'repairPerformed': 'Repair performed',
+    'repairNotes': 'Repair notes',
+    'sealChanged': 'Seal changed',
+    'sealChangedDate': 'Seal changed on',
+    'sealPartNumber': 'Seal part number',
+    'sealSubRemoved': 'Seal sub removed',
+    # A manual NDT test that either passes or fails. The code is kept
+    # beside the words because LP is what it is called on the rig and in
+    # Merit, and dropping it would make this row hard to tie back.
+    'lP': 'Manual NDT (LP)',
+    # Merit's own row keys inside a reading, which read as code otherwise.
+    'degree0': 'At 0 deg',
+    'degree90': 'At 90 deg',
+    'pitting': 'Pitting',
+    'scoring': 'Scoring',
+    'nosePinOD': 'Nose pin OD',
+    'surface': 'Surface',
+}
+
+
+def _words_for(key: str) -> str:
+    if key in FIELD_WORDS:
+        return FIELD_WORDS[key]
+    spaced = re.sub(r'(?<!^)(?=[A-Z])', ' ', key).replace('_', ' ')
+    return spaced[:1].upper() + spaced[1:].lower()
+
+
+def inspection_page(held, record, api):
+    """
+    What the inspector recorded, one end at a time, in as much depth as asked.
+
+    Three problems with what this was. The bar across the top repeated the
+    dialog header word for word. Everything sat in one column, so twenty
+    sub-components and their notes ran together and finding the choke line
+    meant reading past the buoyancy module. And every measurement -- surface
+    finish by zone, dimensions at nought and ninety, seal depths -- was thrown
+    away at parse time and never shown at all.
+
+    So: a summary of the inspection rather than a repeat of its header; a tab
+    per end, because that is the order an inspector walks it; and one card per
+    sub-component that opens to show everything Merit recorded about it.
+    """
+
+    parts_shown = [p for p in held.sub_components if _has_anything(p)]
+    if not parts_shown:
+        with ui.element('div').classes('rec-body w-full'):
+            with ui.element('div').style('padding: 34px 40px;'):
+                ui.label('Nothing was recorded on this inspection.').style(
+                    'font-size: .84rem; color: var(--text-muted);')
+        return
+
+    by_end = {}
+    for part in parts_shown:
+        by_end.setdefault(part.component or 'Other', []).append(part)
+
+    made = []
+    for title, keys in END_TABS:
+        parts = [p for key in keys for p in by_end.get(key, [])]
+        if parts:
+            made.append((title, parts))
+    spare = [p for end, parts in by_end.items() for p in parts
+             if not any(end in keys for _t, keys in END_TABS)]
+    if spare:
+        made.append(('Other', spare))
+    if not made:
+        return
+
+    # Tabs drawn here rather than with Quasar's tab panels. A q-tab-panels
+    # inside a scroll area sizes itself to nothing without an explicit height,
+    # so every panel measured nought by nought and the whole form -- three
+    # ends, every component, every reading -- was on the page and invisible.
+    # An annual is the one that reads its own way. A major and an ad hoc
+    # record the same things in the same shape, and so does anything Merit
+    # adds later, so the test is "not an annual" rather than a list of the
+    # kinds that happen to exist today.
+    major = not is_annual(held.type)
+    held_tab = {'end': made[0][0]}
+    strip = ui.element('div').classes('rec-tabs w-full')
+    body = ui.element('div').classes('rec-body w-full')
+
+    def show(name: str):
+        held_tab['end'] = name
+        strip.clear()
+        with strip:
+            for title, parts in made:
+                _end_tab(title, parts, title == name, show)
+        body.clear()
+        with body:
+            for part in sorted(dict(made)[name], key=lambda p: -(p.grade or 0)):
+                _component_card(part, api, major)
+        ui.run_javascript('RecStrips.sweep()')
+
+    show(made[0][0])
+
+
+def _end_tab(title: str, parts, on: bool, pick):
+    """One end of the riser, carrying the worst grade recorded on it."""
+    worst = max((p.grade or 0) for p in parts) if parts else 0
+    tab = ui.element('div').classes(f'rec-tab{" on" if on else ""}')
+    with tab:
+        ui.label(title)
+        grade_chip(worst)
+    tab.on('click', lambda _e, name=title: pick(name))
+
+
+AFTER_REPAIR = ('postRepairReading', 'postRepairSurfaceFinish',
+                'postRepairCondition', 'postRemovedReading', 'repairNotes')
+
+
+def _was_repaired(part) -> bool:
+    return bool(part.recorded.get('repairPerformed'))
+
+
+def _worth_showing(value) -> bool:
+    """
+    Whether a recorded value says anything.
+
+    Merit fills an unused block with zeros and nulls rather than leaving it
+    out, so "has a value" and "has something to say" are different questions.
+    A bore reading of 0.000 across every zone is the first, not the second.
+    """
+    if isinstance(value, dict):
+        # A grade, which Merit wraps as {"id": ...}. Nought is a grade here,
+        # not an absence: it means the inspector could not get to it, which is
+        # a finding about the joint. Judged on whether Merit put anything in
+        # the wrapper at all, so {"id": null} is still nothing.
+        if set(value) == {'id'}:
+            return value['id'] is not None and str(value['id']).strip() != ''
+        return any(_worth_showing(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_worth_showing(v) for v in value)
+    if value in (None, '', False):
+        return False
+    text = str(value).strip()
+    if not text:
+        return False
+    try:
+        return float(text) != 0.0
+    except ValueError:
+        return True
+
+
+def _shown_readings(part) -> dict:
+    """
+    Every reading on one component that is worth putting on the page.
+
+    Two things are dropped: anything empty, and -- when no repair was done --
+    the whole "after repair" family, which Merit sends as zeros regardless.
+    """
+    keep = {}
+    repaired = _was_repaired(part)
+    for key, value in (part.recorded or {}).items():
+        if key in ('repairPerformed',):
+            continue
+        if not repaired and key in AFTER_REPAIR:
+            continue
+        if _worth_showing(value):
+            keep[key] = value
+    return keep
+
+
+def _has_anything(part) -> bool:
+    """
+    Whether a component was inspected at all.
+
+    Merit lists every component a joint could have, so a report carries
+    entries like NDT with no grade, no note, no photograph and no reading.
+    An empty row is not a finding, and printing one is how a form ends up
+    looking padded.
+    """
+    return bool(part.was_graded or (part.notes or '').strip()
+                or part.photographs or _shown_readings(part))
+
+
+def worst_of(held):
+    """The worst grade on the inspection, and what carries it."""
+    graded = [p for p in held.sub_components if p.was_graded]
+    if not graded:
+        return None, []
+    worst = max((p.grade or 0) for p in graded)
+    if not worst:
+        return None, []
+    return worst, [p for p in graded if (p.grade or 0) == worst]
+
+
+MEASURE_TABLES = (
+    ('Seal dimensions, inches', ('Inner seal', 'Outer seal'),
+     ('Depth', 'Width'),
+     {'Inner seal': {'Depth': 'innerSealDepth', 'Width': 'innerSealWidth'},
+      'Outer seal': {'Depth': 'outerSealDepth', 'Width': 'outerSealWidth'}}),
+    ('Third seal, inches', ('Inner', 'Outer'), ('Reading 1', 'Reading 2'),
+     {'Inner': {'Reading 1': 'innerThirdSeal1',
+                'Reading 2': 'innerThirdSeal2'},
+      'Outer': {'Reading 1': 'outerThirdSeal1',
+                'Reading 2': 'outerThirdSeal2'}}),
+)
+
+SEAL_GROOVE = (
+    ('Primary', 'innerSealDepth', 'innerSealWidth'),
+    ('Secondary', 'outerSealDepth', 'outerSealWidth'),
+    ('Tertiary 1', 'innerThirdSeal1', 'outerThirdSeal1'),
+    ('Tertiary 2', 'innerThirdSeal2', 'outerThirdSeal2'),
+)
+
+BLOCK_ORDER = {
+    False: ('preRepair', 'preRepairSurfaceFinish', 'preRepairReading'),
+    True: ('preRepairSurfaceFinish', 'preRepairReading', 'preRepair'),
+}
+
+
+def _in_order(keys, major: bool):
+    """The reading blocks, in the order this kind of inspection reads them."""
+    wanted = BLOCK_ORDER[bool(major)]
+    ranked = sorted(keys, key=lambda k: (wanted.index(k) if k in wanted
+                                         else len(wanted)))
+    return ranked
+
+
+SPLIT_MATRICES = ('preRepairSurfaceFinish', 'postRepairSurfaceFinish')
+
+MAJOR_WORDS = {
+    'preRepairReading': 'Wall ID Dimensions',
+    'pitting': 'Seal groove',
+    'scoring': 'Through bore',
+}
+
+
+def _field_words(key: str, major: bool = False) -> str:
+    """What to call one of Merit's fields, given which job this was."""
+    if major and key in MAJOR_WORDS:
+        return MAJOR_WORDS[key]
+    return _words_for(key)
+
+
+def part_anchor(name) -> str:
+    """
+    A name a component's section can be reached by.
+
+    So the drawing can open a record at the part somebody clicked rather
+    than at the top of a page of eight of them.
+    """
+    plain = re.sub(r'[^a-z0-9]+', '-', str(name or '').lower()).strip('-')
+    return f'rec-part-{plain or "unnamed"}'
+
+
+def _component_card(part, api, major: bool = False):
+    """
+    One sub-component, laid out as a page of a report.
+
+    The photographs come first. They are the evidence for the grade in the
+    heading, and they used to sit underneath four tables of readings where
+    nobody scrolled to them. Then the inspector's note, then the numbers.
+    """
+    measured = _shown_readings(part)
+    tint = (CONDITION_COLOURS.get(part.grade, palette.FAINT)
+            if part.was_graded and part.grade else palette.CONDITION_UNKNOWN)
+
+    with ui.element('section').classes('rec-part w-full').props(
+            f'id="{part_anchor(part.name)}"'):
+        # Emitted whole. `ui.html` wraps whatever it is given in a div of
+        # its own, and a block-level div between the flex row and the
+        # heading took a line to itself, dropping the condition word onto
+        # the next one.
+        word = (condition_words(part.grade) or 'Access not permitted'
+                if part.was_graded else '')
+        ui.html(
+            f'<div class="rec-part-head">'
+            f'{grade_chip_html(part.grade if part.was_graded else None, big=True)}'
+            f'<h2 class="rec-part-name">{html.escape(part.name or "")}</h2>'
+            + (f'<span class="rec-word" style="color:{tint}">'
+               f'{html.escape(word)}</span>' if word else '')
+            + '</div>').classes('w-full')
+
+        if part.photographs and api is not None:
+            holder = ui.element('div').classes('w-full')
+            step_task(_fill_gallery(holder, part, api))
+
+        if part.notes:
+            ui.label(part.notes.strip()).classes('rec-notes')
+
+        _component_readings(part, measured, major)
+
+
+def _component_readings(part, measured, major: bool = False):
+    """Every reading, one table under another, in the order they were taken."""
+    if not measured:
+        return
+
+    matrices = {k: v for k, v in measured.items() if _is_matrix(v)}
+    rows = {k: v for k, v in measured.items()
+            if not _is_matrix(v) and isinstance(v, dict)}
+    plain = {k: v for k, v in measured.items() if not isinstance(v, dict)}
+
+    repaired = _was_repaired(part)
+
+    # One pass over both shapes, in one order. Drawn as two loops -- every
+    # matrix, then every single row -- the order was decided by which shape
+    # Merit happened to store a block in, so the wall could never come before
+    # the surface finish found on it however BLOCK_ORDER was written.
+    blocks = {**matrices, **rows}
+    for key in _in_order(blocks, major):
+        value = blocks[key]
+        if key in rows:
+            _one_row(_reading_title(key, repaired, major), value)
+        # Split where a major asks for it, and wherever the rows were graded
+        # over different zones -- merging those puts every value under a zone
+        # it was not measured in, whichever job it was.
+        elif (major and key in SPLIT_MATRICES) or _ragged(value):
+            _split_matrix(value, major)
+        else:
+            _matrix(_reading_title(key, repaired, major), value)
+    used = _seal_groove(plain) if major else _measure_tables(plain)
+    left = {k: v for k, v in plain.items() if k not in used}
+    if left:
+        _plain_fields(left)
+
+
+def _ragged(data: dict) -> bool:
+    """
+    Whether the rows of a matrix are measured over different columns.
+
+    Two rows graded over A, B, C1, C2 and A, B1, B2, C are not two rows of one
+    table. Merged, every value lands under a column it was not measured in and
+    the table gains three empty ones.
+    """
+    seen = [tuple(row) for row in data.values() if isinstance(row, dict)]
+    return len(set(seen)) > 1
+
+
+def _split_matrix(data: dict, major: bool = False):
+    """One table per row, each over its own columns."""
+    for name, row in data.items():
+        if not isinstance(row, dict):
+            continue
+        columns = [key for key in row if _has_value(row.get(key))]
+        if not columns:
+            continue
+        _table(_field_words(name, major), 'Zone', columns,
+               [('Surface finish', [_cell_value(row.get(c)) for c in columns])])
+
+
+def _measure_tables(plain: dict) -> set:
+    """
+    The seal readings as an annual records them, in Merit's own words.
+
+    Returns the fields it used, so anything left over is still shown rather
+    than quietly dropped for not being on the list.
+    """
+    used = set()
+    for title, row_names, columns, layout in MEASURE_TABLES:
+        rows = [name for name in row_names
+                if any(layout[name].get(c) in plain for c in columns)]
+        if not rows:
+            continue
+        body = []
+        for name in rows:
+            values = []
+            for column in columns:
+                field = layout[name].get(column)
+                used.add(field)
+                values.append(plain.get(field))
+            body.append((name, values))
+        _table(title, 'Seal', columns, body, pad=False)
+    return used
+
+
+def _seal_groove(plain: dict) -> set:
+    """
+    Every seal groove on the connector, in one table.
+
+    Returns the fields it used, so anything Merit sends that is not a groove
+    is still shown rather than quietly dropped for not being on the list.
+    """
+    used = set()
+    body = []
+    for name, at_0, at_90 in SEAL_GROOVE:
+        used.update((at_0, at_90))
+        if _has_value(plain.get(at_0)) or _has_value(plain.get(at_90)):
+            body.append((name, [plain.get(at_0), plain.get(at_90)]))
+    if body:
+        _table('Seal groove ID, inches', 'Groove',
+               ['At 0 deg', 'At 90 deg'], body, pad=False)
+    return used
+
+
+async def _fill_gallery(holder, part, api):
+    """Photographs arrive after the window, so the window never waits."""
+    try:
+        with holder:
+            holder.clear()
+            await photo_gallery(part, api)
+    except Exception as exc:
+        logger.error(f"Could not show photographs: {exc}")
+
+
+def _cell_value(value):
+    """A grade object, a reading, or nothing."""
+    if isinstance(value, dict):
+        held = value.get('id')
+        return None if isinstance(held, dict) else held
+    return value
+
+
+def _has_value(value) -> bool:
+    if value is None or value == '' or value is False:
+        return value is False
+    if isinstance(value, dict):
+        return any(_has_value(v) for v in value.values())
+    if isinstance(value, list):
+        return bool(value)
+    return True
+
+
+def _is_matrix(value) -> bool:
+    return (isinstance(value, dict)
+            and any(isinstance(v, dict) and
+                    any(not isinstance(x, dict) or 'id' in x
+                        for x in v.values())
+                    for v in value.values())
+            and all(isinstance(v, dict) for v in value.values())
+            and any(len(v) > 1 for v in value.values() if isinstance(v, dict)))
+
+
+ZONE_COLUMNS = 4
+
+
+PASS_FAIL = {'lP': ('Passed', 'Failed')}
+
+FAILED = ('Failed',)
+
+
+def _plain_words(key: str, value) -> str:
+    if isinstance(value, bool):
+        passed, failed = PASS_FAIL.get(key, ('Yes', 'No'))
+        return passed if value else failed
+    return str(value)
+
+
+def _reading_title(key: str, repaired: bool, major: bool = False) -> str:
+    """
+    What to head a block of readings with.
+
+    Merit names every field "pre repair", so a joint that was never repaired
+    still had "Dimensions, before repair" over the only dimensions there are.
+    The qualifier only tells you anything when there is a second set to tell
+    it apart from.
+    """
+    words = _field_words(key, major)
+    if not repaired and words.endswith(', before repair'):
+        return words[:-len(', before repair')]
+    return words
+
+
+def _matrix(title: str, data: dict):
+    """A grid of readings: rows are what was measured, columns are the zones."""
+    rows = {k: v for k, v in data.items() if isinstance(v, dict)}
+    columns = []
+    for row in rows.values():
+        for key in row:
+            if key not in columns:
+                columns.append(key)
+    if not columns:
+        return
+    _table(title, 'Zone', columns,
+           [(_words_for(name), [_cell_value(row.get(c)) for c in columns])
+            for name, row in rows.items()])
+
+
+def _one_row(title: str, data: dict):
+    """A single line of readings, zone by zone."""
+    columns = [k for k in data if _has_value(data.get(k))]
+    if not columns:
+        return
+    _table(title, 'Zone', columns,
+           [('Wall', [_cell_value(data.get(c)) for c in columns])])
+
+
+def _table(title: str, corner: str, columns, rows, pad: bool = True):
+    """
+    One block of readings, ruled the way the design rules them.
+
+    Emitted as one piece of markup rather than as nested `ui.element` calls.
+    A table is the one structure where that matters: NiceGUI wraps each child
+    in a div of its own, and a div between a `tr` and its `td` is markup the
+    browser throws away, taking the row with it.
+    """
+    columns = list(columns)
+    if pad:
+        while len(columns) < ZONE_COLUMNS:
+            columns.append('')
+
+    head = ''.join(f'<th>{html.escape(str(c))}</th>' for c in columns)
+    body = []
+    for name, values in rows:
+        values = list(values)
+        if pad:
+            while len(values) < len(columns):
+                values.append(None)
+        cells = ''.join(f'<td>{_reading_html(v)}</td>' for v in values)
+        body.append(f'<tr><td>{html.escape(str(name))}</td>{cells}</tr>')
+
+    ui.html(
+        f'<div class="rec-block">'
+        f'<p class="rec-block-title">{html.escape(title)}</p>'
+        f'<table class="rec-table">'
+        f'<thead><tr><th>{html.escape(corner)}</th>{head}</tr></thead>'
+        f'<tbody>{"".join(body)}</tbody>'
+        f'</table></div>').classes('w-full')
+
+
+def _plain_fields(fields: dict):
+    """Whatever is left: a test that passed, a part number, a date."""
+    _table('Also recorded', 'Reading', ['Value'],
+           [(_words_for(key), [_plain_words(key, value)])
+            for key, value in fields.items()], pad=False)
+
+
+def _reading_html(value) -> str:
+    """
+    A grade shows as its badge; a dimension shows as a number.
+
+    Merit puts both in the same shape, so which it is has to be judged from
+    the value: a single digit inside the condition scale is a grade, anything
+    else is a reading.
+    """
+    if value in (None, ''):
+        return '<span class="rec-absent">-</span>'
+    text = str(value)
+    if (text.isdigit() and len(text) == 1
+            and int(text) in CONDITION_COLOURS):
+        return f'<span class="gr g{int(text)}">{text}</span>'
+    if text in FAILED:
+        return f'<span class="rec-fail">{html.escape(text)}</span>'
+    return f'<span class="rec-reading">{html.escape(text)}</span>'
+
+_RECORD_STYLE = """
+<style>
+.rec {
+  --rec-hair:    #f1f3f5;   /* between table rows */
+  --rec-rule:    #eef0f3;   /* between components */
+  --rec-edge:    #cfd4da;   /* table head, buttons */
+  --rec-inset:   #fafbfc;   /* badge and photo grounds */
+  --rec-prose:   #3d4753;   /* the inspector's own words */
+  --rec-absent:  #c3c9d1;   /* a zone with no reading */
+  --rec-deep:    #16283f;   /* the accent, pressed */
+  /* One step between the three lines of the header, so the eyebrow, the
+     joint number and the overall condition are evenly spaced. They were 9px
+     and 16px, which is the design's two separate numbers rather than one
+     rhythm, and the middle line looked pushed towards the top one. */
+  --rec-step:    12px;
+}
+
+/* Quasar styles h1 and h2 as display type: its h2 carries a 60px line
+   height and its h1 more still. Setting a font-size on a heading and no line
+   height leaves that inherited, so "Choke Line" sat in a box sixty pixels
+   tall and the header's lines were pushed apart by an invisible one. Reset
+   here, then set deliberately below. */
+/* `:where()` carries no specificity at all, so this is a floor that any
+   class below can stand on. Written as `.rec h1` it was a class plus an
+   element -- which outranks a bare class -- and this reset beat the very
+   rules it was meant to clear the way for: the title rendered at weight 400
+   instead of 650 and lost its top margin. */
+:where(.rec) :where(h1, h2, h3) {
+  line-height: 1.3; letter-spacing: normal; margin: 0; font-weight: inherit;
+}
+
+/* -- the window ------------------------------------------------------- */
+.rec-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 10px 30px 10px 40px;
+  border-bottom: 1px solid var(--border); background: var(--surface-sunken);
+}
+.rec-kind {
+  font-size: .75rem; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.rec-shut {
+  width: 28px; height: 28px; display: flex; align-items: center;
+  justify-content: center; border: 0; border-radius: 6px; background: none;
+  color: var(--text-muted); font-size: 1.1rem; line-height: 1;
+  cursor: pointer; font-family: inherit;
+}
+.rec-shut:hover { background: #e6e9ed; color: var(--text); }
+
+/* -- who, what, when --------------------------------------------------- */
+.rec-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 48px; flex-wrap: wrap; padding: 26px 40px 24px;
+  border-bottom: 1px solid var(--border);
+}
+/* The left column keeps its own rhythm -- one --rec-step between each of its
+   three lines. Spreading it to fill the height as well pulled those apart by
+   different amounts and undid the even spacing it was given. Only the facts
+   on the right are spread. */
+.rec-eyebrow { display: flex; align-items: center; gap: 10px; }
+.rec-label {
+  font-size: .62rem; font-weight: 650; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-faint);
+}
+.rec-split { width: 1px; height: 11px; background: var(--border); }
+.rec-title {
+  display: flex; align-items: baseline; gap: 13px; flex-wrap: wrap;
+  font-size: 1.5rem; font-weight: 650; letter-spacing: -.02em;
+  line-height: 1.2; margin: var(--rec-step) 0 0;
+}
+.rec-serial {
+  font-size: .82rem; font-weight: 400; color: var(--text-faint);
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0;
+}
+/* Centred, not on the baseline: this is a pill beside its own wording
+   rather than two runs of text, and a pill hung off a baseline sits high. */
+.rec-overall {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: var(--rec-step);
+}
+/* One grid for the whole block, not one per row. A grid per row sizes its
+   own first column to its own label, so INSPECTOR, APPROVED BY, DATED and
+   RIG each set their own indent and the values landed on four different
+   left edges. `display: contents` puts every label and value into the one
+   grid, so the column is a column. */
+/* Four rows of facts against three lines of heading. Stretched to the same
+   height and spread, the last fact sat below the last line; left at their
+   natural heights it sat below it too, because four rows of anything are
+   taller than three. So the rows are closed up until the block ends where
+   the heading does. */
+.rec-facts {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 20px;
+  align-items: baseline; min-width: 240px;
+}
+.rec-fact { display: contents; }
+.rec-fact-v { font-size: .84rem; text-align: right; }
+
+/* -- one end at a time -------------------------------------------------- */
+.rec-tabs {
+  display: flex; justify-content: center; gap: 8px; padding: 0 40px;
+  border-bottom: 1px solid var(--border); flex-wrap: wrap;
+}
+.rec-tab {
+  display: flex; align-items: center; gap: 9px; padding: 12px 16px;
+  cursor: pointer; border: 0; background: none; font-family: inherit;
+  font-size: .84rem; white-space: nowrap; color: var(--text-muted);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.rec-tab:hover { color: var(--text); }
+.rec-tab.on {
+  color: var(--accent); font-weight: 620; border-bottom-color: var(--accent);
+}
+
+.rec-body { max-height: 74vh; overflow-y: auto; background: var(--surface); }
+.rec-part { padding: 28px 40px 32px; border-bottom: 1px solid var(--rec-rule); }
+.rec-part:last-child { border-bottom: 0; }
+/* Aligned on the baseline, not on the centre of each box. The name is set
+   at 16px and the condition word at 12.5px, so centring their boxes left the
+   two pieces of text sitting two and a half pixels apart -- close enough to
+   look like a mistake rather than a choice. The badge is nudged back down by
+   its own rule below, since its baseline is the digit inside a bordered box
+   and would otherwise ride high. */
+.rec-part-head {
+  display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+}
+.rec-part-head > .gr { align-self: center; }
+.rec-part-name {
+  font-size: 1rem; font-weight: 620; letter-spacing: -.006em;
+  line-height: 1.35; margin: 0; white-space: nowrap;
+}
+.rec-word { font-size: .78rem; font-weight: 560; }
+.rec-notes {
+  font-size: .84rem; line-height: 1.7; color: var(--rec-prose);
+  white-space: pre-line; margin: 20px 0 0; max-width: 82ch;
+}
+
+/* -- photographs -------------------------------------------------------- */
+.rec-shots { position: relative; margin-top: 20px; }
+/* Four photographs fill the width exactly, with the fifth beginning off the
+   edge rather than showing a sliver -- a part-photograph reads as a layout
+   that did not quite fit. Sized off the strip rather than fixed in pixels,
+   so the window can be made wider or narrower without this having to be
+   worked out again. */
+.rec-strip {
+  --across: 4; --shot-gap: 10px;
+  display: flex; gap: var(--shot-gap); overflow-x: auto;
+  scroll-behavior: smooth; padding-bottom: 6px;
+}
+.rec-strip::-webkit-scrollbar { height: 8px; }
+.rec-strip::-webkit-scrollbar-thumb { background: #d6dae0; border-radius: 4px; }
+.rec-strip::-webkit-scrollbar-track { background: transparent; }
+.rec-shot {
+  margin: 0;
+  flex: 0 0 calc((100% - (var(--across) - 1) * var(--shot-gap))
+                 / var(--across));
+}
+.rec-shot img, .rec-shot .rec-blank {
+  width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--rec-inset); cursor: zoom-in;
+}
+.rec-shot .rec-blank { animation: rec-pulse 1.1s ease-in-out infinite; }
+@keyframes rec-pulse { 0%, 100% { opacity: .5 } 50% { opacity: .85 } }
+.rec-cap {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .66rem; color: var(--text-faint); margin-top: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Only shown once a strip is measured to be wider than its window, so the
+   controls do not appear beside two photographs that already fit. */
+.rec-arrows {
+  position: absolute; top: 0; right: 0; display: none; gap: 6px;
+  transform: translateY(-34px);
+}
+.rec-shots.spills .rec-arrows { display: flex; }
+.rec-arrow {
+  width: 28px; height: 28px; display: flex; align-items: center;
+  justify-content: center; border: 1px solid var(--rec-edge);
+  border-radius: 6px; background: var(--surface); color: var(--text-muted);
+  font-family: inherit; font-size: .8rem; cursor: pointer;
+}
+.rec-arrow:hover { background: var(--surface-sunken); color: var(--text); }
+
+/* -- readings ----------------------------------------------------------- */
+.rec-block { margin-top: 24px; }
+.rec-block-title {
+  font-size: .63rem; font-weight: 650; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-faint); margin: 0 0 8px;
+}
+.rec-table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.rec-table th {
+  border-bottom: 1px solid var(--rec-edge); padding: 0 10px 7px;
+  text-align: center; font-size: .63rem; font-weight: 650;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint);
+}
+.rec-table th:first-child {
+  width: 28%; padding-left: 0; padding-right: 10px; text-align: left;
+}
+.rec-table td {
+  border-bottom: 1px solid var(--rec-hair); padding: 8px 10px;
+  text-align: center;
+}
+.rec-table td:first-child {
+  padding-left: 0; text-align: left; font-size: .79rem;
+  color: var(--text-muted);
+}
+.rec-table tr:last-child td { border-bottom: 0; }
+.rec-reading {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .78rem; font-variant-numeric: tabular-nums;
+}
+
+/* -- a grade ------------------------------------------------------------ */
+/* Filled only at 4 and 5. Below that the numeral carries a rule, which is
+   what `ui/theme.py` means by a status colour used "only where a state
+   genuinely needs distinguishing, never as decoration". */
+.gr {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 6px; font-weight: 650; font-variant-numeric: tabular-nums;
+  border-radius: 4px; min-width: 25px; height: 25px; font-size: .79rem;
+}
+/* Namespaced, every one of them. `lg` and `none` read as ours until you
+   notice Quasar ships `.lg` as a responsive breakpoint class inside a media
+   query: it resolved to `display: none`, so the large badge -- the grade
+   before each component name, and the overall condition in the header --
+   was on the page and invisible. */
+.gr.gr-big { min-width: 27px; height: 27px; font-size: .83rem; }
+.gr.gr-absent { background: transparent; border: 0; color: var(--rec-absent); }
+.rec-absent { font-size: .79rem; color: var(--rec-absent); }
+.rec-fail { font-size: .79rem; font-weight: 620; color: /* FAIL */; }
+/* GRADES */
+
+/* -- an assessment ------------------------------------------------------ */
+/* An inspection is a wall of readings and reads as a table; an assessment is
+   a handful of decisions and reads as a page. Same frame, same type, same
+   grades -- different furniture. */
+.rec-sec { padding: 26px 40px 28px; border-bottom: 1px solid var(--rec-rule); }
+.rec-sec:last-child { border-bottom: 0; }
+/* The component somebody came for. Named for a moment so the eye lands on
+   it, then let go: a permanent mark would still be there next time the
+   window is opened for a different reason. */
+/* The parts of the big flange, as things to click. Drawn last so they sit
+   over the picture, and transparent so they change nothing about it. */
+.pf-hit { cursor: pointer; }
+.pf-hit:hover { fill: rgba(31, 58, 95, .10); }
+.rec-part-came-for {
+  animation: rec-came-for 2.4s ease-out 1;
+  scroll-margin-top: 12px;
+}
+/* A table row paints nothing of its own, so the mark has to go on the
+   cells. */
+tr.rec-part-came-for td { animation: rec-came-for 2.4s ease-out 1; }
+/* Kept beside the class it turns off, rather than in the page's own sheet:
+   every rule there is namespaced .ws- and a .rec- selector among them is a
+   rule living in the wrong file. */
+@media (prefers-reduced-motion: reduce) {
+  .rec-part-came-for, tr.rec-part-came-for td { animation: none; }
+}
+@keyframes rec-came-for {
+  0%, 55% { background: #fdf6e8; }
+  100% { background: transparent; }
+}
+
+/* the one date the whole record is about */
+.rec-due { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.rec-due-date {
+  font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.rec-due-kind { font-size: .84rem; color: var(--text-muted); }
+
+/* the dates around it */
+.rec-cycle {
+  display: grid; gap: 18px 34px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.rec-cycle-v {
+  font-size: .95rem; font-weight: 620; font-variant-numeric: tabular-nums;
+}
+.rec-cycle-k { font-size: .72rem; color: var(--text-faint); margin-top: 3px; }
+.rec-drive { font-size: .78rem; color: var(--text-muted); margin-top: 18px; }
+
+.rec-groups { display: flex; gap: 36px; flex-wrap: wrap; }
+.rec-group { display: flex; align-items: center; gap: 10px; }
+.rec-group-k { font-size: .82rem; color: var(--text-muted); }
+
+/* Remaining life. Short life is the figure the whole interval turns on, so
+   it is stated in the critical colour as text -- never as a fill, which is
+   what the theme reserves for a grade that needs distinguishing. */
+.rec-life {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .79rem; font-variant-numeric: tabular-nums;
+}
+.rec-life.short { font-weight: 600; }
+.rec-life.unscanned {
+  font-family: inherit; font-size: .79rem; color: var(--text-faint);
+}
+.rec-footnote {
+  font-size: .72rem; color: var(--text-faint); margin-top: 12px;
+}
+
+/* a wider first column than a zone table wants, and the life on the right */
+.rec-table.elements th:first-child { width: 40%; }
+.rec-table.elements th:last-child, .rec-table.elements td:last-child {
+  text-align: right; padding-right: 0; padding-left: 10px;
+}
+
+/* sent back to the assessor */
+.rec-sent-back { display: flex; align-items: baseline; gap: 10px;
+  flex-wrap: wrap; }
+.rec-sent-back-why {
+  font-size: .63rem; font-weight: 650; letter-spacing: .08em;
+  text-transform: uppercase; margin: 0;
+}
+.rec-sent-back-who { font-size: .72rem; color: var(--text-faint); }
+.rec-sent-back-note {
+  font-size: .84rem; line-height: 1.7; color: var(--rec-prose);
+  white-space: pre-line; margin: 12px 0 0; max-width: 82ch;
+  padding-left: 15px;
+}
+.rec-link {
+  font-size: .78rem; color: var(--accent); text-decoration: none;
+  cursor: pointer;
+}
+.rec-link:hover { color: var(--rec-deep); text-decoration: underline;
+  text-underline-offset: 3px; }
+
+/* -- the foot ----------------------------------------------------------- */
+.rec-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 16px; padding: 13px 40px; border-top: 1px solid var(--border);
+  background: var(--surface-sunken); flex-wrap: wrap;
+}
+.rec-hint { font-size: .72rem; color: var(--text-faint); }
+.rec-btn {
+  padding: 0 15px; height: 32px; border: 1px solid var(--rec-edge);
+  border-radius: 6px; background: var(--surface); color: var(--text-muted);
+  font-family: inherit; font-size: .82rem; cursor: pointer;
+}
+.rec-btn:hover { background: #eef0f3; color: var(--text); }
+.rec-btn.go {
+  border-color: var(--accent); background: var(--accent); color: #fff;
+  font-weight: 500;
+}
+.rec-btn.go:hover { background: var(--rec-deep); }
+</style>
+<script>
+/* A photograph strip shows its arrows only when it has something to scroll
+   to. Measured from the strip rather than counted from the photographs: four
+   narrow ones fit where three wide ones do not, and the window is resizable. */
+window.RecStrips = (function () {
+  function measure(strip) {
+    var shots = strip.closest('.rec-shots');
+    if (!shots) return;
+    shots.classList.toggle('spills', strip.scrollWidth > strip.clientWidth + 1);
+  }
+  function sweep() {
+    document.querySelectorAll('.rec-strip').forEach(function (strip) {
+      measure(strip);
+      if (strip.dataset.watched) return;
+      strip.dataset.watched = '1';
+      if (window.ResizeObserver) {
+        new ResizeObserver(function () { measure(strip); }).observe(strip);
+      }
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var arrow = e.target.closest('.rec-arrow');
+    if (!arrow) return;
+    var strip = arrow.closest('.rec-shots').querySelector('.rec-strip');
+    if (strip) {
+      strip.scrollBy({ left: (arrow.dataset.dir === 'back' ? -1 : 1)
+                             * strip.clientWidth * 0.8, behavior: 'smooth' });
+    }
+  });
+  window.addEventListener('resize', sweep);
+  return { sweep: sweep };
+})();
+</script>
+"""
+
+
+
+CSS = (_RECORD_STYLE
+       .replace('/* GRADES */', grade_rules())
+       .replace('/* FAIL */', CONDITION_COLOURS.get(5, palette.CONDITION[5])))

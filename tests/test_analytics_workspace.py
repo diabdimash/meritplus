@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from features.analytics import stages, workspace
+from ui import inspection_form
 from features.analytics.workspace import (common as ws_common, controls as ws_controls, fleet as ws_fleet, frame as ws_frame, panels as ws_panels, rail as ws_rail, strip as ws_strip)
 
 
@@ -1111,8 +1112,8 @@ def test_every_part_of_the_drawing_can_be_clicked():
         'a quote inside the handler closes the attribute early'
     # and every line has a name the record can be opened at
     for _label, part, _bore, _angle in AUX_LINES:
-        assert record_view.part_anchor(part).startswith('rec-part-')
-    assert record_view.part_anchor('Main Tube') == 'rec-part-main-tube'
+        assert inspection_form.part_anchor(part).startswith('rec-part-')
+    assert inspection_form.part_anchor('Main Tube') == 'rec-part-main-tube'
 
 
 # -- how the page behaves while it is working, and when it fails -----------
