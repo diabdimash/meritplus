@@ -192,7 +192,8 @@ def _words_for(key: str) -> str:
     return spaced[:1].upper() + spaced[1:].lower()
 
 
-def inspection_page(held, api, side: str = '', plan=None):
+def inspection_page(held, api, side: str = '', plan=None, twins=None,
+                    pair_said=('earlier', 'this visit')):
     """
     What the inspector recorded, one end at a time, in as much depth as asked.
 
@@ -277,7 +278,9 @@ def inspection_page(held, api, side: str = '', plan=None):
                     if part is None:
                         _absent_card(shown, index)
                     else:
-                        _component_card(part, api, major, index)
+                        _component_card(part, api, major, index,
+                                        twin=(twins or {}).get(key),
+                                        side=side, pair_said=pair_said)
             else:
                 for part in sorted(here, key=lambda p: -(p.grade or 0)):
                     _component_card(part, api, major)
@@ -463,7 +466,9 @@ def _absent_card(shown: str, index: int):
                 '</span></div>').classes('w-full')
 
 
-def _component_card(part, api, major: bool = False, index=None):
+def _component_card(part, api, major: bool = False, index=None,
+                    twin=None, side: str = '',
+                    pair_said=('earlier', 'this visit')):
     """
     One sub-component, laid out as a page of a report.
 
@@ -496,7 +501,8 @@ def _component_card(part, api, major: bool = False, index=None):
 
         if part.photographs and api is not None:
             holder = ui.element('div').classes('w-full')
-            step_task(_fill_gallery(holder, part, api))
+            step_task(_fill_gallery(holder, part, api, twin, side,
+                                    pair_said))
 
         if part.notes:
             ui.label(part.notes.strip()).classes('rec-notes')
@@ -606,12 +612,14 @@ def _seal_groove(plain: dict) -> set:
     return used
 
 
-async def _fill_gallery(holder, part, api):
+async def _fill_gallery(holder, part, api, twin=None, side: str = '',
+                        pair_said=('earlier', 'this visit')):
     """Photographs arrive after the window, so the window never waits."""
     try:
         with holder:
             holder.clear()
-            await photo_gallery(part, api)
+            await photo_gallery(part, api, twin=twin, side=side,
+                                said=pair_said)
     except Exception as exc:
         logger.error(f"Could not show photographs: {exc}")
 
@@ -1422,16 +1430,31 @@ def paired_pages(newer, older, api, newer_facts: PaneFacts,
     photographs on one visit and none on the other is taller on one side.
     """
     plan = pair_plan(newer, older)
+    # Which part on the other visit answers which. Worked out once and
+    # handed to both panes, so a photograph can open beside the same part a
+    # year apart rather than beside whatever happens to be in that slot.
+    said = (older_facts.when or 'earlier', newer_facts.when or 'this visit')
+    mine = _by_plain(newer)
+    theirs = _by_plain(older)
     with ui.element('div').classes('rec-pair w-full'):
         with ui.element('div').classes('then').props('data-rec-pane=then'):
             pane_head(older_facts, False)
             if older is None:
                 _pane_trouble('That inspection could not be read.')
             else:
-                inspection_page(older, api, side='then', plan=plan)
+                inspection_page(older, api, side='then', plan=plan,
+                                twins=mine, pair_said=said)
         with ui.element('div').props('data-rec-pane=now'):
             pane_head(newer_facts, True)
-            inspection_page(newer, api, side='now', plan=plan)
+            inspection_page(newer, api, side='now', plan=plan,
+                            twins=theirs, pair_said=said)
+
+
+def _by_plain(inspection):
+    """An inspection's parts, keyed the way the plan keys them."""
+    if inspection is None:
+        return {}
+    return {plain(part.name): part for part in inspection.sub_components}
 
 
 def _pane_trouble(said: str):

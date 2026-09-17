@@ -180,7 +180,8 @@ async def photo_token(api, attachment: dict, thumb: bool = False
 _PHOTO_IDS: Dict[str, str] = {}
 
 
-async def photo_gallery(part, api):
+async def photo_gallery(part, api, twin=None, side: str = '',
+                        said=('earlier', 'this visit')):
     """
     Every photograph on one sub-component, in a strip that can be walked.
 
@@ -229,6 +230,18 @@ async def photo_gallery(part, api):
                 f'</figure>').style('display: contents;')
 
             async def open_it(_e, at=index, all=thumbs):
+                # In a pair, a photograph opens beside the same part on the
+                # other visit. That is the question being asked -- is this
+                # pit deeper than it was -- and closing one viewer to open
+                # the other answers it from memory.
+                if twin is not None:
+                    older = (part.photographs if side == 'then'
+                             else twin.photographs)
+                    newer = (twin.photographs if side == 'then'
+                             else part.photographs)
+                    await photo_compare(((said[0], older),
+                                         (said[1], newer)), api, at)
+                    return
                 await _photo_viewer(all, at, api)
 
             figure.on('click', open_it)
@@ -369,129 +382,300 @@ CSS = '''
 }
 </style>
 <script>
+/* One engine per stage, looked up by the suffix on its element ids.
+
+   It was a single closure over `pv-stage`, `pv-img` and `pv-level`, which
+   is all a viewer showing one photograph needs. Comparing two visits needs
+   two stages at once -- the same seal, a year apart, zoomed to the same
+   place -- and two of those cannot share one set of ids or one scale.
+
+   The names the single viewer calls still work: no suffix is the stage
+   called `pv-stage`, exactly as before. */
 window.PV = (function () {
-  var img, stage, level, scale = 1, fitScale = 1, x = 0, y = 0;
-  var dragging = false, lastX = 0, lastY = 0, moved = 0;
+  var held = {};
 
-  function parts() {
-    stage = document.getElementById('pv-stage');
-    img = document.getElementById('pv-img');
-    level = document.getElementById('pv-level');
-    return stage && img;
-  }
+  function make(suffix) {
+    var img, stage, level, scale = 1, fitScale = 1, x = 0, y = 0;
+    var dragging = false, lastX = 0, lastY = 0, moved = 0;
 
-  function apply() {
-    img.style.transform =
-      'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
-    if (level) {
-      var near = Math.abs(scale - fitScale) < fitScale * 0.005;
-      level.textContent = near ? 'Fit' : Math.round(scale * 100) + '%';
+    function parts() {
+      stage = document.getElementById('pv-stage' + suffix);
+      img = document.getElementById('pv-img' + suffix);
+      level = document.getElementById('pv-level' + suffix);
+      return stage && img;
     }
-  }
 
-  function fit() {
-    if (!parts() || !img.naturalWidth) return;
-    var box = stage.getBoundingClientRect();
-    fitScale = Math.min(box.width / img.naturalWidth,
-                        box.height / img.naturalHeight);
-    scale = fitScale;
-    x = (box.width - img.naturalWidth * scale) / 2;
-    y = (box.height - img.naturalHeight * scale) / 2;
-    apply();
-  }
+    function apply() {
+      img.style.transform =
+        'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+      if (level) {
+        var near = Math.abs(scale - fitScale) < fitScale * 0.005;
+        level.textContent = near ? 'Fit' : Math.round(scale * 100) + '%';
+      }
+    }
 
-  /* Zoom about one point, so what somebody is looking at stays under the
-     pointer. Zooming about the centre walks the detail off the screen and
-     then has to be chased with the scrollbars, which is what made the first
-     version of this useless for looking at a pit in a seal. */
-  function zoomAt(clientX, clientY, factor) {
-    if (!parts() || !img.naturalWidth) return;
-    var box = stage.getBoundingClientRect();
-    var px = clientX - box.left, py = clientY - box.top;
-    var next = Math.min(fitScale * 60, Math.max(fitScale * 0.4,
-                                                scale * factor));
-    x = px - (px - x) * (next / scale);
-    y = py - (py - y) * (next / scale);
-    scale = next;
-    apply();
-  }
-
-  function centre(factor) {
-    if (!parts()) return;
-    var box = stage.getBoundingClientRect();
-    zoomAt(box.left + box.width / 2, box.top + box.height / 2, factor);
-  }
-
-  function actual() {
-    if (!parts() || !img.naturalWidth) return;
-    var box = stage.getBoundingClientRect();
-    centre(1 / scale);
-  }
-
-  function mount() {
-    if (!parts() || stage.dataset.wired) return;
-    stage.dataset.wired = '1';
-
-    stage.addEventListener('wheel', function (e) {
-      e.preventDefault();
-      zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.18 : 1 / 1.18);
-    }, { passive: false });
-
-    stage.addEventListener('pointerdown', function (e) {
-      dragging = true; moved = 0;
-      lastX = e.clientX; lastY = e.clientY;
-      stage.classList.add('pv-dragging');
-      stage.setPointerCapture(e.pointerId);
-    });
-
-    stage.addEventListener('pointermove', function (e) {
-      if (!dragging) return;
-      var dx = e.clientX - lastX, dy = e.clientY - lastY;
-      moved += Math.abs(dx) + Math.abs(dy);
-      x += dx; y += dy;
-      lastX = e.clientX; lastY = e.clientY;
+    function fit() {
+      if (!parts() || !img.naturalWidth) return;
+      var box = stage.getBoundingClientRect();
+      fitScale = Math.min(box.width / img.naturalWidth,
+                          box.height / img.naturalHeight);
+      scale = fitScale;
+      x = (box.width - img.naturalWidth * scale) / 2;
+      y = (box.height - img.naturalHeight * scale) / 2;
       apply();
-    });
-
-    function release(e) {
-      if (!dragging) return;
-      dragging = false;
-      stage.classList.remove('pv-dragging');
-      try { stage.releasePointerCapture(e.pointerId); } catch (err) {}
     }
-    stage.addEventListener('pointerup', release);
-    stage.addEventListener('pointercancel', release);
 
-    /* A double-click goes in where it was aimed, and a second one comes back
-       out -- so a close look is two clicks in and one click back. */
-    stage.addEventListener('dblclick', function (e) {
-      if (scale > fitScale * 1.05) fit();
-      else zoomAt(e.clientX, e.clientY, 3);
-    });
+    /* Zoom about one point, so what somebody is looking at stays under the
+       pointer. Zooming about the centre walks the detail off the screen and
+       then has to be chased with the scrollbars, which is what made the
+       first version of this useless for looking at a pit in a seal. */
+    function zoomAt(clientX, clientY, factor) {
+      if (!parts() || !img.naturalWidth) return;
+      var box = stage.getBoundingClientRect();
+      var px = clientX - box.left, py = clientY - box.top;
+      var next = Math.min(fitScale * 60, Math.max(fitScale * 0.4,
+                                                  scale * factor));
+      x = px - (px - x) * (next / scale);
+      y = py - (py - y) * (next / scale);
+      scale = next;
+      apply();
+    }
 
-    img.addEventListener('load', function () {
-      stage.classList.remove('pv-busy');
-      fit();
-    });
+    function centre(factor) {
+      if (!parts()) return;
+      var box = stage.getBoundingClientRect();
+      zoomAt(box.left + box.width / 2, box.top + box.height / 2, factor);
+    }
 
-    window.addEventListener('resize', function () {
-      if (Math.abs(scale - fitScale) < fitScale * 0.005) fit();
+    function actual() {
+      if (!parts() || !img.naturalWidth) return;
+      centre(1 / scale);
+    }
+
+    function mount() {
+      if (!parts() || stage.dataset.wired) return;
+      stage.dataset.wired = '1';
+
+      stage.addEventListener('wheel', function (e) {
+        e.preventDefault();
+        zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.18 : 1 / 1.18);
+      }, { passive: false });
+
+      stage.addEventListener('pointerdown', function (e) {
+        dragging = true; moved = 0;
+        lastX = e.clientX; lastY = e.clientY;
+        stage.classList.add('pv-dragging');
+        stage.setPointerCapture(e.pointerId);
+      });
+
+      stage.addEventListener('pointermove', function (e) {
+        if (!dragging) return;
+        var dx = e.clientX - lastX, dy = e.clientY - lastY;
+        moved += Math.abs(dx) + Math.abs(dy);
+        x += dx; y += dy;
+        lastX = e.clientX; lastY = e.clientY;
+        apply();
+      });
+
+      function release(e) {
+        if (!dragging) return;
+        dragging = false;
+        stage.classList.remove('pv-dragging');
+        try { stage.releasePointerCapture(e.pointerId); } catch (err) {}
+      }
+      stage.addEventListener('pointerup', release);
+      stage.addEventListener('pointercancel', release);
+
+      /* A double-click goes in where it was aimed, and a second one comes
+         back out -- so a close look is two clicks in and one click back. */
+      stage.addEventListener('dblclick', function (e) {
+        if (scale > fitScale * 1.05) fit();
+        else zoomAt(e.clientX, e.clientY, 3);
+      });
+
+      img.addEventListener('load', function () {
+        stage.classList.remove('pv-busy');
+        fit();
+      });
+
+      window.addEventListener('resize', function () {
+        if (Math.abs(scale - fitScale) < fitScale * 0.005) fit();
+      });
+    }
+
+    return {
+      mount: mount,
+      show: function (src) { mount(); if (parts()) img.src = src; },
+      waiting: function () { mount(); if (parts()) {
+        stage.classList.add('pv-busy'); img.removeAttribute('src'); } },
+      failed: function () { mount(); if (parts()) {
+        stage.classList.remove('pv-busy'); } },
+      fit: fit,
+      actual: actual,
+      step: function (factor) { centre(factor); }
+    };
+  }
+
+  function of(suffix) {
+    suffix = suffix || '';
+    if (!held[suffix]) { held[suffix] = make(suffix); }
+    return held[suffix];
+  }
+
+  /* Every stage that is on the page. What the compare window's controls act
+     on: two visits of the same seal are worth looking at at one zoom, and
+     driving them apart is a thing somebody would have to keep undoing. */
+  function each(what, arg) {
+    var done = 0;
+    ['-a', '-b'].forEach(function (suffix) {
+      if (!document.getElementById('pv-stage' + suffix)) { return; }
+      done += 1;
+      of(suffix)[what](arg);
     });
+    if (!done) { of('')[what](arg); }
   }
 
   return {
-    mount: mount,
-    show: function (src) { mount(); if (parts()) img.src = src; },
-    waiting: function () { mount(); if (parts()) {
-      stage.classList.add('pv-busy'); img.removeAttribute('src'); } },
-    failed: function () { mount(); if (parts()) {
-      stage.classList.remove('pv-busy'); } },
-    fit: fit,
-    actual: actual,
-    step: function (factor) { centre(factor); }
+    of: of,
+    each: each,
+    mount: function (suffix) { of(suffix).mount(); },
+    show: function (src, suffix) { of(suffix).show(src); },
+    waiting: function (suffix) { of(suffix).waiting(); },
+    failed: function (suffix) { of(suffix).failed(); },
+    fit: function (suffix) { of(suffix).fit(); },
+    actual: function (suffix) { of(suffix).actual(); },
+    step: function (factor, suffix) { of(suffix).step(factor); }
   };
 })();
 </script>
 '''
 
 
+
+
+async def photo_compare(sides, api, at: int = 0):
+    """
+    The same part on two visits, side by side, at one zoom.
+
+    Two stages rather than one, because that is the whole question: is this
+    pit deeper than it was. The zoom controls drive both -- a seal a year
+    apart is worth looking at at one magnification, and driving the two
+    apart is a thing somebody would have to keep undoing -- while the
+    arrows are per side, because the photographs are not in correspondence.
+    Four shots of a box end and two of the same box end a year later are
+    not four pairs.
+
+    `sides` is two (label, thumbs) pairs, older first. A side with no
+    photographs says so rather than sitting empty: a part nobody
+    photographed on one visit is itself worth seeing.
+    """
+    (left_said, left), (right_said, right) = (
+        (one[0], list(one[1] or ())) for one in sides)
+    held = {'-a': min(at, max(len(left) - 1, 0)),
+            '-b': min(at, max(len(right) - 1, 0))}
+    shots = {'-a': left, '-b': right}
+    captions = {}
+    stages = {}
+
+    with ui.dialog().props('maximized') as dialog, ui.card().classes(
+            'p-0').style('background: #0d0f12; width: 100%;'):
+        with ui.column().classes('w-full gap-0').style('height: 100vh;'):
+            with ui.row().classes(
+                    'w-full items-center justify-between no-wrap').style(
+                    'padding: 9px 16px; flex: none;'
+                    'border-bottom: 1px solid rgba(255,255,255,.08);'):
+                ui.label('Both visits, one zoom').style(
+                    'font-size: .82rem; color: #e7eaee; font-weight: 560;')
+                with ui.row().classes('items-center gap-1 no-wrap').style(
+                        'flex: none;'):
+                    _dark_button('zoom_out', "PV.each('step', 1/1.4)",
+                                 'Zoom both out')
+                    ui.html('<span id="pv-level-a">Fit</span>').style(
+                        'font-size: .74rem; color: #9aa4ae; width: 52px;'
+                        'text-align: center; font-variant-numeric:'
+                        ' tabular-nums;')
+                    _dark_button('zoom_in', "PV.each('step', 1.4)",
+                                 'Zoom both in')
+                    _dark_button('fit_screen', "PV.each('fit')",
+                                 'Fit both to the window')
+                    _dark_button('crop_free', "PV.each('actual')",
+                                 'Both at actual size')
+                    _dark_button('close', None, 'Close',
+                                 on_click=dialog.close)
+
+            with ui.row().classes('w-full no-wrap').style(
+                    'flex: 1; min-height: 0; padding: 0;'):
+                for suffix, said in (('-a', left_said), ('-b', right_said)):
+                    with ui.column().classes('gap-0').style(
+                            'flex: 1; min-width: 0; height: 100%;'
+                            + ('border-right: 1px solid rgba(255,255,255,.08);'
+                               if suffix == '-a' else '')):
+                        with ui.row().classes(
+                                'w-full items-center no-wrap').style(
+                                'padding: 6px 10px; flex: none; gap: 6px;'):
+                            ui.label(said).style(
+                                'font-size: .72rem; font-weight: 650;'
+                                'letter-spacing: .04em; color: #9aa4ae;'
+                                'text-transform: uppercase; flex: none;')
+                            captions[suffix] = ui.label().style(
+                                'font-size: .74rem; color: #e7eaee;'
+                                'overflow: hidden; text-overflow: ellipsis;'
+                                'white-space: nowrap; min-width: 0;')
+                        with ui.row().classes(
+                                'w-full items-center no-wrap').style(
+                                'flex: 1; min-height: 0;'):
+                            back = ui.button(
+                                icon='chevron_left',
+                                on_click=lambda s=suffix: _step(s, -1)).props(
+                                'flat round dense').style(
+                                'color: #e7eaee; flex: none;')
+                            stages[suffix] = ui.html(
+                                f'<div class="pv-stage" id="pv-stage{suffix}">'
+                                f'<img id="pv-img{suffix}" alt=""></div>'
+                            ).style('flex: 1; min-width: 0; height: 100%;')
+                            on = ui.button(
+                                icon='chevron_right',
+                                on_click=lambda s=suffix: _step(s, 1)).props(
+                                'flat round dense').style(
+                                'color: #e7eaee; flex: none;')
+                            many = len(shots[suffix]) > 1
+                            back.set_visibility(many)
+                            on.set_visibility(many)
+
+            ui.label('Drag to move \u00b7 wheel or double-click to zoom where '
+                     'you point \u00b7 the controls above move both').style(
+                'font-size: .68rem; color: #6f7a85; text-align: center;'
+                'padding: 6px 0 8px; flex: none;')
+
+    async def draw(suffix: str):
+        mine = shots[suffix]
+        stage = stages[suffix]
+        if not mine:
+            with stage:
+                captions[suffix].text = 'No photographs on this visit'
+                ui.run_javascript(f'PV.failed("{suffix}")')
+            return
+        shot = mine[held[suffix]]
+        with stage:
+            captions[suffix].text = (
+                f"{shot.get('originalFilename') or 'photograph'}"
+                f"   {held[suffix] + 1} of {len(mine)}")
+            ui.run_javascript(f'PV.waiting("{suffix}")')
+        token = await photo_token(api, shot, thumb=False)
+        with stage:
+            if token is None:
+                ui.run_javascript(f'PV.failed("{suffix}")')
+                return
+            ui.run_javascript(f'PV.show("/riser-photo/{token}", "{suffix}")')
+
+    def _step(suffix: str, by: int):
+        mine = shots[suffix]
+        if not mine:
+            return
+        held[suffix] = (held[suffix] + by) % len(mine)
+        step_task(draw(suffix))
+
+    dialog.open()
+    for suffix in ('-a', '-b'):
+        await draw(suffix)
+    return dialog

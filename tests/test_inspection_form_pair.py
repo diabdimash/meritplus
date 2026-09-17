@@ -309,3 +309,83 @@ def test_the_compare_button_is_small_and_sits_by_the_way_out():
     body = inspect.getsource(record_view._compare_button)
     assert body.count('rec-btn-sm rec-btn-right') == 3,         'offered, disabled and turned off again'
     assert '.rec-btn-right { margin-left: auto; }' in inspection_form.PAIR_CSS
+
+
+# -- the photographs, both visits at one zoom -----------------------------------
+
+def test_the_zoom_engine_is_one_per_stage_not_one_per_page():
+    """
+    It was a single closure over `pv-stage`, `pv-img` and `pv-level`, which
+    is all a viewer showing one photograph needs. Two stages at once cannot
+    share one set of ids or one scale.
+    """
+    from ui import photos
+    assert 'function make(suffix)' in photos.CSS
+    assert "getElementById('pv-stage' + suffix)" in photos.CSS
+    assert 'function of(suffix)' in photos.CSS
+    assert 'held[suffix] = make(suffix)' in photos.CSS
+
+
+def test_the_single_viewer_still_calls_it_the_way_it_always_did():
+    """No suffix is the stage called `pv-stage`, exactly as before."""
+    from ui import photos
+    assert "suffix = suffix || ''" in photos.CSS
+    body = inspect.getsource(photos._photo_viewer)
+    assert "id=\"pv-stage\"" in body
+    assert "PV.show(" in body
+
+
+def test_the_controls_drive_both_stages():
+    """
+    A seal a year apart is worth looking at at one magnification, and
+    driving the two apart is a thing somebody would have to keep undoing.
+    """
+    from ui import photos
+    assert "function each(what, arg)" in photos.CSS
+    body = inspect.getsource(photos.photo_compare)
+    for one in ("PV.each('step', 1/1.4)", "PV.each('step', 1.4)",
+                "PV.each('fit')", "PV.each('actual')"):
+        assert one in body, one
+
+
+def test_the_arrows_are_per_side_because_the_photographs_are_not_pairs():
+    """
+    Four shots of a box end and two of the same box end a year later are
+    not four pairs.
+    """
+    from ui import photos
+    body = inspect.getsource(photos.photo_compare)
+    assert '_step(s, -1)' in body and '_step(s, 1)' in body
+    step = body[body.index('def _step('):]
+    assert 'held[suffix] = (held[suffix] + by) % len(mine)' in step
+
+
+def test_a_visit_with_no_photographs_of_that_part_says_so():
+    """A part nobody photographed on one visit is itself worth seeing."""
+    from ui import photos
+    body = inspect.getsource(photos.photo_compare)
+    assert 'No photographs on this visit' in body
+
+
+def test_a_photograph_in_a_pair_opens_beside_the_same_part_a_year_apart():
+    from ui import photos
+    body = inspect.getsource(photos.photo_gallery)
+    assert 'if twin is not None:' in body
+    assert 'await photo_compare(' in body
+    assert "part.photographs if side == 'then'" in body, \
+        'older on the left whichever pane was clicked'
+
+
+def test_the_twin_of_each_part_is_worked_out_once_for_both_panes():
+    body = inspect.getsource(inspection_form.paired_pages)
+    assert 'mine = _by_plain(newer)' in body
+    assert 'theirs = _by_plain(older)' in body
+    assert 'twins=mine' in body and 'twins=theirs' in body
+    keyed = inspect.getsource(inspection_form._by_plain)
+    assert 'plain(part.name)' in keyed, 'keyed as the plan keys them'
+
+
+def test_the_two_visits_are_labelled_by_their_dates():
+    body = inspect.getsource(inspection_form.paired_pages)
+    assert "said = (older_facts.when or 'earlier'" in body
+    assert 'pair_said=said' in body
