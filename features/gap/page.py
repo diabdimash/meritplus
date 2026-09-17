@@ -569,12 +569,45 @@ def _badges(gap: compare.Gap, extra: str = '') -> str:
     return '<div class="ig-badges">' + ''.join(out) + '</div>'
 
 
-def _part_line(shift) -> str:
+def _one_line(text) -> str:
+    """An inspector's note, which runs to several lines, as one."""
+    return ' '.join(str(text or '').split())
+
+
+def _notes_block(shift, then_said: str, now_said: str) -> str:
+    """
+    What both inspectors wrote, each against the date they wrote it.
+
+    Both, because one alone does not say what changed. A part reading 3 on
+    each visit, noted "slight crack at booster line pocket" then and
+    "crack, 40mm, monitored" now, has not moved a grade and is not the same
+    part it was -- and the newest note by itself gives no way to tell.
+
+    Written once when the two are the same word for word: an inspector who
+    copied the note forward is not saying it twice, and printing it twice
+    reads as though something had changed.
+    """
+    now, then = _one_line(shift.notes), _one_line(shift.notes_before)
+    if not now and not then:
+        return ''
+    if now and now == then:
+        return ('<div class="nt"><div class="nt-one">'
+                f'<span class="lb">both</span>{html.escape(now)}</div></div>')
+    lines = []
+    if now:
+        lines.append('<div class="nt-one">'
+                     f'<span class="lb">{html.escape(now_said)}</span>'
+                     f'{html.escape(now)}</div>')
+    if then:
+        lines.append('<div class="nt-one then">'
+                     f'<span class="lb">{html.escape(then_said)}</span>'
+                     f'{html.escape(then)}</div>')
+    return '<div class="nt">' + ''.join(lines) + '</div>'
+
+
+def _part_line(shift, then_said: str = 'then', now_said: str = 'now') -> str:
     """One sub-component: its name, then and now, and what that was."""
     moved = shift.verdict != compare.SAME
-    # An inspector's note runs to several lines. On one row it wants to be
-    # one line, and the title carries the whole of it.
-    notes = ' '.join((shift.notes or '').split())
     said = compare.VERDICT_WORDS.get(shift.verdict, '')
     return (
         f'<div class="ig-part{" moved" if moved else ""}">'
@@ -584,8 +617,7 @@ def _part_line(shift) -> str:
         '<span class="arrow">&rarr;</span>'
         f'{_chip(shift.after)}</div>'
         f'<div class="vd {html.escape(shift.verdict)}">{html.escape(said)}</div>'
-        + (f'<div class="nt" title="{html.escape(notes)}">'
-           f'{html.escape(notes)}</div>' if notes else '')
+        + _notes_block(shift, then_said, now_said)
         + '</div>')
 
 
@@ -613,7 +645,9 @@ def _detail(gap: compare.Gap) -> str:
             '<div class="ig-partcol-head">'
             f'<span class="nm">{html.escape(name)}</span>'
             f'<span class="ct">{said}</span></div>'
-            + ''.join(_part_line(one) for one in parts)
+            + ''.join(_part_line(one, gap.previous.short_day,
+                                 gap.latest.short_day)
+                      for one in parts)
             + '</div>')
     if not columns:
         columns.append('<div class="ig-partcol"><div class="ig-partcol-head">'

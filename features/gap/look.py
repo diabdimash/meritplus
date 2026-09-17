@@ -141,9 +141,23 @@ CSS = """<style>
 .ig-part .vd.better { color: #1f6b43; }
 .ig-part .vd.dropped, .ig-part .vd.added, .ig-part .vd.first { color: #4a4a8a; }
 .ig-part .vd.same { display: none; }
-.ig-part .nt { grid-column: 1 / -1; font-size: .71rem; color: var(--text-faint);
-               line-height: 1.45; white-space: normal;
-               border-left: 2px solid var(--border); padding-left: 7px; }
+/* Both inspectors' words, each against the date it was written. The label
+   is what makes two notes readable as then and now rather than as one long
+   note somebody has to guess the halves of. */
+.ig-part .nt { grid-column: 1 / -1; display: flex; flex-direction: column;
+               gap: 3px; }
+.ig-part .nt-one { font-size: .71rem; color: var(--text-muted);
+                   line-height: 1.45; white-space: normal;
+                   border-left: 2px solid var(--border-strong);
+                   padding-left: 7px; }
+.ig-part .nt-one.then { color: var(--text-faint);
+                        border-left-color: var(--border); }
+.ig-part .nt-one .lb { display: inline-block; margin-right: 6px;
+                       padding: 0 5px; border-radius: 4px;
+                       background: var(--surface-sunken);
+                       color: var(--text-faint); font-size: .64rem;
+                       font-weight: 650; white-space: nowrap;
+                       font-variant-numeric: tabular-nums; }
 
 .ig-badge.unlike { background: #f3f0e6; color: #7a6a2c; font-weight: 600; }
 

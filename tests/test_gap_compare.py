@@ -55,6 +55,24 @@ def detail(**grades):
     return out
 
 
+def spelled(envelope, component, name):
+    """Rename a component the way Merit renames it between inspections."""
+    body = envelope.get('data', envelope)
+    body = body.get('inspection', body)
+    body['components'][component]['name'] = name
+    return envelope
+
+
+def noted(envelope, key, said):
+    holds = {'ariserHardware': ('box', 'ariserHardware'),
+             'buoyancy': ('mainTube', 'buoyancy')}
+    where, sub = holds[key]
+    body = envelope.get('data', envelope)
+    body = body.get('inspection', body)
+    body['components'][where]['subComponents'][sub]['notes'] = said
+    return envelope
+
+
 def gap_of(latest, previous, **kw):
     return compare.compare(A_RISER, seen(**kw), seen(**kw), latest, previous)
 
@@ -296,3 +314,80 @@ def test_the_summary_counts_joints_and_parts_separately():
     assert figures['worsened'] == 1, 'joints with something worse'
     assert figures[WORSE] == 2, 'parts that worsened, across both'
     assert figures['unchanged'] == 1
+
+
+# -- one part, however Merit spelled it this time -----------------------------
+
+def test_a_component_spelled_two_ways_is_still_one_component():
+    """
+    Live, a riser came back with "Main Tube" on one inspection and
+    "Main-Tube" on the other. Keyed on the name as sent, that was two
+    components: the panel drew two Main Tube cards, one saying every part
+    was newly recorded and the other saying every part was no longer
+    recorded, when nothing had changed but a hyphen -- and the grades that
+    should have been compared never were.
+    """
+    gap = gap_of(spelled(detail(buoyancy=3), 'mainTube', 'Main Tube'),
+                 spelled(detail(buoyancy=5), 'mainTube', 'Main-Tube'))
+    names = [name for name, _parts in gap.by_component]
+    assert names.count('Main Tube') == 1
+    assert 'Main-Tube' not in names, 'and not under both spellings either'
+    shift = shift_for('Buoyancy Module', gap)
+    assert (shift.before, shift.after) == (5, 3)
+    assert shift.verdict == BETTER, 'compared, not reported twice as absent'
+
+
+def test_the_name_shown_is_the_one_the_newest_inspection_used():
+    """That is the spelling somebody checking against Merit is looking at."""
+    gap = gap_of(spelled(detail(), 'mainTube', 'Main Tube'),
+                 spelled(detail(), 'mainTube', 'MAIN-TUBE'))
+    assert [n for n, _p in gap.by_component if 'ain' in n.lower()]         == ['Main Tube']
+
+
+def test_a_part_spelled_two_ways_is_still_one_part():
+    gap = gap_of(detail(), detail())
+    before = len(gap.shifts)
+    latest = detail()
+    body = latest.get('data', latest)
+    body = body.get('inspection', body)
+    body['components']['box']['subComponents']['ariserHardware']['name'] =         'Riser  hardware'
+    assert len(gap_of(latest, detail()).shifts) == before
+
+
+def test_names_that_differ_by_more_than_spelling_stay_apart():
+    """`plain` takes out case, spacing and punctuation, and nothing else."""
+    assert compare.plain('Main-Tube') == compare.plain('Main Tube')
+    assert compare.plain('MAIN TUBE') == compare.plain('maintube')
+    assert compare.plain('Weld A Pin-End') != compare.plain('Weld B Pin-End')
+    assert compare.plain(None) == ''
+
+
+def test_a_strangely_spelled_component_still_sorts_into_its_place():
+    gap = gap_of(spelled(detail(), 'mainTube', 'main tube'), detail())
+    assert [n for n, _p in gap.by_component] == ['Box-End', 'main tube',
+                                                 'Pin-End']
+
+
+# -- both inspectors' words ---------------------------------------------------
+
+def test_a_part_carries_what_both_inspectors_wrote():
+    """
+    One alone does not say what changed. A part reading 3 on each visit,
+    noted "slight crack" then and "crack, 40mm" now, has not moved a grade
+    and is not the same part it was.
+    """
+    gap = gap_of(noted(detail(ariserHardware=3), 'ariserHardware',
+                       'Condition 3: crack, 40mm, monitored'),
+                 noted(detail(ariserHardware=3), 'ariserHardware',
+                       'Condition 3: slight crack at booster line pocket'))
+    shift = shift_for('Riser Hardware', gap)
+    assert shift.verdict == SAME, 'the grade did not move'
+    assert '40mm' in shift.notes
+    assert 'booster line pocket' in shift.notes_before
+
+
+def test_a_part_only_one_inspection_recorded_carries_only_that_note():
+    gap = gap_of(detail(killLine=None), detail())
+    shift = shift_for('Kill Line', gap)
+    assert shift.notes == ''
+    assert shift.notes_before != ''

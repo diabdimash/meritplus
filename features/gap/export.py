@@ -150,8 +150,9 @@ def _changes(book: Workbook, gaps: Sequence[Gap]):
     """
     page = _sheet(book, 'Changes', (
         'Joint', 'Serial', 'Site', 'Component', 'Sub-component', 'Before',
-        'After', 'Grades moved', 'What happened', 'Inspector notes, latest',
-    ), (14, 24, 26, 18, 30, 10, 10, 13, 24, 70))
+        'After', 'Grades moved', 'What happened',
+        'Inspector notes, previous', 'Inspector notes, latest',
+    ), (14, 24, 26, 18, 30, 10, 10, 13, 24, 60, 60))
 
     # Box-End, Main Tube, Pin-End -- the order the panel shows and the order
     # somebody walks a joint, so the sheet and the screen read the same way
@@ -167,16 +168,22 @@ def _changes(book: Workbook, gaps: Sequence[Gap]):
                 compare.grade_words(shift.after),
                 shift.steps or None,
                 compare.VERDICT_WORDS.get(shift.verdict, shift.verdict),
+                shift.notes_before,
                 shift.notes,
             ])
             row = page.max_row
-            page.cell(row=row, column=10).alignment = Alignment(
-                vertical='top', wrap_text=True)
+            # Both inspectors' words, side by side. The newest one alone does
+            # not say what changed: a part graded 3 on each visit with a
+            # different note against it each time has not moved a grade and
+            # is not the same part it was.
+            for column in (10, 11):
+                page.cell(row=row, column=column).alignment = Alignment(
+                    vertical='top', wrap_text=True)
             fill = (WORSE_FILL if shift.verdict == compare.WORSE else
                     BLOCKED_FILL if shift.verdict == compare.BLOCKED else None)
             if fill is None:
                 continue
-            for column in range(1, 11):
+            for column in range(1, 12):
                 page.cell(row=row, column=column).fill = fill
     return page
 

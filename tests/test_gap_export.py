@@ -20,18 +20,31 @@ A_RISER = {'id': 'r1', 'jointNumber': 'AMS-106', 'serialNumber': '2009-10632',
 WHEN = datetime(2026, 1, 8, 9, 30)
 
 
-def graded(**grades):
+HOLDS = {'ariserHardware': ('box', 'ariserHardware'),
+         'chokeLine': ('box', 'chokeLine'),
+         'buoyancy': ('mainTube', 'buoyancy')}
+
+
+def graded(notes=None, **grades):
     out = copy.deepcopy(DETAIL)
     body = out.get('data', out)
     body = body.get('inspection', body)
-    holds = {'ariserHardware': ('box', 'ariserHardware'),
-             'chokeLine': ('box', 'chokeLine'),
-             'buoyancy': ('mainTube', 'buoyancy')}
     for key, grade in grades.items():
-        where, sub = holds[key]
-        body['components'][where]['subComponents'][sub]['condition'] = \
-            {'id': str(grade)}
+        where, sub = HOLDS[key]
+        subs = body['components'][where]['subComponents']
+        subs[sub]['condition'] = {'id': str(grade)}
+    for key, said in (notes or {}).items():
+        where, sub = HOLDS[key]
+        body['components'][where]['subComponents'][sub]['notes'] = said
     return out
+
+
+def named(envelope, component, name):
+    """Rename a component the way Merit renames it between inspections."""
+    body = envelope.get('data', envelope)
+    body = body.get('inspection', body)
+    body['components'][component]['name'] = name
+    return envelope
 
 
 def a_gap(**kw):
@@ -110,12 +123,40 @@ def test_a_part_nobody_could_reach_is_named_that_and_not_subtracted():
     assert row[8] == 'Not reached this time'
 
 
-def test_the_inspectors_own_words_travel_with_the_grade():
-    """A grade without the note sends somebody back into Merit to ask why."""
-    gap = a_gap(now={'ariserHardware': 4}, then={'ariserHardware': 2})
-    row = next(r for r in rows_of(book_of([gap])['Changes'])
+def test_both_inspectors_words_travel_with_the_grades():
+    """
+    A grade without the note sends somebody back into Merit to ask why, and
+    the newest note alone does not say what changed.
+    """
+    gap = a_gap(now={'ariserHardware': 4,
+                     'notes': {'ariserHardware': 'crack, 40mm, monitored'}},
+                then={'ariserHardware': 2,
+                      'notes': {'ariserHardware': 'slight crack'}})
+    book = book_of([gap])
+    assert [c.value for c in book['Changes'][1]][9:11] == [
+        'Inspector notes, previous', 'Inspector notes, latest']
+    row = next(r for r in rows_of(book['Changes'])
                if r[4] == 'Riser Hardware')
-    assert 'Corrosion on fasteners' in str(row[9])
+    assert row[9] == 'slight crack'
+    assert row[10] == 'crack, 40mm, monitored'
+
+
+def test_a_component_spelled_two_ways_is_one_row_not_two():
+    """
+    The live bug: "Main Tube" on one inspection against "Main-Tube" on the
+    other split one component in two, and every part of it was reported
+    twice -- once as newly recorded, once as no longer recorded.
+    """
+    gap = compare.compare(
+        A_RISER, compare.Seen('i2', datetime(2026, 1, 8)),
+        compare.Seen('i1', datetime(2024, 3, 12)),
+        named(graded(buoyancy=3), 'mainTube', 'Main Tube'),
+        named(graded(buoyancy=5), 'mainTube', 'Main-Tube'))
+    rows = [r for r in rows_of(book_of([gap])['Changes'])
+            if r[4] == 'Buoyancy Module']
+    assert len(rows) == 1
+    assert rows[0][3] == 'Main Tube'
+    assert (rows[0][5], rows[0][6]) == ('5', '3')
 
 
 def test_the_joints_that_could_not_be_compared_are_written_down():

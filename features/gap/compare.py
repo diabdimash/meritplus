@@ -64,10 +64,31 @@ DROPPED = 'dropped'
 COMPONENT_ORDER = ('Box-End', 'Main Tube', 'Pin-End')
 
 
+def plain(name) -> str:
+    """
+    A name with the spelling taken out of it.
+
+    Merit does not spell a component the same way in every inspection: the
+    same riser came back with "Main Tube" on one and "Main-Tube" on the
+    other. Keyed on the name as sent, that is two components -- so the panel
+    drew two Main Tube cards, one saying every part was newly recorded and
+    the other saying every part was no longer recorded, when nothing had
+    changed at all but a hyphen.
+
+    Case, spacing and punctuation go; nothing else does. Two names that
+    differ by more than that are still two parts.
+    """
+    return ''.join(c for c in str(name or '').lower() if c.isalnum())
+
+
+#: The component order, by the same plain spelling the parts are keyed on.
+_ORDER_PLAIN = tuple(plain(one) for one in COMPONENT_ORDER)
+
+
 def component_key(name: str):
     """Sort key putting the two ends around the body, strangers last."""
     try:
-        return (COMPONENT_ORDER.index(name), '')
+        return (_ORDER_PLAIN.index(plain(name)), '')
     except ValueError:
         return (len(COMPONENT_ORDER), str(name))
 
@@ -120,10 +141,16 @@ class Shift:
     before: Optional[int]
     after: Optional[int]
     verdict: str
-    #: What the inspector wrote against the part the most recent time. This
-    #: is where the reason lives -- "Corrosion on fasteners" -- and a grade
-    #: without it sends somebody back to Merit to find out why.
+    #: What the inspectors wrote against the part, both times. This is where
+    #: the reason lives -- "Corrosion on fasteners" -- and a grade without it
+    #: sends somebody back into Merit to find out why.
+    #:
+    #: Both, because one alone does not say what changed. A part reading 3
+    #: both times with "slight crack at booster line pocket" then and
+    #: "crack, 40mm, monitored" now has not moved a grade and is not the
+    #: same part it was.
     notes: str = ''
+    notes_before: str = ''
 
     @property
     def steps(self) -> int:
@@ -222,10 +249,15 @@ def _parts(inspection: Optional[Inspection]) -> Dict[Tuple[str, str], object]:
     stable across inspection types -- the same part comes back as `zndt` in
     one and under its own name in another -- while the pair (component, name)
     is what an inspector would point at.
+
+    Keyed on `plain` spellings of both, because Merit does not spell the
+    names the same way in every inspection either. The names as sent are
+    kept for showing; only the key is flattened.
     """
     if inspection is None:
         return {}
-    return {(sub.component, sub.name): sub for sub in inspection.sub_components}
+    return {(plain(sub.component), plain(sub.name)): sub
+            for sub in inspection.sub_components}
 
 
 @dataclass(frozen=True)
@@ -506,11 +538,15 @@ def compare(riser: Dict, latest: Seen, previous: Seen,
                        if after is not None and after.was_graded else None)
         before_grade = (before.condition.grade
                         if before is not None and before.was_graded else None)
+        # Shown the way the newest inspection spells it, since that is the
+        # spelling somebody comparing against Merit will be looking at.
+        named = after if after is not None else before
         shifts.append(Shift(
-            component=where[0], part=where[1],
+            component=named.component, part=named.name,
             before=before_grade, after=after_grade,
             verdict=verdict_of(before_grade, after_grade),
-            notes=(after.notes if after is not None else '')))
+            notes=(after.notes if after is not None else ''),
+            notes_before=(before.notes if before is not None else '')))
 
     # Loudest first within a riser, so the detail sheet and the panel read
     # the same way round as the list of risers does.

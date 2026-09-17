@@ -43,9 +43,11 @@ class Quiet:
         return False
 
 
-def a_gap(rid: str, worse: bool = True) -> compare.Gap:
+def a_gap(rid: str, worse: bool = True, **kw) -> compare.Gap:
     shift = compare.Shift('Box-End', 'Riser Hardware', 2, 4,
-                          compare.WORSE if worse else compare.SAME)
+                          compare.WORSE if worse else compare.SAME,
+                          notes=kw.get('notes', ''),
+                          notes_before=kw.get('notes_before', ''))
     return compare.Gap(riser_id=rid, joint=rid.upper(), serial='S',
                        site='A rig', latest=compare.Seen('i2'),
                        previous=compare.Seen('i1'), shifts=[shift])
@@ -283,3 +285,51 @@ def test_a_tick_does_not_also_open_the_row_it_is_inside():
     at_open = page.WIRING.index("data-ig-open]")
     assert at_tick < at_open
     assert 'e.stopPropagation();' in page.WIRING
+
+
+# -- both inspectors' words, each against its own date ------------------------
+
+def test_the_panel_shows_both_notes_labelled_by_when_they_were_written():
+    """
+    Two notes with no labels read as one long note somebody has to guess
+    the halves of. The dates are what make them then and now.
+    """
+    gap = a_gap('r1', notes='crack, 40mm, monitored',
+                notes_before='slight crack at booster line pocket')
+    markup = page._part_line(gap.shifts[0], '12 Mar 24', '08 Jan 26')
+    assert 'crack, 40mm, monitored' in markup
+    assert 'slight crack at booster line pocket' in markup
+    assert '08 Jan 26' in markup and '12 Mar 24' in markup
+    assert markup.index('08 Jan 26') < markup.index('12 Mar 24'), (
+        'newest first: it is what somebody is looking for')
+
+
+def test_a_note_copied_forward_unchanged_is_written_once():
+    """
+    An inspector who copied the note forward is not saying it twice, and
+    printing it twice reads as though something had changed.
+    """
+    same = 'Condition 3: galling on through bore'
+    markup = page._part_line(
+        a_gap('r1', notes=same, notes_before=same).shifts[0],
+        '12 Mar 24', '08 Jan 26')
+    assert markup.count('galling on through bore') == 1
+    assert 'both' in markup
+
+
+def test_a_part_nobody_wrote_a_note_against_gets_no_note_block():
+    markup = page._part_line(a_gap('r1').shifts[0], 'then', 'now')
+    assert 'class="nt"' not in markup
+
+
+def test_a_note_block_closes_its_own_markup():
+    gap = a_gap('r1', notes='one', notes_before='two')
+    markup = page._part_line(gap.shifts[0], 'then', 'now')
+    assert markup.count('<div') == markup.count('</div>')
+    assert markup.count('<span') == markup.count('</span>')
+
+
+def test_the_detail_labels_the_notes_with_the_two_inspection_dates():
+    body = inspect.getsource(page._detail)
+    assert 'gap.previous.short_day' in body
+    assert 'gap.latest.short_day' in body
