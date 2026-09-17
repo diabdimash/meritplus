@@ -609,3 +609,89 @@ def test_the_page_reads_the_one_skip_rule_rather_than_its_own():
     assert inspection_form.is_skipped is comparison.is_skipped
     body = inspect.getsource(inspection_form.inspection_page)
     assert 'if not is_skipped(one.name)' in body
+
+
+def two_ended():
+    """
+    An inspection of a riser with a choke line at each end, a photograph
+    on each, a weld and an NDT row. The shape that found both faults.
+    """
+    import copy
+    import json
+    import pathlib
+    from domain.model import Inspection
+
+    raw = json.loads((pathlib.Path(__file__).parent / 'fixtures'
+                      / 'get_inspection_full.json').read_text())
+    body = raw.get('data', raw)
+    body = body.get('inspection', body)
+    body['components']['box']['subComponents']['chokeLine']['attachments'] = [
+        {'id': 'box-choke', 'originalFilename': 'box.jpg'}]
+    body['components']['pin']['subComponents']['chokeLine'] = {
+        'name': 'Choke Line', 'condition': {'id': '2'},
+        'attachments': [{'id': 'pin-choke', 'originalFilename': 'pin.jpg'}]}
+    body['components']['mainTube']['subComponents']['weldA'] = {
+        'name': 'Weld A Pin-End', 'condition': {'id': '2'}}
+    return Inspection.from_merit(copy.deepcopy(raw))
+
+
+def test_a_skipped_part_is_not_in_the_plan_either():
+    """
+    Left in it, neither pane held the part -- so both drew the placeholder.
+    "NDT / Not recorded on this inspection", on every joint, which is worse
+    than the row that was being removed.
+    """
+    plan = inspection_form.pair_plan(two_ended(), two_ended())
+    names = [name for parts in plan.values() for _key, name in parts]
+    assert 'NDT' not in names
+    assert not [one for one in names if 'Weld' in one]
+    assert 'Riser Hardware' in names
+
+
+def test_a_part_is_twinned_by_where_it_sits_as_well_as_what_it_is_called():
+    """
+    A riser carries a choke line at the box end and a choke line at the pin
+    end. Keyed on the name alone one overwrote the other, and a photograph
+    of the box choke opened beside the pin choke a year earlier -- two
+    different parts presented as one part changing.
+    """
+    older = two_ended()
+    twins = inspection_form._by_plain(older)
+    assert ('boxend', 'chokeline') in twins
+    assert ('pinend', 'chokeline') in twins
+
+    for part in two_ended().sub_components:
+        if part.name != 'Choke Line':
+            continue
+        twin = twins.get((inspection_form.plain(part.component),
+                          inspection_form.plain(part.name)))
+        assert twin is not None
+        assert twin.component == part.component, 'the same end, both times'
+        mine = {a['id'] for a in part.attachments}
+        theirs = {a['id'] for a in twin.attachments}
+        assert mine == theirs, f'{part.component} paired with the wrong end'
+
+
+def test_the_card_looks_its_twin_up_by_end_and_name():
+    body = inspect.getsource(inspection_form.inspection_page)
+    assert 'twin=(twins or {}).get(\n' in body or \
+        "(plain(part.component), key)" in body
+
+
+def test_both_pages_pair_photographs_the_same_way():
+    """
+    There is one `paired_pages`, so Gap Analysis and the analytics rail
+    cannot differ about which photograph answers which.
+    """
+    for dotted, opener in (('features.analytics.record_view', 'paired_pages'),
+                           ('features.gap.page', 'paired_pages')):
+        module = __import__(dotted, fromlist=['x'])
+        text = inspect.getsource(module)
+        assert opener not in text or 'inspection_form' in text
+    assert 'paired_pages' in inspect.getsource(record_window.show)
+
+
+def test_the_inspector_row_is_ruled_off_from_the_ends_below_it():
+    css = inspection_form.PAIR_CSS
+    assert '.rec-pair .rec-pane-who { border-bottom: 1px solid var(--border); }'\
+        in css

@@ -314,9 +314,11 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
                     if part is None:
                         _absent_card(shown, index)
                     else:
-                        _component_card(part, api, major, index,
-                                        twin=(twins or {}).get(key),
-                                        side=side, pair_said=pair_said)
+                        _component_card(
+                            part, api, major, index,
+                            twin=(twins or {}).get(
+                                (plain(part.component), key)),
+                            side=side, pair_said=pair_said)
             else:
                 for part in sorted(here, key=lambda p: -(p.grade or 0)):
                     _component_card(part, api, major)
@@ -1370,6 +1372,9 @@ PAIR_CSS = """<style>
    not the other's. */
 .rec-pane-who { display: flex; flex-wrap: wrap; gap: 4px 22px;
                 padding: 0 40px 10px; }
+/* Ruled off from the ends below it. Inside the sticky block, so it travels
+   with the rows it separates rather than arriving on its own. */
+.rec-pair .rec-pane-who { border-bottom: 1px solid var(--border); }
 .rec-pane-who span.lb { font-size: .6rem; font-weight: 650;
                         letter-spacing: .07em; text-transform: uppercase;
                         color: var(--text-faint); margin-right: 6px; }
@@ -1466,6 +1471,13 @@ def pair_plan(newer, older):
             if inspection is None:
                 continue
             for part in inspection.sub_components:
+                # The same rule the panes draw by. Left in the plan, a
+                # skipped part was a row neither pane held, so both drew
+                # the placeholder -- "NDT / Not recorded on this
+                # inspection", on every joint, which is worse than the row
+                # that was being removed.
+                if is_skipped(part.name):
+                    continue
                 where = part.component or 'Other'
                 if title == 'Other':
                     if any(where in ends for _t, ends in END_TABS):
@@ -1527,10 +1539,19 @@ def paired_pages(newer, older, api, newer_facts: PaneFacts,
 
 
 def _by_plain(inspection):
-    """An inspection's parts, keyed the way the plan keys them."""
+    """
+    An inspection's parts, keyed by where they sit and what they are.
+
+    Both, and not the name alone. A riser carries a choke line at the box
+    end and a choke line at the pin end, so keyed on the name one of them
+    overwrote the other -- and a photograph of the box choke opened beside
+    the pin choke a year earlier, which is two different parts presented
+    as one part changing.
+    """
     if inspection is None:
         return {}
-    return {plain(part.name): part for part in inspection.sub_components}
+    return {(plain(part.component), plain(part.name)): part
+            for part in inspection.sub_components}
 
 
 def _pane_trouble(said: str):
