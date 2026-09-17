@@ -218,11 +218,8 @@ def _site_panel(state: Dict):
                 value=True,
                 on_change=lambda e: _confirmed_changed(state, e.value)) \
                 .props('dense size=xs')
-            ui.html(
-                '<div class="ig-note faint">A rejected inspection is never '
-                'used either way. Untick to include drafts and pending '
-                'records, which on a rig mid-campaign are often the newest '
-                'thing there is.</div>')
+            ui.html('<div class="ig-note faint">Rejected ones are never '
+                    'used. Untick to include drafts and pending.</div>')
 
 
 def _read_panel(state: Dict):
@@ -241,27 +238,32 @@ def _draw_find(state: Dict):
     spot.clear()
     busy, site = state.get('busy'), bool(state.get('sites'))
     with spot:
+        # One row, both buttons the same size. Stacked, Start over sat
+        # under a full-width Read, and Stop was tucked against the spinner
+        # it was meant to interrupt.
         if busy:
             done, all_of = state.get('step') or (0, 0)
             said = (f'Comparing joint {done} of {all_of}' if all_of
                     else 'Reading the inspections')
-            ui.html('<div class="ndt-busy"><span class="ndt-spinner"></span>'
+            ui.html('<div class="ig-acts">'
+                    '<div class="ndt-busy"><span class="ndt-spinner"></span>'
                     f'<span>{html.escape(said)}</span></div>'
-                    '<button type="button" class="ndt-only ndt-run-stop" '
-                    'data-ig-stop>Stop</button>')
+                    '<button type="button" class="ig-act" data-ig-stop>Stop'
+                    '</button></div>')
         else:
             ui.html(
-                '<button type="button" class="ndt-top-btn" data-ig-read'
-                f'{"" if site else " disabled"}>Read and compare</button>')
+                '<div class="ig-acts">'
+                '<button type="button" class="ig-act go" data-ig-read'
+                f'{"" if site else " disabled"}>Read and compare</button>'
+                + ('<button type="button" class="ig-act" data-ig-reset>'
+                   'Start over</button>' if state.get('found') else '')
+                + '</div>')
             if not state.get('sites'):
                 ui.html('<div class="ig-note faint">Choose a site '
                         'first.</div>')
         if state.get('trouble'):
             ui.html('<div class="ndt-warn">'
                     f'{html.escape(state["trouble"])}</div>')
-        if state.get('found') and not busy:
-            ui.html('<button type="button" class="ndt-only" data-ig-reset>'
-                    'Start over</button>')
 
 
 def _sites_changed(state: Dict, chosen: List[str]):
@@ -480,22 +482,11 @@ def _intro(state: Dict):
         with ui.element('div').classes('ig-body'):
             ui.html(
                 '<div class="ig-eyebrow">What this does</div>'
-                '<p class="ig-intro">Every joint on the site is looked up '
-                'once. Where a joint has been inspected at least twice, its '
-                'newest two inspections are compared sub-component by '
-                'sub-component, and what moved is listed worst first.</p>'
-                '<p class="ig-intro">Merit grades a part 1 (no damage) to 5 '
-                '(severe). <b>0 means nobody could reach it</b> &mdash; so a '
-                'part that was 4 and now reads 0 has not been repaired, it '
-                'has not been looked at. Those are reported separately and '
-                'never counted as an improvement.</p>'
-                '<p class="ig-intro">Joints inspected only once are listed '
-                'too, on their own, because a report that quietly drops them '
-                'reads as though the whole site were covered.</p>'
-                '<p class="ig-intro">Every part the inspection carries is '
-                'listed, graded or not, so this holds the same parts the '
-                'inspection form does. Weld conditions are the exception '
-                'and each joint says how many it passed over.</p>')
+                '<p class="ig-intro">Each joint&rsquo;s newest two '
+                'inspections, compared part by part, worst first.</p>'
+                '<p class="ig-intro">Grades run 1 (no damage) to 5 '
+                '(severe). <b>0 means nobody could reach it</b>, so it is '
+                'never counted as an improvement.</p>')
 
 
 def _waiting(state: Dict):
@@ -541,36 +532,36 @@ def _figures(state: Dict):
             f'<div class="ig-stat"><div class="v">{len(lone)}</div>'
             '<div class="l">Not compared</div></div>'
             '</div>')
-        if lone:
-            names = ', '.join(one.joint or one.serial or one.riser_id[:8]
-                              for one in lone[:12])
-            more = f' and {len(lone) - 12} more' if len(lone) > 12 else ''
-            ui.html('<div class="ig-legend">'
-                    f'<span>Inspected once, so nothing to compare: '
-                    f'{html.escape(names)}{more}. They are on their own sheet '
-                    'in the export.</span></div>')
-        if figures['not_like_for_like']:
-            ui.html('<div class="ig-legend"><span>'
-                    f'{figures["not_like_for_like"]} of these compare two '
-                    'different kinds of inspection, which do not examine the '
-                    'same amount of riser. Those rows are marked.'
-                    '</span></div>')
-
-
-_GRADE_CLASS = {0: 'g0', 1: 'g1', 2: 'g2', 3: 'g3', 4: 'g4', 5: 'g5'}
+        # Nothing under the figures. "Not compared" is one of the four
+        # above, and a row that is not like for like says so on the row --
+        # spelling either out again was two paragraphs of what the panel
+        # had already shown.
 
 
 def _chip(grade: Optional[int], small: bool = False) -> str:
-    """One grade as a coloured chip; 0 outside the colour run, absence empty."""
-    tiny = ' sm' if small else ''
+    """
+    One grade, marked the way the rest of the app marks a grade.
+
+    `grade_chip_html` out of the inspection form, not a set of chips of
+    this page's own: a 4 on a joint here and a 4 on the same joint in the
+    record beside it were two different-looking things, which is one
+    scale wearing two faces.
+
+    Nought and absence share that chip's empty state, so they are told
+    apart by an extra class and by what the tooltip says -- the difference
+    between "nobody could reach it" and "nobody wrote it down" is the
+    whole of what this page is careful about.
+    """
+    tiny = ' gr-sm' if small else ''
     if grade is None:
-        return (f'<span class="ig-grade none{tiny}" title="not recorded">'
-                '&ndash;</span>')
-    kind = _GRADE_CLASS.get(int(grade), '') + tiny
-    text = ('&ndash;' if int(grade) == 0 else str(int(grade)))
-    title = ('Access Not Permitted' if int(grade) == 0
-             else html.escape(catalog.condition_summary(int(grade)) or ''))
-    return f'<span class="ig-grade {kind}" title="{title}">{text}</span>'
+        return (f'<span class="gr gr-absent{tiny}" title="not recorded">-'
+                '</span>')
+    if int(grade) == 0:
+        return (f'<span class="gr gr-absent gr-blocked{tiny}" '
+                'title="Access Not Permitted: nobody could reach it">-</span>')
+    said = html.escape(catalog.condition_summary(int(grade)) or '')
+    return (f'<span class="gr g{int(grade)}{tiny}" title="{said}">'
+            f'{int(grade)}</span>')
 
 
 def _badges(gap: compare.Gap) -> str:
@@ -763,7 +754,7 @@ def _row(gap: compare.Gap, left_out: bool) -> str:
         f'title="{html.escape(kind_title)}">{html.escape(gap.kinds)}</div>'
         f'{_badges(gap)}'
         f'<div class="ig-said">{html.escape(gap.headline)}</div>'
-        '<div class="ig-caret">&#9656;</div>'
+        '<div class="ig-caret" aria-hidden="true">&#10148;</div>'
         '</div>'
         f'{_detail(gap)}'
         '</div>')
@@ -816,17 +807,12 @@ def _draw_bar(state: Dict):
         return
     spot.clear()
     kept = _wanted(state)
-    all_of = len(state.get('gaps') or [])
-    changes = sum(len([s for s in g.shifts if s.verdict != compare.SAME])
-                  for g in kept)
-    worse = sum(1 for g in kept if g.counts[compare.WORSE])
-    left_out = all_of - len(kept)
+    left_out = len(state.get('gaps') or []) - len(kept)
     with spot:
-        said = (f'joint{"s" if len(kept) != 1 else ""} to export, '
-                f'{worse} with something worse, {changes} change'
-                f'{"s" if changes != 1 else ""} between them')
-        if left_out:
-            said += f'. {left_out} left out by hand'
+        # The number and what can be done to it. The sentence beside it
+        # restated three figures the panel above already shows.
+        said = (f'joint{"s" if len(kept) != 1 else ""}'
+                + (f', {left_out} left out by hand' if left_out else ''))
         ui.html(
             '<div class="ig-bar">'
             f'<span class="ig-big">{len(kept)}</span>'

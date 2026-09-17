@@ -26,7 +26,24 @@ CSS = """<style>
 .ig-note { font-size: .73rem; color: var(--text-muted); line-height: 1.5; }
 .ig-note.faint { color: var(--text-faint); }
 
-.ig-find { display: flex; flex-direction: column; gap: 8px; }
+.ig-find { display: flex; flex-direction: column; gap: 10px; }
+/* One row, both the same size. Stacked, Start over sat under a
+   full-width Read and Stop was tucked against the spinner it interrupts. */
+.ig-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ig-acts .ndt-busy { margin: 0; flex: 1 1 auto; min-width: 0; }
+.ig-act {
+  flex: 0 0 auto; padding: 0 16px; height: 34px; border-radius: 7px;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-family: inherit; font-size: .79rem;
+  font-weight: 560; cursor: pointer; white-space: nowrap;
+}
+.ig-act:hover:not(:disabled) { border-color: var(--accent);
+                               color: var(--accent); }
+.ig-act.go { background: var(--accent); border-color: var(--accent);
+             color: #fff; }
+.ig-act.go:hover:not(:disabled) { background: var(--accent-strong, #17304f);
+                                  color: #fff; }
+.ig-act:disabled { opacity: .5; cursor: default; }
 
 /* The rows. A grid, one block of markup, one delegated handler. */
 .ig-rows { }
@@ -55,7 +72,7 @@ CSS = """<style>
 .ig-row-top { min-height: 40px; cursor: pointer; }
 .ig-row:hover { background: var(--surface-sunken); }
 .ig-row.out .c { color: var(--text-faint); text-decoration: line-through; }
-.ig-row.out .ig-grade, .ig-row.out .ig-badge { opacity: .4; }
+.ig-row.out .gr, .ig-row.out .ig-badge { opacity: .4; }
 .ig-row .c { min-width: 0; font-size: .78rem; overflow: hidden;
              text-overflow: ellipsis; white-space: nowrap; }
 .ig-row .c.mono { font-family: ui-monospace, "SF Mono", Consolas, monospace;
@@ -64,8 +81,12 @@ CSS = """<style>
 .ig-tick { display: flex; align-items: center; padding: 0; border: 0;
            background: none; cursor: pointer; line-height: 1; }
 .ig-tick .ndt-tick { cursor: pointer; }
-.ig-caret { color: var(--text-faint); font-size: .7rem; text-align: center;
-            transition: transform .12s ease; }
+/* Big enough to see and to aim at. At .7rem it was a mark rather than a
+   control, and the row it opens is forty pixels tall. */
+.ig-caret { color: var(--text-faint); font-size: 1rem; line-height: 1;
+            text-align: center; transition: transform .14s ease;
+            transform-origin: 50% 50%; }
+.ig-row:hover .ig-caret { color: var(--accent); }
 .ig-row.open .ig-caret { transform: rotate(90deg); }
 
 /* Between the dates: what the interval was, and the way into the form.
@@ -101,23 +122,24 @@ CSS = """<style>
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 
-/* The grade chips. Green to red, and 0 outside the run. */
-.ig-grade {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px;
-  font-size: .72rem; font-weight: 700; font-variant-numeric: tabular-nums;
-  background: var(--surface-sunken); color: var(--text-muted);
+/* Grades are marked by `.gr` out of ui/inspection_form.py, which is what
+   the record beside this one uses. A 4 here and a 4 there were two
+   different-looking things, which is one scale wearing two faces.
+
+   Two additions only: a smaller size for a grade inside a note, and a
+   hatch on the empty chip where the grade is nought rather than missing.
+   "Nobody could reach it" and "nobody wrote it down" are the difference
+   this page is most careful about, and the shared chip draws both the
+   same. */
+.gr-sm {
+  min-width: 15px !important; height: 15px !important; padding: 0 3px !important;
+  border-radius: 3px !important; font-size: .61rem !important;
+  margin-top: 1px; flex: none;
 }
-.ig-grade.g1 { background: #e4f1e9; color: #1f6b43; }
-.ig-grade.g2 { background: #eaf0dd; color: #55671f; }
-.ig-grade.g3 { background: #fbf1da; color: #8a6414; }
-.ig-grade.g4 { background: #fbe4d5; color: #9b4f18; }
-.ig-grade.g5 { background: #f8dcda; color: #97231c; }
-.ig-grade.g0 { background: repeating-linear-gradient(135deg,
-                 var(--surface-sunken) 0 4px, var(--border) 4px 5px);
-               color: var(--text-faint); }
-.ig-grade.none { background: none; border: 1px dashed var(--border-strong);
-                 color: var(--text-faint); font-weight: 500; }
+.gr-blocked {
+  background: repeating-linear-gradient(135deg,
+    var(--surface-sunken) 0 4px, var(--border) 4px 5px) !important;
+}
 
 .ig-badges { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
 .ig-badge { display: inline-flex; align-items: center; gap: 3px;
@@ -197,16 +219,17 @@ CSS = """<style>
                   color: var(--text-faint); font-size: .62rem;
                   font-weight: 650; }
 /* A grade inside a finding sits beside the words, not over them. */
-.ig-grade.sm { min-width: 15px; height: 15px; padding: 0 3px;
-               border-radius: 3px; font-size: .61rem; margin-top: 1px;
-               flex: none; }
 
 /* What was passed over, said rather than hidden. */
 .ig-aside { margin-top: 9px; font-size: .68rem; color: var(--text-faint); }
 
 .ig-badge.unlike { background: #f3f0e6; color: #7a6a2c; font-weight: 600; }
 
-.ig-scroll { max-height: 620px; overflow: auto; }
+/* As tall as the screen leaves it. A fixed 620px left a band of page
+   under the table on anything bigger than a laptop, and scrolled a list
+   of forty joints inside a box while the window itself had room. */
+.ig-scroll { max-height: calc(100vh - 300px); min-height: 260px;
+             overflow: auto; }
 .ig-rfoot { display: flex; align-items: center; justify-content: space-between;
             gap: 10px; padding: 7px 16px; border-top: 1px solid var(--border);
             background: var(--surface-sunken); font-size: .72rem;

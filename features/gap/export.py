@@ -45,6 +45,10 @@ GROUP_FILL = PatternFill('solid', fgColor='ECEAF5')
 WORSE_FILL = PatternFill('solid', fgColor='F6D9D9')
 BLOCKED_FILL = PatternFill('solid', fgColor='FBEED2')
 GONE_FILL = PatternFill('solid', fgColor='ECEAF5')
+#: Filled, not only lettered. Green text on white is invisible against a
+#: coloured row two columns over, and a repair is worth finding as easily
+#: as a deterioration -- it is the evidence that something was done.
+BETTER_FILL = PatternFill('solid', fgColor='E0EFE5')
 BETTER_FONT = Font(color='1F6B43', size=10)
 WORSE_FONT = Font(color='97231C', bold=True, size=10)
 QUIET_FONT = Font(color='8A8F96', size=10)
@@ -114,6 +118,7 @@ def _dress(cell, shift):
     elif shift.verdict == compare.DROPPED:
         cell.fill = GONE_FILL
     elif shift.verdict == compare.BETTER:
+        cell.fill = BETTER_FILL
         cell.font = BETTER_FONT
     elif shift.verdict == compare.SAME:
         cell.font = QUIET_FONT

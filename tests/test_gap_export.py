@@ -322,3 +322,33 @@ def test_ndt_is_not_a_column_at_all():
     see, so it is left out of the comparison before it reaches here.
     """
     assert 'NDT' not in named(book_of([a_gap()])['Gap analysis'])
+
+
+def test_a_line_that_got_better_is_highlighted_as_well():
+    """
+    Green lettering on white is invisible against a coloured row two
+    columns over, and a repair is worth finding as easily as a
+    deterioration: it is the evidence that something was done.
+    """
+    gap = a_gap(now={'ariserHardware': 2}, then={'ariserHardware': 4})
+    page = book_of([gap])['Gap analysis']
+    cell = page.cell(row=head_row(page) + 1,
+                     column=named(page)['Riser Hardware'])
+    assert cell.value == '4 \u2192 2'
+    assert str(cell.fill.fgColor.rgb).endswith('E0EFE5')
+    assert cell.font.color.rgb.endswith('1F6B43')
+
+
+def test_the_four_things_that_can_happen_are_four_different_fills():
+    """Worse, better, not reached and no longer recorded read apart."""
+    seen = {}
+    for name, before, after, verdict in (
+            ('worse', 2, 4, compare.WORSE), ('better', 4, 2, compare.BETTER),
+            ('blocked', 4, 0, compare.BLOCKED),
+            ('gone', 4, None, compare.DROPPED)):
+        shift = compare.Shift('Box-End', 'Choke Line', before, after, verdict)
+        page = book_of([a_gap()])['Gap analysis']
+        cell = page.cell(row=1, column=1)
+        export._dress(cell, shift)
+        seen[name] = str(cell.fill.fgColor.rgb)
+    assert len(set(seen.values())) == 4, seen
