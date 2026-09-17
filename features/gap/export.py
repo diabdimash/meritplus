@@ -124,12 +124,17 @@ def _title(page, site: str, gaps: Sequence[Gap], lone: Sequence[Lone],
     """
     What this is, in the first rows, because a file explains itself.
 
-    Above the table rather than on a tab of its own. A cover sheet is a tab
-    somebody has to go and find, and the one thing they must not get wrong
-    -- that 0 is not a good grade -- belongs where they are reading.
+    Two lines and not four. The two that went explained the grade scale and
+    the rules the read was made under, and they were the wrong length for a
+    spreadsheet: a paragraph merged across twenty columns is a wall
+    somebody scrolls past to reach the table. What a reader has to get
+    right about a grade is in the column head and in the cell, where they
+    are actually looking.
+
+    Above the table rather than on a tab of its own, because a cover sheet
+    is a tab somebody has to go and find.
     """
     figures = compare.summary(gaps)
-    unlike = figures['not_like_for_like']
     said = [
         f'Inspection gap analysis · {site or "not named"} '
         f'· written {now:%d %b %Y at %H:%M}',
@@ -137,19 +142,10 @@ def _title(page, site: str, gaps: Sequence[Gap], lone: Sequence[Lone],
         f'inspection · {figures["worsened"]} with something worse '
         f'· {figures[compare.BLOCKED]} parts not reached '
         f'· {len(lone)} could not be compared, at the foot of this '
-        'sheet',
-        'Each cell is that line’s condition: the grade on its own '
-        'where nothing moved, and "2 → 4" where it did. Merit grades 1 '
-        '(no damage) to 5 (severe); 0 means Access Not Permitted, so a part '
-        'that was 4 and reads "not reached" has not been repaired — it '
-        'has not been looked at.',
-        ('Confirmed inspections only.' if confirmed_only
-         else 'Confirmed, pending and draft inspections. Rejected ones are '
-              'never used.')
-        + ' Weld conditions are not compared.'
-        + (f' {unlike} of these pairs compare two different kinds of '
-           'inspection, which do not examine the same amount of riser.'
-           if unlike else ''),
+        'sheet'
+        + (f' · confirmed inspections only'
+           if confirmed_only else
+           ' · confirmed, pending and draft inspections'),
     ]
     for row, line in enumerate(said, start=1):
         cell = page.cell(row=row, column=1, value=line)

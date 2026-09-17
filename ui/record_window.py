@@ -190,18 +190,23 @@ def _head(subject: Subject, held, facts_rows, under_title,
     working.
     """
     name, tint = state_words(str(subject.state or 'UNKNOWN').upper())
-    # A pair's head has no per-record facts to put on the right, and left
-    # spreading it opened a hand's width of nothing between the joint
-    # number and the edge. It holds what the two panes share instead: the
-    # rig, which the columns have no room for and is the same on both.
+    # Nothing on the right in a pair, so nothing to spread towards it.
     with ui.element('div').classes(
             'rec-head w-full' + (' rec-head-pair' if paired else '')):
         with ui.element('div'):
-            # In a pair this said the newer inspection's kind and state over
-            # both columns, and each column already says its own -- so it
-            # was a third answer to a question answered twice below.
-            if not paired:
-                with ui.element('div').classes('rec-eyebrow'):
+            # The eyebrow is the line above the joint number, and in a
+            # pair the kind and state belonged to a column rather than to
+            # the window -- each says its own. Left empty it was a band of
+            # nothing above the title, so it holds the rig: the one fact
+            # both columns share and neither has room for. Here rather
+            # than off to the right, where it was a lone label facing a
+            # hand's width of gap.
+            with ui.element('div').classes('rec-eyebrow'):
+                if paired:
+                    ui.label('Rig').classes('rec-label')
+                    ui.element('div').classes('rec-split')
+                    ui.label(subject.rig or 'not named').classes('rec-label')
+                else:
                     ui.label(f'{subject.kind or "Record"} '
                              f'{subject.what}').classes('rec-label')
                     ui.element('div').classes('rec-split')
@@ -224,8 +229,3 @@ def _head(subject: Subject, held, facts_rows, under_title,
                     with ui.element('div').classes('rec-fact'):
                         ui.label(label).classes('rec-label')
                         ui.label(str(value)).classes('rec-fact-v')
-        elif paired and subject.rig:
-            with ui.element('div').classes('rec-facts'):
-                with ui.element('div').classes('rec-fact'):
-                    ui.label('Rig').classes('rec-label')
-                    ui.label(subject.rig).classes('rec-fact-v')

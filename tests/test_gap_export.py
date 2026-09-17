@@ -98,26 +98,28 @@ def test_there_is_one_sheet_and_it_is_the_analysis():
     assert book.sheetnames == ['Gap analysis']
 
 
-def test_the_first_rows_say_what_this_is_and_how_to_read_a_grade():
+def test_the_first_rows_say_what_this_is_and_nothing_more():
     """
-    Above the table, not on a tab of its own. The one thing a reader must
-    not get wrong belongs where they are reading.
+    Two lines, not four. The two that went explained the grade scale and
+    the rules, and a paragraph merged across twenty columns is a wall
+    somebody scrolls past to reach the table.
     """
     page = book_of([a_gap(now={'ariserHardware': 0},
                           then={'ariserHardware': 4})])['Gap analysis']
     said = intro(page)
     assert 'Inspection gap analysis' in said
     assert 'Deepwater Luanda' in said
-    assert 'Access Not Permitted' in said
-    assert 'has not been looked at' in said
-    assert 'Confirmed inspections only' in said
-    assert 'Weld conditions are not compared' in said
+    assert 'joints compared' in said
+    assert 'confirmed inspections only' in said
+    assert 'Access Not Permitted' not in said, 'the wall is gone'
+    assert 'Merit grades 1' not in said
+    # Two title lines, a blank, the component row, then the names.
+    assert head_row(page) == 5, 'the table starts near the top'
 
 
 def test_the_rules_are_said_when_they_are_loosened():
     said = intro(book_of([a_gap()], confirmed_only=False)['Gap analysis'])
     assert 'pending and draft' in said
-    assert 'Rejected ones are never used' in said
 
 
 # -- a joint a row, a line a column -------------------------------------------

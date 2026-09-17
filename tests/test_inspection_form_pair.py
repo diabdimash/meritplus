@@ -172,16 +172,53 @@ def test_the_two_columns_share_one_scroller_rather_than_being_kept_in_step():
     assert '.rec-pair [data-rec-side] { max-height: none; overflow: visible; }'        in css, 'and a body inside it is not'
 
 
-def test_the_dates_and_the_ends_stay_put_while_the_parts_scroll():
+def test_the_dates_and_the_ends_stay_put_as_one_block():
     """
     What one scroller costs: the column heads would leave with the
-    content, so they hold their place instead.
+    content. Three rows each sticking at its own offset arrived and left at
+    three different moments as the content went under them -- frames
+    appearing and disappearing -- and the offsets had to be guessed from
+    the heights, a number that goes wrong the first time a name wraps.
     """
     css = inspection_form.PAIR_CSS
-    for one in ('.rec-pair .rec-pane-head', '.rec-pair .rec-pane-who',
-                '.rec-pair .rec-tabs'):
-        assert one in css, one
-    assert 'position: sticky' in css
+    assert '.rec-pair .rec-pane-top' in css
+    assert 'position: sticky; top: 0;' in css
+    for gone in ('.rec-pane-who { top:', '.rec-tabs { top:'):
+        assert gone not in css, gone
+    body = inspect.getsource(inspection_form.paired_pages)
+    assert body.count("classes('rec-pane-top w-full')") == 2
+    assert body.count('strip_into=top') == 2, 'the ends go in it too'
+
+
+def test_both_columns_are_dressed_the_same():
+    """
+    The older one was given a quieter head to say which was which, and
+    what that actually said was that the two halves of one window were two
+    different kinds of thing. The words "the newer" mark it.
+    """
+    css = inspection_form.PAIR_CSS
+    assert '.rec-pair > div.then .rec-pane-head {' not in css
+    assert '.rec-pair > div.then .rec-pane-who {' not in css
+
+
+def test_a_columns_dates_start_where_the_joint_number_starts():
+    """
+    Rather than against the edge of their column. The joint number is
+    indented 40px by the window's own head, so the date, the kind, the
+    state and the inspector under them take the same indent.
+    """
+    assert 'padding: 10px 40px 4px;' in inspection_form.PAIR_CSS
+    assert 'padding: 0 40px 10px;' in inspection_form.PAIR_CSS,         'and the inspector under them'
+    assert 'padding: 26px 40px 24px;' in inspection_form.CSS,         'which is where the joint number sits'
+
+
+def test_a_columns_head_carries_no_fill_or_rule_of_its_own():
+    """It is one sticky block now, and the block draws the rule."""
+    css = inspection_form.PAIR_CSS
+    at = css.index('.rec-pane-head {')
+    said = css[at:css.index('}', at)]
+    assert 'background' not in said
+    assert 'border-bottom' not in said
 
 
 def test_the_two_ends_move_together():
@@ -356,14 +393,26 @@ def test_the_compare_button_is_small_and_sits_on_the_far_left():
     assert 'rec-btn go rec-btn-out' not in body
 
 
-def test_the_kind_and_state_are_not_said_a_third_time_in_a_pair():
+def test_the_eyebrow_holds_the_rig_in_a_pair_rather_than_nothing():
     """
-    The eyebrow said the newer inspection's kind and state over both
-    columns, and each column already says its own.
+    It said the newer inspection's kind and state over both columns, where
+    each column already says its own. Emptied it was a band of nothing
+    above the joint number, so it holds the one fact both columns share
+    and neither has room for.
     """
     head = inspect.getsource(record_window._head)
-    assert 'if not paired:' in head
-    assert head.index('if not paired:') < head.index('rec-eyebrow')
+    assert head.index('rec-eyebrow') < head.index('if paired:')
+    assert "ui.label('Rig')" in head
+    assert "subject.rig or 'not named'" in head
+    assert 'rec-facts' in head
+    assert head.index('if facts_rows:') > head.index("ui.label('Rig')")
+
+
+def test_a_pair_puts_nothing_to_the_right_and_leaves_no_room_for_it():
+    body = inspect.getsource(record_window._head)
+    assert 'elif paired and subject.rig:' not in body, 'it is the eyebrow now'
+    css = inspection_form.PAIR_CSS
+    assert '.rec-head-pair { justify-content: flex-start !important; gap: 0;'         in css
 
 
 def test_a_records_state_reads_as_a_state_rather_than_as_grey_text():
@@ -522,3 +571,41 @@ def test_the_photographs_either_side_are_fetched_once_this_one_is_up():
     assert '0 <= index < len(attachments)' in body, 'and not off either end'
     for name in ('_photo_viewer', 'photo_compare'):
         assert 'step_task(warm(' in inspect.getsource(getattr(photos, name))
+
+
+# -- welds and NDT are not drawn at all ----------------------------------------
+
+def test_the_form_drops_the_parts_the_comparison_drops():
+    """
+    They are graded from scan results rather than from what an inspector
+    can see, so in a visual form they are rows nobody reads -- and the
+    comparison beside this one has been dropping them since it was asked
+    to. One rule, so the two cannot disagree about what a joint is made of.
+    """
+    import copy
+    import json
+    import pathlib
+    from domain.model import Inspection
+
+    raw = json.loads((pathlib.Path(__file__).parent / 'fixtures'
+                      / 'get_inspection_full.json').read_text())
+    body = raw.get('data', raw)
+    body = body.get('inspection', body)
+    body['components']['mainTube']['subComponents']['weldA'] = {
+        'name': 'Weld A Pin-End', 'condition': {'id': '2'}}
+    held = Inspection.from_merit(copy.deepcopy(raw))
+
+    names = [one.name for one in held.sub_components]
+    assert 'NDT' in names and 'Weld A Pin-End' in names, 'Merit sends them'
+
+    kept = [one for one in names if not inspection_form.is_skipped(one)]
+    assert 'NDT' not in kept
+    assert 'Weld A Pin-End' not in kept
+    assert 'Riser Hardware' in kept
+
+
+def test_the_page_reads_the_one_skip_rule_rather_than_its_own():
+    from domain import comparison
+    assert inspection_form.is_skipped is comparison.is_skipped
+    body = inspect.getsource(inspection_form.inspection_page)
+    assert 'if not is_skipped(one.name)' in body

@@ -30,7 +30,7 @@ from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
-from domain.comparison import plain
+from domain.comparison import is_skipped, plain
 from domain.model import Inspection, InspectionType
 from ui import palette
 from ui import photos
@@ -214,7 +214,8 @@ def _words_for(key: str) -> str:
 
 
 def inspection_page(held, api, side: str = '', plan=None, twins=None,
-                    pair_said=('earlier', 'this visit')):
+                    pair_said=('earlier', 'this visit'),
+                    strip_into=None):
     """
     What the inspector recorded, one end at a time, in as much depth as asked.
 
@@ -230,7 +231,14 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
     sub-component that opens to show everything Merit recorded about it.
     """
 
-    parts_shown = list(held.sub_components)
+    # Welds and NDT are not shown at all. They are graded from scan
+    # results rather than from what an inspector can see, so in a visual
+    # form they are rows nobody reads -- and the comparison beside this one
+    # has been dropping them since it was asked to. One rule, in
+    # domain/comparison.py, so the two cannot disagree about what a joint
+    # is made of.
+    parts_shown = [one for one in held.sub_components
+                   if not is_skipped(one.name)]
     if not parts_shown:
         with ui.element('div').classes('rec-body w-full'):
             with ui.element('div').style('padding: 34px 40px;'):
@@ -271,7 +279,14 @@ def inspection_page(held, api, side: str = '', plan=None, twins=None,
     # kinds that happen to exist today.
     major = not is_annual(held.type)
     held_tab = {'end': made[0][0]}
-    strip = ui.element('div').classes('rec-tabs w-full')
+    # Into the caller's block where it has one, so a pair's dates and
+    # ends stick to the top of the scroller as one piece rather than as
+    # three rows arriving and leaving at three different moments.
+    if strip_into is not None:
+        with strip_into:
+            strip = ui.element('div').classes('rec-tabs w-full')
+    else:
+        strip = ui.element('div').classes('rec-tabs w-full')
     body = ui.element('div').classes('rec-body w-full')
     if side:
         # Marked so the browser half can pass one pane's scroll to the
@@ -1324,18 +1339,23 @@ PAIR_CSS = """<style>
 .rec-pair > div { display: flex; flex-direction: column; min-width: 0; }
 /* The body inside a pair is not its own scroller: the pair is. */
 .rec-pair [data-rec-side] { max-height: none; overflow: visible; }
-.rec-pair .rec-pane-head, .rec-pair .rec-pane-who, .rec-pair .rec-tabs {
-  position: sticky; background: var(--surface); z-index: 2;
+/* One sticky block a column, not three rows each sticking at its own
+   offset. Separately they arrived and left at three different moments as
+   the content went under them, which reads as frames appearing and
+   disappearing -- and the offsets had to be guessed from the heights,
+   which is a number that goes wrong the first time a name wraps. */
+.rec-pair .rec-pane-top {
+  position: sticky; top: 0; z-index: 2; background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
-.rec-pair .rec-pane-head { top: 0; }
-.rec-pair .rec-pane-who { top: 31px; }
-.rec-pair .rec-tabs { top: 62px; }
+.rec-pair .rec-pane-top .rec-tabs { border-bottom: 0; }
 .rec-pair > div + div { border-left: 1px solid var(--rec-edge); }
 /* Which of the two this is, said once at the top of its own column. The
    older one is quieter: somebody comparing is looking at the newer. */
-.rec-pane-head { display: flex; align-items: baseline; gap: 8px;
-                 padding: 7px 14px; background: var(--rec-inset);
-                 border-bottom: 1px solid var(--rec-edge); }
+/* Indented to the same 40px as the joint number above them, rather than
+   sitting against the edge of their column. */
+.rec-pane-head { display: flex; align-items: baseline; gap: 10px;
+                 padding: 10px 40px 4px; }
 .rec-pane-head .wh { font-size: .78rem; font-weight: 650; color: var(--text);
                      font-variant-numeric: tabular-nums; }
 .rec-pane-head .kd { font-size: .68rem; letter-spacing: .05em;
@@ -1348,16 +1368,17 @@ PAIR_CSS = """<style>
 /* Who inspected it and who signed it off, under the date they belong to.
    These were in the window's head, where a pair showed one record's and
    not the other's. */
-.rec-pane-who { display: flex; flex-wrap: wrap; gap: 4px 18px;
-                padding: 6px 14px 8px; background: var(--rec-inset);
-                border-bottom: 1px solid var(--rec-edge); }
+.rec-pane-who { display: flex; flex-wrap: wrap; gap: 4px 22px;
+                padding: 0 40px 10px; }
 .rec-pane-who span.lb { font-size: .6rem; font-weight: 650;
                         letter-spacing: .07em; text-transform: uppercase;
                         color: var(--text-faint); margin-right: 6px; }
 .rec-pane-who span.vl { font-size: .74rem; color: var(--text); }
-.rec-pair > div.then .rec-pane-who { background: var(--surface-sunken); }
-.rec-pair > div.then .rec-pane-head { background: var(--surface-sunken); }
-.rec-pair > div.then .rec-pane-head .wh { color: var(--text-muted); }
+
+/* Both columns are dressed the same. The older one was given a quieter
+   head to say which was which, and what that actually said was that the
+   two halves of one window were two different kinds of thing. The words
+   "the newer" mark it, which is enough. */
 /* A part one visit recorded and the other did not. Shown, because the two
    panes have to hold the same rows in the same order and the gap is itself
    the finding. */
@@ -1366,9 +1387,10 @@ PAIR_CSS = """<style>
    rather than sitting in the middle of the strip. */
 .rec-btn-sm { padding: 4px 10px !important; font-size: .72rem !important; }
 .rec-btn-out { margin-left: auto; }
-/* A pair's head carries what the two panes share and nothing per-record,
-   so it is not spread from edge to edge with nothing in the middle. */
-.rec-head-pair { justify-content: flex-start !important; gap: 44px; }
+/* A pair's head has one column of its own and nothing to its right, so it
+   neither spreads nor leaves room to spread into. */
+.rec-head-pair { justify-content: flex-start !important; gap: 0;
+                 padding-bottom: 18px; }
 .rec-absent .rec-word { color: var(--text-faint); font-style: italic; }
 @media (max-width: 1100px) {
   .rec-pair { grid-template-columns: 1fr; }
@@ -1488,16 +1510,20 @@ def paired_pages(newer, older, api, newer_facts: PaneFacts,
     theirs = _by_plain(older)
     with ui.element('div').classes('rec-pair w-full'):
         with ui.element('div').classes('then').props('data-rec-pane=then'):
-            pane_head(older_facts, False)
+            top = ui.element('div').classes('rec-pane-top w-full')
+            with top:
+                pane_head(older_facts, False)
             if older is None:
                 _pane_trouble('That inspection could not be read.')
             else:
                 inspection_page(older, api, side='then', plan=plan,
-                                twins=mine, pair_said=said)
+                                twins=mine, pair_said=said, strip_into=top)
         with ui.element('div').props('data-rec-pane=now'):
-            pane_head(newer_facts, True)
+            top = ui.element('div').classes('rec-pane-top w-full')
+            with top:
+                pane_head(newer_facts, True)
             inspection_page(newer, api, side='now', plan=plan,
-                            twins=theirs, pair_said=said)
+                            twins=theirs, pair_said=said, strip_into=top)
 
 
 def _by_plain(inspection):
