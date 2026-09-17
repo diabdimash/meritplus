@@ -29,6 +29,7 @@ from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
+from domain.comparison import plain
 from domain.model import Inspection, InspectionType
 from ui import palette
 from ui.photos import photo_gallery, photo_route
@@ -190,7 +191,7 @@ def _words_for(key: str) -> str:
     return spaced[:1].upper() + spaced[1:].lower()
 
 
-def inspection_page(held, api, side: str = ''):
+def inspection_page(held, api, side: str = '', plan=None):
     """
     What the inspector recorded, one end at a time, in as much depth as asked.
 
@@ -206,7 +207,7 @@ def inspection_page(held, api, side: str = ''):
     sub-component that opens to show everything Merit recorded about it.
     """
 
-    parts_shown = [p for p in held.sub_components if _has_anything(p)]
+    parts_shown = list(held.sub_components)
     if not parts_shown:
         with ui.element('div').classes('rec-body w-full'):
             with ui.element('div').style('padding: 34px 40px;'):
@@ -221,12 +222,19 @@ def inspection_page(held, api, side: str = ''):
     made = []
     for title, keys in END_TABS:
         parts = [p for key in keys for p in by_end.get(key, [])]
-        if parts:
+        if parts or (plan and title in plan):
             made.append((title, parts))
     spare = [p for end, parts in by_end.items() for p in parts
              if not any(end in keys for _t, keys in END_TABS)]
-    if spare:
+    if spare or (plan and 'Other' in plan):
         made.append(('Other', spare))
+    if plan:
+        # Paired: both panes draw the same tabs in the same order, whether
+        # or not this half of the pair has anything under one of them. A
+        # tab on one side and not the other is a pane that cannot be
+        # followed.
+        held_tabs = dict(made)
+        made = [(title, held_tabs.get(title, [])) for title in plan]
     if not made:
         return
 
@@ -255,9 +263,26 @@ def inspection_page(held, api, side: str = ''):
                 _end_tab(title, parts, title == name, show)
         body.clear()
         with body:
-            for part in sorted(dict(made)[name], key=lambda p: -(p.grade or 0)):
-                _component_card(part, api, major)
+            here = dict(made)[name]
+            wanted = (plan or {}).get(name)
+            if wanted:
+                # In the order the pair agreed, not worst-first. Sorted by
+                # grade, the two panes started on different parts and every
+                # card below sat against a different one -- which is the
+                # whole of what a comparison is for.
+                found = {plain(one.name): one for one in here}
+                for index, (key, shown) in enumerate(wanted):
+                    part = found.get(key)
+                    if part is None:
+                        _absent_card(shown, index)
+                    else:
+                        _component_card(part, api, major, index)
+            else:
+                for part in sorted(here, key=lambda p: -(p.grade or 0)):
+                    _component_card(part, api, major)
         ui.run_javascript('RecStrips.sweep()')
+        if plan:
+            ui.run_javascript('RecPair.level()')
 
     show(made[0][0])
 
@@ -420,7 +445,24 @@ def part_anchor(name) -> str:
     return f'rec-part-{plain or "unnamed"}'
 
 
-def _component_card(part, api, major: bool = False):
+def _absent_card(shown: str, index: int):
+    """
+    A part this inspection does not carry, where the other one does.
+
+    Drawn rather than skipped: the two panes have to hold the same rows in
+    the same order, and a gap on one side is itself the finding -- this
+    visit did not record a part the last one did.
+    """
+    with ui.element('section').classes('rec-part rec-absent w-full').props(
+            f'data-rec-card={index}'):
+        ui.html(f'<div class="rec-part-head">'
+                f'{grade_chip_html(None, big=True)}'
+                f'<h2 class="rec-part-name">{html.escape(shown or "")}</h2>'
+                '<span class="rec-word">Not recorded on this inspection'
+                '</span></div>').classes('w-full')
+
+
+def _component_card(part, api, major: bool = False, index=None):
     """
     One sub-component, laid out as a page of a report.
 
@@ -432,8 +474,11 @@ def _component_card(part, api, major: bool = False):
     tint = (CONDITION_COLOURS.get(part.grade, palette.FAINT)
             if part.was_graded and part.grade else palette.CONDITION_UNKNOWN)
 
-    with ui.element('section').classes('rec-part w-full').props(
-            f'id="{part_anchor(part.name)}"'):
+    card = ui.element('section').classes('rec-part w-full').props(
+        f'id="{part_anchor(part.name)}"')
+    if index is not None:
+        card.props(f'data-rec-card={index}')
+    with card:
         # Emitted whole. `ui.html` wraps whatever it is given in a div of
         # its own, and a block-level div between the flex row and the
         # heading took a line to itself, dropping the condition word onto
@@ -1113,8 +1158,49 @@ PAIR_WIDE = 1480
 #: on one side, and everything below it sits lower.
 PAIR_JS = """<script>
 (function () {
-  if (window.recPaired) { return; }
-  window.recPaired = true;
+  if (window.RecPair) { return; }
+
+  /* Cards in the same position on both sides are the same part -- the panes
+     are handed one agreed order, with a placeholder where a side lacks a
+     part. Levelling them is what makes a linked scroll mean anything: left
+     to their own heights, a part with four photographs on one visit and
+     none on the other pushes everything below it out of step. */
+  function level() {
+    var panes = document.querySelectorAll('[data-rec-pane]');
+    if (panes.length < 2) { return; }
+    var rows = {};
+    panes.forEach(function (pane) {
+      pane.querySelectorAll('[data-rec-card]').forEach(function (card) {
+        var at = card.dataset.recCard;
+        card.style.minHeight = '';
+        (rows[at] = rows[at] || []).push(card);
+      });
+    });
+    Object.keys(rows).forEach(function (at) {
+      var cards = rows[at];
+      if (cards.length < 2) { return; }
+      var tallest = 0;
+      cards.forEach(function (card) {
+        tallest = Math.max(tallest, card.getBoundingClientRect().height);
+      });
+      cards.forEach(function (card) {
+        card.style.minHeight = Math.ceil(tallest) + 'px';
+      });
+    });
+  }
+
+  /* Photographs arrive after the cards do, and a strip that has just been
+     filled is taller than the one that was measured. */
+  var timer = null;
+  function levelSoon() {
+    if (timer) { clearTimeout(timer); }
+    timer = setTimeout(level, 120);
+  }
+  window.RecPair = {level: levelSoon, now: level};
+  document.addEventListener('load', function (e) {
+    if (e.target && e.target.tagName === 'IMG') { levelSoon(); }
+  }, true);
+  window.addEventListener('resize', levelSoon);
 
   /* Released on the next frame rather than at the end of this handler:
      setting scrollTop fires scroll on the other pane, which would set it
@@ -1148,6 +1234,7 @@ PAIR_JS = """<script>
       var twin = other.querySelector('[data-rec-end="' + want + '"]');
       if (twin && !twin.classList.contains('on')) { twin.click(); }
     });
+    levelSoon();
   });
 })();
 </script>"""
@@ -1172,6 +1259,11 @@ PAIR_CSS = """<style>
                      color: var(--accent); }
 .rec-pair > div.then .rec-pane-head { background: var(--surface-sunken); }
 .rec-pair > div.then .rec-pane-head .wh { color: var(--text-muted); }
+/* A part one visit recorded and the other did not. Shown, because the two
+   panes have to hold the same rows in the same order and the gap is itself
+   the finding. */
+.rec-absent { opacity: .62; }
+.rec-absent .rec-word { color: var(--text-faint); font-style: italic; }
 @media (max-width: 1100px) {
   .rec-pair { grid-template-columns: 1fr; }
   .rec-pair > div + div { border-left: 0;
@@ -1181,11 +1273,60 @@ PAIR_CSS = """<style>
 
 
 def pane_head(when: str, kind: str, newest: bool):
-    """Which of the two inspections this column is."""
+    """
+    Which of the two inspections this column is.
+
+    Three elements, not one block of markup with three spans in it: the row
+    is a flex with a gap, and a gap is between children. Emitted whole the
+    three were one child, and the words ran together -- "14 Jun
+    2026Annualthis one".
+    """
     with ui.element('div').classes('rec-pane-head'):
-        ui.html(f'<span class="wh">{html.escape(when or "undated")}</span>'
-                f'<span class="kd">{html.escape(kind or "unknown kind")}</span>'
-                + ('<span class="nw">this one</span>' if newest else ''))
+        ui.label(when or 'undated').classes('wh')
+        ui.label(kind or 'unknown kind').classes('kd')
+        if newest:
+            ui.label('the newer').classes('nw')
+
+
+def pair_plan(newer, older):
+    """
+    The parts both panes will draw, per end, in one agreed order.
+
+    Sorted worst-first by the newer inspection, so what needs attention is
+    still at the top -- but by one of them rather than by each, because
+    sorted separately the two panes started on different parts and every
+    card below sat against a different one.
+
+    Matched on `plain` spellings for the reason domain/comparison.py matches
+    on them: Merit does not spell a part the same way on every inspection.
+    """
+    plan = {}
+    for title, keys in END_TABS + (('Other', ()),):
+        held = {}
+        for which, inspection in (('now', newer), ('then', older)):
+            if inspection is None:
+                continue
+            for part in inspection.sub_components:
+                where = part.component or 'Other'
+                if title == 'Other':
+                    if any(where in ends for _t, ends in END_TABS):
+                        continue
+                elif where not in keys:
+                    continue
+                key = plain(part.name)
+                was = held.get(key)
+                grade = part.grade if part.was_graded else 0
+                # The newer inspection's spelling and its grade decide the
+                # order, for the same reason the comparison shows its
+                # names: it is what somebody checking Merit is looking at.
+                if was is None or which == 'now':
+                    held[key] = (part.name, grade if which == 'now'
+                                 else (was[1] if was else 0))
+        if held:
+            plan[title] = [(key, name) for key, (name, _g) in
+                           sorted(held.items(),
+                                  key=lambda kv: (-(kv[1][1] or 0), kv[1][0]))]
+    return plan
 
 
 def paired_pages(newer, older, api, newer_said, older_said):
@@ -1200,16 +1341,17 @@ def paired_pages(newer, older, api, newer_said, older_said):
     the rows line up: they cannot line up, since a part with three
     photographs on one visit and none on the other is taller on one side.
     """
+    plan = pair_plan(newer, older)
     with ui.element('div').classes('rec-pair w-full'):
         with ui.element('div').classes('then').props('data-rec-pane=then'):
             pane_head(older_said[0], older_said[1], False)
             if older is None:
                 _pane_trouble('That inspection could not be read.')
             else:
-                inspection_page(older, api, side='then')
+                inspection_page(older, api, side='then', plan=plan)
         with ui.element('div').props('data-rec-pane=now'):
             pane_head(newer_said[0], newer_said[1], True)
-            inspection_page(newer, api, side='now')
+            inspection_page(newer, api, side='now', plan=plan)
 
 
 def _pane_trouble(said: str):

@@ -124,7 +124,7 @@ def test_each_pane_says_which_inspection_it_is():
     body = inspect.getsource(inspection_form.paired_pages)
     assert body.count('pane_head(') == 2
     head = inspect.getsource(inspection_form.pane_head)
-    assert 'this one' in head, 'the newer one is marked'
+    assert 'the newer' in head, 'the newer one is marked'
     assert 'undated' in head, 'and a missing date says so'
 
 
@@ -201,3 +201,67 @@ def test_the_pair_stylesheet_and_script_are_on_the_analytics_page():
 def test_the_pair_falls_to_one_column_on_a_narrow_page():
     assert '@media (max-width: 1100px)' in inspection_form.PAIR_CSS
     assert 'grid-template-columns: 1fr;' in inspection_form.PAIR_CSS
+
+
+# -- built where there is a slot to build in -----------------------------------
+
+def test_the_comparison_is_awaited_by_the_click_not_started_beside_it():
+    """
+    `step_task` detaches, and a detached task has no slot: ui.dialog()
+    raised "the slot stack for this task is empty" and the window never
+    appeared. NiceGUI awaits an event handler inside the client's context,
+    which is where a dialog can be built.
+    """
+    body = inspect.getsource(record_view._compare_button)
+    assert 'step_task(' not in body
+    assert 'async def go(' in body
+    assert "button.on('click', go)" in body
+    calls = [one for one in inspect.getsource(record_view).splitlines()
+             if 'step_task(' in one and not one.lstrip().startswith('#')]
+    assert calls == [], calls
+
+
+def test_both_panes_draw_the_same_parts_in_the_same_order():
+    """
+    Sorted worst-first by each pane, the two started on different parts and
+    every card below sat against a different one -- which is the whole of
+    what a comparison is for.
+    """
+    body = inspect.getsource(inspection_form.paired_pages)
+    assert 'plan = pair_plan(newer, older)' in body
+    assert body.count('plan=plan') == 2
+    page = inspect.getsource(inspection_form.inspection_page)
+    assert 'wanted = (plan or {}).get(name)' in page
+    assert '_absent_card(shown, index)' in page
+
+
+def test_a_part_one_visit_missed_is_drawn_as_a_gap_not_skipped():
+    """Skipped, the rows below it on that side all shift up by one."""
+    body = inspect.getsource(inspection_form._absent_card)
+    assert 'Not recorded on this inspection' in body
+    assert 'data-rec-card={index}' in body
+
+
+def test_twin_cards_are_levelled_so_a_linked_scroll_means_something():
+    js = inspection_form.PAIR_JS
+    assert 'function level()' in js
+    assert 'card.dataset.recCard' in js
+    assert "card.style.minHeight = Math.ceil(tallest)" in js
+    assert 'RecPair' in js
+
+
+def test_levelling_happens_again_once_the_photographs_land():
+    """A strip that has just been filled is taller than one measured empty."""
+    js = inspection_form.PAIR_JS
+    assert "e.target.tagName === 'IMG'" in js
+    assert 'levelSoon' in js
+
+
+def test_the_pane_head_is_three_children_so_its_gap_applies():
+    """
+    Emitted as one block of markup the three spans were one flex child and
+    the words ran together: "14 Jun 2026Annualthis one".
+    """
+    body = inspect.getsource(inspection_form.pane_head)
+    assert body.count('ui.label(') == 3
+    assert 'ui.html(' not in body

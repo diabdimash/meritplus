@@ -46,7 +46,6 @@ from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, grade_chip,
                                 paired_pages, part_anchor, photo_api,
                                 worst_of)
 from ui.photos import photo_route
-from ui.tasks import step_task
 
 
 async def load_record(state: dict, record):
@@ -389,9 +388,18 @@ def _compare_button(state: dict, record, held):
                 'title="This joint has no earlier inspection on the rigs '
                 'that are loaded">Compare with previous</button>')
         return
-    ui.html('<button class="rec-btn" type="button">'
-            'Compare with previous</button>').on(
-        'click', lambda _e: step_task(_compare(state, record, previous)))
+    button = ui.html('<button class="rec-btn" type="button">'
+                     'Compare with previous</button>')
+
+    # Handed to `.on` as a coroutine function, not started with `step_task`.
+    # NiceGUI awaits an event handler inside the client's context, so the
+    # dialog this ends in has a slot to be built in. Detached into a
+    # background task it had none: "the slot stack for this task is empty",
+    # raised from ui.dialog(), with the window never appearing.
+    async def go(_event=None):
+        await _compare(state, record, previous)
+
+    button.on('click', go)
 
 
 def _stop_comparing(state: dict, record):

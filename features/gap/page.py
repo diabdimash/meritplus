@@ -172,6 +172,9 @@ def _wire(state: Dict):
     on('ig_tickall', lambda e: _tick_all(state, getattr(e, 'args', 0)))
     on('ig_putback', lambda _e: _put_back(state))
     on('ig_form', lambda e: _open_form(state, getattr(e, 'args', '')))
+    # Returned, not started: NiceGUI awaits a coroutine an event
+    # handler hands back, inside the client's context, which is what
+    # gives the dialog at the end of it a slot to be built in.
 
 
 def _alive(element) -> bool:
@@ -788,6 +791,9 @@ def _rows(state: Dict):
                 + ''.join(f'<span>{_chip(n)} {html.escape(name)}</span>'
                           for n, name in ((1, 'no damage'), (3, 'moderate'),
                                           (5, 'severe'), (0, 'not reached')))
+                + '<span class="ig-hint">Press a joint&rsquo;s dates to open '
+                  'both inspections side by side. Press the row itself for '
+                  'what moved.</span>'
                 + '</div>')
         state['bar'] = ui.element('div')
         _draw_bar(state)
@@ -842,7 +848,7 @@ def _export(state: Dict):
 
 # ----------------------------------------------------------------- the form
 
-def _open_form(state: Dict, said):
+async def _open_form(state: Dict, said):
     """
     Open a joint's two inspections, side by side, in the shared form.
 
@@ -866,20 +872,16 @@ def _open_form(state: Dict, said):
     state['form_busy'] = True
     api = MeritAPIClient(session.get_auth())
     photos = inspection_form.photo_api()
-
-    async def go():
-        try:
-            newer, older = await asyncio.to_thread(
-                lambda: (api.get_inspection_detail(gap.latest.id),
-                         api.get_inspection_detail(gap.previous.id)))
-        except Exception as exc:                          # noqa: BLE001
-            logger.error(f'Could not open the inspection form: {exc}')
-            newer = older = None
-        finally:
-            state['form_busy'] = False
-        _draw_form(state, gap, newer, older, photos)
-
-    asyncio.create_task(go())
+    try:
+        newer, older = await asyncio.to_thread(
+            lambda: (api.get_inspection_detail(gap.latest.id),
+                     api.get_inspection_detail(gap.previous.id)))
+    except Exception as exc:                              # noqa: BLE001
+        logger.error(f'Could not open the inspection form: {exc}')
+        newer = older = None
+    finally:
+        state['form_busy'] = False
+    _draw_form(state, gap, newer, older, photos)
 
 
 def _draw_form(state: Dict, gap, newer, older, photos):

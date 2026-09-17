@@ -8,6 +8,7 @@ gathered under a different rule. Both come from the same mistake -- keeping
 what was found after the question changed -- and both are tested for here.
 """
 
+import asyncio
 import inspect
 from typing import Dict
 
@@ -366,14 +367,27 @@ def test_opening_the_form_does_not_also_unfold_the_row():
 def test_a_joint_nobody_is_showing_opens_nothing():
     """The id arrives from the browser, so it is looked up rather than used."""
     state = a_page()
-    page._open_form(state, 'not-a-riser')
+    asyncio.run(page._open_form(state, 'not-a-riser'))
     assert state.get('form_busy') in (None, False)
 
 
 def test_a_second_open_cannot_start_while_the_first_is_reading():
     state = a_page(form_busy=True)
-    page._open_form(state, 'r1')
+    asyncio.run(page._open_form(state, 'r1'))
     assert state['form_busy'] is True, 'and the first read is left alone'
+
+
+def test_the_form_is_opened_inside_the_click_rather_than_beside_it():
+    """
+    A dialog built from a task NiceGUI did not await has no slot to be
+    built in: "the slot stack for this task is empty", raised out of
+    ui.dialog(), with the window never appearing. An event handler's own
+    coroutine keeps the client's context across its awaits.
+    """
+    assert inspect.iscoroutinefunction(page._open_form)
+    body = inspect.getsource(page._open_form)
+    assert 'asyncio.create_task' not in body
+    assert 'await asyncio.to_thread' in body
 
 
 def test_both_inspections_are_read_again_rather_than_kept():

@@ -68,11 +68,31 @@ CSS = """<style>
             transition: transform .12s ease; }
 .ig-row.open .ig-caret { transform: rotate(90deg); }
 
-/* Between the dates: what the interval was. One line, always -- wrapped,
-   it made its row twice the height of the ones either side of it. */
-.ig-span { font-size: .74rem; color: var(--text-muted); min-width: 0;
-           white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-           font-variant-numeric: tabular-nums; }
+/* Between the dates: what the interval was, and the way into the form.
+   One line, always -- wrapped, it made its row twice the height of the ones
+   either side of it.
+
+   Drawn as something to press. Left as plain text it was a button nobody
+   could see: the question asked of this page first was how to open an
+   inspection from it, and the answer was that the dates were already it. */
+.ig-span {
+  display: flex; align-items: center; gap: 5px; width: 100%; padding: 4px 6px;
+  border: 1px solid transparent; border-radius: 6px; background: none;
+  cursor: pointer; font-family: inherit; text-align: left;
+  font-size: .74rem; color: var(--text-muted); min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.ig-span::after {
+  content: 'open'; margin-left: auto; padding: 0 5px; border-radius: 4px;
+  font-size: .6rem; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--accent);
+  background: var(--accent-soft); opacity: 0; transition: opacity .12s ease;
+}
+.ig-span:hover { border-color: var(--border-strong);
+                 background: var(--surface); color: var(--text); }
+.ig-span:hover::after { opacity: 1; }
+.ig-span:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ig-span .to { color: var(--text-faint); }
 
 /* The grade chips. Green to red, and 0 outside the run. */
@@ -212,4 +232,5 @@ CSS = """<style>
              border-top: 1px solid var(--border); font-size: .7rem;
              color: var(--text-faint); align-items: center; }
 .ig-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.ig-legend .ig-hint { margin-left: auto; color: var(--text-muted); }
 </style>"""
