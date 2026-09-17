@@ -92,6 +92,14 @@ async def show_record(state: dict, record, part: str = '',
         await load_record(state, record)
     state['proto_record'] = record.record_id
     record_window(state, record, open_at=(part, end) if part else None)
+    # An inspection scrolls itself: the form knows which end and which side
+    # the card it drew ended up on, where a caller only has a name. An
+    # assessment is one page of tables whose row names are unique on it, so
+    # it is still scrolled from here -- and when the form took over the
+    # scrolling this call went with it, which left the Life view opening the
+    # right assessment at the top of it.
+    if part and record.kind != workflow.INSPECTIONS:
+        _scroll_to_part(part)
 
 
 def _scroll_to_part(name: str):

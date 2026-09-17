@@ -104,3 +104,46 @@ def test_a_joint_is_found_on_the_rack_by_its_riser_id():
     assert fleet._joint_of(state, 'r2') is wanted
     assert fleet._joint_of(state, 'nobody') is None
     assert fleet._joint_of({}, 'r1') is None
+
+
+# -- and it lands on the row ----------------------------------------------------
+
+def test_an_assessment_is_still_scrolled_to_the_row_that_was_clicked():
+    """
+    When the inspection form took over its own scrolling, this call went
+    with it -- and the Life view then opened the right assessment at the
+    top of it. An assessment is one page of tables whose row names are
+    unique on it, so it is scrolled from here.
+    """
+    import inspect
+    from features.analytics import record_view
+    body = inspect.getsource(record_view.show_record)
+    assert 'if part and record.kind != workflow.INSPECTIONS:' in body
+    assert '_scroll_to_part(part)' in body
+    assert body.index('record_window(') < body.index('_scroll_to_part(')
+
+
+def test_the_drawings_part_names_are_the_anchors_the_tables_write():
+    """
+    The drawing sends a part's name; the assessment's table writes the same
+    name as its row id. One goes wrong and the scroll silently finds
+    nothing.
+    """
+    from features.analytics.joint_icon import AUX_LINES
+    from ui.inspection_form import part_anchor
+    for _label, part, _bore, _angle in AUX_LINES:
+        assert part_anchor(part).startswith('rec-part-')
+    assert part_anchor('Choke Line') == 'rec-part-choke-line'
+    assert part_anchor('Hydraulic Line 1') == 'rec-part-hydraulic-line-1'
+    assert part_anchor('Main Tube') == 'rec-part-main-tube'
+    # The table writes it with the name alone, as it always did.
+    import inspect
+    from features.analytics import record_view
+    assert 'id="{part_anchor(name)}"' in inspect.getsource(
+        record_view._elements)
+
+
+def test_a_table_row_can_show_the_mark_at_all():
+    """A row paints nothing of its own, so the mark goes on its cells."""
+    from ui import inspection_form
+    assert 'tr.rec-part-came-for td' in inspection_form.CSS
