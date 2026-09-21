@@ -1683,6 +1683,22 @@ WIRING = """
     if (row) { row.classList.remove('on'); }
     ndtRigCount();
   });
+
+  /* A click outside the picker shuts its list, which is what the shared
+     one in ui/sitepicker.py does and what this copy did not -- so here the
+     list stayed open until somebody found the Done button, and on the
+     other pages it closed by itself. Two pickers that look identical and
+     behave differently is worse than either behaviour.
+
+     Its own listener rather than a branch in the handler above: that one
+     is a run of `return`s, so a click on anything it already knows about
+     would never reach a close put at the end of it. */
+  document.addEventListener('click', function (e) {
+    var box = document.querySelector('.ndt-rigs');
+    var list = document.querySelector('.ndt-rig-list');
+    if (!box || !list || list.hidden) { return; }
+    if (!box.contains(e.target)) { list.hidden = true; }
+  });
 })();
 </script>
 """

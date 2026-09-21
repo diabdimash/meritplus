@@ -120,3 +120,48 @@ def test_the_browser_code_parses(tmp_path):
     done = subprocess.run([NODE, '--check', str(where)],
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+# -- and the copy on the NDT page behaves the same -----------------------------
+
+def _ndt_script() -> str:
+    from features.ndt import report
+    import pathlib
+    return pathlib.Path(report.__file__).read_text(encoding='utf-8')
+
+
+def test_both_pickers_shut_their_list_on_a_click_outside_it():
+    """
+    The NDT page carries its own copy of this picker -- same stylesheet,
+    its own markup and handlers -- and the copy had no outside-click close.
+    So the same-looking control stayed open until somebody found Done on
+    one page and closed by itself on the others. Two pickers that look
+    identical and behave differently is worse than either behaviour.
+    """
+    from ui import sitepicker
+    assert 'A click outside the picker shuts its list.' in sitepicker.JS
+    assert '!p.contains(t)' in sitepicker.JS
+
+    ndt = _ndt_script()
+    assert 'A click outside the picker shuts its list' in ndt
+    assert '!box.contains(e.target)' in ndt
+    assert 'list.hidden = true' in ndt
+
+
+def test_the_ndt_close_is_its_own_listener():
+    """
+    The handler it would otherwise live in is a run of `return`s, so a
+    click on anything that handler already knows about would never reach a
+    close put at the end of it.
+    """
+    ndt = _ndt_script()
+    at = ndt.index('A click outside the picker shuts its list')
+    said = ndt[at:at + 900]
+    assert "document.addEventListener('click'" in said
+    assert 'list.hidden = true' in said
+
+
+def test_both_pickers_still_shut_on_the_done_button():
+    from ui import sitepicker
+    assert 'data-sp-shut' in sitepicker.JS
+    assert 'data-ndt-riglist' in _ndt_script()
