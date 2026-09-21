@@ -76,6 +76,29 @@ CSS = """
     --page-width:    1320px;
 }
 
+/* Room for the scrollbar whether or not there is one.
+
+   The page block is `max-width: max(1320px, 84%)` centred with auto
+   margins, so between about 1320 and 1570 of window width it is a fixed
+   1320 in whatever room there is -- and taking the scrollbar's fifteen
+   pixels out of that room moves it seven and a half to the left. Measured,
+   not guessed: 1400 wide put its left edge at 52, and 1385 put it at 44.5.
+
+   That is what made the Bolts & Inserts site picker shift the page
+   sideways. Opening its list makes a short page tall enough to scroll, the
+   scrollbar arrives, and everything jumps left. It was never about the
+   picker -- any page that grows past the window does it -- the picker is
+   just the one that grows a page that was short.
+
+   The window is what scrolls here: `document.scrollingElement` is HTML and
+   nothing sets an overflow on it or on body. */
+html {
+    scrollbar-gutter: stable;
+}
+@supports not (scrollbar-gutter: stable) {
+    html { overflow-y: scroll; }
+}
+
 body, .q-page, .nicegui-content {
     background: var(--surface-sunken);
     color: var(--text);

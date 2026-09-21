@@ -111,3 +111,36 @@ def test_the_drawer_is_given_a_value_so_it_never_probes_the_browser():
     call = call[:call.index('.classes(')]
     assert 'value=False' in call, 'an unset value costs a round trip on connect'
     assert 'show-if-above' in call, 'and the drawer still shows on a wide page'
+
+
+# -- the page does not move when a scrollbar arrives ---------------------------
+
+def test_room_is_kept_for_the_scrollbar_whether_or_not_there_is_one():
+    """
+    The page block is `max-width: max(1320px, 84%)` centred with auto
+    margins, so between about 1320 and 1570 of window width it is a fixed
+    1320 in whatever room there is. Taking the scrollbar's fifteen pixels
+    out of that room moves it seven and a half to the left -- measured at
+    1400 wide, where the left edge went from 52 to 44.5.
+
+    That is what made the Bolts & Inserts site picker shift the page
+    sideways: opening its list makes a short page tall enough to scroll.
+    Any page that grows past the window did the same; the picker is just
+    the one that grows a page that was short.
+    """
+    from ui import theme
+    css = theme.CSS
+    assert 'scrollbar-gutter: stable' in css
+    at = css.index('scrollbar-gutter: stable')
+    said = css[max(0, at - 400):at]
+    assert 'html {' in said, 'on the element that actually scrolls'
+    assert '@supports not (scrollbar-gutter: stable)' in css, \
+        'and a way out for a browser without it'
+    assert 'html { overflow-y: scroll; }' in css
+
+
+def test_the_page_block_is_still_centred_and_still_grows():
+    """The gutter is reserved; nothing about the block's own sizing moved."""
+    from ui import theme
+    assert 'max-width: max(var(--page-width), 84%);' in theme.CSS
+    assert 'margin-left: auto;' in theme.CSS
