@@ -590,3 +590,65 @@ def test_how_to_open_a_thing_is_said_beside_the_panels_name():
     assert 'a date opens that ' in body
     assert 'opens what moved' in body
     assert body.index('ndt-panel-note') < body.index("state['bar']")
+
+
+# -- how far through somebody is ------------------------------------------------
+
+def test_a_step_is_grey_until_its_step_has_been_done():
+    assert 'ndt-step todo' in page._step_html(1, False)
+    assert '>1<' in page._step_html(1, False)
+    assert 'todo' not in page._step_html(2, True)
+
+
+def test_the_steps_mark_themselves_off_as_somebody_gets_through_them():
+    """
+    Numbered because each is gated by the one before it: no read without a
+    site, nothing to tick or export without a read. The same test the NDT
+    rail and the bolts sheet are numbered by.
+    """
+    state = a_page(sites=[], found=False)
+    state['site_step'] = Quiet()
+    state['read_step'] = Quiet()
+    page._draw_steps(state)
+    assert 'todo' in state['site_step'].content
+    assert 'todo' in state['read_step'].content
+
+    state['sites'] = [A_SITE]
+    page._draw_steps(state)
+    assert 'todo' not in state['site_step'].content, 'a site is chosen'
+    assert 'todo' in state['read_step'].content, 'but nothing read yet'
+
+    state['found'] = True
+    page._draw_steps(state)
+    assert 'todo' not in state['read_step'].content
+
+
+def test_the_number_is_an_element_the_page_holds():
+    """
+    A head drawn once with a number written into it stays grey however far
+    somebody gets -- which is the fault the NDT rail carries a note about.
+    """
+    site = inspect.getsource(page._site_panel)
+    read = inspect.getsource(page._read_panel)
+    assert "state['site_step'] = ui.html(_step_html(1, False))" in site
+    assert "state['read_step'] = ui.html(_step_html(2, False))" in read
+    assert site.index("state['site_step']") < site.index('ndt-panel-name')
+
+
+def test_every_move_forward_marks_the_steps_off():
+    """
+    A site chosen, a read finished, a start over: all of them come through
+    the one place, so the steps are marked there rather than at each.
+    """
+    body = inspect.getsource(page._draw_find)
+    assert '_draw_steps(state)' in body
+    assert body.index('_draw_steps(state)') < body.index("state.get('find_el')")
+
+
+def test_the_two_steps_are_the_two_that_are_gated():
+    """
+    And no more. Ticking joints has no order -- it is a workspace, like the
+    narrowing on the bolts inspections page, which is not numbered for the
+    same reason.
+    """
+    assert page.STEPS == (('site_step', 1), ('read_step', 2))

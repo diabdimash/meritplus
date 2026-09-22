@@ -197,9 +197,42 @@ def _alive(element) -> bool:
 
 # ------------------------------------------------------------ the left column
 
+#: The two things that have to happen in order, and the panel each is
+#: asked in. Numbered because each is gated by the one before it -- no read
+#: without a site, nothing to tick or export without a read -- which is the
+#: same test the NDT rail and the bolts sheet are numbered by. The
+#: narrowing on the bolts inspections page is not numbered for the opposite
+#: reason: its facets have no order, so a number there would promise a
+#: sequence that is not real.
+STEPS = (('site_step', 1), ('read_step', 2))
+
+
+def _step_html(number: int, done: bool) -> str:
+    """A step's number, grey until its step has been done."""
+    return (f'<span class="ndt-step{"" if done else " todo"}">'
+            f'{number}</span>')
+
+
+def _draw_steps(state: Dict):
+    """
+    Mark off whichever steps are behind somebody now.
+
+    Written into elements the page holds rather than into the heads
+    themselves: a head drawn once with a number in it stays grey however
+    far somebody gets, which is the fault the NDT rail carries a note
+    about.
+    """
+    done = (bool(state.get('sites')), bool(state.get('found')))
+    for (key, number), finished in zip(STEPS, done):
+        spot = state.get(key)
+        if _alive(spot):
+            spot.content = _step_html(number, finished)
+
+
 def _site_panel(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
+            state['site_step'] = ui.html(_step_html(1, False))
             ui.html('<span class="ndt-panel-name">Which site</span>')
             state['site_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
@@ -225,6 +258,7 @@ def _site_panel(state: Dict):
 def _read_panel(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
+            state['read_step'] = ui.html(_step_html(2, False))
             ui.html('<span class="ndt-panel-name">Read and compare</span>')
             state['find_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
@@ -232,6 +266,10 @@ def _read_panel(state: Dict):
 
 
 def _draw_find(state: Dict):
+    # Every change that moves somebody along comes through here -- a site
+    # chosen, a read finished, a start over -- so the steps are marked off
+    # here rather than at each of those call sites.
+    _draw_steps(state)
     spot = state.get('find_el')
     if not _alive(spot):
         return
