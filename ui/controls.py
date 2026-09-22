@@ -20,9 +20,20 @@ from typing import Callable, Dict, List, Optional
 from nicegui import ui
 
 
-def section(label: str):
-    """A numbered or named band heading inside a panel."""
-    ui.label(label).classes('section-label')
+def section(label: str, step=None):
+    """
+    A band heading inside a panel, with its step number where it has one.
+
+    The number is drawn as the circle every other page draws it as, rather
+    than being part of the label's words. `section('1  Which rig')` put a
+    digit in a string; the rail on the NDT loader and the column on Gap
+    Analysis put it in `.ndt-step`, and the two renderings of one idea are
+    what made these pages look like a different generation of the app.
+    """
+    with ui.element('div').classes('section-label'):
+        if step is not None:
+            ui.html(f'<span class="ndt-step">{step}</span>')
+        ui.label(label)
 
 
 @contextmanager

@@ -385,8 +385,27 @@ body, .q-page, .nicegui-content {
 .choice.selected .choice-name { color: var(--accent); }
 .choice-note                  { font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
 
+/* A step number, the same circle the NDT rail and Gap Analysis draw.
+   Here rather than in ui/blocks.py because COS, Databook and Disposition
+   number their sections too and do not load that stylesheet. */
+.ndt-step {
+  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 650;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+/* A step number that says whether its step has been done. Grey until then,
+   so the rail read top to bottom shows how far somebody has got. */
+.ndt-step.todo { background: var(--border); color: var(--text-faint); }
+
+
+/* A band heading inside a panel, with its step number beside it where it
+   has one. Written as `1  Which rig` the number was part of the words,
+   which is why these pages read as a different generation from the ones
+   that draw it as a circle. */
 .section-label {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 9px;
     font-size: 0.68rem;
     font-weight: 650;
     letter-spacing: 0.08em;

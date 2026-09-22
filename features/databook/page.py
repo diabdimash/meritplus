@@ -85,11 +85,11 @@ def _build(state: dict) -> dict:
     panels = {}
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('panel-body'):
-            section('1  WHICH RIG')
+            section('Which rig', 1)
             with group():
                 _rig_fields(state)
 
-            section('2  THE DATA BOOKS')
+            section('The data books', 2)
             with group():
                 _file_fields(state)
 
@@ -542,7 +542,7 @@ def _render_actions(state: dict, panels: dict):
     with holder:
         with ui.element('div').classes('panel w-full'):
             with ui.element('div').classes('panel-body'):
-                section('3  CHECK AND FILE')
+                section('Check and file', 3)
                 if state['busy']:
                     _busy_line(state['busy'])
                 else:

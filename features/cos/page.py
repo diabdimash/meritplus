@@ -159,7 +159,7 @@ def _build(state: dict) -> dict:
     with panel('New certificates'):
         with ui.column().classes('w-full gap-0 form-card'):
             with group():
-                section('1  What are you doing')
+                section('What are you doing', 1)
                 state['mode_cards'] = ChoiceCards(MODES)
 
             panels['setup'] = ui.element('div').classes('w-full')
@@ -167,17 +167,17 @@ def _build(state: dict) -> dict:
                 with group():
                     with ui.element('div').classes('setup-columns'):
                         with ui.column().classes('gap-0 min-w-0 w-full'):
-                            section('2  Common to every certificate')
+                            section('Common to every certificate', 2)
                             state.update(_common_fields(state))
                         with ui.column().classes('gap-0 min-w-0 w-full'):
-                            section('3  The document')
+                            section('The document', 3)
                             state.update(_document_fields(state))
                             state.update(_sheet_source(state))
 
             panels['existing'] = ui.element('div').classes('w-full')
             with panels['existing']:
                 with group():
-                    section('2  The certificates')
+                    section('The certificates', 2)
                     state.update(_existing_source(state))
 
             with group():

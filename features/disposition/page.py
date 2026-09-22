@@ -117,18 +117,18 @@ def _report_form() -> dict:
     with panel('New report'):
         with ui.column().classes('w-full gap-0 form-card'):
             with _group():
-                _section('1  Which report')
+                _section('Which report', 1)
                 controls['format'] = ChoiceCards(FORMATS)
 
             with _group():
                 with ui.element('div').classes('setup-columns'):
                     with ui.column().classes('gap-0 min-w-0 w-full'):
-                        _section('2  Which inspections')
+                        _section('Which inspections', 2)
                         controls.update(_sites_row())
                         controls.update(_period_row())
                         controls.update(_types_row())
                     with ui.column().classes('gap-0 min-w-0 w-full'):
-                        _section('3  How much detail')
+                        _section('How much detail', 3)
                         controls.update(_detail_rows(controls['format']))
 
             with _group():

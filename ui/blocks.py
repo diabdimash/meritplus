@@ -93,14 +93,8 @@ CSS = """
 .ndt-only.on {
   border-color: var(--accent); background: var(--accent); color: #fff;
 }
-.ndt-step {
-  width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
-  background: var(--accent); color: #fff; font-size: .7rem; font-weight: 650;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-/* A step number that says whether its step has been done. Grey until then,
-   so the rail read top to bottom shows how far somebody has got. */
-.ndt-step.todo { background: var(--border); color: var(--text-faint); }
+/* .ndt-step moved to ui/theme.py: four pages draw a step number
+   now, and three of them do not load this stylesheet. */
 .ndt-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 /* How far through the correcting somebody is. Forty files to put right with
    nothing saying how many are left is forty files with no end in sight. */

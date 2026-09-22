@@ -144,3 +144,62 @@ def test_the_page_block_is_still_centred_and_still_grows():
     from ui import theme
     assert 'max-width: max(var(--page-width), 84%);' in theme.CSS
     assert 'margin-left: auto;' in theme.CSS
+
+
+# -- one step number, drawn one way --------------------------------------------
+
+def test_the_step_circle_is_in_the_theme_every_page_gets():
+    """
+    It was in ui/blocks.py, which COS, Databook and Disposition do not
+    load -- and all three number their sections. A page drawing a step
+    number with no rule for it draws a bare digit.
+    """
+    from ui import blocks, theme
+    assert theme.CSS.count('.ndt-step {') == 1
+    assert blocks.CSS.count('.ndt-step {') == 0, 'and only in one place'
+    assert '.ndt-step.todo' in theme.CSS
+
+
+def test_a_band_heading_draws_its_number_rather_than_spelling_it():
+    """
+    `section('1  Which rig')` put the digit in the words, where the NDT
+    rail and Gap Analysis put it in a circle. Two renderings of one idea is
+    what made these pages read as a different generation of the app.
+    """
+    import inspect
+    from ui import controls
+    body = inspect.getsource(controls.section)
+    assert 'def section(label: str, step=None):' in body
+    assert 'class="ndt-step"' in body
+    assert 'section-label' in body
+
+
+def test_no_page_puts_a_step_number_in_the_words_any_more():
+    import re
+    for path in sorted(pathlib.Path('features').rglob('*.py')):
+        if '__pycache__' in path.parts:
+            continue
+        text = path.read_text(encoding='utf-8')
+        found = re.findall(r"_?section\('\s*\d", text)
+        assert not found, f'{path}: {found}'
+
+
+def test_every_numbered_section_passes_its_number_separately():
+    import re
+    calls = []
+    for path in sorted(pathlib.Path('features').rglob('*.py')):
+        if '__pycache__' in path.parts:
+            continue
+        text = path.read_text(encoding='utf-8')
+        calls += re.findall(r"_?section\('[^']+',\s*(\d)\)", text)
+    assert len(calls) == 10, f'ten numbered bands across three pages: {calls}'
+    assert set(calls) == {'1', '2', '3'}
+
+
+def test_the_heading_lays_its_number_out_beside_its_words():
+    from ui import theme
+    at = theme.CSS.index('.section-label {')
+    said = theme.CSS[at:theme.CSS.index('}', at)]
+    assert 'display: flex' in said
+    assert 'align-items: center' in said
+    assert 'gap:' in said
