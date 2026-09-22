@@ -20,7 +20,12 @@ from typing import Callable, Dict, List, Optional
 from nicegui import ui
 
 
-def section(label: str, step=None):
+def step_html(number: int, done: bool) -> str:
+    """A step's number, filled once its step has been answered, grey until."""
+    return f'<span class="ndt-step{"" if done else " todo"}">{number}</span>'
+
+
+def section(label: str, step=None, done: bool = False):
     """
     A band heading inside a panel, with its step number where it has one.
 
@@ -29,17 +34,24 @@ def section(label: str, step=None):
     the two renderings of one idea are what made these pages look like a
     different generation of the app.
 
-    `.section-step` and not `.ndt-step`. The second is filled when its step
-    is done and grey until then, which is progress along a rail; a band
-    here is a section of one form in the order it is meant to be read, and
-    two of them arrive already answered because their choice has a
-    default. Drawn with the filled circle they all said "done" from the
-    moment the page opened.
+    `done` is the point of the circle. Filled means the band has been
+    answered -- every choice in it selected or specified -- and grey means
+    it has not, so the form read top to bottom shows how far somebody has
+    got. Drawing it filled regardless, which is what the first version of
+    this did, is the component saying the opposite of what is happening.
+
+    Returns the element holding the number, so a page that learns later
+    that a band is behind somebody can write the filled circle into it
+    without redrawing the band. A heading drawn once with a number in it
+    stays as drawn, which is the fault the NDT rail carries a note about.
+    `None` when there is no number.
     """
+    spot = None
     with ui.element('div').classes('section-label'):
         if step is not None:
-            ui.html(f'<span class="section-step">{step}</span>')
+            spot = ui.html(step_html(step, done))
         ui.label(label)
+    return spot
 
 
 @contextmanager

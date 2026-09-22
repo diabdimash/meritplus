@@ -29,7 +29,7 @@ from features.databook import identify
 from features.databook.uploader import (DATA_BOOK_TYPES,
                                         DEFAULT_DATA_BOOK_TYPE,
                                         DataBookUploader)
-from ui.controls import group, hint, row, section
+from ui.controls import group, hint, row, section, step_html
 from ui.layout import app_shell, panel, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
@@ -83,13 +83,14 @@ def create_databook_page():
 
 def _build(state: dict) -> dict:
     panels = {}
+    steps = state['steps'] = {}
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('panel-body'):
-            section('Which rig', 1)
+            steps['rig'] = section('Which rig', 1)
             with group():
                 _rig_fields(state)
 
-            section('The data books', 2)
+            steps['files'] = section('The data books', 2)
             with group():
                 _file_fields(state)
 
@@ -542,7 +543,7 @@ def _render_actions(state: dict, panels: dict):
     with holder:
         with ui.element('div').classes('panel w-full'):
             with ui.element('div').classes('panel-body'):
-                section('Check and file', 3)
+                section('Check and file', 3, _filed_everything(state))
                 if state['busy']:
                     _busy_line(state['busy'])
                 else:
@@ -805,8 +806,40 @@ def _result_row(job, first: bool):
                 'font-size: 0.75rem; color: var(--text-muted);')
 
 
+#: The bands that carry a number, and what counts as having answered each.
+#: Band three is not here: it is redrawn from scratch every time the actions
+#: are, so it works out its own number as it goes.
+STEPS = (
+    ('rig', 1, lambda state: bool(state['site'].value)),
+    ('files', 2, lambda state: bool(state['rows'])),
+)
+
+
+def _draw_steps(state: dict):
+    """
+    Fill in each band's number once that band has been answered.
+
+    Written into the element the build kept rather than into the heading:
+    these two are drawn once and never again, so a heading drawn with a
+    number in it stays as drawn however far somebody gets.
+    """
+    for key, number, answered in STEPS:
+        spot = state.get('steps', {}).get(key)
+        if spot is not None:
+            spot.content = step_html(number, answered(state))
+
+
+def _filed_everything(state: dict) -> bool:
+    """Band three is answered when every file on the list is in Merit."""
+    return bool(state['rows']) and all(
+        entry['status'] == 'filed' for entry in state['rows'])
+
+
 def _tick(state: dict, panels: dict):
     """Follow whatever is running, as the COS page does."""
+    # Before the signature check below, which returns early whenever no job
+    # has moved -- and choosing a rig or dropping a file is not a job.
+    _draw_steps(state)
     jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
     signature = (state.get('busy'),
                  tuple((job.id, job.status, job.progress.current,

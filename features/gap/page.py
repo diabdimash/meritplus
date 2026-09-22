@@ -41,6 +41,7 @@ from domain import catalog
 from domain import comparison as compare
 from features.gap import export, look
 from ui import blocks, inspection_form, record_window, sitepicker
+from ui.controls import step_html
 from ui.layout import app_shell, require_sign_in
 
 #: Risers per batch. Each costs two requests and the client runs six at
@@ -207,12 +208,6 @@ def _alive(element) -> bool:
 STEPS = (('site_step', 1), ('read_step', 2))
 
 
-def _step_html(number: int, done: bool) -> str:
-    """A step's number, grey until its step has been done."""
-    return (f'<span class="ndt-step{"" if done else " todo"}">'
-            f'{number}</span>')
-
-
 def _draw_steps(state: Dict):
     """
     Mark off whichever steps are behind somebody now.
@@ -226,13 +221,13 @@ def _draw_steps(state: Dict):
     for (key, number), finished in zip(STEPS, done):
         spot = state.get(key)
         if _alive(spot):
-            spot.content = _step_html(number, finished)
+            spot.content = step_html(number, finished)
 
 
 def _site_panel(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
-            state['site_step'] = ui.html(_step_html(1, False))
+            state['site_step'] = ui.html(step_html(1, False))
             ui.html('<span class="ndt-panel-name">Which site</span>')
             state['site_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
@@ -258,7 +253,7 @@ def _site_panel(state: Dict):
 def _read_panel(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
-            state['read_step'] = ui.html(_step_html(2, False))
+            state['read_step'] = ui.html(step_html(2, False))
             ui.html('<span class="ndt-panel-name">Read and compare</span>')
             state['find_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):

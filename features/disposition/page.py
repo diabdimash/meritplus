@@ -39,7 +39,8 @@ from features.disposition.cvd import DispositionModule
 from features.disposition.hmh import HMHDispositionModule
 from features.disposition.request import ReportRequest
 from ui.controls import (ChoiceCards, Segmented, group as _group,
-                         hint as _hint, row as _row, section as _section)
+                         hint as _hint, row as _row, section as _section,
+                         step_html as _step_html)
 from ui.layout import app_shell, panel, require_sign_in, status
 
 #: What this page's jobs are tagged with, so its list is its own work and not
@@ -104,7 +105,7 @@ def create_disposition_page():
     # An earlier version polled only while a job was RUNNING, so the moment one
     # finished the polling stopped and the completed report, its figures and
     # its download button never appeared until the page was reloaded.
-    ui.timer(1.0, lambda: _refresh(results))
+    ui.timer(1.0, lambda: (_draw_steps(form), _refresh(results)))
     _render_results(results)
 
 
@@ -113,22 +114,24 @@ def create_disposition_page():
 def _report_form() -> dict:
     """Every control the report needs, returned by name."""
     controls = {}
+    steps = controls['steps'] = {}
 
     with panel('New report'):
         with ui.column().classes('w-full gap-0 form-card'):
             with _group():
-                _section('Which report', 1)
+                steps['format'] = _section('Which report', 1)
                 controls['format'] = ChoiceCards(FORMATS)
 
             with _group():
                 with ui.element('div').classes('setup-columns'):
                     with ui.column().classes('gap-0 min-w-0 w-full'):
-                        _section('Which inspections', 2)
+                        steps['inspections'] = _section(
+                            'Which inspections', 2)
                         controls.update(_sites_row())
                         controls.update(_period_row())
                         controls.update(_types_row())
                     with ui.column().classes('gap-0 min-w-0 w-full'):
-                        _section('How much detail', 3)
+                        steps['detail'] = _section('How much detail', 3)
                         controls.update(_detail_rows(controls['format']))
 
             with _group():
@@ -142,6 +145,38 @@ def _report_form() -> dict:
                         .style(f'background: {ACCENT}; height: 38px;'
                                'padding: 0 20px; flex-shrink: 0;')
     return controls
+
+
+def _inspections_chosen(form: dict) -> bool:
+    """
+    A rig to report on, a range to report over, and a type to count.
+
+    The range and the types arrive filled -- this year, and all three types
+    on -- so in practice this band is waiting on the sites. It is still
+    asked in full, because all three can be emptied and a report over no
+    types is a report over nothing.
+    """
+    return bool(form['sites'].value
+                and form['start'].value and form['end'].value
+                and any(form['types'].is_on(name) for name in TYPES))
+
+
+#: Each numbered band, with what counts as having answered it. One and three
+#: are answered on arrival and say so: every choice in them has a default, so
+#: there is no moment at which either is outstanding.
+_STEPS = (
+    ('format', 1, lambda form: True),
+    ('inspections', 2, _inspections_chosen),
+    ('detail', 3, lambda form: True),
+)
+
+
+def _draw_steps(form: dict):
+    """Fill in each band's number once that band has been answered."""
+    for key, number, answered in _STEPS:
+        spot = form.get('steps', {}).get(key)
+        if spot is not None:
+            spot.content = _step_html(number, answered(form))
 
 
 def _sites_row() -> dict:

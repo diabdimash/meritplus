@@ -169,30 +169,40 @@ def test_a_band_heading_draws_its_number_rather_than_spelling_it():
     import inspect
     from ui import controls
     body = inspect.getsource(controls.section)
-    assert 'def section(label: str, step=None):' in body
-    assert 'class="section-step"' in body
+    assert 'def section(label: str, step=None, done: bool = False):' in body
     assert 'section-label' in body
 
 
-def test_a_section_number_is_not_drawn_as_a_step_that_is_done():
+def test_a_step_number_is_grey_until_its_band_has_been_answered():
     """
-    `.ndt-step` is filled when its step is done and grey until then, so on
-    a rail it reads as progress. A band on COS, Databook or Disposition is
-    a section of one form rather than a step somebody completes, and two of
-    them arrive already answered because their choice has a default --
-    drawn with the filled circle they all said "done" from the moment the
-    page opened.
+    The filled circle means the band has been answered. Drawn filled
+    regardless -- which is how the numbering first went on to these three
+    pages -- every band said "done" from the moment the page opened.
     """
-    from ui import controls, theme
-    import inspect
-    assert 'class="ndt-step"' not in inspect.getsource(controls.section)
-    assert '.section-step {' in theme.CSS
-    at = theme.CSS.index('.section-step {')
-    said = theme.CSS[at:theme.CSS.index('}', at)]
-    assert 'var(--surface-sunken)' in said, 'quiet, not filled with accent'
-    assert 'var(--accent)' not in said
-    # And the progress one is still there for the rails that do gate.
-    assert '.ndt-step.todo' in theme.CSS
+    from ui import controls
+    assert 'todo' in controls.step_html(1, False)
+    assert 'todo' not in controls.step_html(1, True)
+    assert '>1</span>' in controls.step_html(1, True)
+
+
+def test_a_section_heading_reads_as_the_newer_pages_panel_names_do():
+    """
+    Beside the same circle, a size smaller and a weight heavier read as a
+    different generation of the app.
+    """
+    from ui import blocks, theme
+
+    def rule(css: str, selector: str) -> str:
+        at = css.index(selector)
+        return css[at:css.index('}', at)]
+
+    heading = rule(theme.CSS, '.section-label {')
+    newer = rule(blocks.CSS, '.ndt-panel-name {')
+    for said in ('font-size: .8rem', 'font-weight: 600',
+                 'letter-spacing: .03em', 'text-transform: uppercase'):
+        assert said in heading, said
+        assert said in newer, said
+    assert 'var(--text-muted)' in heading
 
 
 def test_no_page_puts_a_step_number_in_the_words_any_more():
@@ -212,7 +222,7 @@ def test_every_numbered_section_passes_its_number_separately():
         if '__pycache__' in path.parts:
             continue
         text = path.read_text(encoding='utf-8')
-        calls += re.findall(r"_?section\('[^']+',\s*(\d)\)", text)
+        calls += re.findall(r"_?section\(\s*'[^']+',\s*(\d)", text, re.S)
     assert len(calls) == 10, f'ten numbered bands across three pages: {calls}'
     assert set(calls) == {'1', '2', '3'}
 

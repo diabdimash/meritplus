@@ -46,6 +46,7 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.bolts import changes, fields, finder, sheet
 from ui import sitepicker
+from ui.controls import step_html
 
 
 def finder_short(name: str) -> str:
@@ -340,6 +341,8 @@ def _download(state: Dict, filled: bool):
     stamp = datetime.now().strftime('%Y%m%d-%H%M')
     ui.download(blob, f'bolt-insert-assets-{stamp}.xlsx' if filled
                 else 'bolt-insert-assets-template.xlsx')
+    a['took_sheet'] = True
+    _draw_sheet_box(state)
 
 
 # ---------------------------------------------------------------- the sheet
@@ -636,14 +639,12 @@ def _draw_read(state: Dict):
 
 def _draw_sheet_box(state: Dict):
     """
-    The three numbers here are the order to read them in, not progress.
+    Three steps, each filled once it has been done.
 
-    Which is why they are `.section-step` and not the filled-when-done
-    `.ndt-step`: step 2 happens in Excel, where this page cannot see it, so
-    two of the three circles said "done" from the moment the page opened
-    and the third was the only one telling the truth. What has actually
-    happened is in the words under each -- which sheet, how many rows, and
-    the button that reads "Choose another sheet" once one is in.
+    Step 2 happens in Excel, where this page cannot see it, so it is
+    treated as done once a sheet has been taken -- which is the only claim
+    about it this page can honestly make, and is at least no longer a claim
+    made before anything has happened.
     """
     a = state['assets']
     box = a.get('sheet_el')
@@ -652,9 +653,12 @@ def _draw_sheet_box(state: Dict):
     box.clear()
     read = a['sheet']
     got = read is not None
+    # Neither button downloads without a click, so a sheet having been
+    # taken is knowable; what somebody then typed into it is not.
+    took = bool(a.get('took_sheet'))
     with box:
         ui.html(
-            '<div class="ba-step"><span class="section-step">1</span>'
+            '<div class="ba-step">' + step_html(1, took) +
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Get a sheet</div>'
             '<div class="ba-acts">'
@@ -670,7 +674,7 @@ def _draw_sheet_box(state: Dict):
                'with them already in it.</div>')
             + '</div></div>'
 
-            '<div class="ba-step"><span class="section-step">2</span>'
+            '<div class="ba-step">' + step_html(2, took) +
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Fill in what should change</div>'
             '<div class="ba-rules">'
@@ -681,7 +685,7 @@ def _draw_sheet_box(state: Dict):
             'when the sheet comes back.</div>'
             '</div></div></div>'
 
-            '<div class="ba-step"><span class="section-step">3</span>'
+            '<div class="ba-step">' + step_html(3, got) +
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Bring it back</div>'
             '<input type="file" accept=".xlsx" data-ba-file hidden>'

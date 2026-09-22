@@ -595,9 +595,11 @@ def test_how_to_open_a_thing_is_said_beside_the_panels_name():
 # -- how far through somebody is ------------------------------------------------
 
 def test_a_step_is_grey_until_its_step_has_been_done():
-    assert 'ndt-step todo' in page._step_html(1, False)
-    assert '>1<' in page._step_html(1, False)
-    assert 'todo' not in page._step_html(2, True)
+    # The same helper the numbered bands on COS, Databook and Disposition
+    # draw, so one step number cannot start meaning two things.
+    assert 'ndt-step todo' in page.step_html(1, False)
+    assert '>1<' in page.step_html(1, False)
+    assert 'todo' not in page.step_html(2, True)
 
 
 def test_the_steps_mark_themselves_off_as_somebody_gets_through_them():
@@ -630,8 +632,8 @@ def test_the_number_is_an_element_the_page_holds():
     """
     site = inspect.getsource(page._site_panel)
     read = inspect.getsource(page._read_panel)
-    assert "state['site_step'] = ui.html(_step_html(1, False))" in site
-    assert "state['read_step'] = ui.html(_step_html(2, False))" in read
+    assert "state['site_step'] = ui.html(step_html(1, False))" in site
+    assert "state['read_step'] = ui.html(step_html(2, False))" in read
     assert site.index("state['site_step']") < site.index('ndt-panel-name')
 
 
