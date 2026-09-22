@@ -170,8 +170,29 @@ def test_a_band_heading_draws_its_number_rather_than_spelling_it():
     from ui import controls
     body = inspect.getsource(controls.section)
     assert 'def section(label: str, step=None):' in body
-    assert 'class="ndt-step"' in body
+    assert 'class="section-step"' in body
     assert 'section-label' in body
+
+
+def test_a_section_number_is_not_drawn_as_a_step_that_is_done():
+    """
+    `.ndt-step` is filled when its step is done and grey until then, so on
+    a rail it reads as progress. A band on COS, Databook or Disposition is
+    a section of one form rather than a step somebody completes, and two of
+    them arrive already answered because their choice has a default --
+    drawn with the filled circle they all said "done" from the moment the
+    page opened.
+    """
+    from ui import controls, theme
+    import inspect
+    assert 'class="ndt-step"' not in inspect.getsource(controls.section)
+    assert '.section-step {' in theme.CSS
+    at = theme.CSS.index('.section-step {')
+    said = theme.CSS[at:theme.CSS.index('}', at)]
+    assert 'var(--surface-sunken)' in said, 'quiet, not filled with accent'
+    assert 'var(--accent)' not in said
+    # And the progress one is still there for the rails that do gate.
+    assert '.ndt-step.todo' in theme.CSS
 
 
 def test_no_page_puts_a_step_number_in_the_words_any_more():

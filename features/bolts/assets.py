@@ -635,6 +635,16 @@ def _draw_read(state: Dict):
 
 
 def _draw_sheet_box(state: Dict):
+    """
+    The three numbers here are the order to read them in, not progress.
+
+    Which is why they are `.section-step` and not the filled-when-done
+    `.ndt-step`: step 2 happens in Excel, where this page cannot see it, so
+    two of the three circles said "done" from the moment the page opened
+    and the third was the only one telling the truth. What has actually
+    happened is in the words under each -- which sheet, how many rows, and
+    the button that reads "Choose another sheet" once one is in.
+    """
     a = state['assets']
     box = a.get('sheet_el')
     if not _alive(box):
@@ -644,7 +654,7 @@ def _draw_sheet_box(state: Dict):
     got = read is not None
     with box:
         ui.html(
-            '<div class="ba-step"><span class="ndt-step">1</span>'
+            '<div class="ba-step"><span class="section-step">1</span>'
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Get a sheet</div>'
             '<div class="ba-acts">'
@@ -660,7 +670,7 @@ def _draw_sheet_box(state: Dict):
                'with them already in it.</div>')
             + '</div></div>'
 
-            '<div class="ba-step"><span class="ndt-step">2</span>'
+            '<div class="ba-step"><span class="section-step">2</span>'
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Fill in what should change</div>'
             '<div class="ba-rules">'
@@ -671,8 +681,7 @@ def _draw_sheet_box(state: Dict):
             'when the sheet comes back.</div>'
             '</div></div></div>'
 
-            '<div class="ba-step"><span class="ndt-step'
-            + ('' if got else ' todo') + '">3</span>'
+            '<div class="ba-step"><span class="section-step">3</span>'
             '<div class="ba-step-body">'
             '<div class="ba-step-name">Bring it back</div>'
             '<input type="file" accept=".xlsx" data-ba-file hidden>'

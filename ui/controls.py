@@ -24,15 +24,21 @@ def section(label: str, step=None):
     """
     A band heading inside a panel, with its step number where it has one.
 
-    The number is drawn as the circle every other page draws it as, rather
-    than being part of the label's words. `section('1  Which rig')` put a
-    digit in a string; the rail on the NDT loader and the column on Gap
-    Analysis put it in `.ndt-step`, and the two renderings of one idea are
-    what made these pages look like a different generation of the app.
+    The number is drawn rather than spelled: `section('1  Which rig')` put
+    a digit in a string, where every other page draws it in a circle, and
+    the two renderings of one idea are what made these pages look like a
+    different generation of the app.
+
+    `.section-step` and not `.ndt-step`. The second is filled when its step
+    is done and grey until then, which is progress along a rail; a band
+    here is a section of one form in the order it is meant to be read, and
+    two of them arrive already answered because their choice has a
+    default. Drawn with the filled circle they all said "done" from the
+    moment the page opened.
     """
     with ui.element('div').classes('section-label'):
         if step is not None:
-            ui.html(f'<span class="ndt-step">{step}</span>')
+            ui.html(f'<span class="section-step">{step}</span>')
         ui.label(label)
 
 

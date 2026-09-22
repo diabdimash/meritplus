@@ -397,6 +397,26 @@ body, .q-page, .nicegui-content {
    so the rail read top to bottom shows how far somebody has got. */
 .ndt-step.todo { background: var(--border); color: var(--text-faint); }
 
+/* A section's number, which is not the same thing at all.
+
+   `.ndt-step` is filled when its step is done and grey until then, so on a
+   rail it reads as progress. The bands on COS, Databook and Disposition
+   are not steps somebody completes -- they are sections of one form, in
+   the order it is meant to be read, and two of them arrive already
+   answered because their choice has a default. Drawn with the filled
+   circle they all said "done" from the moment the page opened, which is
+   the component meaning the opposite of what was happening.
+
+   Same circle, so the pages still read as one family. Quiet, because it
+   is numbering a section rather than reporting on one. */
+.section-step {
+    width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto;
+    background: var(--surface-sunken); color: var(--text-muted);
+    border: 1px solid var(--border-strong);
+    font-size: .68rem; font-weight: 650;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+
 
 /* A band heading inside a panel, with its step number beside it where it
    has one. Written as `1  Which rig` the number was part of the words,
