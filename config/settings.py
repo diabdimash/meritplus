@@ -59,6 +59,11 @@ class Settings:
     # development opts in via DEBUG=true in .env.
     DEBUG = _env_bool('DEBUG', False)
 
+    # Seconds a browser may be disconnected before NiceGUI forgets its page
+    # and the browser reloads it, losing whatever was on screen. See the note
+    # at ui.run in main.py for why this is not simply set very high.
+    RECONNECT_TIMEOUT = float(os.environ.get('RECONNECT_TIMEOUT') or 30.0)
+
     # Signs NiceGUI session cookies, which is what keeps one user's Merit
     # session from being forgeable by another. A generated per-boot fallback
     # is fine for local use (it just logs everyone out on restart), but a

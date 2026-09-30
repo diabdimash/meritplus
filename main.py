@@ -10,7 +10,7 @@ from ui import theme
 from ui.login import create_login_page
 from core.logger import setup_logger
 from config.settings import settings
-from core import housekeeping
+from core import connections, housekeeping
 
 # Setup logging
 logger = setup_logger()
@@ -31,6 +31,11 @@ def init_app():
     # there is no loop yet, which is why the previous attempt at this sat
     # commented out while three things accumulated with nothing removing them.
     app.on_startup(housekeeping.start)
+
+    # One log line when this process starts and one whenever a browser
+    # is forgotten, because those are the two reasons a page reloads
+    # itself and they were indistinguishable from the outside.
+    connections.watch()
 
 
 @app.get('/healthz')
@@ -85,6 +90,22 @@ def main():
         host='0.0.0.0',      # containers must bind all interfaces, not loopback
         port=settings.PORT,
         reload=settings.DEBUG,
+        # How long a browser may be gone before the server forgets it.
+        #
+        # NiceGUI's default is three seconds. Past it the client object is
+        # deleted, the browser's next handshake is refused, and its own
+        # script reloads the page -- so every page's state, which lives in
+        # the closure the page function built, is gone. Three seconds is
+        # nothing: a lid closed and opened, a lift, a rig's satellite link
+        # blinking, one slow reply from Merit on the event loop.
+        #
+        # It also sets the ping cadence, at 0.8 and 0.4 of it, so this
+        # cannot simply be made enormous: at sixty the server would go
+        # forty-eight seconds between pings and idle proxies start cutting
+        # sockets that quiet. Thirty gives ten times the tolerance while
+        # still speaking every twenty-four seconds, and lengthens the
+        # message history the browser rewinds through on the way back in.
+        reconnect_timeout=settings.RECONNECT_TIMEOUT,
         show=settings.DEBUG,  # never try to open a browser on a server
         native=False,  # Set to True for desktop app
         favicon=theme.FAVICON,
