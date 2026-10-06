@@ -42,13 +42,20 @@ def test_a_text_date_that_says_one_thing_is_written_the_same_way(
 
 
 @pytest.mark.parametrize('field', DATE_FIELDS)
-def test_a_text_date_that_says_two_things_is_left_exactly_as_it_was(
-        generator, field):
+def test_a_numeric_text_date_is_written_out_in_full(generator, field):
     """
-    3/11/26 is 3 November or 11 March. The generator does not decide: the
-    sheet's own check calls the same reader and flags the row first.
+    The point of the whole thing: a certificate never prints 3/11/26, which
+    a customer or an auditor cannot read with certainty, whatever the joint
+    list happened to hold. 11 March, by the house convention.
     """
-    assert generator._format_value('3/11/26', field) == '3/11/26'
+    assert generator._format_value('3/11/26', field) == '11-Mar-26'
+    assert generator._format_value('2026-08-10', field) == '10-Aug-26'
+
+
+@pytest.mark.parametrize('field', DATE_FIELDS)
+def test_something_that_is_not_a_date_is_left_as_it_was(generator, field):
+    """Not this layer's business to invent one. The sheet's check flags it."""
+    assert generator._format_value('TBC', field) == 'TBC'
 
 
 @pytest.mark.parametrize('field, value', [
@@ -78,6 +85,8 @@ def test_a_value_with_no_field_named_is_left_alone(generator):
     '07-Jul-26',
     '12/12/26',
     '31/12/26',
+    '3/11/26',
+    '2026-08-10',
 ])
 def test_what_the_generator_writes_the_reader_reads(generator, held):
     written = generator._format_value(held, 'IssueDate')

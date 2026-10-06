@@ -108,10 +108,10 @@ def test_the_templates_own_date_format_is_read(text, expected):
     assert reader.parse_date(text) == expected
 
 
-@pytest.mark.parametrize('text', ['', None, 'N/A', '2026-08-10', '08/10/2026'])
-def test_a_date_in_any_other_format_is_left_alone(text):
-    """Guessing between day first and month first puts a wrong expiry on a
-    live certificate, so an unrecognised date is a file to look at."""
+@pytest.mark.parametrize('text', ['', None, 'N/A', 'TBC', 'see attached',
+                                  'next year', '--'])
+def test_something_that_is_not_a_date_is_left_alone(text):
+    """A cell nobody filled in, and a cell somebody filled in with words."""
     assert reader.parse_date(text) is None
 
 
@@ -135,52 +135,77 @@ def test_a_numeric_date_is_read_when_it_says_only_one_thing(text, expected):
     assert reader.parse_date(text) == expected
 
 
-@pytest.mark.parametrize('text', ['3/11/26', '08/10/2026', '1/2/26', '4/9/27'])
-def test_a_numeric_date_that_says_two_things_is_still_refused(text):
-    """
-    The whole point. 3/11/26 is 3 November or 11 March, and a wrong expiry on
-    a live certificate is silent, permanent, and discovered by a customer.
-    """
-    assert reader.parse_date(text) is None
+#: Each written the way a Texas office writes it, and what that means.
+MONTH_FIRST_READINGS = {
+    '3/11/26': datetime(2026, 3, 11),
+    '08/10/2026': datetime(2026, 8, 10),
+    '1/2/26': datetime(2026, 1, 2),
+    '4/9/27': datetime(2027, 4, 9),
+}
 
 
-def test_the_refusal_says_both_dates_it_could_be():
+@pytest.mark.parametrize('text', sorted(MONTH_FIRST_READINGS))
+def test_a_numeric_date_is_read_month_first(text):
     """
-    So somebody can fix it. "No last inspection date found" is equally true
-    of a blank cell and of 3/11/26, and those want opposite things done.
+    These are Merton Riser's own documents, written in Texas from joint lists
+    typed in the same office, where 3/11/26 means 11 March. Refusing it meant
+    somebody filing the certificate by hand instead.
     """
-    said = reader.date_trouble('3/11/26')
-    assert '03 Nov 2026' in said
-    assert '11 Mar 2026' in said
-    assert '03-Nov-26' in said, 'and says how to write it so it reads'
+    assert reader.parse_date(text) == MONTH_FIRST_READINGS[text]
+
+
+def test_the_convention_is_one_line_and_says_which_way():
+    """
+    Not scattered through the parsing: it is a fact about where these
+    documents come from, and it may one day stop being true.
+    """
+    assert reader.MONTH_FIRST is True
+
+
+def test_the_other_order_is_used_only_when_month_first_is_not_a_date():
+    """There is no month 13, so this is not a choice between two dates."""
+    assert reader.parse_date('13/7/26') == datetime(2026, 7, 13)
+    assert reader.parse_date('31/12/26') == datetime(2026, 12, 31)
+    assert reader.parse_date('13/13/26') is None
+
+
+def test_an_iso_date_is_read_and_has_no_order_to_decide():
+    """The year comes first, so the other two cannot be swapped."""
+    assert reader.parse_date('2026-08-10') == datetime(2026, 8, 10)
 
 
 def test_a_date_that_reads_has_nothing_to_report():
     assert reader.date_trouble('7/7/26') is None
+    assert reader.date_trouble('3/11/26') is None
     assert reader.date_trouble('10-Aug-26') is None
     assert reader.date_trouble('') is None
 
 
-def test_a_year_inside_a_longer_number_is_not_mistaken_for_a_date():
-    """
-    Certificate numbers are full of digits and hyphens:
-    1002-TID-003-1063016500176101-26-1.
-    """
-    assert reader.parse_date('1002-TID-003-1063016500176101-26-1') is None
-    assert reader.parse_date('2026-08-10') is None
+def test_the_trouble_is_reported_for_something_that_is_not_a_date():
+    said = reader.date_trouble('TBC')
+    assert 'TBC' in said
+    assert '10-Aug-26' in said, 'and says what one looks like'
 
 
-def test_a_document_says_which_of_its_dates_could_not_be_read(tmp_path):
-    """The problem names the field and quotes the value."""
+@pytest.mark.parametrize('text', [
+    '1002-TID-003-1063016500176101-26-1',
+    '10630165-001-76101',
+    '029-26-TID-CON-CON',
+])
+def test_a_number_full_of_hyphens_is_not_mistaken_for_a_date(text):
+    """Certificate numbers, serials and project numbers all look like this."""
+    assert reader.parse_date(text) is None
+
+
+def test_a_document_whose_dates_are_numeric_is_read_right_through():
     text = ('Certificate Number: 1002-TID-003-1063016500176101-26-1 \n'
             'Serial Number: 10630165-001-76101 \n'
             'Last Inspection Date: 3/11/26 Customer Reference: 3 \n'
             'Next Recommended Inspection By: 3/11/27 Buoyancy rating: PUP \n')
     fields = reader.read_fields(text)
     assert fields['IssueDate'] == '3/11/26'
-    assert reader.parse_date(fields['IssueDate']) is None
-    said = reader.date_trouble(fields['IssueDate'])
-    assert '3/11/26' in said
+    assert reader.parse_date(fields['IssueDate']) == datetime(2026, 3, 11)
+    assert reader.parse_date(fields['NextInspectDate']) == datetime(2027, 3, 11)
 
 
 # -- what a PDF actually looks like ----------------------------------------

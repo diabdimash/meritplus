@@ -61,6 +61,22 @@ _DATE = re.compile(r'\b(\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4})\b')
 #: cannot read back.
 _NUMERIC = re.compile(r'\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b')
 
+#: Which number is the month when a date is written 3/11/26.
+#:
+#: These are Merton Riser's own documents, written in Texas, from joint lists
+#: typed in the same office, and a date written that way there means 11 March.
+#: So it is read that way rather than refused -- a certificate that cannot be
+#: filed is a certificate somebody files by hand, and the house convention is
+#: a better answer than a person retyping sixty of them.
+#:
+#: It is a statement about where these documents come from, not a universal
+#: truth, and it is the one line to change if they ever start arriving from
+#: somewhere that writes the day first.
+#:
+#: A reading that is not a date at all does not get used: 13/7/26 has no
+#: month 13, so it is read as 13 July whatever this says.
+MONTH_FIRST = True
+
 
 @dataclass
 class Certificate:
@@ -237,59 +253,39 @@ def read_fields(text: str) -> dict:
 
 def parse_date(text) -> Optional[datetime]:
     """
-    A date a certificate carries, where it says one thing and not two.
+    A date a certificate carries.
 
     10-Aug-26 is what the generator writes and it names its month, so it is
     read straight off.
 
-    7/7/26 is the other one in the wild, and it is read only when both ways
-    of reading it land on the same day. Nothing here guesses between day
-    first and month first: 3/11/26 is two different dates, and choosing one
-    puts a wrong expiry on a live certificate -- silent, permanent, and
-    discovered by a customer. Such a date is refused, and `date_trouble`
-    says why in words somebody can act on.
-
-    Refusing every numeric date, which is what this did before, refused
-    sixty-two certificates whose dates were 7/7/26 and 7/7/27 and so had
-    nothing to guess about.
+    7/7/26 is the other one in the wild, from a joint list whose cell held
+    the date as text rather than as a date. It is read month first, because
+    that is how these documents are written -- see MONTH_FIRST, which is the
+    one line to change if that stops being true. Where month first is not a
+    date at all, as in 13/7/26, the other reading is used.
     """
     worded, numeric = _read_both(text)
-    if worded is not None:
-        return worded
-    if numeric is not None and len(numeric) == 1:
-        return numeric[0]
-    return None
+    return worded if worded is not None else numeric
 
 
 def date_trouble(text) -> Optional[str]:
     """
     Why a date could not be read, for somebody who has to do something.
 
-    "No last inspection date found" is true of a blank cell and of 3/11/26,
-    and those two want opposite things done about them.
+    "No last inspection date found" is equally true of a blank cell and of
+    a cell holding "TBC", and those want different things done about them.
     """
     candidate = str(text or '').strip()
     if not candidate:
         return None
-    worded, numeric = _read_both(text)
-    if worded is not None or (numeric is not None and len(numeric) == 1):
+    if parse_date(candidate) is not None:
         return None
-    if numeric and len(numeric) == 2:
-        first, second = numeric
-        return (f'{candidate}, which is either {first:%d %b %Y} or '
-                f'{second:%d %b %Y} and the document does not say which. '
-                f'Write it as {first:%d-%b-%y} and read the file again')
     return (f'{candidate}, which is not a date this reads. Certificates '
             f'write them as 10-Aug-26')
 
 
 def _read_both(text):
-    """
-    (the worded reading, the readings of a numeric one).
-
-    The second is a list: one entry when both orders agree, two when they do
-    not, and None when there is no numeric date there at all.
-    """
+    """(the worded reading, the numeric one read by the house convention)."""
     candidate = str(text or '').strip()
     if not candidate:
         return None, None
@@ -303,6 +299,15 @@ def _read_both(text):
             except ValueError:
                 continue
 
+    # 2026-08-10, which a CSV or an export drops into a cell. Matched whole
+    # rather than searched for, so a certificate number full of digits and
+    # hyphens cannot have a date found inside it. No order to decide: the
+    # year comes first, so the other two cannot be read the other way round.
+    try:
+        return None, datetime.strptime(candidate, '%Y-%m-%d')
+    except ValueError:
+        pass
+
     match = _NUMERIC.search(candidate)
     if not match:
         return None, None
@@ -310,15 +315,15 @@ def _read_both(text):
     year = int(match.group(3))
     year += 2000 if year < 100 else 0
 
-    seen = []
-    for day, month in ((one, two), (two, one)):
+    # (day, month), the house convention first. The other is not a fallback
+    # for a date that reads oddly -- only for one that is not a date at all.
+    orders = ((two, one), (one, two)) if MONTH_FIRST else ((one, two), (two, one))
+    for day, month in orders:
         try:
-            moment = datetime(year, month, day)
+            return None, datetime(year, month, day)
         except ValueError:
             continue
-        if moment not in seen:
-            seen.append(moment)
-    return None, seen or None
+    return None, None
 
 
 def _same_number(one: str, other: str) -> bool:
