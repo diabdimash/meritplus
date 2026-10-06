@@ -115,6 +115,74 @@ def test_a_date_in_any_other_format_is_left_alone(text):
     assert reader.parse_date(text) is None
 
 
+# -- the numeric date, which the generator can produce and could not read ---
+
+@pytest.mark.parametrize('text, expected', [
+    # Both ways of reading these land on the same day, so there is nothing
+    # to guess. Sixty-two Hanwha certificates were refused over 7/7/26.
+    ('7/7/26', datetime(2026, 7, 7)),
+    ('7/7/27', datetime(2027, 7, 7)),
+    ('12/12/26', datetime(2026, 12, 12)),
+    ('1/1/2026', datetime(2026, 1, 1)),
+    ('7-7-26', datetime(2026, 7, 7)),
+    # And these only read one way at all, because the other is not a date:
+    # there is no month 31, and no month 13.
+    ('31/12/26', datetime(2026, 12, 31)),
+    ('13/7/26', datetime(2026, 7, 13)),
+    ('7/13/26', datetime(2026, 7, 13)),
+])
+def test_a_numeric_date_is_read_when_it_says_only_one_thing(text, expected):
+    assert reader.parse_date(text) == expected
+
+
+@pytest.mark.parametrize('text', ['3/11/26', '08/10/2026', '1/2/26', '4/9/27'])
+def test_a_numeric_date_that_says_two_things_is_still_refused(text):
+    """
+    The whole point. 3/11/26 is 3 November or 11 March, and a wrong expiry on
+    a live certificate is silent, permanent, and discovered by a customer.
+    """
+    assert reader.parse_date(text) is None
+
+
+def test_the_refusal_says_both_dates_it_could_be():
+    """
+    So somebody can fix it. "No last inspection date found" is equally true
+    of a blank cell and of 3/11/26, and those want opposite things done.
+    """
+    said = reader.date_trouble('3/11/26')
+    assert '03 Nov 2026' in said
+    assert '11 Mar 2026' in said
+    assert '03-Nov-26' in said, 'and says how to write it so it reads'
+
+
+def test_a_date_that_reads_has_nothing_to_report():
+    assert reader.date_trouble('7/7/26') is None
+    assert reader.date_trouble('10-Aug-26') is None
+    assert reader.date_trouble('') is None
+
+
+def test_a_year_inside_a_longer_number_is_not_mistaken_for_a_date():
+    """
+    Certificate numbers are full of digits and hyphens:
+    1002-TID-003-1063016500176101-26-1.
+    """
+    assert reader.parse_date('1002-TID-003-1063016500176101-26-1') is None
+    assert reader.parse_date('2026-08-10') is None
+
+
+def test_a_document_says_which_of_its_dates_could_not_be_read(tmp_path):
+    """The problem names the field and quotes the value."""
+    text = ('Certificate Number: 1002-TID-003-1063016500176101-26-1 \n'
+            'Serial Number: 10630165-001-76101 \n'
+            'Last Inspection Date: 3/11/26 Customer Reference: 3 \n'
+            'Next Recommended Inspection By: 3/11/27 Buoyancy rating: PUP \n')
+    fields = reader.read_fields(text)
+    assert fields['IssueDate'] == '3/11/26'
+    assert reader.parse_date(fields['IssueDate']) is None
+    said = reader.date_trouble(fields['IssueDate'])
+    assert '3/11/26' in said
+
+
 # -- what a PDF actually looks like ----------------------------------------
 
 #: Extracted from a real Deepwater Aquila certificate. Nothing here is tidied:

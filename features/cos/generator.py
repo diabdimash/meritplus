@@ -15,6 +15,13 @@ from core.logger import logger
 from config.settings import settings
 import time
 
+#: One way of writing a date: the one features.cos.reader reads back.
+DATE_FORMAT = '%d-%b-%y'
+
+#: The fields that carry one. Merit is told these two, so a certificate whose
+#: dates cannot be read back is a certificate that cannot be filed.
+DATE_FIELDS = ('IssueDate', 'NextInspectDate')
+
 class COSGenerator:
     """Generates COS documents from Word templates"""
     
@@ -143,14 +150,35 @@ class COSGenerator:
             return value.title()
         return value
     
-    def _format_value(self, value: Any) -> str:
-        """Format value for document insertion"""
+    def _format_value(self, value: Any, field: str = '') -> str:
+        """
+        Format value for document insertion.
+
+        A date reaches here as a date when the joint list held one, and as
+        text when the cell held text -- which a pasted or imported column
+        very often does. Written straight through, that text became the
+        certificate's date: sixty-two Hanwha certificates said 7/7/26, and
+        the reader, which knew only 10-Aug-26, refused to file any of them.
+        The app could produce a document it could not read back.
+
+        So a date field is written one way whatever arrived. Only where the
+        text says one thing: 3/11/26 is 3 November or 11 March, and this is
+        not the place to decide which -- it is left as it was, and the
+        sheet's own check, which calls the same reader, flags the row
+        before anything is generated from it.
+        """
         if pd.isna(value) or value is None:
             return ''
-        
+
         if isinstance(value, datetime):
-            return value.strftime('%d-%b-%y')
-        
+            return value.strftime(DATE_FORMAT)
+
+        if field and field.strip() in DATE_FIELDS:
+            from features.cos import reader
+            moment = reader.parse_date(value)
+            if moment:
+                return moment.strftime(DATE_FORMAT)
+
         return str(value).strip()
     
     def _replace_in_paragraph(self, paragraph, replacements: Dict[str, str]):
@@ -186,7 +214,7 @@ class COSGenerator:
         replacements = {}
         
         for key, value in data.items():
-            formatted_value = self._format_value(value)
+            formatted_value = self._format_value(value, key)
             clean_key = key.lower().strip()
             
             # Add all case variants

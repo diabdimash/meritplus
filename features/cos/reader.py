@@ -54,6 +54,13 @@ LABELS = (
 #: How the template writes a date: 10-Aug-26, or 10-Aug-2026 in the footer.
 _DATE = re.compile(r'\b(\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4})\b')
 
+#: And how a certificate written from a joint list often carries one
+#: instead: 7/7/26. The generator formats a real date as 10-Aug-26, but a
+#: workbook cell holding a date as *text* reaches it as text and is
+#: written through untouched, so the app can produce a certificate it
+#: cannot read back.
+_NUMERIC = re.compile(r'\b(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})\b')
+
 
 @dataclass
 class Certificate:
@@ -131,10 +138,17 @@ def read(path) -> Certificate:
     certificate.issue_date = parse_date(fields.get('IssueDate', ''))
     certificate.expiry_date = parse_date(fields.get('NextInspectDate', ''))
 
-    if not certificate.issue_date:
-        certificate.problems.append('No last inspection date found in the document')
-    if not certificate.expiry_date:
-        certificate.problems.append('No next inspection date found in the document')
+    for got, raw, which in (
+            (certificate.issue_date, fields.get('IssueDate', ''),
+             'last inspection date'),
+            (certificate.expiry_date, fields.get('NextInspectDate', ''),
+             'next inspection date')):
+        if got:
+            continue
+        trouble = date_trouble(raw)
+        certificate.problems.append(
+            f'The {which} reads {trouble}' if trouble
+            else f'No {which} found in the document')
 
     return certificate
 
@@ -223,25 +237,88 @@ def read_fields(text: str) -> dict:
 
 def parse_date(text) -> Optional[datetime]:
     """
-    A date as the template writes it.
+    A date a certificate carries, where it says one thing and not two.
 
-    Only the template's own format is accepted. A certificate with an
-    unrecognised date is one to look at, not one to interpret: guessing between
-    day first and month first puts a wrong expiry on a live certificate.
+    10-Aug-26 is what the generator writes and it names its month, so it is
+    read straight off.
+
+    7/7/26 is the other one in the wild, and it is read only when both ways
+    of reading it land on the same day. Nothing here guesses between day
+    first and month first: 3/11/26 is two different dates, and choosing one
+    puts a wrong expiry on a live certificate -- silent, permanent, and
+    discovered by a customer. Such a date is refused, and `date_trouble`
+    says why in words somebody can act on.
+
+    Refusing every numeric date, which is what this did before, refused
+    sixty-two certificates whose dates were 7/7/26 and 7/7/27 and so had
+    nothing to guess about.
+    """
+    worded, numeric = _read_both(text)
+    if worded is not None:
+        return worded
+    if numeric is not None and len(numeric) == 1:
+        return numeric[0]
+    return None
+
+
+def date_trouble(text) -> Optional[str]:
+    """
+    Why a date could not be read, for somebody who has to do something.
+
+    "No last inspection date found" is true of a blank cell and of 3/11/26,
+    and those two want opposite things done about them.
     """
     candidate = str(text or '').strip()
     if not candidate:
         return None
-    match = _DATE.search(candidate)
-    if not match:
+    worded, numeric = _read_both(text)
+    if worded is not None or (numeric is not None and len(numeric) == 1):
         return None
-    raw = match.group(1).replace('/', '-')
-    for pattern in ('%d-%b-%y', '%d-%b-%Y'):
+    if numeric and len(numeric) == 2:
+        first, second = numeric
+        return (f'{candidate}, which is either {first:%d %b %Y} or '
+                f'{second:%d %b %Y} and the document does not say which. '
+                f'Write it as {first:%d-%b-%y} and read the file again')
+    return (f'{candidate}, which is not a date this reads. Certificates '
+            f'write them as 10-Aug-26')
+
+
+def _read_both(text):
+    """
+    (the worded reading, the readings of a numeric one).
+
+    The second is a list: one entry when both orders agree, two when they do
+    not, and None when there is no numeric date there at all.
+    """
+    candidate = str(text or '').strip()
+    if not candidate:
+        return None, None
+
+    match = _DATE.search(candidate)
+    if match:
+        raw = match.group(1).replace('/', '-')
+        for pattern in ('%d-%b-%y', '%d-%b-%Y'):
+            try:
+                return datetime.strptime(raw, pattern), None
+            except ValueError:
+                continue
+
+    match = _NUMERIC.search(candidate)
+    if not match:
+        return None, None
+    one, two = int(match.group(1)), int(match.group(2))
+    year = int(match.group(3))
+    year += 2000 if year < 100 else 0
+
+    seen = []
+    for day, month in ((one, two), (two, one)):
         try:
-            return datetime.strptime(raw, pattern)
+            moment = datetime(year, month, day)
         except ValueError:
             continue
-    return None
+        if moment not in seen:
+            seen.append(moment)
+    return None, seen or None
 
 
 def _same_number(one: str, other: str) -> bool:
