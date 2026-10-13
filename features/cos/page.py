@@ -134,6 +134,11 @@ def create_cos_page():
         'rows': [],             # the working copy, which the table edits
         'problems': {},         # row index -> what could not be filled
         'files': [],            # upload mode: read certificates
+        # Which of them this run will file, by index. Filing was all or
+        # nothing here while the generated run had been tickable for
+        # months, so a drop of forty with one that should not go could not
+        # be filed at all without taking that one out of the folder.
+        'files_picked': set(),
         'selected': set(),      # row indices the actions apply to
         'busy': None,           # what is running, or None
         'owner': session.current().id,
@@ -465,20 +470,44 @@ def _render_certificates(state: dict):
         return
     listing.clear()
 
+    fileable = _fileable_certificates(state)
+    picked = _picked_certificates(state)
+
     with listing:
-        for certificate in state['files']:
+        if fileable:
+            # Worded as the generated run words it, because they are the
+            # same question asked of the same kind of list.
+            with ui.row().classes('w-full items-center gap-2 no-wrap') \
+                    .style('padding: 2px 0 4px;'):
+                every = ui.checkbox(
+                    value=len(picked) == len(fileable)).props('dense')
+                every.on_value_change(
+                    lambda event: _pick_all_certificates(state, event.value))
+                filed = sum(1 for c in state['files'] if c.filed)
+                ui.label(f'{len(picked)} of {len(fileable)} to file'
+                         + (f', {filed} already in Merit' if filed else '')) \
+                    .style('font-size: 0.74rem; color: var(--text-muted);')
+
+        for index, certificate in enumerate(state['files']):
             with ui.row().classes('w-full items-start gap-2 no-wrap') \
                     .style('padding: 4px 0;'):
-                if certificate.outcome:
-                    mark = 'cloud_done' if certificate.filed else 'cancel'
-                    tint = ('var(--positive)' if certificate.filed
-                            else 'var(--critical)')
+                if index in fileable:
+                    box = ui.checkbox(value=index in picked).props('dense')
+                    box.on_value_change(
+                        lambda event, i=index:
+                            _pick_certificate(state, i, event.value))
                 else:
-                    mark = 'check_circle' if certificate.ok else 'error_outline'
-                    tint = ('var(--positive)' if certificate.ok
-                            else 'var(--caution)')
-                ui.icon(mark).classes('text-sm') \
-                    .style(f'color: {tint}; margin-top: 2px;')
+                    if certificate.outcome:
+                        mark = 'cloud_done' if certificate.filed else 'cancel'
+                        tint = ('var(--positive)' if certificate.filed
+                                else 'var(--critical)')
+                    else:
+                        mark = ('check_circle' if certificate.ok
+                                else 'error_outline')
+                        tint = ('var(--positive)' if certificate.ok
+                                else 'var(--caution)')
+                    ui.icon(mark).classes('text-sm') \
+                        .style(f'color: {tint}; margin-top: 2px;')
                 with ui.column().classes('gap-0 min-w-0').style('flex: 1;'):
                     ui.label(certificate.name).style(
                         'font-size: 0.76rem; overflow: hidden;'
@@ -501,6 +530,38 @@ def _render_certificates(state: dict):
                                 'white-space: normal;')
 
 
+def _fileable_certificates(state: dict) -> set:
+    """
+    Which of the dropped certificates could be filed: readable, not yet sent.
+
+    `ready` is both -- reader.Certificate calls itself ready when it has no
+    problems and is not already filed -- and filing one twice puts a second
+    copy of the same document on the same joint, which nothing here can undo.
+    """
+    return {index for index, certificate in enumerate(state['files'])
+            if certificate.ready}
+
+
+def _picked_certificates(state: dict) -> set:
+    """The ticked ones, never counting any that has stopped being fileable."""
+    return state['files_picked'] & _fileable_certificates(state)
+
+
+def _pick_all_certificates(state: dict, wanted: bool):
+    state['files_picked'] = _fileable_certificates(state) if wanted else set()
+    _render_certificates(state)
+    _after_change(state)
+
+
+def _pick_certificate(state: dict, index: int, wanted: bool):
+    if wanted:
+        state['files_picked'].add(index)
+    else:
+        state['files_picked'].discard(index)
+    _render_certificates(state)
+    _after_change(state)
+
+
 async def _load_certificate(state: dict, event: events.UploadEventArguments):
     """Read one dropped certificate and add it to the list."""
     try:
@@ -520,6 +581,11 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
             logger.warning(f"{event.name} cannot be filed: "
                            f"{'; '.join(certificate.problems)}")
         state['files'].append(certificate)
+        # Ticked on arrival. Dropping a folder in and filing it is the
+        # ordinary case; taking one out is the exception, so the exception
+        # is what costs a click.
+        if certificate.ready:
+            state['files_picked'].add(len(state['files']) - 1)
     except Exception as exc:
         logger.error(f"Could not read {event.name}: {exc}")
 
@@ -591,9 +657,10 @@ def _render_actions(state: dict, panels: dict):
                      else 'Generate 1 certificate',
                      'play_arrow', lambda: _generate(state, panels), has_rows)
         else:
-            ready = [item for item in state['files'] if item.ready]
-            _primary('File in Merit', 'cloud_upload',
-                     lambda: _upload(state, panels), bool(ready))
+            picked = _picked_certificates(state)
+            _primary(f'File {len(picked)} in Merit' if len(picked) != 1
+                     else 'File 1 in Merit', 'cloud_upload',
+                     lambda: _upload(state, panels), bool(picked))
 
 
 def _action(label, icon, on_click, enabled: bool, tip: str = ''):
@@ -1093,11 +1160,15 @@ def _upload(state: dict, panels: dict):
         _say(state, 'Choose the site to file them against', 'caution')
         return
 
-    ready = [item for item in state['files'] if item.ready]
-    if not ready:
+    picked = _picked_certificates(state)
+    if not _fileable_certificates(state):
         _say(state, 'Everything readable here has already been filed',
              'caution')
         return
+    if not picked:
+        _say(state, 'Tick the certificates to file', 'caution')
+        return
+    ready = [state['files'][index] for index in sorted(picked)]
 
     # Marked before the run, not after. Merit takes a second per
     # certificate and the button is live for all of it; pressing it again
