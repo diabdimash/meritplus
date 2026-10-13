@@ -42,7 +42,7 @@ from core import files, session, sites
 from core.api_client import ATTACHMENT_CERTIFICATE, MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
-from features.cos import (codes, convert, fill, naming, reader, sheet,
+from features.cos import (codes, convert, filing, fill, naming, reader, sheet,
                           source, templates)
 from features.cos.generator import COSGenerator
 from ui.controls import ChoiceCards, group, hint, row, section, step_html
@@ -1124,49 +1124,21 @@ async def _run_upload(state, panels, ready, site_id, choices, auth, owner):
                                  owner=owner, kind=KIND)
 
     def work(current_job, *_):
-        merit = MeritAPIClient(auth)
-        filed, refused = 0, 0
-        for index, certificate in enumerate(ready, start=1):
-            current_job.progress.update(index, len(ready), certificate.name)
-            riser = merit.find_riser_by_serial(site_id, certificate.serial)
-            if not riser:
-                certificate.filed = False
-                certificate.outcome = (
-                    f'No riser {certificate.serial} on that site. Check the '
-                    f'site is the one this joint belongs to.')
-                refused += 1
-                continue
-            number = _document_number(
-                choices, certificate_number=certificate.certificate_number,
-                serial=certificate.serial,
-                reference=str(riser.get('jointNumber') or ''))
-            if not number:
-                certificate.filed = False
-                certificate.outcome = (
-                    'Nothing to file it under: the column chosen for the '
-                    'document number is empty for this joint.')
-                refused += 1
-                continue
-            parsed = naming.parse(certificate.certificate_number)
-            sent, why = merit.file_library_document(
-                certificate.path,
-                riser_id=riser['id'], site_id=site_id,
-                number=number, attachment_type=ATTACHMENT_CERTIFICATE,
-                issue_date=certificate.issue_date,
-                expiry_date=certificate.expiry_date,
-                issued_by=choices['issued_by'],
-                is_current=choices['is_current'],
-                revision=int(parsed.revision) if parsed else 1)
-            certificate.filed = bool(sent)
-            # What Merit said, rather than that it said no. A run that refuses
-            # everything for one reason read as a run that refused everything.
-            certificate.outcome = 'Filed in Merit' if sent else why
-            filed += 1 if sent else 0
-            refused += 0 if sent else 1
+        done = filing.file_all(
+            MeritAPIClient(auth), [_uploaded(c) for c in ready],
+            site_id=site_id, choices=choices,
+            told=lambda at, total, name:
+                current_job.progress.update(at, total, name))
 
-        current_job.record('Filed', filed)
-        if refused:
-            current_job.record('Refused', refused)
+        # What Merit said, rather than that it said no. A run that refuses
+        # everything for one reason read as a run that refused everything.
+        for certificate, outcome in zip(ready, done.outcomes):
+            certificate.filed = outcome.filed
+            certificate.outcome = outcome.said
+
+        current_job.record('Filed', done.filed)
+        if done.refused:
+            current_job.record('Refused', done.refused)
         return [(c.name, c.filed, c.outcome) for c in ready]
 
     try:
@@ -1755,61 +1727,23 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
                                  owner=owner, kind=KIND)
 
     def work(current_job, *_):
-        merit = MeritAPIClient(auth)
-        filed, refused, reasons = 0, 0, []
+        done = filing.file_all(
+            MeritAPIClient(auth),
+            [_generated(entry, document) for entry, document in pairs],
+            site_id=site_id, choices=choices,
+            told=lambda at, total, name:
+                current_job.progress.update(at, total, name))
 
-        for index, (entry, document) in enumerate(pairs, start=1):
-            current_job.progress.update(index, len(pairs), document.name)
-            serial = str(entry.get('SerialNum') or '')
-            riser = merit.find_riser_by_serial(site_id, serial)
-            if not riser:
-                refused += 1
-                reasons.append(f'{document.name}: no riser {serial} on that site')
-                continue
-            issued = _as_date(entry.get('IssueDate'))
-            expires = _as_date(entry.get('NextInspectDate'))
-            if not issued or not expires:
-                # The gate stops this upstream. Repeated here because the cost
-                # of being wrong is a certificate dated today on a customer's
-                # joint, which nothing downstream would query.
-                refused += 1
-                reasons.append(f'{document.name}: its dates do not read as dates')
-                continue
-            number = _document_number(
-                choices, certificate_number=str(entry.get('certNum') or ''),
-                serial=serial,
-                reference=str(entry.get('CustomerRefNum') or ''))
-            if not number:
-                refused += 1
-                reasons.append(
-                    f'{document.name}: the column chosen for the document '
-                    f'number is empty for this joint')
-                continue
-            parsed = naming.parse(str(entry.get('certNum') or ''))
-            sent, why = merit.file_library_document(
-                document,
-                riser_id=riser['id'], site_id=site_id,
-                number=number, attachment_type=ATTACHMENT_CERTIFICATE,
-                issue_date=issued, expiry_date=expires,
-                issued_by=choices['issued_by'],
-                is_current=choices['is_current'],
-                revision=int(parsed.revision) if parsed else 1)
-            if sent:
-                filed += 1
-                # Named rather than counted, so a run filed in two goes knows
-                # which half it has already sent.
-                done = list(source_job.payload.get('filed_names') or [])
-                done.append(document.name)
-                source_job.payload['filed_names'] = done
-            else:
-                refused += 1
-                reasons.append(f'{document.name}: {why}')
+        # Named rather than counted, so a run filed in two goes knows which
+        # half it has already sent.
+        already = list(source_job.payload.get('filed_names') or [])
+        source_job.payload['filed_names'] = already + done.filed_names
 
-        current_job.record('Filed', filed)
-        if refused:
-            current_job.record('Refused', refused)
-        current_job.payload['reasons'] = reasons
-        return reasons
+        current_job.record('Filed', done.filed)
+        if done.refused:
+            current_job.record('Refused', done.refused)
+        current_job.payload['reasons'] = done.reasons
+        return done.reasons
 
     try:
         await job_manager.submit_job(job, work)
@@ -1842,22 +1776,41 @@ def _remember_filing(choices: Dict):
         store[key] = choices[name]
 
 
-def _document_number(choices: Dict, certificate_number: str = '',
-                     serial: str = '', reference: str = '') -> str:
-    """
-    What Merit records this document's number as.
+#: Kept as a name here because the dialog's preview and the table both ask
+#: it. The rule itself is in features/cos/filing.py, with the run that uses
+#: it, so the preview cannot answer differently from the filing.
+_document_number = filing.document_number
 
-    Empty when the column chosen is empty for this joint. The caller refuses
-    that row rather than quietly falling back to the certificate number: a
-    document filed under a number nobody chose is only ever found by somebody
-    searching for the number they expected and getting nothing back.
+
+def _uploaded(certificate) -> filing.ToFile:
     """
-    source = choices.get('number_source') or 'certNum'
-    if source == 'SerialNum':
-        return str(serial or '').strip()
-    if source == 'CustomerRefNum':
-        return str(reference or '').strip()
-    return str(certificate_number or '').strip()
+    A certificate somebody uploaded, as the filing run needs it.
+
+    The reference is read from Merit's riser record rather than carried on
+    the item, because reader.Certificate reads the customer reference off
+    the document and then does not keep it. That is the same number: the
+    customer reference and the joint number are one field, written into the
+    joint list by fill.py as CustomerRefNum and held by Merit as
+    jointNumber. See the note on filing.ToFile.reference.
+    """
+    return filing.ToFile(
+        name=certificate.name, document=certificate.path,
+        serial=certificate.serial,
+        certificate_number=certificate.certificate_number,
+        reference_from_riser='jointNumber',
+        issue_date=certificate.issue_date,
+        expiry_date=certificate.expiry_date)
+
+
+def _generated(entry: Dict, document) -> filing.ToFile:
+    """One this app has just written, with its row from the joint list."""
+    return filing.ToFile(
+        name=document.name, document=document,
+        serial=str(entry.get('SerialNum') or ''),
+        certificate_number=str(entry.get('certNum') or ''),
+        reference=str(entry.get('CustomerRefNum') or ''),
+        issue_date=_as_date(entry.get('IssueDate')),
+        expiry_date=_as_date(entry.get('NextInspectDate')))
 
 
 def _filing_details(state: dict, count: int, on_confirm,
