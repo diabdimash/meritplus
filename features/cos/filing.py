@@ -155,7 +155,12 @@ def file_all(api, items: Sequence[ToFile], *, site_id: str, choices: Dict,
 def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
     riser = api.find_riser_by_serial(site_id, item.serial)
     if not riser:
-        return Outcome(item, False,
+        # Merit's own roster leaves out scrapped and not-in-programme joints,
+        # so this is already where a certificate for one is stopped. Asking
+        # why turns "no riser on that site", which sends somebody to check
+        # the site, into the reason it actually was.
+        say = getattr(api, 'why_no_riser', None)
+        return Outcome(item, False, say(site_id, item.serial) if say else
                        f'No riser {item.serial} on that site. Check the site '
                        f'is the one this joint belongs to.')
 

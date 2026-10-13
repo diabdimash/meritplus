@@ -2024,13 +2024,40 @@ def _download_all(documents: List[Path], job):
         return
 
     folder = settings.OUTPUTS_DIR / 'cos_exports'
-    folder.mkdir(parents=True, exist_ok=True)
-    archive = files.reserve_unique_path(
-        folder, f'Certificates_{job.created_at:%Y%m%d_%H%M}.zip')
+    archive = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        archive = files.reserve_unique_path(
+            folder, f'Certificates_{job.created_at:%Y%m%d_%H%M}.zip')
 
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
-        for document in live:
-            bundle.write(document, document.name)
+        # Checked for existing a moment ago and checked again per file,
+        # because housekeeping sweeps outputs/ on its own schedule and can
+        # take one between the two. A certificate that has gone is named
+        # rather than silently left out of the zip somebody then sends on.
+        missing = []
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            for document in live:
+                try:
+                    bundle.write(document, document.name)
+                except OSError:
+                    missing.append(document.name)
+    except OSError as exc:
+        logger.error(f'Could not build the zip: {exc}')
+        if archive is not None:
+            archive.unlink(missing_ok=True)
+        ui.notify('Could not build the zip. The certificates are still '
+                  'listed above and can be downloaded one at a time.',
+                  type='negative')
+        return
+
+    if len(missing) == len(live):
+        archive.unlink(missing_ok=True)
+        ui.notify('Those certificates are no longer on disk', type='negative')
+        return
+    if missing:
+        ui.notify(f'{len(missing)} of {len(live)} are no longer on disk and '
+                  f'are not in the zip: {", ".join(missing[:3])}'
+                  + (' ...' if len(missing) > 3 else ''), type='warning')
     ui.download.file(archive, archive.name)
 
 

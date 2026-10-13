@@ -1257,17 +1257,26 @@ class MeritAPIClient:
             generated_filename=generated, original_filename=path.name,
             size_in_bytes=size, **fields)
 
-    def risers_on_site(self, site_id: str) -> List[Dict]:
+    def risers_on_site(self, site_id: str, *,
+                       every_state: bool = False) -> List[Dict]:
         """
         Every riser on one site, read once and kept.
 
         Looking each serial up with its own search meant filing a run of fifty
         documents fetched the same roster fifty times, and the run took as long
         as the fetching rather than as long as the uploading.
+
+        `every_state` widens it past Merit's own default, which leaves out
+        scrapped and not-in-programme joints. The two rosters are kept apart,
+        because a caller asking for the working fleet must not be handed the
+        whole one because somebody else asked first. Telling a serial that is
+        on no site from one that is scrapped needs both.
         """
-        if site_id not in self._rosters:
-            self._rosters[site_id] = self.search_risers([site_id])
-        return self._rosters[site_id]
+        key = (site_id, bool(every_state))
+        if key not in self._rosters:
+            self._rosters[key] = self.search_risers(
+                [site_id], state=self.EVERY_STATE if every_state else None)
+        return self._rosters[key]
 
     def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Dict]:
         """
@@ -1290,6 +1299,34 @@ class MeritAPIClient:
                 }
         logger.warning(f"No riser with serial {serial_number} on site {site_id}")
         return None
+
+    def why_no_riser(self, site_id: str, serial_number) -> str:
+        """
+        Why `find_riser_by_serial` found nothing, in words a person can act on.
+
+        There are two quite different answers and they were the same sentence.
+        Merit's default roster leaves out scrapped and not-in-programme
+        joints, so a certificate cannot be filed against one -- correctly,
+        and that is the point -- but the run said "no riser with that serial
+        on that site", which reads as having chosen the wrong site. Somebody
+        then checks the site, finds it right, and has nowhere else to look.
+
+        Asked only when a serial has already failed to match, so the second
+        roster is fetched once per site per run and only when something is
+        wrong with it.
+        """
+        for riser in self.risers_on_site(site_id, every_state=True):
+            if same_serial(str(riser.get('serialNumber') or '').strip(),
+                           serial_number):
+                joint = str(riser.get('jointNumber') or '').strip()
+                return (f'Joint {joint} is on this rig but is scrapped or out '
+                        f'of the programme in Merit, so nothing can be filed '
+                        f'against it.' if joint else
+                        f'Serial {serial_number} is on this rig but is '
+                        f'scrapped or out of the programme in Merit, so '
+                        f'nothing can be filed against it.')
+        return (f'No riser {serial_number} on that site. Check the site is '
+                f'the one this joint belongs to.')
 
     # ----------------------------------------------- assessments and documents
 
