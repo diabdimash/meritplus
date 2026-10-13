@@ -1,191 +1,113 @@
-# Riser Suite
+# Merit Plus
 
-Enterprise-grade modular application for riser inspection management and reporting.
+Tools built around [merit.mertonriser.com](https://merit.mertonriser.com):
+producing inspection reports and service certificates, and filing documents
+back to Merit. **Merit is the system of record.** This app reads from it,
+generates documents, and uploads them back; it stores nothing a person
+would go looking for later.
 
-## Features
+For the vocabulary — riser, joint number, serial, sub-component, condition —
+see [CONTEXT.md](CONTEXT.md). It is the glossary this code is written in, and
+it is worth reading before the code.
 
-- 🔐 **Secure Authentication** - Session-based login with credential management
-- 📊 **Disposition Reports** - Generate comprehensive Excel reports with inspection data
-- 🏗️ **Modular Architecture** - Easily extensible for future modules
-- ⚡ **High Performance** - Async processing with background job management
-- 📈 **Real-time Progress** - Live updates on report generation
-- 🎨 **Modern UI** - Clean, responsive interface built with NiceGUI
+## Running it
 
-## Architecture
+Python 3.12, as the container uses.
 
-```
-riser-suite/
-├── main.py                          # Application entry point
-├── config/                          # Configuration files
-│   ├── settings.py                  # App settings
-│   ├── sites.json                   # Site definitions
-│   └── credentials.json             # User credentials (gitignored)
-├── core/                            # Core functionality
-│   ├── auth.py                      # Authentication
-│   ├── api_client.py                # API communication
-│   ├── job_manager.py               # Background job management
-│   └── logger.py                    # Logging
-├── modules/                         # Application modules
-│   └── disposition/                 # Disposition report module
-│       ├── module.py                # Main orchestrator
-│       ├── data_processor.py        # Data processing
-│       ├── excel_generator.py       # Excel generation
-│       ├── image_handler.py         # Image handling
-│       └── filters.py               # Filtering logic
-├── ui/                              # User interface
-│   ├── components/                  # Reusable UI components
-│   │   ├── forms.py                 # Form components
-│   │   ├── progress.py              # Progress display
-│   │   └── cards.py                 # Card components
-│   └── pages/                       # Application pages
-│       ├── home.py                  # Home page
-│       └── disposition.py           # Disposition page
-└── outputs/                         # Generated reports
+```bash
+pip install -r requirements.txt
+python main.py
 ```
 
-## Installation
+It serves on `http://localhost:8091` by default (`PORT` overrides it, which
+is how Railway runs it). Copy `.env.example` to `.env` for local settings;
+`STORAGE_SECRET` must be set in any deployment or everyone is signed out on
+every restart.
 
-1. **Clone the repository** (or extract the files)
+Signing in uses your own Merit credentials. The app authenticates nobody
+itself: the cookies Merit returns are what authorise every call it makes,
+and they are held in memory, per browser, in `core/session.py`.
 
-2. **Install dependencies**:
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+docker build -t meritplus . && docker run -p 8080:8080 meritplus
+```
 
-3. **Configure sites**:
-   - Edit `config/sites.json` to add or modify site definitions
+The image carries LibreOffice because a certificate is a Word template
+converted to PDF, and there is no Word in a container.
 
-4. **Prepare Excel template**:
-   - Place your Excel template file in the root directory
-   - Or upload it through the UI when generating reports
+## The layers
 
-## Usage
+Four, each knowing only the ones beneath it. These are not aspirations —
+they are checked by `tests/test_architecture.py`, and a breach names the
+file and the line.
 
-1. **Start the application**:
-   ```bash
-   python main.py
-   ```
+| | holds | may import |
+|---|---|---|
+| `domain/` | the business: risers, assessments, conditions, comparison | nothing but Python |
+| `core/` | Merit's API, sessions, jobs, logging, housekeeping | `domain`, `config` |
+| `ui/` | what any page might draw: theme, controls, pickers, the inspection form | `core`, `domain` |
+| `features/` | one tool each | `ui`, `core`, `domain` |
 
-2. **Access the web interface**:
-   - Open your browser to `http://localhost:8080`
+Two rules carry most of the weight:
 
-3. **Login**:
-   - Enter your Merit system credentials
-   - Optionally check "Remember credentials" for auto-login
+- **`domain/` knows nothing about the app around it.** No NiceGUI, no
+  `requests`, no openpyxl. It is the one layer you can reason about without
+  running anything.
+- **No feature knows another exists.** If two need the same thing it belongs
+  in `core/` or `ui/`. The single exception is `features/registry.py`.
 
-4. **Generate a disposition report**:
-   - Select one or more sites
-   - Configure filters (year, condition thresholds)
-   - Upload your Excel template
-   - Click "Generate Report"
-   - Monitor progress in the "Active Jobs" section
+## The tools
 
-5. **Download results**:
-   - Completed reports are saved in the `outputs/` directory
-   - Download links will appear when jobs complete
+Declared once in `features/registry.py`, which `main.py` routes from and the
+home page draws its cards from — so a card cannot point at a route that does
+not exist.
 
-## Configuration
+| | |
+|---|---|
+| Disposition Report | riser disposition workbooks, CVD and HMH |
+| COS Generator | certificates of service, from a joint list or from documents |
+| Databook Uploader | data books filed against the joints they belong to |
+| NDT File Loader | scans sorted onto their joints, and filed |
+| Bolts & Inserts | bolt and insert inspections, and bulk asset edits |
+| Inspection Gap Analysis | the latest inspection against the one before it |
+| Analytics Dashboard | the fleet, and what each riser's record says |
 
-### Settings (`config/settings.py`)
+## Adding one
 
-Key settings you can modify:
+1. `features/<name>/page.py` with a `create_<name>_page()`.
+2. One `Feature(...)` entry in `features/registry.py`.
+
+That is all. The route and the home page card both come from that entry.
+
+A page begins the same way as every other one:
 
 ```python
-PORT = 8080                          # Application port
-DEBUG = True                         # Debug mode
-DEFAULT_CONDITION_FILTER = 4         # Default sub-component condition
-DEFAULT_RISER_CONDITION_FILTER = 4   # Default riser condition
-DEFAULT_TARGET_YEAR = 2025           # Default filter year
-MAX_CONCURRENT_JOBS = 3              # Maximum parallel jobs
+def create_thing_page():
+    if not require_sign_in():
+        return
+    app_shell('Thing', 'What it is for')
+    with ui.column().classes('w-full gap-4 page-width'):
+        ...
 ```
 
-### Sites (`config/sites.json`)
+Past those three lines the pages differ, and deliberately: some run
+background jobs and poll them, some wire browser events and redraw on
+interaction. Copy the one whose shape matches what you are building rather
+than the one you opened first.
 
-Add or modify sites:
+## Tests
 
-```json
-[
-    {
-        "id": "site-uuid-here",
-        "name": "Site Name"
-    }
-]
+```bash
+python -m pytest -q
 ```
 
-## Security
+Around 2,200 of them, and they are the specification in practice. Several
+guard the architecture rather than the behaviour:
 
-- Credentials are stored locally in `config/credentials.json` (gitignored)
-- Session cookies are managed securely
-- No credentials are logged or transmitted insecurely
+- `test_architecture.py` — the layer rules above
+- `test_names_resolve.py` — every global actually resolves, per module
+- `test_layout.py`, `test_ui_sitepicker.py` — the shared look holding together
+- `test_docs_are_true.py` — the documentation naming only paths that exist
 
-## Troubleshooting
-
-### Connection Lost / UI Freezing
-
-The application uses background job processing to prevent UI freezing:
-- Long operations run in separate threads
-- Progress updates occur asynchronously
-- The UI remains responsive during processing
-
-### Login Issues
-
-- Verify Merit system is accessible
-- Check credentials are correct
-- Clear saved credentials and try again
-- Check logs in `outputs/logs/` for detailed error messages
-
-### Report Generation Errors
-
-- Ensure Excel template is valid
-- Verify site IDs are correct
-- Check filter settings (e.g., year range)
-- Review job error details in the "Active Jobs" section
-
-## Development
-
-### Adding New Modules
-
-1. Create module directory: `modules/your_module/`
-2. Implement module logic in `module.py`
-3. Create UI page in `ui/pages/your_module.py`
-4. Register route in `main.py`
-5. Add module card to home page
-
-### Extending Functionality
-
-- **Filters**: Add new filter functions in `modules/disposition/filters.py`
-- **Data Processing**: Extend `DataProcessor` in `data_processor.py`
-- **UI Components**: Create reusable components in `ui/components/`
-
-## Best Practices
-
-1. **Always use background jobs** for long-running operations
-2. **Update job progress** regularly to inform users
-3. **Handle errors gracefully** with try-catch blocks
-4. **Log important events** using the logger
-5. **Validate inputs** before processing
-6. **Clean up resources** (files, images) after use
-
-## Performance Tips
-
-- Use async/await for I/O operations
-- Batch API requests where possible
-- Clean up old jobs regularly
-- Optimize image processing
-- Use connection pooling for API requests
-
-## Version
-
-Current version: 1.0.0
-
-## Support
-
-For issues or questions:
-1. Check logs in `outputs/logs/`
-2. Review job error details in UI
-3. Consult this README
-4. Contact system administrator
-
-## License
-
-Proprietary - Internal use only
+That last one exists because this README spent months describing a
+directory tree that had been gone for just as long.

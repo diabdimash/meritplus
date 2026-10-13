@@ -29,7 +29,7 @@ class DispositionModule:
     label = 'Disposition'
 
     def run(self, job, request, output_stem: str) -> str:
-        """Report protocol entry point. See modules/disposition/report.py."""
+        """Report protocol entry point. See features/disposition/report.py."""
         return self.run_disposition_report(
             job=job,
             site_ids=list(request.site_ids),
