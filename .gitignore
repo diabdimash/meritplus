@@ -64,6 +64,9 @@ config/sites.json
 # The customer and rig codes. Data, edited from the page, and specific to
 # whoever is running this; the shipped defaults live in features/cos/codes.py.
 config/cos_codes.json
+# Reports somebody saved in the Report Builder. Data, edited from the page;
+# the ones that ship are in features/reports/saved.py.
+config/reports.json
 
 # coverage runs
 .coverage
