@@ -299,6 +299,9 @@ DETAILS = {
                     'Reading assessment details'),
     'bolts': ('get_bolt_asset', BoltInsert.from_merit,
               'Reading bolt and insert details'),
+    'risers': ('get_riser_info', Riser.from_merit, 'Reading riser details'),
+    'inspections': ('get_inspection_detail', Inspection.from_merit,
+                    'Reading inspection details'),
 }
 
 #: The most records read for one row looking for the latest -- or first --
@@ -336,6 +339,8 @@ def _wanted_lines(report: reporting.Report) -> set:
     expand = report.expand
     if expand is None:
         return set()
+    if expand.over == 'welds':
+        return {name.casefold() for name in expand.order}
     named = expand.order_on or 'part'
     by_name = [rule for rule in expand.where if rule.field == named]
     names = [name for name in LINE_ORDER
@@ -366,7 +371,7 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
     rows = report.narrowed(spine)
     for link in report.links:
         slow = detail_rules(link)
-        per_line = bool(link.line_rules) and report.expand is not None
+        per_line = link.per_part and report.expand is not None
         if not (slow or per_line) or link.source not in DETAILS:
             continue
         call, parse, _ = DETAILS[link.source]
@@ -438,6 +443,9 @@ def _holder(report: reporting.Report, source: str = 'assessments') -> str:
     link = report.link(source)
     if link is not None and link.keeps_record:
         return f'link.{source}'
+    if source == 'risers' and report.spine in reporting.HOLDS_RISER:
+        # An assessment or an inspection carries the riser it is about.
+        return 'spine.riser'
     return ''
 
 
@@ -507,6 +515,9 @@ def _deepened(api, rows, holder, source, call, parse, what, told, stop,
             out.append(row)
         elif holder == 'spine':
             out.append(dataclasses.replace(row, spine=whole[mark]))
+        elif holder == 'spine.riser':
+            out.append(dataclasses.replace(
+                row, spine=dataclasses.replace(row.spine, riser=whole[mark])))
         else:
             out.append(dataclasses.replace(
                 row, linked={**row.linked, source: whole[mark]}))
@@ -576,7 +587,7 @@ def slow_parts(report: reporting.Report,
     """What in this report needs a read per record, in words."""
     out = list(reporting.costs(report, catalogue))
     for link in report.links:
-        if detail_rules(link) or link.line_rules:
+        if detail_rules(link) or link.per_part:
             thing = SAID.get(link.source, link.source)
             out.append(f'the conditions on the {thing}, up to '
                        f'{MOST_PER_JOINT} a joint '

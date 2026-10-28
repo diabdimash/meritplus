@@ -22,7 +22,8 @@ import re
 from typing import Sequence
 
 from domain.report_fields import by_path
-from domain.reporting import PART_SOURCE, Narrow, Report, pretty
+from domain.reporting import (PART_LISTS, PART_SOURCE, Narrow, Report,
+                              pretty)
 
 #: What one row is, in words. The key is the collection's name.
 ONE_ROW = {
@@ -246,38 +247,30 @@ def counted(many: int, word: str) -> str:
     return f'{many:,} {word if many == 1 else plural(word)}'
 
 
-def an_any_rule(rule: Narrow) -> str:
+def a_part_rule(rule: Narrow, which: str) -> str:
     """
-    A condition on any of a record's lines: "a line has a remaining life",
-    "a line's severity is Fail".
+    A condition on a record's parts. `which` is "any" -- about any of them,
+    "any line has a remaining life" -- or "that" -- about the row's own,
+    "that line has a remaining life".
     """
-    inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
-    clause = a_rule(inner, 'lines')
+    head, _, path = rule.field.partition('.')
+    noun = 'weld' if head == 'welds' else 'line'
+    inner = Narrow(**{**vars(rule), 'field': path})
+    clause = a_rule(inner, 'welds' if noun == 'weld' else 'lines')
     if clause.startswith('it has'):
-        return 'any line has' + clause[len('it has'):]
+        return f'{which} {noun} has' + clause[len('it has'):]
     if clause.startswith('the '):
-        return "any line's " + clause[len('the '):]
+        return f"{which} {noun}'s " + clause[len('the '):]
     return clause
 
 
-def a_this_line_rule(rule: Narrow) -> str:
-    """A condition on the row's own line: "this line has a remaining life"."""
-    inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
-    clause = a_rule(inner, 'lines')
-    if clause.startswith('it has'):
-        return 'that line has' + clause[len('it has'):]
-    if clause.startswith('the '):
-        return "that line's " + clause[len('the '):]
-    return clause
-
-
-def a_condition(rule: Narrow, source: str) -> str:
-    """A condition, as a clause, whichever kind it is."""
-    head = rule.field.split('.')[0]
-    if head in ('anomalies', 'recorded_anomalies'):
-        return an_any_rule(rule)
-    if head == 'line':
-        return a_this_line_rule(rule)
+def a_condition(rule: Narrow, source: str, own: bool = False) -> str:
+    """
+    A condition, as a clause, whichever kind it is. `own` is whether a
+    condition on parts is about the row's own part (Attach.per_part).
+    """
+    if rule.field.split('.')[0] in PART_LISTS:
+        return a_part_rule(rule, 'that' if own else 'any')
     return a_rule(rule, source)
 
 
@@ -293,7 +286,10 @@ def a_link(link, row: str) -> str:
         how = 'the current'
     said = f'{how} {what}'
     if link.where:
-        said += f' where {rules(link.where, link.source)}'
+        clauses = [a_condition(one, link.source, link.per_part)
+                   for one in link.where]
+        said += ' where ' + (clauses[0] if len(clauses) == 1 else
+                             ', '.join(clauses[:-1]) + ' and ' + clauses[-1])
     if link.required:
         said += f' (leaving out {plural(row)} with none)'
     return said
@@ -322,17 +318,19 @@ def sentence(report: Report) -> str:
         split = f', split by {piece}'
         if report.expand.where:
             split += f' {kept(report.expand.where, part_source(report))}'
-    first = bool(split) and any(link.line_rules for link in report.links)
+    first = bool(split) and any(link.per_part for link in report.links)
     if first:
         said += split
 
     for at, link in enumerate(report.links):
         # "each line with the latest assessment where ... that line has a
         # remaining life": the record is chosen per line, and said so.
-        per_line = first and bool(link.line_rules)
+        per_line = first and link.per_part
         joint = ', with ' if at == 0 else ', and '
         if per_line:
-            joint = ', each line with ' if at == 0 else ', and each line with '
+            each = 'each weld' if report.expand.over == 'welds' \
+                else 'each line'
+            joint = f', {each} with ' if at == 0 else f', and {each} with '
         said += joint + a_link(link, row)
 
     if split and not first:

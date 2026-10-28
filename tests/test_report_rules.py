@@ -441,7 +441,7 @@ def test_a_report_saved_by_the_first_version_opens_with_its_columns(
                    "order_on": ""}}]}''', encoding='utf-8')
     old = next(r for r in saved.mine() if r.name == 'Old one')
     assert old.columns == ('risers.joint_number', 'assessments.assessor',
-                           'lines.part', 'lines.severity')
+                           'lines.part', 'lines.severity', 'risers.length')
     assert rules.run_blockers(old, 1) == []
 
 
@@ -469,6 +469,8 @@ def test_a_condition_with_dates_survives_saving(tmp_path, monkeypatch):
 
 
 def test_an_unknown_old_key_is_left_out_rather_than_kept_broken():
-    assert migrate('spine.length', 'risers') is None
+    assert migrate('spine.water_depth', 'risers') is None
+    assert migrate('spine.length', 'risers') == 'risers.length', \
+        'Length is a column now, read from the riser\'s detail'
     assert migrate('attached.date', 'risers', 'inspections') == \
         'inspections.date'

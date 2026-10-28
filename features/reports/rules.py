@@ -30,12 +30,12 @@ No drawing here and no network: these are the builder's decisions, and
 they are tested without a browser.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog, reporting
-from domain.report_fields import (ANY_LINE, FIELDS, SOURCE_TITLES, THIS_LINE,
+from domain.report_fields import (ANY_LINE, ANY_WELD, FIELDS, SOURCE_TITLES,
                                   by_path, of_source)
 from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
                               Field, Narrow, Report)
@@ -196,25 +196,64 @@ def can_link_more(report: Report) -> bool:
     return any(o.enabled for o in link_options(report))
 
 
-def _why_not_this_line(report: Report, link) -> str:
-    """
-    Why a condition on "this line" cannot be had on `link`, or ''.
+def part_words(report: Report) -> Tuple[str, str]:
+    """What the rows are split into, one and many: line/lines, weld/welds."""
+    over = report.expand.over if report.expand else 'anomalies'
+    return ('weld', 'welds') if over == 'welds' else ('line', 'lines')
 
-    "This line" is the line each row is, so the rows have to be split into
-    lines, from this record. And it picks one record per line, so the link
-    has to be the latest or the first of them.
+
+def _why_not_per_part(report: Report, link) -> str:
+    """
+    Why the parts of a row cannot each come from their own record, or ''.
+
+    The rows have to be split into parts, from this record; and it picks
+    one record per part, so the link has to be the latest or the first.
+    The conditions on parts have to be on the parts the rows are split into.
     """
     over = report.expand.over if report.expand else ''
-    if over not in ('anomalies', 'recorded_anomalies'):
-        return ('Each line can only come from its own assessment once the '
-                'rows are lines: split the rows into lines first.')
+    thing = THING.get(link.source, 'record')
+    if over not in reporting.PART_LISTS:
+        return (f'The rows are not split into parts of the {thing}: split '
+                f'them into lines first.')
     if report.expand.carried_by(report) != f'link.{link.source}':
-        return 'The rows are not split from this record\'s lines.'
+        return f'The rows are not split from the {thing}\'s parts.'
     if link.reduce not in ('latest', 'first'):
-        return ('Each line from its own assessment picks one assessment '
-                'per line: choose the latest or the first, not every or a '
-                'count.')
+        return (f'Each part from its own {thing} picks one {thing} per '
+                f'part: choose the latest or the first, not every or a '
+                f'count.')
+    split = 'welds' if over == 'welds' else 'anomalies'
+    for rule in link.where:
+        head = rule.field.split('.')[0]
+        head = 'anomalies' if head == 'recorded_anomalies' else head
+        if head in reporting.PART_LISTS and head != split:
+            one, many = part_words(report)
+            return (f'A condition is on the wrong parts: the rows are '
+                    f'{many}.')
     return ''
+
+
+def per_part_options(report: Report, link) -> List[Option]:
+    """
+    Where a row's parts come from: all from one record, or each from its
+    own. Said in full, because they give different answers where a part
+    was re-measured on its own.
+    """
+    one, many = part_words(report)
+    thing = THING.get(link.source, 'record')
+    newest = 'oldest' if link.reduce == 'first' else 'newest'
+    whole = Option(
+        'one', f'all {many} from one {thing}',
+        hint=f'The {newest} {thing} that meets the conditions — a '
+             f'condition on a {one} meaning any of its {many} — and every '
+             f'{one} of the joint read from it, with one date.')
+    own = Option(
+        'own', f'each {one} from its own {thing}',
+        hint=f'For every {one}, the {newest} {thing} in which that {one} '
+             f'meets the conditions on {many}. {many.capitalize()} can come '
+             f'from different {thing}s — a {one} re-measured on its own is '
+             f'read from the re-measurement, the rest from the one before.')
+    why = _why_not_per_part(report, replace(link, per_part=True))
+    return [whole, _off(own, why) if why else own]
 
 
 def link_problem(report: Report, link) -> str:
@@ -228,8 +267,8 @@ def link_problem(report: Report, link) -> str:
         return 'Daily readings are not connected here yet.'
     if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
         return 'Merit holds one current certificate against a joint.'
-    if link.line_rules:
-        why = _why_not_this_line(report, link)
+    if link.per_part:
+        why = _why_not_per_part(report, link)
         if why:
             return why
     return _multiplied_by(report, link.source) if link.multiplies else ''
@@ -562,11 +601,8 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
         for field in of_source(source):
             add(field, field.path, False)
         if source == 'assessments':
-            for field in ANY_LINE:
+            for field in ANY_LINE + ANY_WELD:
                 add(field, field.path, False)
-            why = _why_not_this_line(report, report.link(source))
-            for field in THIS_LINE:
-                add(field, field.path, False, why)
     elif place == ON_PARTS and report.expand:
         part = reporting.PART_SOURCE.get(report.expand.over, '')
         stranded = split_problem(report)
@@ -850,10 +886,10 @@ def tidied(report: Report) -> Report:
 
     links = []
     for link in report.links:
-        if link.line_rules and link_problem(report, link):
-            # Without a split to refer to, "this line" goes, and the link
-            # stays a link.
-            link = replace(link, where=link.record_rules)
+        if link.per_part and link_problem(report, link):
+            # Without a split to refer to, each part from its own record
+            # goes, and the link stays a link -- one record, as by default.
+            link = replace(link, per_part=False)
         if link_problem(report, link):
             continue
         links.append(replace(link, where=kept(on_link(link.source),

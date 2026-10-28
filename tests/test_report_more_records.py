@@ -231,3 +231,52 @@ def test_the_new_row_words_are_pluralised_as_a_person_would():
                           'bolt_inspections', 'count')
     assert wording.sentence(report) == \
         'One row per bolt or insert, with how many inspections.'
+
+
+# -- fields only a record's detail has ------------------------------------
+
+def test_a_riser_s_dimensions_and_service_days_come_from_its_detail():
+    from dataclasses import replace
+    report = page.starting('risers', 'x')
+    report = replace(report, columns=('risers.joint_number', 'risers.length',
+                                      'risers.wet_days',
+                                      'risers.wall_thickness'))
+    out, merit = run(report)
+    assert out[0]['Length'] == 25 and out[0]['Wet Days'] == 97
+    assert out[0]['Wall Thickness'] == 0.9375
+    assert len([a for a in merit.asked if a[0] == 'riser']) == 2, \
+        'one read a joint, only because a detail column was chosen'
+
+
+def test_an_inspection_s_grades_come_from_its_detail():
+    class Inspected(FakeMerit):
+        def inspection_rows(self, site_ids, count=2000, **_):
+            return [{'id': 'i-1', 'dateCreated': 1786053600,
+                     'createdBy': 'D', 'confirmedBy': 'J',
+                     'status': {'id': 3, 'name': 'CONFIRMED'},
+                     'type': {'id': 1, 'name': 'Major'},
+                     'riser': {'id': 's-1-r1', 'jointNumber': 'J1'}}]
+
+        def get_inspection_detail(self, mark):
+            self.asked.append(('inspection', mark))
+            return fixture('get_inspection_full')
+
+    from dataclasses import replace
+    report = replace(page.starting('inspections', 'x'), columns=(
+        'risers.joint_number', 'inspections.confirmed_by',
+        'inspections.worst_grade', 'inspections.parts_moderate_or_worse'))
+    merit = Inspected()
+    rows = gather.run(merit, report, ['s-1'], FIELDS)
+    out = cells(report, rows, FIELDS)
+    assert out[0]['Confirmed By'] == 'J'
+    assert out[0]['Worst Grade'] == 4
+    assert out[0]['Parts Graded 3 Or Worse'] == 4
+    assert out[0]['Joint Number'] == 'J1', 'the search row survives the merge'
+
+
+def test_every_field_says_what_it_is():
+    """The builder shows it on hover; a field without one is a guess."""
+    from domain.report_fields import DAY
+    quiet = [key for key, one in FIELDS.items()
+             if not one.about and one not in DAY]
+    assert quiet == []

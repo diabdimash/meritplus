@@ -183,7 +183,7 @@ def test_a_line_s_fields_are_offered_as_conditions_on_the_assessment():
         report, rules.on_link('assessments'))}
     assert offered['anomalies.remaining_life'].enabled
     assert offered['anomalies.remaining_life'].label == \
-        "A line's remaining life"
+        "Line's remaining life"
     assert offered['anomalies.severity'].enabled
     assert offered['present_riser_status_name'].enabled, \
         'a detail field can decide a linked record now'
@@ -212,7 +212,8 @@ def test_the_built_in_remaining_life_report_asks_it_per_line():
                  if r.name == 'Latest remaining life per line')
     link = built.link('assessments')
     assert link.reduce == 'latest'
-    assert Narrow('line.remaining_life', present=True) in link.where
+    assert link.per_part
+    assert Narrow('anomalies.remaining_life', present=True) in link.where
     assert not rules.run_blockers(built, 1)
     assert wording.sentence(built) == (
         'One row per riser, split by line, each line with the latest '
@@ -240,19 +241,21 @@ def test_reports_saved_with_each_line_s_latest_are_asked_the_new_way(
     mine = {r.name: r for r in saved.mine()}
     reading = mine['Reading'].link('assessments')
     assert reading.reduce == 'latest'
-    assert reading.where == (Narrow('line.remaining_life', present=True),)
+    assert reading.where == (Narrow('anomalies.remaining_life',
+                                    present=True),)
+    assert reading.per_part
     rule = mine['Line rule'].link('assessments')
-    assert rule.where == (Narrow('line.severity', among=('Fail',)),)
+    assert rule.where == (Narrow('anomalies.severity', among=('Fail',)),)
+    assert rule.per_part
     assert not rules.run_blockers(mine['Reading'], 1)
 
 
-# -- "this line": the record chosen per line ------------------------------
+# -- each line from its own assessment: one flag on the link ---------------
 
 KILL_FIX = 1750000000
 
-PER_LINE = replace(REPORT, links=(replace(REPORT.link('assessments'), where=(
-    Narrow('status_name', among=('CONFIRMED',)),
-    Narrow('line.remaining_life', present=True))),))
+PER_LINE = REPORT.with_link(replace(REPORT.link('assessments'),
+                                    per_part=True))
 
 
 class Remeasured(FakeMerit):
@@ -269,7 +272,17 @@ def run_remeasured(report):
     return rows, cells(report, rows, FIELDS), merit
 
 
-def test_a_line_re_measured_on_its_own_is_read_from_the_re_measurement():
+def test_by_default_every_line_comes_from_one_assessment():
+    """One record a row unless asked otherwise: the condition means any line."""
+    assert not REPORT.link('assessments').per_part
+    _, out, _ = run_remeasured(REPORT)
+    lives = {row['Line']: row['Remaining Life (yrs)']
+             for row in joint(out, 'J1')}
+    assert lives['Kill Line'] == 3.0 and lives['Main Tube'] is None, \
+        'the re-measurement is the latest with any line, and it is used whole'
+
+
+def test_with_the_flag_a_line_re_measured_is_read_from_the_re_measurement():
     _, out, _ = run_remeasured(PER_LINE)
     lives = {row['Line']: row['Remaining Life (yrs)']
              for row in joint(out, 'J1')}
@@ -282,21 +295,21 @@ def test_a_line_re_measured_on_its_own_is_read_from_the_re_measurement():
     assert dates['Hydraulic Line 1'] is None
 
 
-def test_a_line_on_the_whole_assessment_would_have_left_the_rest_blank():
-    """The difference "this line" makes, side by side with "a line"."""
-    _, out, _ = run_remeasured(REPORT)
-    lives = {row['Line']: row['Remaining Life (yrs)']
-             for row in joint(out, 'J1')}
-    assert lives['Kill Line'] == 3.0 and lives['Main Tube'] is None
+def test_the_same_condition_reads_either_way_in_the_sentence():
+    assert 'any line has a remaining life' in wording.sentence(REPORT)
+    assert wording.sentence(PER_LINE) == (
+        'One row per riser, split by line, each line with the latest '
+        'assessment where the status is Confirmed and that line has a '
+        'remaining life.')
 
 
-def test_per_line_reading_goes_on_until_the_four_lines_are_found():
+def test_per_part_reading_goes_on_until_the_four_lines_are_found():
     _, _, merit = run_remeasured(PER_LINE)
     assert [m for m in merit.asked if m.startswith('a-')] == \
         ['a-annual-2', 'a-annual', 'a-kill', 'a-major']
 
 
-def test_per_line_the_joint_merges_and_each_line_keeps_its_date():
+def test_per_part_the_joint_merges_and_each_line_keeps_its_date():
     rows, out, _ = run_remeasured(PER_LINE)
     merge = page.merged_titles(PER_LINE)
     assert 'Assessed Date' not in merge and 'Joint Number' in merge
@@ -304,29 +317,54 @@ def test_per_line_the_joint_merges_and_each_line_keeps_its_date():
     assert numbers[:6] == [0] * 6 and numbers[6] == 1
 
 
-def test_this_line_needs_the_rows_split_into_lines():
-    report = page.linked(page.starting('risers', 'x'), 'assessments')
-    offered = {c.path: c.option for c in rules.condition_fields(
-        report, rules.on_link('assessments'))}
-    assert not offered['line.remaining_life'].enabled
-    assert 'split the rows into lines first' in \
-        offered['line.remaining_life'].why
-    split = page.split(report, 'anomalies')
-    offered = {c.path: c.option for c in rules.condition_fields(
-        split, rules.on_link('assessments'))}
-    assert offered['line.remaining_life'].enabled
-    assert offered['line.remaining_life'].label == "This line's remaining life"
+def test_the_flag_is_offered_once_the_rows_are_split_from_the_record():
+    linked = page.linked(page.starting('risers', 'x'), 'assessments')
+    options = {o.value: o for o in rules.per_part_options(
+        linked, linked.link('assessments'))}
+    assert options['one'].enabled
+    assert not options['own'].enabled
+    assert 'split them into lines first' in options['own'].why
+    split = page.split(linked, 'anomalies')
+    options = {o.value: o for o in rules.per_part_options(
+        split, split.link('assessments'))}
+    assert options['own'].enabled
+    assert options['one'].label == 'all lines from one assessment'
+    assert options['own'].label == 'each line from its own assessment'
 
 
-def test_this_line_picks_one_record_so_every_is_flagged():
+def test_turning_it_on_adds_the_date_that_says_where_each_line_came_from():
+    report = page.split(page.linked(page.starting('risers', 'x'),
+                                    'assessments'), 'anomalies')
+    report = replace(report, columns=tuple(
+        k for k in report.columns if k != 'assessments.assessed_date'))
+    on = page.per_parted(report, 'assessments', True)
+    assert on.link('assessments').per_part
+    assert 'assessments.assessed_date' in on.columns
+    off = page.per_parted(on, 'assessments', False)
+    assert not off.link('assessments').per_part
+
+
+def test_it_picks_one_record_per_line_so_every_is_flagged():
     every = PER_LINE.with_link(replace(PER_LINE.link('assessments'),
                                        reduce='all'))
     assert any('latest or the first' in b
                for b in rules.run_blockers(every, 1))
 
 
-def test_removing_the_split_drops_this_line_and_keeps_the_link():
-    report = replace(PER_LINE, expand=None)
-    tidy = rules.tidied(report)
-    assert tidy.link('assessments').where == (
-        Narrow('status_name', among=('CONFIRMED',)),)
+def test_removing_the_split_turns_it_off_and_keeps_the_conditions():
+    tidy = rules.tidied(replace(PER_LINE, expand=None))
+    link = tidy.link('assessments')
+    assert not link.per_part
+    assert link.where == PER_LINE.link('assessments').where
+
+
+def test_welds_work_the_same_way():
+    report = page.split(page.linked(page.starting('risers', 'x'),
+                                    'assessments'), 'welds')
+    options = {o.value: o for o in rules.per_part_options(
+        report, report.link('assessments'))}
+    assert options['own'].label == 'each weld from its own assessment'
+    assert options['own'].enabled
+    offered = {c.path for c in rules.condition_fields(
+        report, rules.on_link('assessments'))}
+    assert 'welds.life' in offered

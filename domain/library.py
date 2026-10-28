@@ -88,6 +88,10 @@ class LibraryDocument:
         return catalog.document_type_name(self.type_code)
 
     @property
+    def size_kb(self) -> Optional[float]:
+        return round(self.size / 1024, 1) if self.size else None
+
+    @property
     def in_date(self) -> Optional[bool]:
         """Whether it has not expired yet; None where it never expires."""
         if self.expires is None:

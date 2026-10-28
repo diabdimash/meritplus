@@ -46,6 +46,17 @@ def _first(source: Dict, *names: str, default=None):
     return default
 
 
+def _when(value) -> Optional[datetime]:
+    """An epoch in seconds or milliseconds, or None."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool) \
+            or value <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
 def _named(value) -> str:
     """
     A name out of a Merit reference.
@@ -230,6 +241,21 @@ class Riser:
     #: Where it is in its life -- Active, Preserved, In Repair, Scrapped, Not
     #: in Program. Not the same thing as `status`, which is how damaged it is.
     state: str = ''
+    # The detail's (getRiser), not the search row's.
+    wall_thickness: Optional[float] = None
+    flange_od: Optional[float] = None
+    dry_weight: Optional[float] = None
+    wet_days: Optional[float] = None
+    preservation_days: Optional[float] = None
+    buoyancy_modules: Optional[float] = None
+    buoyancy_manufacturer: str = ''
+    monitoring_system: str = ''
+    in_transit: Optional[bool] = None
+    date_assigned: Optional[datetime] = None
+    rfid1: str = ''
+    rfid2: str = ''
+    tag1: str = ''
+    tag2: str = ''
 
     @staticmethod
     def _status(raw) -> str:
@@ -268,6 +294,23 @@ class Riser:
             model=catalog.name_of('ManufacturerModels', source.get('riserModel')),
             exterior_coating=catalog.name_of('ExteriorCoating', source.get('exteriorCoating')),
             interior_coating=catalog.name_of('InteriorCoating', source.get('interiorCoating')),
+            wall_thickness=_number(source.get('wallThickness')),
+            flange_od=_number(source.get('flangeOd')),
+            dry_weight=_number(source.get('dryWeight')),
+            wet_days=_number(source.get('wetDaysTotal')),
+            preservation_days=_number(source.get('preservationDaysTotal')),
+            buoyancy_modules=_number(source.get('numberOfBuoyancyModules')),
+            buoyancy_manufacturer=catalog.name_of(
+                'BuoyancyManufacturer', source.get('buoyancyManufacturer')),
+            monitoring_system=catalog.name_of(
+                'MonitoringSystems', source.get('monitoringSystem')),
+            in_transit=source.get('inTransit') if isinstance(
+                source.get('inTransit'), bool) else None,
+            date_assigned=_when(source.get('dateAssigned')),
+            rfid1=str(source.get('rfid1') or '').strip(),
+            rfid2=str(source.get('rfid2') or '').strip(),
+            tag1=str(source.get('tagDescription1') or '').strip(),
+            tag2=str(source.get('tagDescription2') or '').strip(),
         )
 
 
@@ -300,6 +343,9 @@ class Inspection:
     status: str = ''
     created_by: str = ''
     sub_components: List[SubComponent] = field(default_factory=list)
+    confirmed_by: str = ''
+    #: Whether the riser was inspected in preservation. The detail's.
+    preserved: Optional[bool] = None
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
     #: ISO strings. Ported from the working filter in the HMH report.
@@ -326,6 +372,9 @@ class Inspection:
             type=InspectionType.of(_named(body.get('type'))),
             status=_named(body.get('status')).upper(),
             created_by=str(body.get('createdBy') or '').strip(),
+            confirmed_by=str(body.get('confirmedBy') or '').strip(),
+            preserved=body.get('preserved') if isinstance(
+                body.get('preserved'), bool) else None,
             date=cls._date(body),
             sub_components=cls._sub_components(body.get('components') or {}),
         )
@@ -365,6 +414,49 @@ class Inspection:
     @property
     def is_confirmed(self) -> bool:
         return self.status == 'CONFIRMED'
+
+    @property
+    def graded(self) -> List[SubComponent]:
+        """The parts a condition was recorded for, reachable or not."""
+        return [s for s in self.sub_components if s.was_graded]
+
+    @property
+    def parts_graded(self) -> Optional[int]:
+        """How many parts were graded; None where the detail is not read."""
+        return len(self.graded) if self.sub_components else None
+
+    @property
+    def worst_grade(self) -> Optional[int]:
+        """The worst condition grade found, 1-5, unreachable parts aside."""
+        grades = [s.grade for s in self.graded if not s.access_not_permitted]
+        return max(grades) if grades else None
+
+    @property
+    def worst_condition(self) -> str:
+        return catalog.condition_name(self.worst_grade) \
+            if self.worst_grade is not None else ''
+
+    @property
+    def parts_moderate_or_worse(self) -> Optional[int]:
+        """Parts graded 3 or worse -- the ones a disposition looks at."""
+        if not self.sub_components:
+            return None
+        return sum(1 for s in self.graded
+                   if not s.access_not_permitted and s.grade >= 3)
+
+    @property
+    def parts_not_reachable(self) -> Optional[int]:
+        if not self.sub_components:
+            return None
+        return sum(1 for s in self.graded if s.access_not_permitted)
+
+    @property
+    def repairs(self) -> Optional[int]:
+        """Parts recorded as repaired during this inspection."""
+        if not self.sub_components:
+            return None
+        return sum(1 for s in self.sub_components
+                   if s.recorded.get('repairPerformed') is True)
 
     def sub_components_at_least(self, threshold: int) -> List[SubComponent]:
         return [s for s in self.sub_components if s.grade >= threshold]

@@ -172,6 +172,8 @@ class Assessment:
     #: MAJOR, ANNUAL or ADHOC: the inspection the assessment was made from.
     inspection_type: str = ''
     assessor: str = ''
+    #: Who confirmed it. On the search row.
+    approver: str = ''
     assessed_date: Optional[datetime] = None
     notes: str = ''
 
@@ -256,6 +258,7 @@ class Assessment:
             inspection_type=cls._inspection_type(body, held_riser),
             # Merit has been seen sending a doubled space in this name.
             assessor=' '.join(str(body.get('assessor') or '').split()),
+            approver=' '.join(str(body.get('approver') or '').split()),
             assessed_date=_epoch(body.get('assessedDate')),
             notes=str(body.get('notes') or '').strip(),
 
@@ -390,6 +393,24 @@ class Assessment:
     def next_inspection_type_name(self) -> str:
         """MAJOR / ANNUAL / ADHOC."""
         return catalog.inspection_type_name(self.next_inspection_type)
+
+    @property
+    def wall_status_name(self) -> str:
+        return catalog.riser_status_name(self.wall_status)
+
+    @property
+    def welds_status_name(self) -> str:
+        return catalog.riser_status_name(self.welds_status)
+
+    @property
+    def thickness_condition_name(self) -> str:
+        return catalog.condition_name(self.thickness_condition) \
+            if self.thickness_condition is not None else ''
+
+    @property
+    def rejection_reason_name(self) -> str:
+        return self.rejection_reason.replace('_', ' ').title() \
+            if self.rejection_reason else ''
 
     @property
     def zone_assessed_against_name(self) -> str:

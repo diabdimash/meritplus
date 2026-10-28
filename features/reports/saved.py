@@ -81,8 +81,9 @@ BUILT_IN: List[Report] = [
         # so a line re-measured on its own is read from the re-measurement.
         links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),
-                             Narrow('line.remaining_life', present=True)),
-                      reduce='latest', by='assessed_date'),),
+                             Narrow('anomalies.remaining_life',
+                                    present=True)),
+                      reduce='latest', by='assessed_date', per_part=True),),
         expand=Expand(over='anomalies', order=LINE_ORDER, order_on='part'),
         columns=('risers.site_name', 'risers.joint_number',
                  'assessments.assessed_date', 'lines.part',
@@ -183,7 +184,8 @@ def _as_dict(report: Report) -> Dict:
     if report.links:
         out['links'] = [{'source': a.source, 'on': a.on, 'to': a.to,
                          'reduce': a.reduce, 'by': a.by,
-                         'required': a.required, 'where': rules(a.where)}
+                         'required': a.required, 'per_part': a.per_part,
+                         'where': rules(a.where)}
                         for a in report.links]
     if report.expand:
         e = report.expand
@@ -194,19 +196,25 @@ def _as_dict(report: Report) -> Dict:
 
 def _each_line(link: Dict) -> Dict:
     """
-    A link saved with "each line's latest", which picked an assessment per
-    line. That is the latest with a condition on "this line" -- `line.`,
-    which the second version of it already wrote, or its `reading`.
+    A link saved when picking a record per line was asked differently:
+    "each line's latest" (with a `reading`), then conditions on "this line"
+    written `line.`. Both are the latest, each line from its own record,
+    with the condition on the line's field.
     """
-    if link.get('reduce') != 'latest_each':
-        return link
     where = list(link.get('where') or [])
-    if not any(str(one.get('field', '')).startswith('line.')
-               for one in where):
-        where.append({'field': 'line.'
+    said = any(str(one.get('field', '')).startswith('line.') for one in where)
+    if link.get('reduce') != 'latest_each' and not said:
+        return link
+    where = [dict(one, field='anomalies.' + one['field'][len('line.'):])
+             if str(one.get('field', '')).startswith('line.') else one
+             for one in where]
+    if link.get('reduce') == 'latest_each' and not said:
+        where.append({'field': 'anomalies.'
                       + (link.get('reading') or 'remaining_life'),
                       'present': True})
-    return dict(link, reduce='latest', where=where)
+    reduce = 'latest' if link.get('reduce') == 'latest_each' \
+        else link.get('reduce', 'latest')
+    return dict(link, reduce=reduce, where=where, per_part=True)
 
 
 def _as_report(body: Dict) -> Report:
@@ -235,7 +243,8 @@ def _as_report(body: Dict) -> Report:
                to=one.get('to', 'id'),
                where=rules(one.get('where')),
                reduce=one.get('reduce', 'latest'), by=one.get('by', ''),
-               required=bool(one.get('required', False)))
+               required=bool(one.get('required', False)),
+               per_part=bool(one.get('per_part', False)))
         for one in bodies)
     first = links[0].source if links else ''
     columns = []

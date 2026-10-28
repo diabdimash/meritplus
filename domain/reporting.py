@@ -79,6 +79,8 @@ class Field:
     #: records of `source` matched a row. "Was this joint inspected this
     #: year" is a column of these.
     counts: str = ''
+    #: What it is, in a sentence, for whoever hovers over it.
+    about: str = ''
 
 
 def _get(name: str) -> Callable[[Any], Any]:
@@ -207,10 +209,9 @@ REDUCERS: Dict[str, Callable[..., List]] = {
 #: has anything to read.
 KEEPS_RECORD = ('latest', 'first', 'all')
 
-#: A condition on a linked record that is about the line each row is --
-#: `line.remaining_life`, "this line has a remaining life" -- rather than
-#: about the record as a whole. See Attach.line_rules.
-THIS_LINE = 'line.'
+#: The lists inside a record a row can be split over, and a condition can
+#: reach into: "a line's remaining life", "a weld's life".
+PART_LISTS = ('anomalies', 'recorded_anomalies', 'welds')
 
 
 # ------------------------------------------------------------- the narrowing
@@ -347,6 +348,14 @@ class Attach:
     #: the module note gives: the joint with no confirmed assessment is the
     #: row somebody is looking for.
     required: bool = False
+    #: Where the rows are split into this record's parts -- a riser's lines,
+    #: from its assessment -- whether each part may come from a record of
+    #: its own. Off, the row takes one record and every part from it, and a
+    #: condition on a part is about any of them. On, each part takes the
+    #: latest record in which *it* passes the conditions on parts: a line
+    #: re-measured on its own since the major is read from the
+    #: re-measurement, the others from the major.
+    per_part: bool = False
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
@@ -354,24 +363,32 @@ class Attach:
 
     @property
     def record_rules(self) -> Tuple['Narrow', ...]:
-        """The conditions on the linked record as a whole."""
+        """
+        The conditions on the linked record as a whole. Without per_part
+        that is all of them, a condition on a part asking about any part.
+        """
+        if not self.per_part:
+            return self.where
         return tuple(r for r in self.where
-                     if not r.field.startswith(THIS_LINE))
+                     if r.field.split('.')[0] not in PART_LISTS)
 
     @property
     def line_rules(self) -> Tuple['Narrow', ...]:
         """
         The conditions on the line each row is, read without the prefix.
 
-        A condition that refers to the row it sits on. With one, the record
-        is chosen per line rather than per joint: each line row gets the
-        latest record in which *its* line passes -- so a line re-measured
-        on its own since the major is read from the re-measurement, and the
-        others from the major.
+        With per_part, the conditions on parts are checked part by part,
+        against the row's own part -- "a line's remaining life is not
+        blank" then picks, for each line, the latest record in which that
+        line has one. Without it there are none: those conditions are on
+        the record, about any of its parts.
         """
         from dataclasses import replace
-        return tuple(replace(r, field=r.field[len(THIS_LINE):])
-                     for r in self.where if r.field.startswith(THIS_LINE))
+        if not self.per_part:
+            return ()
+        return tuple(replace(r, field=r.field.split('.', 1)[1])
+                     for r in self.where
+                     if r.field.split('.')[0] in PART_LISTS)
 
     @property
     def keeps_record(self) -> bool:
@@ -588,7 +605,7 @@ def pick(report: Report, spine: Sequence,
                 left_out = True
                 break
             kept[link.source] = REDUCERS[link.reduce](found, link.by)
-            if link.line_rules:
+            if link.per_part:
                 ordered = [r for _, r in _dated(found, link.by)]
                 history[link.source] = ordered[::-1] \
                     if link.reduce == 'latest' else ordered
@@ -622,7 +639,7 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
     by = report.expand.carried_by(report)
     link = report.link(by[len('link.'):]) if by.startswith('link.') else None
     for row in rows:
-        if link is not None and link.line_rules:
+        if link is not None and link.per_part:
             out += _per_line(report.expand, row, link)
             continue
         holder = row.of(by)

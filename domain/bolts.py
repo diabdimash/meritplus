@@ -81,6 +81,13 @@ class BoltInsert:
     riser_serial: str = ''
     flange_position: str = ''
     manufacturer: str = ''
+    heat_number: str = ''
+    marking: str = ''
+    hardness_min: Optional[float] = None
+    hardness_max: Optional[float] = None
+    hardness_units: str = ''
+    manufactured: Optional[datetime] = None
+    rfid: str = ''
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['BoltInsert']:
@@ -115,6 +122,13 @@ class BoltInsert:
             riser_serial=str(riser.get('serialNumber') or '').strip(),
             flange_position=str(body.get('riserFlangePosition') or '').strip(),
             manufacturer=str(body.get('riserManufacturer') or '').strip(),
+            heat_number=str(body.get('heatNumber') or '').strip(),
+            marking=str(body.get('markingInformation') or '').strip(),
+            hardness_min=_number(body.get('minimumHardnessRequired')),
+            hardness_max=_number(body.get('maximumHardnessRequired')),
+            hardness_units=str(body.get('unitsOfMeasurement') or '').strip(),
+            manufactured=_moment(body.get('boltInsertManufactureDate')),
+            rfid=str(body.get('rfid') or '').strip(),
         )
 
 
