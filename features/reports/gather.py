@@ -373,7 +373,20 @@ def _histories(api, report: reporting.Report, rows, source: str, call: str,
     history.
     """
     expand = report.expand
+    reading = report.link(source).reading
     wanted = {name.casefold() for name in WANTED_LINES}
+    if expand is not None:
+        # Only the wanted lines the split lets through: a report keeping
+        # only the main tube should not read on looking for a kill line.
+        # A condition naming lines says exactly which to wait for; without
+        # one, the four every joint carries.
+        named = expand.order_on or 'part'
+        by_name = [rule for rule in expand.where if rule.field == named]
+        if by_name:
+            from domain.report_fields import LINE_ORDER
+            wanted = {name.casefold() for name in LINE_ORDER
+                      if all(rule.holds(type('Line', (), {named: name})())
+                             for rule in by_name)}
 
     def one(row):
         history = row.history.get(source, [])
@@ -385,7 +398,8 @@ def _histories(api, report: reporting.Report, rows, source: str, call: str,
             if expand is not None:
                 covered |= {expand.name_of(part) for part
                             in reporting._get(expand.over)(whole) or []
-                            if expand.keeps(part)}
+                            if expand.keeps(part)
+                            and reporting.has_reading(part, reading)}
             if wanted <= covered:
                 break
         return read

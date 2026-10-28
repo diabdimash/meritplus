@@ -27,7 +27,7 @@ LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
 REPORT = Report(
     name='Latest remaining life by line', spine='risers',
     links=(Attach('assessments', on='riser_id', by='assessed_date',
-                  reduce=EACH_LINE,
+                  reduce=EACH_LINE, reading='remaining_life',
                   where=(Narrow('status_name', among=('CONFIRMED',)),)),),
     expand=Expand(over='anomalies',
                   where=(Narrow('remaining_life', present=True),),
@@ -174,14 +174,66 @@ def test_it_is_offered_only_once_the_rows_are_split_into_lines():
     assert each[EACH_LINE].enabled
 
 
-def test_it_needs_to_be_told_what_counts_on_a_line():
+def test_it_starts_as_the_latest_remaining_life():
+    report = page.reduced(page.split(page.linked(
+        page.starting('risers', 'x'), 'assessments'), 'anomalies'),
+        'assessments', EACH_LINE)
+    assert report.link('assessments').reading == 'remaining_life'
+    assert not rules.run_blockers(report, 1)
+
+
+def test_a_line_condition_chooses_lines_not_which_assessment_counts():
+    """
+    The configuration that came out blank: keeping lines by name, with no
+    condition on remaining life. The newest annual has every line by name,
+    and was taken for every line. Which lines appear and which record a
+    line is read from are now two different things.
+    """
+    from dataclasses import replace
+    by_name = replace(REPORT, expand=replace(REPORT.expand, where=(
+        Narrow('part', among=('Choke Line', 'Kill Line', 'Main Tube',
+                              'Mud Boost')),)))
+    _, out, merit = run(by_name)
+    lives = {row['Line']: row['Remaining Life (yrs)']
+             for row in joint(out, 'J1')}
+    assert lives == {'Main Tube': 6.4, 'Choke Line': 5.1, 'Kill Line': 3.0,
+                     'Mud Boost': 4.2}
+    assert [m for m in merit.asked if m.startswith('a-')] == \
+        ['a-annual-2', 'a-annual', 'a-kill', 'a-major']
+
+
+def test_a_line_never_recorded_still_shows_as_a_gap():
+    """Kept by the line condition, never given a life: a blank row."""
+    from dataclasses import replace
+    by_name = replace(REPORT, expand=replace(REPORT.expand, where=(
+        Narrow('part', among=('Main Tube',)),)))
+    _, out, merit = run(by_name)
+    assert [(r['Line'], r['Remaining Life (yrs)'])
+            for r in joint(out, 'J2')] == [('Main Tube', None)]
+    assert [(r['Line'], r['Remaining Life (yrs)'])
+            for r in joint(out, 'J1')] == [('Main Tube', 6.4)]
+    assert [m for m in merit.asked if m.startswith('a-')] == \
+        ['a-annual-2', 'a-annual', 'a-kill', 'a-major'], \
+        'stops at the major, which has the main tube'
+
+
+def test_the_reading_is_a_line_s_own_and_must_be_chosen():
     from dataclasses import replace
     report = page.reduced(page.split(page.linked(
         page.starting('risers', 'x'), 'assessments'), 'anomalies'),
         'assessments', EACH_LINE)
-    assert not rules.run_blockers(report, 1)
-    bare = replace(report, expand=replace(report.expand, where=()))
-    assert any('which lines count' in b for b in rules.run_blockers(bare, 1))
+    bare = report.with_link(replace(report.link('assessments'), reading=''))
+    assert any('latest of' in b for b in rules.run_blockers(bare, 1))
+    assert 'remaining_life' in {o.value for o in rules.reading_options()}
+    assert 'part' not in {o.value for o in rules.reading_options()}
+
+
+def test_every_row_of_a_run_is_drawn():
+    made = {'heads': ['Joint Number'], 'merge': [], 'rows': 5000}
+    rows = [{'block': n, 'cells': {'Joint Number': f'J{n}'}}
+            for n in range(5000)]
+    html = page.rows_html(made, rows)
+    assert html.count('<tr>') == 5000 and 'J4999' in html
 
 
 def test_removing_the_split_keeps_the_assessment_as_the_plain_latest():
@@ -194,8 +246,9 @@ def test_removing_the_split_keeps_the_assessment_as_the_plain_latest():
 
 def test_it_reads_as_the_question_was_asked():
     assert wording.sentence(REPORT) == (
-        "One row per riser, with each line's latest assessment where the "
-        "status is Confirmed, split by line with a remaining life.")
+        "One row per riser, with each line's latest assessment that records "
+        "its remaining life, where the status is Confirmed, split by line "
+        "with a remaining life.")
 
 
 def test_the_reads_are_said_before_the_run():

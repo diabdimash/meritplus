@@ -320,6 +320,12 @@ class Attach:
     #: the module note gives: the joint with no confirmed assessment is the
     #: row somebody is looking for.
     required: bool = False
+    #: For each line's latest: what on a line makes a record count for it
+    #: -- a path on the part, `remaining_life`. Kept apart from the split's
+    #: own conditions, which say which lines appear at all. The first
+    #: version used those for both, so "Line is Main Tube" let the newest
+    #: annual count for every line and every remaining life came out blank.
+    reading: str = ''
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
@@ -553,7 +559,7 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
     link = report.link(source) if source else None
     for row in rows:
         if link is not None and link.reduce == EACH_LINE:
-            out += _each_line(report.expand, row, source)
+            out += _each_line(report.expand, row, link)
             continue
         parts = report.expand.narrowed(
             _get(report.expand.over)(row.of(by)) or [])
@@ -565,22 +571,37 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
     return out
 
 
-def _each_line(expand: Expand, row: Row, source: str) -> List[Row]:
-    """
-    A row per line, each carrying the newest record in which that line
-    passes the split's conditions -- so a line blank on the latest
-    assessment is read from the one before, and a line updated since the
-    major is read from the update.
+def has_reading(part, reading: str) -> bool:
+    """Whether a line holds the reading each line's latest is looking for."""
+    if not reading:
+        return True
+    return _get(reading)(part) not in (None, '', [], ())
 
-    A joint none of whose records has a line worth a row stays one row,
-    carrying its newest record, so the joint still shows.
+
+def _each_line(expand: Expand, row: Row, link: 'Attach') -> List[Row]:
     """
+    A row per line, each carrying the newest record that holds that line's
+    reading -- so a line blank on the latest assessment is read from the
+    one before, and a line updated since the major is read from the update.
+
+    Which lines appear is the split's own conditions; which record a line
+    is read from is the link's `reading`. A line that passes the split but
+    never had the reading is still a row, from the newest record, blank --
+    so the gap shows. A joint with no line worth a row stays one row.
+    """
+    source = link.source
     chosen: Dict[str, Tuple[Any, Any]] = {}
+    fallback: Dict[str, Tuple[Any, Any]] = {}
     for record in row.history.get(source, []):
         for part in _get(expand.over)(record) or []:
+            if not expand.keeps(part):
+                continue
             name = expand.name_of(part)
-            if name not in chosen and expand.keeps(part):
+            fallback.setdefault(name, (record, part))
+            if name not in chosen and has_reading(part, link.reading):
                 chosen[name] = (record, part)
+    for name, held in fallback.items():
+        chosen.setdefault(name, held)
     if not chosen:
         return [row]
     by_part = {id(part): record for record, part in chosen.values()}

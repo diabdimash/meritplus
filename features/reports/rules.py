@@ -217,11 +217,20 @@ def _why_not_each_line(report: Report) -> str:
     if over not in ('anomalies', 'recorded_anomalies'):
         return ("Split the rows into lines first: this picks an assessment "
                 "for each line.")
-    if not report.expand.where:
-        return ('Say which lines count, under "keeping" -- for remaining '
-                'life, "Remaining Life is not blank". Without it the newest '
-                'assessment always counts, blank or not.')
+    link = report.link('assessments')
+    if link is not None and link.reduce == reporting.EACH_LINE \
+            and link.reading not in {o.value for o in reading_options()}:
+        return 'Choose what each line is the latest of -- its remaining life.'
     return ''
+
+
+#: What on a line "each line's latest" can look for. The line's own name is
+#: not a reading: every assessment has every line's name.
+def reading_options() -> List[Option]:
+    return [Option(field.path, field.title.lower().replace(' (yrs)', ''),
+                   hint=f'The newest assessment that records the line\'s '
+                        f'{field.title.lower().replace(" (yrs)", "")}')
+            for field in of_source('lines') if field.path != 'part']
 
 
 # ------------------------------------------------------------ which of them

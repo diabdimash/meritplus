@@ -258,8 +258,11 @@ def a_link(link, row: str) -> str:
         # Merit holds one: "the latest certificate" suggests a choice.
         how = 'the current'
     said = f'{how} {what}'
+    if link.reduce == 'latest_each' and link.reading:
+        said += f' that records its {plainly(link.reading, "lines")}'
     if link.where:
-        said += f' where {rules(link.where, link.source)}'
+        comma = ',' if link.reduce == 'latest_each' and link.reading else ''
+        said += f'{comma} where {rules(link.where, link.source)}'
     if link.required:
         said += f' (leaving out {plural(row)} with none)'
     return said

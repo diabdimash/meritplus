@@ -237,7 +237,13 @@ CSS = """
 .rp-tab.on { color: var(--accent); border-bottom-color: var(--accent);
              font-weight: 600; }
 
-.rp-sheet-wrap { overflow-x: auto; border-top: 1px solid var(--border); }
+/* Every row of a run is on the page, so the table scrolls inside its card
+   with the header held at the top, rather than pushing the run bar off
+   the bottom of a thousand-row page. */
+.rp-sheet-wrap { overflow: auto; max-height: 70vh;
+                 border-top: 1px solid var(--border); }
+.rp-sheet thead th { position: sticky; top: 0; z-index: 2; }
+.rp-sheet thead th.rp-th-add { z-index: 3; }
 .rp-sheet { border-collapse: separate; border-spacing: 0; width: 100%;
             min-width: 680px; font-size: 12.5px; }
 .rp-sheet th { text-align: left; font-weight: 600; padding: 0;

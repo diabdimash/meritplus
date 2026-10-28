@@ -58,11 +58,6 @@ from ui.layout import app_shell, require_sign_in
 
 KIND = 'report'
 
-#: Rows of a finished run kept for the page. The file has them all; the
-#: page shows enough to check the shape -- a joint's block of four lines,
-#: a joint with nothing -- without becoming the spreadsheet.
-PREVIEW_ROWS = 200
-SHOWN_ROWS = 60
 
 #: A choice list longer than this gets a box to find a value in.
 FIND_FROM = 8
@@ -301,7 +296,12 @@ def reduced(report: Report, source: str, how: str) -> Report:
     if link is None or link.reduce == how:
         return report
     extra = {'exists': (f'{source}.found',), 'count': (f'{source}.count',)}
-    return replace(report.with_link(replace(link, reduce=how)),
+    # Each line's latest is the latest of something; remaining life is what
+    # it is asked for, so that is where it starts.
+    reading = link.reading or (
+        'remaining_life' if how == reporting.EACH_LINE else '')
+    return replace(report.with_link(replace(link, reduce=how,
+                                            reading=reading)),
                    columns=_add_columns(report.columns,
                                         extra.get(how, ())))
 
@@ -979,6 +979,16 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
         elif link.source == 'certificates':
             _hint('one read per riser')
         elif link.reduce == reporting.EACH_LINE:
+            readings = rules.reading_options()
+            current = next((o for o in readings if o.value == link.reading),
+                           None)
+            _hint('that records its')
+            _token(current.label if current else 'choose', readings,
+                   link.reading,
+                   lambda v: _change(state, report.with_link(
+                       replace(link, reading=v))),
+                   'What each line is the latest of', locked,
+                   bad=current is None)
             _hint(f'newest first, up to {gather.MOST_PER_JOINT} a joint')
         elif link.source == 'operations':
             _hint("on the riser's rig"
@@ -1681,7 +1691,7 @@ def _tab_rows(state: Dict, made: Dict) -> List[Dict]:
     if tab not in ('', 'All Rigs', 'Summary') and made.get('rig_title'):
         rows = [r for r in rows
                 if str(r['cells'].get(made['rig_title']) or '') == tab]
-    return rows[:SHOWN_ROWS]
+    return rows
 
 
 def _summary(made: Dict):
@@ -1705,6 +1715,12 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
                 with ui.element('th').classes('rp-th-add') \
                         .props('scope=col'):
                     _column_chooser(state, report, locked)
+            if made is not None and made['rows'] and report.columns:
+                # Every row, as one piece of HTML: a cell element each
+                # would be tens of thousands of them on a big fleet.
+                ui.html(rows_html(made, _tab_rows(state, made)),
+                        tag='tbody')
+                return
             with ui.element('tbody'):
                 if not report.columns:
                     with ui.element('tr'):
@@ -1712,8 +1728,6 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
                             ui.html('No columns yet. Add one to start.',
                                     tag='span')
                         ui.element('td').classes('end')
-                elif made is not None and made['rows']:
-                    _real_rows(report, made, _tab_rows(state, made))
                 else:
                     _ghost_rows(report)
 
@@ -1895,25 +1909,32 @@ def _bar_width(title: str) -> int:
     return max(24, min(90, len(title) * 5))
 
 
-def _real_rows(report: Report, made: Dict, rows: Sequence[Dict]):
-    """After a run: the first rows of the real answer, merged as the file is."""
+def rows_html(made: Dict, rows: Sequence[Dict]) -> str:
+    """
+    After a run: the rows of the real answer, merged as the file is.
+
+    All of them -- the page shows what the file holds rather than a taste
+    of it -- and written as one piece of HTML, which a browser draws in a
+    moment however many there are.
+    """
     merge = set(made.get('merge') or ())
     span = spans(rows)
     titles = made['heads']
+    out = []
     for at, row in enumerate(rows):
-        with ui.element('tr'):
-            for title in titles:
-                if title in merge and span[at] == 0:
-                    continue
-                value = row['cells'].get(title)
-                number = isinstance(value, (int, float)) \
-                    and not isinstance(value, bool)
-                props = f'rowspan={span[at]}' \
-                    if title in merge and span[at] > 1 else ''
-                with ui.element('td').classes('num' if number else '') \
-                        .props(props):
-                    ui.html(escape(said(value)), tag='span')
-            ui.element('td').classes('end')
+        cells = []
+        for title in titles:
+            if title in merge and span[at] == 0:
+                continue
+            value = row['cells'].get(title)
+            number = isinstance(value, (int, float)) and \
+                not isinstance(value, bool)
+            attrs = ' class="num"' if number else ''
+            if title in merge and span[at] > 1:
+                attrs += f' rowspan="{span[at]}"'
+            cells.append(f'<td{attrs}>{escape(said(value))}</td>')
+        out.append(f'<tr>{"".join(cells)}<td class="end"></td></tr>')
+    return ''.join(out)
 
 
 # -------------------------------------------------------------------- run
@@ -2073,7 +2094,7 @@ def _run(state: Dict):
             'name': sheet.filename(running.name), 'blob': blob,
             'rows': len(made), 'heads': heads, 'merge': merge,
             'first': [{'block': numbers[at], 'cells': cells}
-                      for at, cells in enumerate(made[:PREVIEW_ROWS])],
+                      for at, cells in enumerate(made)],
             'per_rig': per_rig, 'rig_title': rig_title,
             'rigs': [r for r in per_rig if r] or rig_names,
             'reads': api.calls, 'gaps': gaps_in(running, rows),

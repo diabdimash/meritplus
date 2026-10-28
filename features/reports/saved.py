@@ -79,7 +79,8 @@ BUILT_IN: List[Report] = [
         # come out blank. See domain.reporting.EACH_LINE.
         links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),),
-                      reduce='latest_each', by='assessed_date'),),
+                      reduce='latest_each', by='assessed_date',
+                      reading='remaining_life'),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),),
                       order=LINE_ORDER, order_on='part'),
@@ -182,7 +183,8 @@ def _as_dict(report: Report) -> Dict:
     if report.links:
         out['links'] = [{'source': a.source, 'on': a.on, 'to': a.to,
                          'reduce': a.reduce, 'by': a.by,
-                         'required': a.required, 'where': rules(a.where)}
+                         'required': a.required, 'reading': a.reading,
+                         'where': rules(a.where)}
                         for a in report.links]
     if report.expand:
         e = report.expand
@@ -207,7 +209,10 @@ def _as_report(body: Dict) -> Report:
         Attach(source=one['source'], on=one.get('on', ''),
                to=one.get('to', 'id'), where=rules(one.get('where')),
                reduce=one.get('reduce', 'latest'), by=one.get('by', ''),
-               required=bool(one.get('required', False)))
+               required=bool(one.get('required', False)),
+               reading=str(one.get('reading') or
+                           ('remaining_life'
+                            if one.get('reduce') == 'latest_each' else '')))
         for one in bodies)
     first = links[0].source if links else ''
     columns = []
