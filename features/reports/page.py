@@ -396,8 +396,12 @@ def merged_titles(report: Report) -> List[str]:
     part = _part_source(report)
     if not part:
         return []
+    # A record chosen per line differs from line to line -- its date is
+    # that line's -- so it is not merged down the joint.
+    by_line = {link.source for link in report.links if link.line_rules}
     return [FIELDS[k].title for k in report.columns
-            if k in FIELDS and FIELDS[k].source != part]
+            if k in FIELDS and FIELDS[k].source != part
+            and FIELDS[k].source not in by_line]
 
 
 def ghost(report: Report) -> List[Dict]:
@@ -463,14 +467,21 @@ def ghost(report: Report) -> List[Dict]:
     return out
 
 
-def blocks_of(rows: Sequence[reporting.Row]) -> List[int]:
-    """A block number per row: rows split from one record share one."""
+def blocks_of(rows: Sequence[reporting.Row],
+              by_line: Sequence[str] = ()) -> List[int]:
+    """
+    A block number per row: rows split from one record share one.
+
+    `by_line` names links whose record is chosen per line, and so changes
+    from line to line within one joint's block without ending it.
+    """
     out = []
     seen = None
     block = -1
     for row in rows:
         mark = (id(row.spine),
-                tuple(sorted((k, id(v)) for k, v in row.linked.items())))
+                tuple(sorted((k, id(v)) for k, v in row.linked.items()
+                             if k not in by_line)))
         if mark != seen:
             block += 1
             seen = mark
@@ -962,7 +973,7 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
             _why(problem)
         elif link.source == 'certificates':
             _hint('one read per riser')
-        elif gather.detail_rules(link):
+        elif gather.detail_rules(link) or link.line_rules:
             # A condition only the detail answers: read until one passes.
             _hint(f'by {rules.BY.get(link.source, "date")}, read '
                   + ('newest' if link.reduce == 'latest' else 'oldest')
@@ -2062,7 +2073,8 @@ def _run(state: Dict):
         for row in made:
             rig = str(row.get(rig_title) or '') if rig_title else ''
             per_rig[rig] = per_rig.get(rig, 0) + 1
-        numbers = blocks_of(rows)
+        numbers = blocks_of(rows, [link.source for link in running.links
+                                   if link.line_rules])
         blob = sheet.write(running.name, heads,
                            [{**cells, sheet.BLOCK: numbers[at]}
                             for at, cells in enumerate(made)],

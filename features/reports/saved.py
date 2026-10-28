@@ -75,13 +75,13 @@ BUILT_IN: List[Report] = [
         name='Remaining life by line',
         spine='risers',
         # Not the latest assessment: that is often an annual with no
-        # remaining life on it, and every line would come out blank. The
-        # latest that has one -- whatever kind of inspection it came from,
-        # which Merit does not reliably say.
+        # remaining life on it, and every line would come out blank. For
+        # each line, the latest that has one for that line -- whatever kind
+        # of inspection it came from, which Merit does not reliably say --
+        # so a line re-measured on its own is read from the re-measurement.
         links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),
-                             Narrow('anomalies.remaining_life',
-                                    present=True)),
+                             Narrow('line.remaining_life', present=True)),
                       reduce='latest', by='assessed_date'),),
         expand=Expand(over='anomalies', order=LINE_ORDER, order_on='part'),
         columns=('risers.site_name', 'risers.joint_number',
@@ -194,23 +194,16 @@ def _as_dict(report: Report) -> Dict:
 
 def _each_line(link: Dict) -> Dict:
     """
-    A link saved with "each line's latest", which is gone: it picked an
-    assessment per line, and is asked now as the latest assessment where a
-    line has what each line was the latest of -- `reading`, or a condition
-    on `line.`, as the two versions of it wrote it.
+    A link saved with "each line's latest", which picked an assessment per
+    line. That is the latest with a condition on "this line" -- `line.`,
+    which the second version of it already wrote, or its `reading`.
     """
     if link.get('reduce') != 'latest_each':
         return link
-    where = []
-    asked = False
-    for one in link.get('where') or []:
-        field = str(one.get('field', ''))
-        if field.startswith('line.'):
-            one = dict(one, field='anomalies.' + field[len('line.'):])
-            asked = True
-        where.append(one)
-    if not asked:
-        where.append({'field': 'anomalies.'
+    where = list(link.get('where') or [])
+    if not any(str(one.get('field', '')).startswith('line.')
+               for one in where):
+        where.append({'field': 'line.'
                       + (link.get('reading') or 'remaining_life'),
                       'present': True})
     return dict(link, reduce='latest', where=where)

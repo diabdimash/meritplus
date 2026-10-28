@@ -207,6 +207,11 @@ REDUCERS: Dict[str, Callable[..., List]] = {
 #: has anything to read.
 KEEPS_RECORD = ('latest', 'first', 'all')
 
+#: A condition on a linked record that is about the line each row is --
+#: `line.remaining_life`, "this line has a remaining life" -- rather than
+#: about the record as a whole. See Attach.line_rules.
+THIS_LINE = 'line.'
+
 
 # ------------------------------------------------------------- the narrowing
 
@@ -345,7 +350,28 @@ class Attach:
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
-                if all(rule.holds(r) for rule in self.where)]
+                if all(rule.holds(r) for rule in self.record_rules)]
+
+    @property
+    def record_rules(self) -> Tuple['Narrow', ...]:
+        """The conditions on the linked record as a whole."""
+        return tuple(r for r in self.where
+                     if not r.field.startswith(THIS_LINE))
+
+    @property
+    def line_rules(self) -> Tuple['Narrow', ...]:
+        """
+        The conditions on the line each row is, read without the prefix.
+
+        A condition that refers to the row it sits on. With one, the record
+        is chosen per line rather than per joint: each line row gets the
+        latest record in which *its* line passes -- so a line re-measured
+        on its own since the major is read from the re-measurement, and the
+        others from the major.
+        """
+        from dataclasses import replace
+        return tuple(replace(r, field=r.field[len(THIS_LINE):])
+                     for r in self.where if r.field.startswith(THIS_LINE))
 
     @property
     def keeps_record(self) -> bool:
@@ -430,6 +456,13 @@ class Expand:
     def keeps(self, part) -> bool:
         return all(rule.holds(part) for rule in self.where)
 
+    def name_of(self, part) -> str:
+        """Which part this is -- the line's name -- for telling them apart."""
+        said = _get(self.order_on or 'part')(part)
+        if said in (None, ''):
+            return f'#{id(part)}'
+        return str(said).strip().casefold()
+
     def narrowed(self, parts: Sequence) -> List:
         return self.ordered([p for p in parts if self.keeps(p)])
 
@@ -501,6 +534,10 @@ class Row:
     #: and `exists` columns read this, and it is what a coverage grid
     #: counts.
     matches: Dict[str, int] = field(default_factory=dict)
+    #: For a link with a condition on the row's own line: every record that
+    #: passed its other conditions, in the order it reduces -- newest first
+    #: for the latest -- for the split to choose one per line from.
+    history: Dict[str, List] = field(default_factory=dict)
 
     def matched(self, source: str) -> bool:
         return self.matches.get(source, 0) > 0
@@ -540,6 +577,7 @@ def pick(report: Report, spine: Sequence,
     for one in report.narrowed(spine):
         kept: Dict[str, List] = {}
         matches: Dict[str, int] = {}
+        history: Dict[str, List] = {}
         left_out = False
         for link in report.links:
             key = _get(link.to)(one)
@@ -550,6 +588,10 @@ def pick(report: Report, spine: Sequence,
                 left_out = True
                 break
             kept[link.source] = REDUCERS[link.reduce](found, link.by)
+            if link.line_rules:
+                ordered = [r for _, r in _dated(found, link.by)]
+                history[link.source] = ordered[::-1] \
+                    if link.reduce == 'latest' else ordered
         if left_out:
             continue
 
@@ -561,7 +603,8 @@ def pick(report: Report, spine: Sequence,
             held = dict(single)
             if many:
                 held[many] = record
-            rows.append(Row(spine=one, linked=held, matches=dict(matches)))
+            rows.append(Row(spine=one, linked=held, matches=dict(matches),
+                            history=dict(history)))
     return rows
 
 
@@ -577,7 +620,11 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
         return list(rows)
     out: List[Row] = []
     by = report.expand.carried_by(report)
+    link = report.link(by[len('link.'):]) if by.startswith('link.') else None
     for row in rows:
+        if link is not None and link.line_rules:
+            out += _per_line(report.expand, row, link)
+            continue
         holder = row.of(by)
         parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
         if not parts and holder is None:
@@ -592,6 +639,49 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
         out += [Row(spine=row.spine, linked=row.linked, part=part,
                     matches=row.matches) for part in parts]
     return out
+
+
+def line_holds(part, link: Attach) -> bool:
+    """Whether a line passes the link's conditions on the row's own line."""
+    return all(rule.holds(part) for rule in link.line_rules)
+
+
+def _per_line(expand: Expand, row: Row, link: Attach) -> List[Row]:
+    """
+    A row per line, each carrying the first record in the link's order --
+    the newest, for the latest -- in which that line passes the link's
+    conditions on it.
+
+    Which lines appear is the split's own conditions. A line no record
+    passes for is still a row, named and nothing else -- not the newest
+    record's values, which are the ones its condition turned down.
+    """
+    source = link.source
+    named = expand.order_on or 'part'
+    chosen: Dict[str, Tuple[Any, Any]] = {}
+    for record in row.history.get(source, []):
+        for part in _get(expand.over)(record) or []:
+            if not expand.keeps(part):
+                continue
+            name = expand.name_of(part)
+            if name not in chosen and line_holds(part, link):
+                chosen[name] = (record, part)
+    for part in expand.narrowed(expand.blanks()):
+        chosen.setdefault(expand.name_of(part), (None, part))
+    for record in row.history.get(source, []):
+        # Lines a record has that the split's names did not list.
+        for part in _get(expand.over)(record) or []:
+            if expand.keeps(part):
+                chosen.setdefault(expand.name_of(part), (
+                    None, _Blank(**{named: _get(named)(part)})))
+    if not chosen:
+        return [row]
+    by_part = {id(part): record for record, part in chosen.values()}
+    parts = expand.ordered([part for _, part in chosen.values()])
+    return [Row(spine=row.spine, linked={**row.linked,
+                                         source: by_part[id(part)]},
+                part=part, matches=row.matches, history=row.history)
+            for part in parts]
 
 
 def build(report: Report, spine: Sequence,

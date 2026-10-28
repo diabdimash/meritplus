@@ -35,8 +35,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog, reporting
-from domain.report_fields import (ANY_LINE, FIELDS, SOURCE_TITLES, by_path,
-                                  of_source)
+from domain.report_fields import (ANY_LINE, FIELDS, SOURCE_TITLES, THIS_LINE,
+                                  by_path, of_source)
 from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
                               Field, Narrow, Report)
 from features.reports import gather
@@ -196,6 +196,26 @@ def can_link_more(report: Report) -> bool:
     return any(o.enabled for o in link_options(report))
 
 
+def _why_not_this_line(report: Report, link) -> str:
+    """
+    Why a condition on "this line" cannot be had on `link`, or ''.
+
+    "This line" is the line each row is, so the rows have to be split into
+    lines, from this record. And it picks one record per line, so the link
+    has to be the latest or the first of them.
+    """
+    over = report.expand.over if report.expand else ''
+    if over not in ('anomalies', 'recorded_anomalies'):
+        return ('"This line" is the line each row is: split the rows into '
+                'lines first.')
+    if report.expand.carried_by(report) != f'link.{link.source}':
+        return 'The rows are not split from this record\'s lines.'
+    if link.reduce not in ('latest', 'first'):
+        return ('"This line" picks one record for each line: choose the '
+                'latest or the first.')
+    return ''
+
+
 def link_problem(report: Report, link) -> str:
     """Why a link no longer fits, or '' when it does."""
     allowed = LINKABLE.get(report.spine, ())
@@ -207,6 +227,10 @@ def link_problem(report: Report, link) -> str:
         return 'Daily readings are not connected here yet.'
     if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
         return 'Merit holds one current certificate against a joint.'
+    if link.line_rules:
+        why = _why_not_this_line(report, link)
+        if why:
+            return why
     return _multiplied_by(report, link.source) if link.multiplies else ''
 
 
@@ -539,6 +563,9 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
         if source == 'assessments':
             for field in ANY_LINE:
                 add(field, field.path, False)
+            why = _why_not_this_line(report, report.link(source))
+            for field in THIS_LINE:
+                add(field, field.path, False, why)
     elif place == ON_PARTS and report.expand:
         part = reporting.PART_SOURCE.get(report.expand.over, '')
         stranded = split_problem(report)
@@ -822,6 +849,10 @@ def tidied(report: Report) -> Report:
 
     links = []
     for link in report.links:
+        if link.line_rules and link_problem(report, link):
+            # Without a split to refer to, "this line" goes, and the link
+            # stays a link.
+            link = replace(link, where=link.record_rules)
         if link_problem(report, link):
             continue
         links.append(replace(link, where=kept(on_link(link.source),

@@ -342,7 +342,19 @@ ANY_LINE = tuple(
           choices=one.choices, costly=True, path=f'anomalies.{one.path}')
     for one in LINE if one.path != 'part')
 
-CONDITION_ONLY: Dict[str, Field] = {one.key: one for one in ANY_LINE}
+#: Conditions about the line each row is, once the rows are split into
+#: lines: "this line has a remaining life". The record is then chosen per
+#: line -- the latest in which this line has one -- so a line re-measured
+#: on its own since the major is read from the re-measurement.
+THIS_LINE = tuple(
+    Field(key=f'assessments.line.{one.path}',
+          title=f"This line's {one.title.replace(' (yrs)', '').lower()}",
+          source='assessments', kind=one.kind, catalog=one.catalog,
+          choices=one.choices, costly=True, path=f'line.{one.path}')
+    for one in LINE if one.path != 'part')
+
+CONDITION_ONLY: Dict[str, Field] = {one.key: one
+                                    for one in ANY_LINE + THIS_LINE}
 
 
 def by_path(source: str, path: str) -> Optional[Field]:
@@ -359,7 +371,8 @@ def is_detail(source: str, path: str) -> bool:
     found = by_path(source, path)
     if found is not None and found.costly:
         return True
-    return path.split('.')[0] in ('anomalies', 'recorded_anomalies', 'welds')
+    return path.split('.')[0] in ('anomalies', 'recorded_anomalies', 'welds',
+                                  'line')
 
 
 # ------------------------------------------------- reports saved before this

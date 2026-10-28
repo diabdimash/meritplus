@@ -260,10 +260,24 @@ def an_any_rule(rule: Narrow) -> str:
     return clause
 
 
+def a_this_line_rule(rule: Narrow) -> str:
+    """A condition on the row's own line: "this line has a remaining life"."""
+    inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
+    clause = a_rule(inner, 'lines')
+    if clause.startswith('it has'):
+        return 'this line has' + clause[len('it has'):]
+    if clause.startswith('the '):
+        return "this line's " + clause[len('the '):]
+    return clause
+
+
 def a_condition(rule: Narrow, source: str) -> str:
     """A condition, as a clause, whichever kind it is."""
-    if rule.field.split('.')[0] in ('anomalies', 'recorded_anomalies'):
+    head = rule.field.split('.')[0]
+    if head in ('anomalies', 'recorded_anomalies'):
         return an_any_rule(rule)
+    if head == 'line':
+        return a_this_line_rule(rule)
     return a_rule(rule, source)
 
 
@@ -286,7 +300,13 @@ def a_link(link, row: str) -> str:
 
 
 def sentence(report: Report) -> str:
-    """The whole definition, in one line somebody can check."""
+    """
+    The whole definition, in one line somebody can check.
+
+    The split comes last -- "..., split by line" -- unless a link has a
+    condition on "this line", which needs the rows to be lines before it
+    means anything: then the split is said first, as it is done.
+    """
     row = ONE_ROW.get(report.spine, report.spine)
     said = f'One row per {row}'
 
@@ -296,15 +316,21 @@ def sentence(report: Report) -> str:
     if report.where:
         said += f' where {rules(report.where, report.spine)}'
 
+    split = ''
+    if report.expand:
+        piece = SPLIT.get(report.expand.over, report.expand.over)
+        split = f', split by {piece}'
+        if report.expand.where:
+            split += f' {kept(report.expand.where, part_source(report))}'
+    first = bool(split) and any(link.line_rules for link in report.links)
+    if first:
+        said += split
+
     for at, link in enumerate(report.links):
         said += (', with ' if at == 0 else ', and ') + a_link(link, row)
 
-    if report.expand:
-        piece = SPLIT.get(report.expand.over, report.expand.over)
-        said += f', split by {piece}'
-        if report.expand.where:
-            said += f' {kept(report.expand.where, part_source(report))}'
-
+    if split and not first:
+        said += split
     return said + '.'
 
 

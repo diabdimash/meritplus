@@ -310,9 +310,38 @@ MOST_PER_JOINT = 6
 
 
 def detail_rules(link: reporting.Attach) -> List[reporting.Narrow]:
-    """A link's conditions that only its records' detail can answer."""
-    return [rule for rule in link.where
+    """
+    A link's conditions on the record as a whole that only its detail can
+    answer. Conditions on the row's own line are the detail's too, and are
+    read for line by line -- see `_wanted_lines`.
+    """
+    return [rule for rule in link.record_rules
             if is_detail(link.source, rule.field)]
+
+
+#: The lines a joint is read until it has, for a condition on the row's own
+#: line, where the split does not name them. The four every riser joint
+#: carries; the hydraulic lines are taken if they turn up on the way but
+#: not waited for, since many joints have none to find.
+WANTED_LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
+
+
+def _wanted_lines(report: reporting.Report) -> set:
+    """
+    The lines a condition on the row's own line has to find before a
+    joint's reading stops: the ones the split keeps by name, or the four
+    main lines where it keeps them all.
+    """
+    from domain.report_fields import LINE_ORDER
+    expand = report.expand
+    if expand is None:
+        return set()
+    named = expand.order_on or 'part'
+    by_name = [rule for rule in expand.where if rule.field == named]
+    names = [name for name in LINE_ORDER
+             if all(rule.holds(reporting._Blank(**{named: name}))
+                    for rule in by_name)] if by_name else WANTED_LINES
+    return {name.casefold() for name in names}
 
 
 def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
@@ -337,10 +366,12 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
     rows = report.narrowed(spine)
     for link in report.links:
         slow = detail_rules(link)
-        if not slow or link.source not in DETAILS:
+        per_line = bool(link.line_rules) and report.expand is not None
+        if not (slow or per_line) or link.source not in DETAILS:
             continue
         call, parse, _ = DETAILS[link.source]
-        fast = [rule for rule in link.where if rule not in slow]
+        fast = [rule for rule in link.record_rules if rule not in slow]
+        wanted = _wanted_lines(report) if per_line else set()
         grouped = linked.get(link.source, {})
         keys: List[str] = []
         for one in rows:
@@ -349,9 +380,30 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
                 keys.append(key)
 
         def one(key, link=link, slow=slow, fast=fast, grouped=grouped,
-                call=call, parse=parse):
+                call=call, parse=parse, per_line=per_line, wanted=wanted):
             candidates = [record for record in grouped[key]
                           if all(rule.holds(record) for rule in fast)]
+            if per_line and link.reduce in ('latest', 'first'):
+                # A record per line: read on, in order, until every wanted
+                # line has passed its condition in one of them.
+                ordered = [r for _, r in reporting._dated(candidates,
+                                                          link.by)]
+                if link.reduce == 'latest':
+                    ordered.reverse()
+                expand = report.expand
+                kept, covered = [], set()
+                for record in ordered[:MOST_PER_JOINT]:
+                    whole = _read_cached(api, record, call, parse, cache)
+                    if not all(rule.holds(whole) for rule in slow):
+                        continue
+                    kept.append(whole)
+                    covered |= {expand.name_of(part) for part
+                                in reporting._get(expand.over)(whole) or []
+                                if expand.keeps(part)
+                                and reporting.line_holds(part, link)}
+                    if wanted <= covered:
+                        break
+                return kept
             if link.reduce in ('latest', 'first'):
                 ordered = [r for _, r in reporting._dated(candidates,
                                                           link.by)]
@@ -524,7 +576,7 @@ def slow_parts(report: reporting.Report,
     """What in this report needs a read per record, in words."""
     out = list(reporting.costs(report, catalogue))
     for link in report.links:
-        if detail_rules(link):
+        if detail_rules(link) or link.line_rules:
             thing = SAID.get(link.source, link.source)
             out.append(f'the conditions on the {thing}, up to '
                        f'{MOST_PER_JOINT} a joint '
