@@ -1330,6 +1330,96 @@ class MeritAPIClient:
 
     # ----------------------------------------------- assessments and documents
 
+    # ------------------------------------------------------- operations
+    #
+    # A well, in Merit's words an operation, and the day-by-day record of
+    # the conditions the riser was worked in. Nothing in this app has read
+    # either before, although it has been reading their consequences for a
+    # long time: an assessment's asset summary is these daily rows
+    # aggregated -- days wet, average mud weight, worst wave height, the
+    # fatigue life computed from them -- so the figure an engineer signs
+    # could be read here and never checked.
+
+    def search_operations(self, site_ids: List[str], count: int = 500,
+                          **filters) -> List[Dict]:
+        """
+        Operations on the given rigs, the most recently latched first.
+
+        Sorted by latchdate, which is Merit's own ordering for this search
+        and the one that puts the well somebody is asking about at the top.
+
+        Each row carries the well, its rig, the operator, the water depth,
+        the latch and unlatch dates and a status. What it does NOT carry is
+        the rig geometry -- BOP height, slip joint, the RKB distances --
+        which lives on the detail and is a call each.
+
+        `filters` go straight into Merit's own filter block, which for this
+        search holds confirmedWells and latchedWells.
+        """
+        payload = {"data": {"term": "", "count": count, "page": 1,
+                            "sortDir": "desc", "sortCol": "latchdate",
+                            "siteids": list(site_ids),
+                            "filters": {"confirmedWells": [],
+                                        "latchedWells": [], **filters}}}
+        return self._kept(self._pages('searchOperations', payload,
+                                      'operations', len(site_ids), count))
+
+    def get_operation(self, operation_id: str) -> Optional[Dict]:
+        """
+        One operation whole, including the rig geometry the search omits.
+
+        Returns Merit's `operation` object, or None. The caller reads it
+        with domain.operations.OperationDetail.
+        """
+        if not operation_id:
+            return None
+        try:
+            url = (f"{self.base_url}/getOperation?id={operation_id}"
+                   f"&_={int(time.time() * 1000)}")
+            response = self._make_request('GET', url)
+            if response and response.status_code == 200:
+                body = response.json()
+                if body.get('success') and body.get('data'):
+                    return body['data']
+            logger.error(f"Failed to get operation {operation_id}")
+            return None
+        except Exception as exc:
+            logger.error(f"Error getting operation {operation_id}: {exc}")
+            return None
+
+    def get_daily_reports(self, operation_id: str,
+                          days: int = 365) -> List[Dict]:
+        """
+        Every daily report on one operation, as rows.
+
+        One call per operation rather than per day, so a rig's year is a
+        dozen calls and several hundred rows -- which puts this between the
+        searches, free per rig, and the inspection detail, a call per
+        record. A report over daily readings is therefore affordable in a
+        way that one over sub-component conditions is not.
+
+        `days` is Merit's own lookback window. A year covers any realistic
+        well; a longer one costs nothing extra but returns more.
+        """
+        if not operation_id:
+            return []
+        try:
+            url = (f"{self.base_url}/getDailyReports"
+                   f"?operationid={operation_id}&days={int(days)}"
+                   f"&_={int(time.time() * 1000)}")
+            response = self._make_request('GET', url)
+            if response and response.status_code == 200:
+                body = response.json()
+                rows = (body.get('data') or {}).get('dailyReports')
+                if isinstance(rows, list):
+                    return [row for row in rows if isinstance(row, dict)]
+            logger.error(f"Failed to get daily reports for {operation_id}")
+            return []
+        except Exception as exc:
+            logger.error(f"Error getting daily reports for "
+                         f"{operation_id}: {exc}")
+            return []
+
     def search_assessments(self, site_ids: List[str], count: int = 2000,
                            **filters) -> List[Dict]:
         """

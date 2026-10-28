@@ -162,6 +162,23 @@ def riser_state_name(code) -> str:
     return name_of('RiserStates', code)
 
 
+def operator_name(code) -> str:
+    """
+    The oil company an operation was drilled for.
+
+    Merit sends `operator` on an operation as a bare id. The names are in
+    the Operators catalogue, which `/getAllCatalogs` returns alongside the
+    twenty-three already in catalogs.json -- that file was captured before
+    anything here read operations, so Operators is not in it and this
+    returns '' for every code until it is refreshed.
+
+    Blank rather than the number, which is `name_of`'s rule throughout: a
+    column headed Operator showing 7 reads as data, and a blank reads as
+    something missing, which is what it is.
+    """
+    return name_of('Operators', code)
+
+
 def assessment_status_name(code) -> str:
     return name_of('AssessmentStatuses', code)
 
