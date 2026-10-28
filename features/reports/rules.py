@@ -228,19 +228,22 @@ def _why_not_each_line(report: Report, choosing: bool = False) -> str:
                 "The rows need splitting into lines: this picks an "
                 "assessment for each line.")
     link = report.link('assessments')
-    if link is not None and link.reduce == reporting.EACH_LINE \
-            and link.reading not in {o.value for o in reading_options()}:
-        return 'Choose what each line is the latest of -- its remaining life.'
+    if not choosing and link is not None \
+            and link.reduce == reporting.EACH_LINE and not link.line_rules:
+        return ("Say what makes an assessment count for a line, as a "
+                "condition on the line -- the line's remaining life is not "
+                "blank. Without one the newest assessment always counts, "
+                "blank or not.")
     return ''
 
 
-#: What on a line "each line's latest" can look for. The line's own name is
-#: not a reading: every assessment has every line's name.
-def reading_options() -> List[Option]:
-    return [Option(field.path, field.title.lower().replace(' (yrs)', ''),
-                   hint=f'The newest assessment that records the line\'s '
-                        f'{field.title.lower().replace(" (yrs)", "")}')
-            for field in of_source('lines') if field.path != 'part']
+def line_fields() -> List[Field]:
+    """
+    What a condition on the line can be on, for each line's latest. Not the
+    line's name: every assessment has every line's name, so it cannot say
+    which assessment counts for one.
+    """
+    return [field for field in of_source('lines') if field.path != 'part']
 
 
 # ------------------------------------------------------------ which of them
@@ -574,6 +577,11 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
     elif source and report.link(source):
         for field in of_source(source):
             add(field, field.path, True)
+        if report.link(source).reduce == reporting.EACH_LINE:
+            # Checked against each line, after the details are read, so a
+            # field only the detail has is fine here.
+            for field in line_fields():
+                add(field, f'{reporting.LINE_RULE}{field.path}', False)
     elif place == ON_PARTS and report.expand:
         part = reporting.PART_SOURCE.get(report.expand.over, '')
         stranded = split_problem(report)

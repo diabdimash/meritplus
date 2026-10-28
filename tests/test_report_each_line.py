@@ -27,8 +27,9 @@ LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
 REPORT = Report(
     name='Latest remaining life by line', spine='risers',
     links=(Attach('assessments', on='riser_id', by='assessed_date',
-                  reduce=EACH_LINE, reading='remaining_life',
-                  where=(Narrow('status_name', among=('CONFIRMED',)),)),),
+                  reduce=EACH_LINE,
+                  where=(Narrow('status_name', among=('CONFIRMED',)),
+                         Narrow('line.remaining_life', present=True))),),
     expand=Expand(over='anomalies',
                   where=(Narrow('remaining_life', present=True),),
                   order=LINES, order_on='part'),
@@ -186,8 +187,43 @@ def test_it_starts_as_the_latest_remaining_life():
     report = page.reduced(page.split(page.linked(
         page.starting('risers', 'x'), 'assessments'), 'anomalies'),
         'assessments', EACH_LINE)
-    assert report.link('assessments').reading == 'remaining_life'
+    link = report.link('assessments')
+    assert link.line_rules == (Narrow('remaining_life', present=True),)
+    assert link.record_rules == ()
     assert not rules.run_blockers(report, 1)
+
+
+def test_the_line_condition_is_a_condition_beside_the_others():
+    """Offered in the assessment's own "where", as the line's fields."""
+    report = page.reduced(page.linked(page.starting('risers', 'x'),
+                                      'assessments'), 'assessments',
+                          EACH_LINE)
+    paths = {c.path: c.option for c in rules.condition_fields(
+        report, rules.on_link('assessments'))}
+    assert paths['line.remaining_life'].enabled
+    assert paths['line.severity'].enabled
+    assert 'line.part' not in paths
+    assert paths['status_name'].enabled
+
+
+def test_leaving_each_line_s_latest_drops_its_line_condition():
+    report = page.reduced(page.linked(page.starting('risers', 'x'),
+                                      'assessments'), 'assessments',
+                          EACH_LINE)
+    plain = page.reduced(report, 'assessments', 'latest')
+    assert plain.link('assessments').where == ()
+
+
+def test_another_line_condition_asks_another_question():
+    """Each line's latest assessment that found the line failed."""
+    from dataclasses import replace
+    failed = REPORT.with_link(replace(REPORT.link('assessments'), where=(
+        Narrow('line.remaining_life', at_most=4),)))
+    _, out, _ = run(failed)
+    lives = {row['Line']: row['Remaining Life (yrs)']
+             for row in joint(out, 'J1')}
+    assert lives['Kill Line'] == 3.0
+    assert lives['Main Tube'] is None, 'never at or under four'
 
 
 def test_a_line_condition_chooses_lines_not_which_assessment_counts():
@@ -230,10 +266,11 @@ def test_the_reading_is_a_line_s_own_and_must_be_chosen():
     report = page.reduced(page.split(page.linked(
         page.starting('risers', 'x'), 'assessments'), 'anomalies'),
         'assessments', EACH_LINE)
-    bare = report.with_link(replace(report.link('assessments'), reading=''))
-    assert any('latest of' in b for b in rules.run_blockers(bare, 1))
-    assert 'remaining_life' in {o.value for o in rules.reading_options()}
-    assert 'part' not in {o.value for o in rules.reading_options()}
+    bare = report.with_link(replace(report.link('assessments'), where=()))
+    assert any("the line's remaining life is not blank" in b
+               for b in rules.run_blockers(bare, 1))
+    assert 'remaining_life' in {f.path for f in rules.line_fields()}
+    assert 'part' not in {f.path for f in rules.line_fields()}
 
 
 def test_every_row_of_a_run_is_drawn():
@@ -254,9 +291,9 @@ def test_removing_the_split_keeps_the_assessment_as_the_plain_latest():
 
 def test_it_reads_as_the_question_was_asked():
     assert wording.sentence(REPORT) == (
-        "One row per riser, with each line's latest remaining life from its "
-        "assessments, where the status is Confirmed, split by line with a "
-        "remaining life.")
+        "One row per riser, with each line's latest assessment where the "
+        "status is Confirmed and the line has a remaining life, split by "
+        "line with a remaining life.")
 
 
 def test_the_reads_are_said_before_the_run():
@@ -326,3 +363,21 @@ def test_a_report_saved_with_the_old_default_filter_loses_it(tmp_path,
                               "present": true}]}}]}""", encoding='utf-8')
     mine = next(r for r in saved.mine() if r.name == 'Mine')
     assert mine.expand.where == ()
+
+
+def test_a_report_saved_with_a_reading_gets_it_as_a_line_condition(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
+    (tmp_path / 'reports.json').write_text("""{"reports": [{
+        "name": "Mine", "spine": "risers", "columns": ["lines.part"],
+        "links": [{"source": "assessments", "on": "riser_id",
+                   "reduce": "latest_each", "by": "assessed_date",
+                   "reading": "remaining_life", "where": []}],
+        "expand": {"over": "anomalies", "order": [], "order_on": "part",
+                   "where": []}}]}""", encoding='utf-8')
+    mine = next(r for r in saved.mine() if r.name == 'Mine')
+    assert mine.link('assessments').line_rules == \
+        (Narrow('remaining_life', present=True),)
+    saved.keep(mine)
+    again = next(r for r in saved.mine() if r.name == 'Mine')
+    assert again.link('assessments').where == mine.link('assessments').where

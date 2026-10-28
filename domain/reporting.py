@@ -35,7 +35,7 @@ the shape of a report is where the mistakes are, and they should not need a
 rig and a network to find.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -180,6 +180,10 @@ def reduce_newest_first(records: Sequence, by: str) -> List:
 #: report does not ask that; it asks for the reading itself, line by line.
 EACH_LINE = 'latest_each'
 
+#: How a condition on a linked record says it is about the line instead:
+#: `line.remaining_life`. See Attach.line_rules.
+LINE_RULE = 'line.'
+
 REDUCERS: Dict[str, Callable[..., List]] = {
     'latest': reduce_latest,
     'first': reduce_first,
@@ -320,16 +324,29 @@ class Attach:
     #: the module note gives: the joint with no confirmed assessment is the
     #: row somebody is looking for.
     required: bool = False
-    #: For each line's latest: what on a line makes a record count for it
-    #: -- a path on the part, `remaining_life`. Kept apart from the split's
-    #: own conditions, which say which lines appear at all. The first
-    #: version used those for both, so "Line is Main Tube" let the newest
-    #: annual count for every line and every remaining life came out blank.
-    reading: str = ''
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
-                if all(rule.holds(r) for rule in self.where)]
+                if all(rule.holds(r) for rule in self.record_rules)]
+
+    @property
+    def record_rules(self) -> Tuple[Narrow, ...]:
+        """The conditions on the linked record itself."""
+        return tuple(r for r in self.where
+                     if not r.field.startswith(LINE_RULE))
+
+    @property
+    def line_rules(self) -> Tuple[Narrow, ...]:
+        """
+        For each line's latest: the conditions on the line, checked line
+        by line -- "the line's remaining life is not blank" is what makes
+        an annual assessment not count for a line and the major before it
+        count. Written `line.remaining_life` beside the record's own
+        conditions, because to a person they are both "where", and read
+        here without the prefix, against the line.
+        """
+        return tuple(replace(r, field=r.field[len(LINE_RULE):])
+                     for r in self.where if r.field.startswith(LINE_RULE))
 
     @property
     def keeps_record(self) -> bool:
@@ -581,34 +598,39 @@ class _Blank:
         return None
 
 
-def has_reading(part, reading: str) -> bool:
-    """Whether a line holds the reading each line's latest is looking for."""
-    if not reading:
-        return True
-    return _get(reading)(part) not in (None, '', [], ())
+def line_holds(part, link: 'Attach') -> bool:
+    """Whether a line passes the link's conditions on the line."""
+    return all(rule.holds(part) for rule in link.line_rules)
 
 
 def _each_line(expand: Expand, row: Row, link: 'Attach') -> List[Row]:
     """
-    A row per line, each carrying the newest record that holds that line's
-    reading -- so a line blank on the latest assessment is read from the
-    one before, and a line updated since the major is read from the update.
+    A row per line, each carrying the newest record in which that line
+    passes the link's line conditions -- "the line has a remaining life" --
+    so a line blank on the latest assessment is read from the one before,
+    and a line updated since the major is read from the update.
 
     Which lines appear is the split's own conditions; which record a line
-    is read from is the link's `reading`. A line that passes the split but
-    never had the reading is still a row, from the newest record, blank --
-    so the gap shows. A joint with no line worth a row stays one row.
+    is read from is the link's. A line that passes the split but never the
+    link's line conditions is still a row, from the newest record, blank --
+    so the gap shows.
     """
     source = link.source
     chosen: Dict[str, Tuple[Any, Any]] = {}
+    named = expand.order_on or 'part'
     fallback: Dict[str, Tuple[Any, Any]] = {}
     for record in row.history.get(source, []):
         for part in _get(expand.over)(record) or []:
             if not expand.keeps(part):
                 continue
             name = expand.name_of(part)
-            fallback.setdefault(name, (record, part))
-            if name not in chosen and has_reading(part, link.reading):
+            # A line no record passes for is still a row -- named, and
+            # nothing else. Not the newest record's values: those are the
+            # ones the condition turned down, and showing them would answer
+            # a different question.
+            fallback.setdefault(
+                name, (None, _Blank(**{named: _get(named)(part)})))
+            if name not in chosen and line_holds(part, link):
                 chosen[name] = (record, part)
     for name, held in fallback.items():
         chosen.setdefault(name, held)
@@ -616,7 +638,6 @@ def _each_line(expand: Expand, row: Row, link: 'Attach') -> List[Row]:
         # A joint with no record at all still gets a row per line, so the
         # sheet is every joint by every line and its gaps line up with the
         # rest: the line named, nothing else filled.
-        named = expand.order_on or 'part'
         for name in expand.order:
             stand_in = _Blank(**{named: name})
             if expand.keeps(stand_in):

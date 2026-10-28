@@ -247,6 +247,19 @@ def counted(many: int, word: str) -> str:
     return f'{many:,} {word if many == 1 else plural(word)}'
 
 
+def a_line_rule(rule: Narrow) -> str:
+    """
+    A condition on the line, for each line's latest: "the line has a
+    remaining life", "the line's severity is Fail".
+    """
+    clause = a_rule(rule, 'lines')
+    if clause.startswith('it has'):
+        return 'the line has' + clause[len('it has'):]
+    if clause.startswith('the '):
+        return "the line's " + clause[len('the '):]
+    return clause
+
+
 def a_link(link, row: str) -> str:
     """One linked collection, as the clause the sentence reads it in."""
     what = ATTACHED.get(link.source, link.source)
@@ -258,13 +271,11 @@ def a_link(link, row: str) -> str:
         # Merit holds one: "the latest certificate" suggests a choice.
         how = 'the current'
     said = f'{how} {what}'
-    if link.reduce == 'latest_each' and link.reading:
-        # "each line's latest remaining life from its assessments"
-        reading = plainly(link.reading, 'lines')
-        said = f'{how} {reading} from its {plural(what)}'
-    if link.where:
-        comma = ',' if link.reduce == 'latest_each' and link.reading else ''
-        said += f'{comma} where {rules(link.where, link.source)}'
+    clauses = [a_rule(one, link.source) for one in link.record_rules]
+    clauses += [a_line_rule(one) for one in link.line_rules]
+    if clauses:
+        said += ' where ' + (clauses[0] if len(clauses) == 1 else
+                             ', '.join(clauses[:-1]) + ' and ' + clauses[-1])
     if link.required:
         said += f' (leaving out {plural(row)} with none)'
     return said

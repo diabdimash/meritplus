@@ -363,7 +363,7 @@ def _histories(api, report: reporting.Report, rows, source: str, call: str,
                parse: Callable, told: Told, stop: Stop):
     """
     Each joint's assessments read whole, newest first, until every wanted
-    line has a reading the split accepts -- or MOST_PER_JOINT are read.
+    line passes the link's line conditions -- or MOST_PER_JOINT are read.
 
     The newest assessment alone is not enough: an annual one carries no
     remaining life, and Merit does not reliably say which assessments were
@@ -373,7 +373,7 @@ def _histories(api, report: reporting.Report, rows, source: str, call: str,
     history.
     """
     expand = report.expand
-    reading = report.link(source).reading
+    link = report.link(source)
     wanted = {name.casefold() for name in WANTED_LINES}
     if expand is not None:
         # Only the wanted lines the split lets through: a report keeping
@@ -399,7 +399,7 @@ def _histories(api, report: reporting.Report, rows, source: str, call: str,
                 covered |= {expand.name_of(part) for part
                             in reporting._get(expand.over)(whole) or []
                             if expand.keeps(part)
-                            and reporting.has_reading(part, reading)}
+                            and reporting.line_holds(part, link)}
             if wanted <= covered:
                 break
         return read

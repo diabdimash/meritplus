@@ -78,9 +78,9 @@ BUILT_IN: List[Report] = [
         # annual one with no remaining life on it, and every line would
         # come out blank. See domain.reporting.EACH_LINE.
         links=(Attach('assessments', on='riser_id',
-                      where=(Narrow('status_name', among=('CONFIRMED',)),),
-                      reduce='latest_each', by='assessed_date',
-                      reading='remaining_life'),),
+                      where=(Narrow('status_name', among=('CONFIRMED',)),
+                             Narrow('line.remaining_life', present=True)),
+                      reduce='latest_each', by='assessed_date'),),
         expand=Expand(over='anomalies', order=LINE_ORDER, order_on='part'),
         columns=('risers.site_name', 'risers.joint_number',
                  'assessments.assessed_date', 'lines.part',
@@ -181,14 +181,27 @@ def _as_dict(report: Report) -> Dict:
     if report.links:
         out['links'] = [{'source': a.source, 'on': a.on, 'to': a.to,
                          'reduce': a.reduce, 'by': a.by,
-                         'required': a.required, 'reading': a.reading,
-                         'where': rules(a.where)}
+                         'required': a.required, 'where': rules(a.where)}
                         for a in report.links]
     if report.expand:
         e = report.expand
         out['expand'] = {'over': e.over, 'of': e.of, 'where': rules(e.where),
                          'order': list(e.order), 'order_on': e.order_on}
     return out
+
+
+def _line_rule(link: Dict) -> tuple:
+    """
+    A link saved when each line's latest named what it was the latest of as
+    `reading`, rather than as a condition on the line beside the others.
+    """
+    if link.get('reduce') != 'latest_each':
+        return ()
+    if any(str(one.get('field', '')).startswith('line.')
+           for one in link.get('where') or []):
+        return ()
+    return (Narrow(f"line.{link.get('reading') or 'remaining_life'}",
+                   present=True),)
 
 
 def _as_report(body: Dict) -> Report:
@@ -213,12 +226,10 @@ def _as_report(body: Dict) -> Report:
                        required=not body.get('keep_all', True))]
     links = tuple(
         Attach(source=one['source'], on=one.get('on', ''),
-               to=one.get('to', 'id'), where=rules(one.get('where')),
+               to=one.get('to', 'id'),
+               where=rules(one.get('where')) + _line_rule(one),
                reduce=one.get('reduce', 'latest'), by=one.get('by', ''),
-               required=bool(one.get('required', False)),
-               reading=str(one.get('reading') or
-                           ('remaining_life'
-                            if one.get('reduce') == 'latest_each' else '')))
+               required=bool(one.get('required', False)))
         for one in bodies)
     first = links[0].source if links else ''
     columns = []

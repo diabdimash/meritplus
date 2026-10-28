@@ -296,12 +296,17 @@ def reduced(report: Report, source: str, how: str) -> Report:
     if link is None or link.reduce == how:
         return report
     extra = {'exists': (f'{source}.found',), 'count': (f'{source}.count',)}
-    # Each line's latest is the latest of something; remaining life is what
-    # it is asked for, so that is where it starts.
-    reading = link.reading or (
-        'remaining_life' if how == reporting.EACH_LINE else '')
-    made = replace(report.with_link(replace(link, reduce=how,
-                                            reading=reading)),
+    where = link.where
+    if how == reporting.EACH_LINE and not link.line_rules:
+        # Each line's latest is the latest with something on the line;
+        # remaining life is what it is asked for, so that is where it
+        # starts -- a condition beside the others, to change or remove.
+        where += (Narrow(f'{reporting.LINE_RULE}remaining_life',
+                         present=True),)
+    elif how != reporting.EACH_LINE:
+        # Conditions on the line mean nothing to a record taken whole.
+        where = link.record_rules
+    made = replace(report.with_link(replace(link, reduce=how, where=where)),
                    columns=_add_columns(report.columns,
                                         extra.get(how, ())))
     if how == reporting.EACH_LINE and not made.expand:
@@ -976,20 +981,7 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
                reduces, link.reduce,
                lambda v: _change(state, reduced(report, link.source, v)),
                'Which of them', locked)
-        if each:
-            # "each line's latest [remaining life] from its [assessments]"
-            readings = rules.reading_options()
-            current = next((o for o in readings if o.value == link.reading),
-                           None)
-            _token(current.label if current else 'choose', readings,
-                   link.reading,
-                   lambda v: _change(state, report.with_link(
-                       replace(link, reading=v))),
-                   'What each line is the latest of', locked,
-                   bad=current is None)
-            _hint('from its')
-        _token(wording.ATTACHED.get(link.source, link.source)
-               + ('s' if each else ''),
+        _token(wording.ATTACHED.get(link.source, link.source),
                rules.link_options(report, current=link.source), link.source,
                lambda v: _change(state, relinked(report, link.source, v)),
                'Linked record', locked, bad=bool(problem))
@@ -1120,6 +1112,8 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
     title = found.title if found else wording.plainly(rule.field)
     if rule.field.startswith('riser.') and report.spine != 'risers':
         title = f'Riser {title.lower()}'
+    if rule.field.startswith(reporting.LINE_RULE):
+        title = f"Line's {title.lower().replace(' (yrs)', '')}"
     operator = rules.operator_of(rule, found)
     words = dict(rules.OPERATORS.get(found.kind if found else '', ())) \
         or dict(rules.OPERATORS[reporting.TEXT])
@@ -1335,6 +1329,8 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
 def _field_title(one, report: Report) -> str:
     if one.path.startswith('riser.') and report.spine != 'risers':
         return f'Riser: {one.option.label}'
+    if one.path.startswith(reporting.LINE_RULE):
+        return f"Line's {one.option.label.lower().replace(' (yrs)', '')}"
     return one.option.label
 
 
