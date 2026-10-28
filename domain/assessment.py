@@ -58,6 +58,12 @@ def _number(value) -> Optional[float]:
 
 
 def _int(value) -> Optional[int]:
+    # A search row sends a code as {"id": 3, "name": "CONFIRMED"} where the
+    # detail sends the bare 3. Read as a number, the dict came out None, and
+    # every searched assessment had no status -- so "where the status is
+    # Confirmed" matched nothing on any rig.
+    if isinstance(value, dict):
+        value = value.get('id')
     if value in (None, ''):
         return None
     try:
@@ -85,6 +91,14 @@ class Anomaly:
     def severity(self) -> str:
         """None / Slight / Moderate / Fail. A 1-4 scale, not the condition 0-5."""
         return catalog.anomaly_name(self.worst)
+
+    @property
+    def box_severity(self) -> str:
+        return catalog.anomaly_name(self.box)
+
+    @property
+    def pin_severity(self) -> str:
+        return catalog.anomaly_name(self.pin)
 
     @property
     def has_failed(self) -> bool:
@@ -155,6 +169,8 @@ class Assessment:
 
     id: str
     riser_id: str = ''
+    #: MAJOR, ANNUAL or ADHOC: the inspection the assessment was made from.
+    inspection_type: str = ''
     assessor: str = ''
     assessed_date: Optional[datetime] = None
     notes: str = ''
@@ -226,10 +242,18 @@ class Assessment:
         if isinstance(source.get('data'), dict):
             source = source['data']
         body = source.get('assessment') if isinstance(source.get('assessment'), dict) else source
+        held_riser = source.get('riser') if isinstance(source.get('riser'), dict) \
+            else body.get('riser') if isinstance(body.get('riser'), dict) else {}
 
         return cls(
             id=str(body.get('id', '')),
-            riser_id=str(body.get('riserId', '')),
+            # The detail says riserId. A searchAssessments row does not: it
+            # carries the riser whole, as `riser.id`. Reading only the first
+            # gave every searched assessment an empty riser id, and a report
+            # joining assessments to risers on it attached nothing to any
+            # joint -- the whole fleet reading "no assessment".
+            riser_id=str(body.get('riserId') or held_riser.get('id') or ''),
+            inspection_type=cls._inspection_type(body, held_riser),
             # Merit has been seen sending a doubled space in this name.
             assessor=' '.join(str(body.get('assessor') or '').split()),
             assessed_date=_epoch(body.get('assessedDate')),
@@ -269,6 +293,36 @@ class Assessment:
             inspections=[Inspection.from_merit(i) for i in (source.get('inspections') or [])],
             riser=Riser.from_merit(source.get('riser')),
         )
+
+    @staticmethod
+    def _inspection_type(body: Dict[str, Any], riser: Dict[str, Any]) -> str:
+        """
+        The type of the inspection this assessment was made from.
+
+        Merit's catalogue name -- MAJOR, ANNUAL, ADHOC -- spelt as the
+        catalogue spells it, so "Ad Hoc" on a row matches ADHOC in a filter. A search row carries
+        it on `riser.inspection.type`, which is where the analytics workflow
+        has always read it; the detail may say `inspectionType` instead.
+        Without it "every major assessment this year" cannot be asked at all,
+        and it is the question most of these reports start from.
+        """
+        inspection = riser.get('inspection') if isinstance(
+            riser.get('inspection'), dict) else {}
+        for raw in (inspection.get('type'), body.get('inspectionType'),
+                    (body.get('inspection') or {}).get('type')
+                    if isinstance(body.get('inspection'), dict) else None):
+            if isinstance(raw, dict):
+                named = str(raw.get('name') or '').strip()
+                if named:
+                    return named.upper().replace(' ', '')
+                raw = raw.get('id')
+            if isinstance(raw, int) or (isinstance(raw, str) and raw.isdigit()):
+                named = catalog.inspection_type_name(raw)
+                if named:
+                    return named.upper().replace(' ', '')
+            elif isinstance(raw, str) and raw.strip():
+                return raw.strip().upper().replace(' ', '')
+        return ''
 
     @staticmethod
     def _anomalies(body: Dict[str, Any]) -> List[Anomaly]:

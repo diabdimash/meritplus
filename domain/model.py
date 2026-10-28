@@ -227,6 +227,20 @@ class Riser:
     model: str = ''
     exterior_coating: str = ''
     interior_coating: str = ''
+    #: Where it is in its life -- Active, Preserved, In Repair, Scrapped, Not
+    #: in Program. Not the same thing as `status`, which is how damaged it is.
+    state: str = ''
+
+    @staticmethod
+    def _status(raw) -> str:
+        """
+        A riser's severity, which Merit sends three ways: a bare code, a
+        named reference, and -- embedded in a search row -- `{"id": 3}` with
+        no name at all, which read as blank.
+        """
+        if isinstance(raw, dict):
+            return _named(raw) or catalog.riser_status_name(raw.get('id'))
+        return catalog.riser_status_name(raw)
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
@@ -245,9 +259,8 @@ class Riser:
             site_name=_named(_first(source, 'site', 'rig')),
             account=_named(source.get('account')),
             # A riser's status is a severity code, not an object with a name.
-            status=(_named(source.get('status'))
-                    if isinstance(source.get('status'), dict)
-                    else catalog.riser_status_name(source.get('status'))),
+            status=cls._status(source.get('status')),
+            state=catalog.riser_state_name(source.get('riserState')),
             water_depth=str(source.get('waterDepth') or '').strip(),
             material=catalog.name_of('RiserMaterial', source.get('riserMaterial')),
             manufacturer=catalog.name_of(
