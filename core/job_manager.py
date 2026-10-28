@@ -162,16 +162,28 @@ class JobManager:
                 
                 # Execute the function
                 result = func(job, *args, **kwargs)
-                
+
+                # Cancelling only marks the job: the worker runs on until it
+                # looks. Overwriting CANCELLED with COMPLETED here would hand
+                # back a result somebody asked not to have, and say it finished.
+                if job.status == JobStatus.CANCELLED:
+                    logger.info(f"Job stopped after cancel: {job.id} - {job.name}")
+                    return None
+
                 # Mark as completed
                 job.result = result
                 job.status = JobStatus.COMPLETED
                 job.completed_at = datetime.now()
                 logger.info(f"Completed job: {job.id} - {job.name}")
-                
+
                 return result
-                
+
             except Exception as e:
+                # A worker that noticed it was cancelled and stopped by raising
+                # was cancelled, not failed.
+                if job.status == JobStatus.CANCELLED:
+                    logger.info(f"Job stopped after cancel: {job.id} - {job.name}")
+                    return None
                 job.status = JobStatus.FAILED
                 job.error = str(e)
                 job.completed_at = datetime.now()
