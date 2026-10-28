@@ -296,23 +296,9 @@ def reduced(report: Report, source: str, how: str) -> Report:
     if link is None or link.reduce == how:
         return report
     extra = {'exists': (f'{source}.found',), 'count': (f'{source}.count',)}
-    where = link.where
-    if how == reporting.EACH_LINE and not link.line_rules:
-        # Each line's latest is the latest with something on the line;
-        # remaining life is what it is asked for, so that is where it
-        # starts -- a condition beside the others, to change or remove.
-        where += (Narrow(f'{reporting.LINE_RULE}remaining_life',
-                         present=True),)
-    elif how != reporting.EACH_LINE:
-        # Conditions on the line mean nothing to a record taken whole.
-        where = link.record_rules
-    made = replace(report.with_link(replace(link, reduce=how, where=where)),
+    return replace(report.with_link(replace(link, reduce=how)),
                    columns=_add_columns(report.columns,
                                         extra.get(how, ())))
-    if how == reporting.EACH_LINE and not made.expand:
-        # A line's latest is per line, so the rows become lines.
-        made = split(made, 'anomalies')
-    return made
 
 
 def required(report: Report, source: str, on: bool) -> Report:
@@ -410,13 +396,8 @@ def merged_titles(report: Report) -> List[str]:
     part = _part_source(report)
     if not part:
         return []
-    # A linked record chosen line by line differs from line to line -- its
-    # date is the date of that line's reading -- so it is not merged.
-    by_line = {link.source for link in report.links
-               if link.reduce == reporting.EACH_LINE}
     return [FIELDS[k].title for k in report.columns
-            if k in FIELDS and FIELDS[k].source != part
-            and FIELDS[k].source not in by_line]
+            if k in FIELDS and FIELDS[k].source != part]
 
 
 def ghost(report: Report) -> List[Dict]:
@@ -482,21 +463,14 @@ def ghost(report: Report) -> List[Dict]:
     return out
 
 
-def blocks_of(rows: Sequence[reporting.Row],
-              by_line: Sequence[str] = ()) -> List[int]:
-    """
-    A block number per row: rows split from one record share one.
-
-    `by_line` names links chosen line by line, whose record changes from
-    line to line within one joint's block and so does not end it.
-    """
+def blocks_of(rows: Sequence[reporting.Row]) -> List[int]:
+    """A block number per row: rows split from one record share one."""
     out = []
     seen = None
     block = -1
     for row in rows:
         mark = (id(row.spine),
-                tuple(sorted((k, id(v)) for k, v in row.linked.items()
-                             if k not in by_line)))
+                tuple(sorted((k, id(v)) for k, v in row.linked.items())))
         if mark != seen:
             block += 1
             seen = mark
@@ -974,7 +948,6 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
     problem = rules.link_problem(report, link)
     what, end = _clause('with' if first else 'and', bad=bool(problem))
     reduces = rules.reduce_options(report, link.source)
-    each = link.reduce == reporting.EACH_LINE
     with what:
         _token(next((o.label for o in reduces if o.value == link.reduce),
                     wording.REDUCED.get(link.reduce, link.reduce)),
@@ -989,9 +962,14 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
             _why(problem)
         elif link.source == 'certificates':
             _hint('one read per riser')
-        elif each:
-            _hint(f'read newest first, up to {gather.MOST_PER_JOINT} a '
-                  f'joint')
+        elif gather.detail_rules(link):
+            # A condition only the detail answers: read until one passes.
+            _hint(f'by {rules.BY.get(link.source, "date")}, read '
+                  + ('newest' if link.reduce == 'latest' else 'oldest')
+                  + f' first until one passes, up to '
+                    f'{gather.MOST_PER_JOINT} a joint'
+                  if link.reduce in ('latest', 'first') else
+                  'each one read to check its conditions')
         elif link.source == 'operations':
             _hint("on the riser's rig"
                   + (', by latch date' if link.keeps_record
@@ -1112,8 +1090,6 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
     title = found.title if found else wording.plainly(rule.field)
     if rule.field.startswith('riser.') and report.spine != 'risers':
         title = f'Riser {title.lower()}'
-    if rule.field.startswith(reporting.LINE_RULE):
-        title = f"Line's {title.lower().replace(' (yrs)', '')}"
     operator = rules.operator_of(rule, found)
     words = dict(rules.OPERATORS.get(found.kind if found else '', ())) \
         or dict(rules.OPERATORS[reporting.TEXT])
@@ -1329,8 +1305,6 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
 def _field_title(one, report: Report) -> str:
     if one.path.startswith('riser.') and report.spine != 'risers':
         return f'Riser: {one.option.label}'
-    if one.path.startswith(reporting.LINE_RULE):
-        return f"Line's {one.option.label.lower().replace(' (yrs)', '')}"
     return one.option.label
 
 
@@ -2088,8 +2062,7 @@ def _run(state: Dict):
         for row in made:
             rig = str(row.get(rig_title) or '') if rig_title else ''
             per_rig[rig] = per_rig.get(rig, 0) + 1
-        numbers = blocks_of(rows, [link.source for link in running.links
-                                   if link.reduce == reporting.EACH_LINE])
+        numbers = blocks_of(rows)
         blob = sheet.write(running.name, heads,
                            [{**cells, sheet.BLOCK: numbers[at]}
                             for at, cells in enumerate(made)],

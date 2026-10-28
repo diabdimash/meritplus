@@ -35,7 +35,7 @@ the shape of a report is where the mistakes are, and they should not need a
 rig and a network to find.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -91,6 +91,31 @@ def _get(name: str) -> Callable[[Any], Any]:
                 return None
             obj = getattr(obj, part, None)
         return obj
+    return reader
+
+
+def _all(name: str) -> Callable[[Any], Optional[List]]:
+    """
+    Every value a dotted path reaches where it passes through a list, or
+    None where it passes through none -- so a plain path reads as before.
+    """
+    parts = name.split('.')
+
+    def reader(obj):
+        held, through = [obj], False
+        for part in parts:
+            step = []
+            for one in held:
+                if isinstance(one, (list, tuple)):
+                    through = True
+                    step.extend(getattr(x, part, None) for x in one
+                                if x is not None)
+                elif one is not None:
+                    step.append(getattr(one, part, None))
+            held = step
+        # A list at the very end is a value of its own, not one to look
+        # through: "it has anomalies" is about the list.
+        return held if through else None
     return reader
 
 
@@ -167,28 +192,10 @@ def reduce_all(records: Sequence, by: str = '') -> List:
     return dated + undated
 
 
-def reduce_newest_first(records: Sequence, by: str) -> List:
-    """Every one carrying the date, newest first."""
-    return [r for _, r in reversed(_dated(records, by))]
-
-
-#: For each line, the newest record in which that line has what the split
-#: asks for. The answer to "the latest remaining life per joint per line":
-#: the latest assessment is often an annual one with no remaining life on
-#: it, and the one before -- the major -- is the one with the figure.
-#: Merit does not reliably say which assessments were for a major, so the
-#: report does not ask that; it asks for the reading itself, line by line.
-EACH_LINE = 'latest_each'
-
-#: How a condition on a linked record says it is about the line instead:
-#: `line.remaining_life`. See Attach.line_rules.
-LINE_RULE = 'line.'
-
 REDUCERS: Dict[str, Callable[..., List]] = {
     'latest': reduce_latest,
     'first': reduce_first,
     'all': reduce_all,
-    EACH_LINE: reduce_newest_first,
     # `exists` and `count` attach nothing and are read off the column
     # instead; see Row.matched and Row.matches.
     'exists': lambda records, by='': [],
@@ -198,7 +205,7 @@ REDUCERS: Dict[str, Callable[..., List]] = {
 #: The reducers that hand a record to the row. The other two only count, so
 #: nothing downstream -- a column off the record, a split over its lines --
 #: has anything to read.
-KEEPS_RECORD = ('latest', 'first', 'all', EACH_LINE)
+KEEPS_RECORD = ('latest', 'first', 'all')
 
 
 # ------------------------------------------------------------- the narrowing
@@ -240,7 +247,18 @@ class Narrow:
     within_days: Optional[int] = None
 
     def holds(self, record, now: Optional[datetime] = None) -> bool:
-        matched = self._matches(_get(self.field)(record), now or datetime.now())
+        """
+        Whether the record passes. A path through a list -- an assessment's
+        `anomalies.remaining_life` -- asks about any of them: "a line has a
+        remaining life" holds for a major, which recorded one on every line,
+        and not for an annual, which recorded none.
+        """
+        now = now or datetime.now()
+        values = _all(self.field)(record)
+        if values is None:
+            matched = self._matches(_get(self.field)(record), now)
+        else:
+            matched = any(self._matches(one, now) for one in values)
         return not matched if self.negate else matched
 
     def _matches(self, value, now: datetime) -> bool:
@@ -327,26 +345,7 @@ class Attach:
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
-                if all(rule.holds(r) for rule in self.record_rules)]
-
-    @property
-    def record_rules(self) -> Tuple[Narrow, ...]:
-        """The conditions on the linked record itself."""
-        return tuple(r for r in self.where
-                     if not r.field.startswith(LINE_RULE))
-
-    @property
-    def line_rules(self) -> Tuple[Narrow, ...]:
-        """
-        For each line's latest: the conditions on the line, checked line
-        by line -- "the line's remaining life is not blank" is what makes
-        an annual assessment not count for a line and the major before it
-        count. Written `line.remaining_life` beside the record's own
-        conditions, because to a person they are both "where", and read
-        here without the prefix, against the line.
-        """
-        return tuple(replace(r, field=r.field[len(LINE_RULE):])
-                     for r in self.where if r.field.startswith(LINE_RULE))
+                if all(rule.holds(r) for rule in self.where)]
 
     @property
     def keeps_record(self) -> bool:
@@ -369,6 +368,16 @@ SPLITS_FROM = {
     'welds': 'assessments',
     'daily_reports': 'operations',
 }
+
+
+class _Blank:
+    """A part nothing was recorded against: its name, and nothing else."""
+
+    def __init__(self, **said):
+        self.__dict__.update(said)
+
+    def __getattr__(self, name):
+        return None
 
 
 @dataclass(frozen=True)
@@ -409,18 +418,20 @@ class Expand:
             return 'spine'
         return f'link.{carrier}'
 
+    def blanks(self) -> List:
+        """
+        A part for each name in `order`, carrying its name and nothing
+        else -- the lines of a joint nothing was recorded against.
+        """
+        if not self.order or not self.order_on:
+            return []
+        return [_Blank(**{self.order_on: name}) for name in self.order]
+
     def keeps(self, part) -> bool:
         return all(rule.holds(part) for rule in self.where)
 
     def narrowed(self, parts: Sequence) -> List:
         return self.ordered([p for p in parts if self.keeps(p)])
-
-    def name_of(self, part) -> str:
-        """Which part this is -- the line's name -- for telling them apart."""
-        said = _get(self.order_on or 'part')(part)
-        if said in (None, ''):
-            return f'#{id(part)}'
-        return str(said).strip().casefold()
 
     def ordered(self, kept: Sequence) -> List:
         kept = list(kept)
@@ -490,9 +501,6 @@ class Row:
     #: and `exists` columns read this, and it is what a coverage grid
     #: counts.
     matches: Dict[str, int] = field(default_factory=dict)
-    #: For a link reduced to each line's latest: every record it matched,
-    #: newest first, for the split to choose a record per line from.
-    history: Dict[str, List] = field(default_factory=dict)
 
     def matched(self, source: str) -> bool:
         return self.matches.get(source, 0) > 0
@@ -549,14 +557,11 @@ def pick(report: Report, spine: Sequence,
                      if link.multiplies and kept.get(link.source)), None)
         single = {source: (records[0] if records else None)
                   for source, records in kept.items() if source != many}
-        history = {link.source: kept.get(link.source, [])
-                   for link in report.links if link.reduce == EACH_LINE}
         for record in (kept[many] if many else [None]):
             held = dict(single)
             if many:
                 held[many] = record
-            rows.append(Row(spine=one, linked=held, matches=dict(matches),
-                            history=dict(history)))
+            rows.append(Row(spine=one, linked=held, matches=dict(matches)))
     return rows
 
 
@@ -572,84 +577,21 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
         return list(rows)
     out: List[Row] = []
     by = report.expand.carried_by(report)
-    source = by[len('link.'):] if by.startswith('link.') else ''
-    link = report.link(source) if source else None
     for row in rows:
-        if link is not None and link.reduce == EACH_LINE:
-            out += _each_line(report.expand, row, link)
-            continue
-        parts = report.expand.narrowed(
-            _get(report.expand.over)(row.of(by)) or [])
+        holder = row.of(by)
+        parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
+        if not parts and holder is None:
+            # Nothing linked to split -- a joint with no assessment that
+            # qualifies. Where the split knows its parts by name, the joint
+            # still gets a row for each, named and blank, so a per-line
+            # sheet is every joint by every line and its gaps line up.
+            parts = report.expand.narrowed(report.expand.blanks())
         if not parts:
             out.append(row)
             continue
         out += [Row(spine=row.spine, linked=row.linked, part=part,
                     matches=row.matches) for part in parts]
     return out
-
-
-class _Blank:
-    """A line nothing was recorded against: its name, and nothing else."""
-
-    def __init__(self, **said):
-        self.__dict__.update(said)
-
-    def __getattr__(self, name):
-        return None
-
-
-def line_holds(part, link: 'Attach') -> bool:
-    """Whether a line passes the link's conditions on the line."""
-    return all(rule.holds(part) for rule in link.line_rules)
-
-
-def _each_line(expand: Expand, row: Row, link: 'Attach') -> List[Row]:
-    """
-    A row per line, each carrying the newest record in which that line
-    passes the link's line conditions -- "the line has a remaining life" --
-    so a line blank on the latest assessment is read from the one before,
-    and a line updated since the major is read from the update.
-
-    Which lines appear is the split's own conditions; which record a line
-    is read from is the link's. A line that passes the split but never the
-    link's line conditions is still a row, from the newest record, blank --
-    so the gap shows.
-    """
-    source = link.source
-    chosen: Dict[str, Tuple[Any, Any]] = {}
-    named = expand.order_on or 'part'
-    fallback: Dict[str, Tuple[Any, Any]] = {}
-    for record in row.history.get(source, []):
-        for part in _get(expand.over)(record) or []:
-            if not expand.keeps(part):
-                continue
-            name = expand.name_of(part)
-            # A line no record passes for is still a row -- named, and
-            # nothing else. Not the newest record's values: those are the
-            # ones the condition turned down, and showing them would answer
-            # a different question.
-            fallback.setdefault(
-                name, (None, _Blank(**{named: _get(named)(part)})))
-            if name not in chosen and line_holds(part, link):
-                chosen[name] = (record, part)
-    for name, held in fallback.items():
-        chosen.setdefault(name, held)
-    if not chosen and not row.history.get(source):
-        # A joint with no record at all still gets a row per line, so the
-        # sheet is every joint by every line and its gaps line up with the
-        # rest: the line named, nothing else filled.
-        for name in expand.order:
-            stand_in = _Blank(**{named: name})
-            if expand.keeps(stand_in):
-                chosen[expand.name_of(stand_in)] = (None, stand_in)
-    if not chosen:
-        return [row]
-    by_part = {id(part): record for record, part in chosen.values()}
-    parts = expand.ordered([part for _, part in chosen.values()])
-    return [Row(spine=row.spine, linked={**row.linked,
-                                         source: by_part[id(part)]},
-                part=part, matches=row.matches, history=row.history)
-            for part in parts]
 
 
 def build(report: Report, spine: Sequence,

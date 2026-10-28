@@ -329,9 +329,37 @@ def of_source(source: str, counted: bool = False):
             if one.source == source and bool(one.counts) == counted]
 
 
+#: Conditions about an assessment's lines, not columns: "a line has a
+#: remaining life" holds for an assessment that recorded one on any line --
+#: a major -- and not for one that recorded none -- an annual. Which is how
+#: "the latest assessment with a remaining life" is asked, without knowing
+#: which assessments were for a major, which Merit does not reliably say.
+#: Only on the detail, like the lines themselves.
+ANY_LINE = tuple(
+    Field(key=f'assessments.anomalies.{one.path}',
+          title=f"A line's {one.title.replace(' (yrs)', '').lower()}",
+          source='assessments', kind=one.kind, catalog=one.catalog,
+          choices=one.choices, costly=True, path=f'anomalies.{one.path}')
+    for one in LINE if one.path != 'part')
+
+CONDITION_ONLY: Dict[str, Field] = {one.key: one for one in ANY_LINE}
+
+
 def by_path(source: str, path: str) -> Optional[Field]:
     """The field a condition names, from where it is and what it reads."""
-    return FIELDS.get(f'{source}.{path}')
+    key = f'{source}.{path}'
+    return FIELDS.get(key) or CONDITION_ONLY.get(key)
+
+
+def is_detail(source: str, path: str) -> bool:
+    """
+    Whether a condition on `path` needs the record read whole: a field only
+    the detail carries, or anything inside the lists only it has.
+    """
+    found = by_path(source, path)
+    if found is not None and found.costly:
+        return True
+    return path.split('.')[0] in ('anomalies', 'recorded_anomalies', 'welds')
 
 
 # ------------------------------------------------- reports saved before this

@@ -36,6 +36,7 @@ from domain.bolts import BoltInsert, BoltInspection
 from domain.library import LibraryDocument
 from domain.model import Inspection, Riser
 from domain.operations import Operation
+from domain.report_fields import is_detail
 
 #: Told how far along a read is: (what, position, total). The page draws it.
 Told = Optional[Callable[[str, int, int], None]]
@@ -276,11 +277,17 @@ def read(api, report: reporting.Report, site_ids: Sequence[str],
 def run(api, report: reporting.Report, site_ids: Sequence[str],
         catalogue: Dict[str, reporting.Field], told: Told = None,
         stop: Stop = None) -> List[reporting.Row]:
-    """The whole of a run, up to the rows: read, pick, read details, split."""
+    """
+    The whole of a run, up to the rows: read, choose the linked records a
+    condition on their detail decides, pick, read details, split.
+    """
     spine, linked = read(api, report, site_ids, told=told, stop=stop)
+    cache: Dict[str, Any] = {}
+    linked = _chosen_by_detail(api, report, spine, linked, told, stop, cache)
     rows = reporting.pick(report, spine, linked)
     if reporting.needs_detail(report, catalogue):
-        rows = deepen(api, report, rows, catalogue, told=told, stop=stop)
+        rows = deepen(api, report, rows, catalogue, told=told, stop=stop,
+                      cache=cache)
     _check(stop)
     return reporting.expand_rows(report, rows)
 
@@ -293,6 +300,83 @@ DETAILS = {
     'bolts': ('get_bolt_asset', BoltInsert.from_merit,
               'Reading bolt and insert details'),
 }
+
+#: The most records read for one row looking for the latest -- or first --
+#: that passes a condition only the detail can answer. Enough to get back
+#: past a run of annuals to the major before them; a cap so a joint that
+#: never had what is asked for does not read its whole life. Said before
+#: the run.
+MOST_PER_JOINT = 6
+
+
+def detail_rules(link: reporting.Attach) -> List[reporting.Narrow]:
+    """A link's conditions that only its records' detail can answer."""
+    return [rule for rule in link.where
+            if is_detail(link.source, rule.field)]
+
+
+def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
+                      linked: Dict[str, Dict[str, List]], told: Told,
+                      stop: Stop, cache: Dict[str, Any]
+                      ) -> Dict[str, Dict[str, List]]:
+    """
+    Each linked collection with the records a condition on their detail
+    decides, read whole.
+
+    "The latest assessment where a line has a remaining life" cannot be
+    answered from the search rows, which carry no lines: the newest is
+    often an annual with nothing on them. So a row's candidates are read
+    whole, newest first, and the first that passes is the one -- usually
+    the second or third, the major behind the annuals. "Every", "whether
+    there is any" and "how many" have to look at them all.
+
+    The conditions the search row can answer are applied first, so only
+    candidates that could pass are read.
+    """
+    out = dict(linked)
+    rows = report.narrowed(spine)
+    for link in report.links:
+        slow = detail_rules(link)
+        if not slow or link.source not in DETAILS:
+            continue
+        call, parse, _ = DETAILS[link.source]
+        fast = [rule for rule in link.where if rule not in slow]
+        grouped = linked.get(link.source, {})
+        keys: List[str] = []
+        for one in rows:
+            key = reporting._key(reporting._get(link.to)(one))
+            if key in grouped and key not in keys:
+                keys.append(key)
+
+        def one(key, link=link, slow=slow, fast=fast, grouped=grouped,
+                call=call, parse=parse):
+            candidates = [record for record in grouped[key]
+                          if all(rule.holds(record) for rule in fast)]
+            if link.reduce in ('latest', 'first'):
+                ordered = [r for _, r in reporting._dated(candidates,
+                                                          link.by)]
+                if link.reduce == 'latest':
+                    ordered.reverse()
+                for record in ordered[:MOST_PER_JOINT]:
+                    whole = _read_cached(api, record, call, parse, cache)
+                    if all(rule.holds(whole) for rule in slow):
+                        return [whole]
+                return []
+            kept = []
+            for record in candidates:
+                whole = _read_cached(api, record, call, parse, cache)
+                if all(rule.holds(whole) for rule in slow):
+                    kept.append(whole)
+            return kept
+
+        thing = SAID.get(link.source, link.source)
+        order = 'newest first' if link.reduce == 'latest' else \
+            'oldest first' if link.reduce == 'first' else 'every one'
+        found = _each(api, keys, one, told=told,
+                      what=f'Reading {thing} {order}, for their conditions',
+                      stop=stop)
+        out[link.source] = {**grouped, **dict(zip(keys, found))}
+    return out
 
 
 def _holder(report: reporting.Report, source: str = 'assessments') -> str:
@@ -316,14 +400,16 @@ def _wants_detail(report: reporting.Report, source: str,
 
 def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
            catalogue: Optional[Dict[str, reporting.Field]] = None,
-           told: Told = None, stop: Stop = None) -> List[reporting.Row]:
+           told: Told = None, stop: Stop = None,
+           cache: Optional[Dict[str, Any]] = None) -> List[reporting.Row]:
     """
     The rows with their records read whole, where the report needs it.
 
     Done after the rows are picked, so the calls are made for the records
     that survived narrowing rather than for the whole rig -- a report of
     the twelve joints assessed this year costs twelve reads and not four
-    hundred.
+    hundred. A record already read whole to answer a condition is not read
+    again.
 
     Each record is read once however many rows hold it, and the rows are
     given new records rather than having theirs changed: an Assessment is
@@ -332,101 +418,19 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
     """
     if catalogue is None:
         from domain.report_fields import FIELDS as catalogue
+    cache = {} if cache is None else cache
     out = list(rows)
     for source, (call, parse, what) in DETAILS.items():
         holder = _holder(report, source)
         if not holder or not _wants_detail(report, source, catalogue):
             continue
-        link = report.link(source)
-        if link is not None and link.reduce == reporting.EACH_LINE:
-            out = _histories(api, report, out, source, call, parse,
-                             told, stop)
-            continue
         out = _deepened(api, out, holder, source, call, parse, what,
-                        told, stop)
+                        told, stop, cache)
     return out
 
 
-#: The lines a joint's history is read until it has, for each line's
-#: latest. The four every riser joint carries; the hydraulic lines are
-#: taken if they turn up on the way but not waited for, since many joints
-#: have none to find.
-WANTED_LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
-
-#: The most assessments read for one joint looking for its lines. Enough to
-#: get back past a run of annuals to the major before them; a cap so a
-#: joint that never had a line recorded does not read its whole life.
-MOST_PER_JOINT = 6
-
-
-def _histories(api, report: reporting.Report, rows, source: str, call: str,
-               parse: Callable, told: Told, stop: Stop):
-    """
-    Each joint's assessments read whole, newest first, until every wanted
-    line passes the link's line conditions -- or MOST_PER_JOINT are read.
-
-    The newest assessment alone is not enough: an annual one carries no
-    remaining life, and Merit does not reliably say which assessments were
-    for a major, so the only way to find a joint's latest remaining life is
-    to look for it. Looking newest first and stopping as soon as it is
-    found keeps that to two or three reads for most joints, not the whole
-    history.
-    """
-    expand = report.expand
-    link = report.link(source)
-    wanted = {name.casefold() for name in WANTED_LINES}
-    if expand is not None:
-        # Only the wanted lines the split lets through: a report keeping
-        # only the main tube should not read on looking for a kill line.
-        # A condition naming lines says exactly which to wait for; without
-        # one, the four every joint carries.
-        named = expand.order_on or 'part'
-        by_name = [rule for rule in expand.where if rule.field == named]
-        if by_name:
-            from domain.report_fields import LINE_ORDER
-            wanted = {name.casefold() for name in LINE_ORDER
-                      if all(rule.holds(type('Line', (), {named: name})())
-                             for rule in by_name)}
-
-    def one(row):
-        history = row.history.get(source, [])
-        read: List = []
-        covered = set()
-        for record in history[:MOST_PER_JOINT]:
-            whole = _read_whole(api, record, call, parse)
-            read.append(whole)
-            if expand is not None:
-                covered |= {expand.name_of(part) for part
-                            in reporting._get(expand.over)(whole) or []
-                            if expand.keeps(part)
-                            and reporting.line_holds(part, link)}
-            if wanted <= covered:
-                break
-        return read
-
-    # One joint's rows share a history: read it once.
-    joints: Dict[int, Any] = {}
-    for row in rows:
-        joints.setdefault(id(row.spine), row)
-    order = list(joints.values())
-    found = _each(api, order, one, told=told,
-                  what='Reading assessments newest first, for each line',
-                  stop=stop)
-    whole = {id(row.spine): lot for row, lot in zip(order, found)}
-
-    out = []
-    for row in rows:
-        lot = whole.get(id(row.spine), [])
-        if not lot:
-            out.append(row)
-            continue
-        out.append(dataclasses.replace(
-            row, linked={**row.linked, source: lot[0]},
-            history={**row.history, source: lot}))
-    return out
-
-
-def _deepened(api, rows, holder, source, call, parse, what, told, stop):
+def _deepened(api, rows, holder, source, call, parse, what, told, stop,
+              cache):
     wanted: List = []
     seen = set()
     for row in rows:
@@ -438,7 +442,8 @@ def _deepened(api, rows, holder, source, call, parse, what, told, stop):
         wanted.append(record)
 
     read_whole = _each(api, wanted,
-                       lambda record: _read_whole(api, record, call, parse),
+                       lambda record: _read_cached(api, record, call, parse,
+                                                   cache),
                        told=told, what=what, stop=stop)
     whole = {record.id: made for record, made in zip(wanted, read_whole)}
 
@@ -454,6 +459,17 @@ def _deepened(api, rows, holder, source, call, parse, what, told, stop):
             out.append(dataclasses.replace(
                 row, linked={**row.linked, source: whole[mark]}))
     return out
+
+
+def _read_cached(api, record, call, parse, cache: Dict[str, Any]):
+    """A record read whole once per run, however many times it is asked."""
+    mark = getattr(record, 'id', None)
+    if mark in cache:
+        return cache[mark]
+    whole = _read_whole(api, record, call, parse)
+    if mark:
+        cache[mark] = whole
+    return whole
 
 
 def _read_whole(api, record, call: str = 'get_assessment',
@@ -507,11 +523,15 @@ def slow_parts(report: reporting.Report,
                catalogue: Dict[str, reporting.Field]) -> List[str]:
     """What in this report needs a read per record, in words."""
     out = list(reporting.costs(report, catalogue))
-    each = report.link('assessments')
-    if each is not None and each.reduce == reporting.EACH_LINE:
-        out.append(f'the lines, up to {MOST_PER_JOINT} assessments a joint '
-                   f'newest first')
-    elif report.expand and report.expand.over in reporting.DETAIL_LISTS:
+    for link in report.links:
+        if detail_rules(link):
+            thing = SAID.get(link.source, link.source)
+            out.append(f'the conditions on the {thing}, up to '
+                       f'{MOST_PER_JOINT} a joint '
+                       + ('newest first' if link.reduce == 'latest' else
+                          'oldest first' if link.reduce == 'first' else
+                          '(every one)'))
+    if report.expand and report.expand.over in reporting.DETAIL_LISTS:
         out.append('the welds' if report.expand.over == 'welds'
                    else 'the lines')
     if report.link('certificates'):

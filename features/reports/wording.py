@@ -51,7 +51,6 @@ REDUCED = {
     'latest': 'the latest',
     'first': 'the first',
     'all': 'every',
-    'latest_each': "each line's latest",
     'exists': 'whether there is any',
     'count': 'how many',
 }
@@ -191,7 +190,7 @@ def a_rule(rule: Narrow, source: str = '') -> str:
 
 
 def rules(items: Sequence[Narrow], source: str = '') -> str:
-    said = [a_rule(one, source) for one in items]
+    said = [a_condition(one, source) for one in items]
     if not said:
         return ''
     if len(said) == 1:
@@ -247,17 +246,25 @@ def counted(many: int, word: str) -> str:
     return f'{many:,} {word if many == 1 else plural(word)}'
 
 
-def a_line_rule(rule: Narrow) -> str:
+def an_any_rule(rule: Narrow) -> str:
     """
-    A condition on the line, for each line's latest: "the line has a
-    remaining life", "the line's severity is Fail".
+    A condition on any of a record's lines: "a line has a remaining life",
+    "a line's severity is Fail".
     """
-    clause = a_rule(rule, 'lines')
+    inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
+    clause = a_rule(inner, 'lines')
     if clause.startswith('it has'):
-        return 'the line has' + clause[len('it has'):]
+        return 'a line has' + clause[len('it has'):]
     if clause.startswith('the '):
-        return "the line's " + clause[len('the '):]
+        return "a line's " + clause[len('the '):]
     return clause
+
+
+def a_condition(rule: Narrow, source: str) -> str:
+    """A condition, as a clause, whichever kind it is."""
+    if rule.field.split('.')[0] in ('anomalies', 'recorded_anomalies'):
+        return an_any_rule(rule)
+    return a_rule(rule, source)
 
 
 def a_link(link, row: str) -> str:
@@ -271,11 +278,8 @@ def a_link(link, row: str) -> str:
         # Merit holds one: "the latest certificate" suggests a choice.
         how = 'the current'
     said = f'{how} {what}'
-    clauses = [a_rule(one, link.source) for one in link.record_rules]
-    clauses += [a_line_rule(one) for one in link.line_rules]
-    if clauses:
-        said += ' where ' + (clauses[0] if len(clauses) == 1 else
-                             ', '.join(clauses[:-1]) + ' and ' + clauses[-1])
+    if link.where:
+        said += f' where {rules(link.where, link.source)}'
     if link.required:
         said += f' (leaving out {plural(row)} with none)'
     return said

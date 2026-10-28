@@ -195,15 +195,22 @@ def test_wells_are_offered_their_own_columns_and_not_a_risers():
 
 # -- conditions -----------------------------------------------------------
 
-def test_a_detail_only_field_cannot_choose_the_rows():
-    """Rows are chosen from search rows, before any detail is read."""
+def test_a_detail_only_field_can_decide_a_linked_record_but_not_the_rows():
+    """
+    A linked record's candidates are read whole until one passes; the rows
+    themselves are not, since that would be the whole rig read a record at
+    a time.
+    """
     report = riser_report(links=(ASSESSED,))
     fields = {c.field.key: c.option for c in
               rules.condition_fields(report, rules.on_link('assessments'))}
     assert fields['assessments.status_name'].enabled
-    assert not fields['assessments.present_riser_status_name'].enabled
+    assert fields['assessments.present_riser_status_name'].enabled
+    rows = {c.field.key: c.option for c in rules.condition_fields(
+        riser_report(spine='assessments'), rules.ON_ROWS)}
+    assert not rows['assessments.present_riser_status_name'].enabled
     assert 'read after the rows are chosen' in \
-        fields['assessments.present_riser_status_name'].why
+        rows['assessments.present_riser_status_name'].why
 
 
 def test_a_line_condition_may_use_anything_on_the_line():

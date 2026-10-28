@@ -35,7 +35,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog, reporting
-from domain.report_fields import FIELDS, SOURCE_TITLES, by_path, of_source
+from domain.report_fields import (ANY_LINE, FIELDS, SOURCE_TITLES, by_path,
+                                  of_source)
 from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
                               Field, Narrow, Report)
 from features.reports import gather
@@ -206,44 +207,7 @@ def link_problem(report: Report, link) -> str:
         return 'Daily readings are not connected here yet.'
     if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
         return 'Merit holds one current certificate against a joint.'
-    if link.reduce == reporting.EACH_LINE:
-        return _why_not_each_line(report)
     return _multiplied_by(report, link.source) if link.multiplies else ''
-
-
-def _why_not_each_line(report: Report, choosing: bool = False) -> str:
-    """
-    Why "each line's latest" cannot be had here, or ''.
-
-    `choosing` asks whether it can be picked, rather than whether a report
-    that has it still makes sense. Picking it splits the rows into lines
-    itself, so no split yet is fine; a split into welds is not.
-    """
-    over = report.expand.over if report.expand else ''
-    if choosing and not over:
-        return ''
-    if over not in ('anomalies', 'recorded_anomalies'):
-        return ("The rows are split into welds; this picks an assessment "
-                "for each line." if over else
-                "The rows need splitting into lines: this picks an "
-                "assessment for each line.")
-    link = report.link('assessments')
-    if not choosing and link is not None \
-            and link.reduce == reporting.EACH_LINE and not link.line_rules:
-        return ("Say what makes an assessment count for a line, as a "
-                "condition on the line -- the line's remaining life is not "
-                "blank. Without one the newest assessment always counts, "
-                "blank or not.")
-    return ''
-
-
-def line_fields() -> List[Field]:
-    """
-    What a condition on the line can be on, for each line's latest. Not the
-    line's name: every assessment has every line's name, so it cannot say
-    which assessment counts for one.
-    """
-    return [field for field in of_source('lines') if field.path != 'part']
 
 
 # ------------------------------------------------------------ which of them
@@ -319,14 +283,6 @@ def reduce_options(report: Report, source: str = 'assessments'
     found = [o for o in FIELDS.values() if o.source == source and o.counts]
     named = {o.counts: o.title for o in found}
     options = [latest]
-    if source == 'assessments':
-        each = Option(
-            reporting.EACH_LINE, "each line's latest",
-            hint="Each line's remaining life from the newest assessment "
-                 "that recorded it — a line blank on the latest annual is "
-                 "read from the major before. Splits the rows into lines.")
-        why = _why_not_each_line(report, choosing=True)
-        options.append(_off(each, why) if why else each)
     options += [
         first, every,
         Option('exists', 'whether there is any',
@@ -547,11 +503,14 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
     """
     What a condition in `place` can be on.
 
-    A costly field is shown and disabled on the rows and on a link. Those
-    conditions decide which records to keep, from the search rows, before
-    any detail is read -- a condition on Final Condition there would see a
-    blank on every record and keep none. On the lines it is fine: they are
-    narrowed after the details are in.
+    On a linked record a condition may be on anything, the detail
+    included: the run reads the candidates whole, newest first, until one
+    passes -- "the latest assessment where a line has a remaining life".
+    An assessment's lines can be asked about as "a line's ...".
+
+    On the rows themselves a costly field is shown and disabled: the rows
+    are what the run is about, and reading every one whole to choose them
+    would be the whole rig's history, a read each.
     """
     out: List[Choosable] = []
 
@@ -576,12 +535,10 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
                 add(field, f'riser.{field.path}', True)
     elif source and report.link(source):
         for field in of_source(source):
-            add(field, field.path, True)
-        if report.link(source).reduce == reporting.EACH_LINE:
-            # Checked against each line, after the details are read, so a
-            # field only the detail has is fine here.
-            for field in line_fields():
-                add(field, f'{reporting.LINE_RULE}{field.path}', False)
+            add(field, field.path, False)
+        if source == 'assessments':
+            for field in ANY_LINE:
+                add(field, field.path, False)
     elif place == ON_PARTS and report.expand:
         part = reporting.PART_SOURCE.get(report.expand.over, '')
         stranded = split_problem(report)
@@ -865,10 +822,6 @@ def tidied(report: Report) -> Report:
 
     links = []
     for link in report.links:
-        if link.reduce == reporting.EACH_LINE and link_problem(report, link):
-            # Without its split it is still a linked assessment; keep the
-            # link as the plain latest rather than losing its conditions.
-            link = replace(link, reduce='latest')
         if link_problem(report, link):
             continue
         links.append(replace(link, where=kept(on_link(link.source),

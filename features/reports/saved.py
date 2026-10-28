@@ -74,13 +74,15 @@ BUILT_IN: List[Report] = [
     Report(
         name='Remaining life by line',
         spine='risers',
-        # Each line's latest, not the latest assessment: that is often an
-        # annual one with no remaining life on it, and every line would
-        # come out blank. See domain.reporting.EACH_LINE.
+        # Not the latest assessment: that is often an annual with no
+        # remaining life on it, and every line would come out blank. The
+        # latest that has one -- whatever kind of inspection it came from,
+        # which Merit does not reliably say.
         links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),
-                             Narrow('line.remaining_life', present=True)),
-                      reduce='latest_each', by='assessed_date'),),
+                             Narrow('anomalies.remaining_life',
+                                    present=True)),
+                      reduce='latest', by='assessed_date'),),
         expand=Expand(over='anomalies', order=LINE_ORDER, order_on='part'),
         columns=('risers.site_name', 'risers.joint_number',
                  'assessments.assessed_date', 'lines.part',
@@ -190,18 +192,28 @@ def _as_dict(report: Report) -> Dict:
     return out
 
 
-def _line_rule(link: Dict) -> tuple:
+def _each_line(link: Dict) -> Dict:
     """
-    A link saved when each line's latest named what it was the latest of as
-    `reading`, rather than as a condition on the line beside the others.
+    A link saved with "each line's latest", which is gone: it picked an
+    assessment per line, and is asked now as the latest assessment where a
+    line has what each line was the latest of -- `reading`, or a condition
+    on `line.`, as the two versions of it wrote it.
     """
     if link.get('reduce') != 'latest_each':
-        return ()
-    if any(str(one.get('field', '')).startswith('line.')
-           for one in link.get('where') or []):
-        return ()
-    return (Narrow(f"line.{link.get('reading') or 'remaining_life'}",
-                   present=True),)
+        return link
+    where = []
+    asked = False
+    for one in link.get('where') or []:
+        field = str(one.get('field', ''))
+        if field.startswith('line.'):
+            one = dict(one, field='anomalies.' + field[len('line.'):])
+            asked = True
+        where.append(one)
+    if not asked:
+        where.append({'field': 'anomalies.'
+                      + (link.get('reading') or 'remaining_life'),
+                      'present': True})
+    return dict(link, reduce='latest', where=where)
 
 
 def _as_report(body: Dict) -> Report:
@@ -221,13 +233,14 @@ def _as_report(body: Dict) -> Report:
     # The first version linked one collection, as `attach`, and left out
     # rows with none of it for the whole report, as `keep_all`.
     bodies = list(body.get('links') or [])
+    bodies = [_each_line(one) for one in bodies]
     if body.get('attach'):
         bodies = [dict(body['attach'],
                        required=not body.get('keep_all', True))]
     links = tuple(
         Attach(source=one['source'], on=one.get('on', ''),
                to=one.get('to', 'id'),
-               where=rules(one.get('where')) + _line_rule(one),
+               where=rules(one.get('where')),
                reduce=one.get('reduce', 'latest'), by=one.get('by', ''),
                required=bool(one.get('required', False)))
         for one in bodies)
