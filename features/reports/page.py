@@ -400,8 +400,13 @@ def merged_titles(report: Report) -> List[str]:
     part = _part_source(report)
     if not part:
         return []
+    # A linked record chosen line by line differs from line to line -- its
+    # date is the date of that line's reading -- so it is not merged.
+    by_line = {link.source for link in report.links
+               if link.reduce == reporting.EACH_LINE}
     return [FIELDS[k].title for k in report.columns
-            if k in FIELDS and FIELDS[k].source != part]
+            if k in FIELDS and FIELDS[k].source != part
+            and FIELDS[k].source not in by_line]
 
 
 def ghost(report: Report) -> List[Dict]:
@@ -467,14 +472,21 @@ def ghost(report: Report) -> List[Dict]:
     return out
 
 
-def blocks_of(rows: Sequence[reporting.Row]) -> List[int]:
-    """A block number per row: rows split from one record share one."""
+def blocks_of(rows: Sequence[reporting.Row],
+              by_line: Sequence[str] = ()) -> List[int]:
+    """
+    A block number per row: rows split from one record share one.
+
+    `by_line` names links chosen line by line, whose record changes from
+    line to line within one joint's block and so does not end it.
+    """
     out = []
     seen = None
     block = -1
     for row in rows:
         mark = (id(row.spine),
-                tuple(sorted((k, id(v)) for k, v in row.linked.items())))
+                tuple(sorted((k, id(v)) for k, v in row.linked.items()
+                             if k not in by_line)))
         if mark != seen:
             block += 1
             seen = mark
@@ -966,6 +978,8 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
             _why(problem)
         elif link.source == 'certificates':
             _hint('one read per riser')
+        elif link.reduce == reporting.EACH_LINE:
+            _hint(f'newest first, up to {gather.MOST_PER_JOINT} a joint')
         elif link.source == 'operations':
             _hint("on the riser's rig"
                   + (', by latch date' if link.keeps_record
@@ -2047,10 +2061,14 @@ def _run(state: Dict):
         for row in made:
             rig = str(row.get(rig_title) or '') if rig_title else ''
             per_rig[rig] = per_rig.get(rig, 0) + 1
-        blob = sheet.write(running.name, heads, made, repeated=merge,
+        numbers = blocks_of(rows, [link.source for link in running.links
+                                   if link.reduce == reporting.EACH_LINE])
+        blob = sheet.write(running.name, heads,
+                           [{**cells, sheet.BLOCK: numbers[at]}
+                            for at, cells in enumerate(made)],
+                           repeated=merge,
                            flag_on='Joint Number' if 'Joint Number' in heads
                            else '')
-        numbers = blocks_of(rows)
         return {
             'name': sheet.filename(running.name), 'blob': blob,
             'rows': len(made), 'heads': heads, 'merge': merge,

@@ -74,9 +74,12 @@ BUILT_IN: List[Report] = [
     Report(
         name='Remaining life by line',
         spine='risers',
+        # Each line's latest, not the latest assessment: that is often an
+        # annual one with no remaining life on it, and every line would
+        # come out blank. See domain.reporting.EACH_LINE.
         links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),),
-                      reduce='latest', by='assessed_date'),),
+                      reduce='latest_each', by='assessed_date'),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),),
                       order=LINE_ORDER, order_on='part'),

@@ -51,6 +51,7 @@ REDUCED = {
     'latest': 'the latest',
     'first': 'the first',
     'all': 'every',
+    'latest_each': "each line's latest",
     'exists': 'whether there is any',
     'count': 'how many',
 }

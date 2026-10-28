@@ -26,7 +26,7 @@ domain.reporting does the shaping and knows nothing about any of this.
 """
 
 import dataclasses
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core import sites
 from core.logger import logger
@@ -337,8 +337,78 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
         holder = _holder(report, source)
         if not holder or not _wants_detail(report, source, catalogue):
             continue
+        link = report.link(source)
+        if link is not None and link.reduce == reporting.EACH_LINE:
+            out = _histories(api, report, out, source, call, parse,
+                             told, stop)
+            continue
         out = _deepened(api, out, holder, source, call, parse, what,
                         told, stop)
+    return out
+
+
+#: The lines a joint's history is read until it has, for each line's
+#: latest. The four every riser joint carries; the hydraulic lines are
+#: taken if they turn up on the way but not waited for, since many joints
+#: have none to find.
+WANTED_LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
+
+#: The most assessments read for one joint looking for its lines. Enough to
+#: get back past a run of annuals to the major before them; a cap so a
+#: joint that never had a line recorded does not read its whole life.
+MOST_PER_JOINT = 6
+
+
+def _histories(api, report: reporting.Report, rows, source: str, call: str,
+               parse: Callable, told: Told, stop: Stop):
+    """
+    Each joint's assessments read whole, newest first, until every wanted
+    line has a reading the split accepts -- or MOST_PER_JOINT are read.
+
+    The newest assessment alone is not enough: an annual one carries no
+    remaining life, and Merit does not reliably say which assessments were
+    for a major, so the only way to find a joint's latest remaining life is
+    to look for it. Looking newest first and stopping as soon as it is
+    found keeps that to two or three reads for most joints, not the whole
+    history.
+    """
+    expand = report.expand
+    wanted = {name.casefold() for name in WANTED_LINES}
+
+    def one(row):
+        history = row.history.get(source, [])
+        read: List = []
+        covered = set()
+        for record in history[:MOST_PER_JOINT]:
+            whole = _read_whole(api, record, call, parse)
+            read.append(whole)
+            if expand is not None:
+                covered |= {expand.name_of(part) for part
+                            in reporting._get(expand.over)(whole) or []
+                            if expand.keeps(part)}
+            if wanted <= covered:
+                break
+        return read
+
+    # One joint's rows share a history: read it once.
+    joints: Dict[int, Any] = {}
+    for row in rows:
+        joints.setdefault(id(row.spine), row)
+    order = list(joints.values())
+    found = _each(api, order, one, told=told,
+                  what='Reading assessments newest first, for each line',
+                  stop=stop)
+    whole = {id(row.spine): lot for row, lot in zip(order, found)}
+
+    out = []
+    for row in rows:
+        lot = whole.get(id(row.spine), [])
+        if not lot:
+            out.append(row)
+            continue
+        out.append(dataclasses.replace(
+            row, linked={**row.linked, source: lot[0]},
+            history={**row.history, source: lot}))
     return out
 
 
@@ -423,7 +493,11 @@ def slow_parts(report: reporting.Report,
                catalogue: Dict[str, reporting.Field]) -> List[str]:
     """What in this report needs a read per record, in words."""
     out = list(reporting.costs(report, catalogue))
-    if report.expand and report.expand.over in reporting.DETAIL_LISTS:
+    each = report.link('assessments')
+    if each is not None and each.reduce == reporting.EACH_LINE:
+        out.append(f'the lines, up to {MOST_PER_JOINT} assessments a joint '
+                   f'newest first')
+    elif report.expand and report.expand.over in reporting.DETAIL_LISTS:
         out.append('the welds' if report.expand.over == 'welds'
                    else 'the lines')
     if report.link('certificates'):

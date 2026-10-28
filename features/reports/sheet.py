@@ -106,6 +106,14 @@ def _widths(page, titles: Sequence[str], rows: Sequence[Dict]) -> None:
             min(42, max(10, longest + 2))
 
 
+#: A row may say outright which block it belongs to, under this key, which
+#: is never a column title. The builder does: it knows which rows were split
+#: from one record, and guessing from the values cannot -- a joint whose
+#: lines were each read from a different assessment carries a different
+#: date on every line and is still one joint.
+BLOCK = '\x00block'
+
+
 def _blocks(rows: Sequence[Dict], over: str) -> List[tuple]:
     """
     Runs of consecutive rows that belong to one entry, as (first, last).
@@ -114,11 +122,16 @@ def _blocks(rows: Sequence[Dict], over: str) -> List[tuple]:
     blocks and must stay two: merging them because the joint number
     matches would hide the duplicate the report exists to show.
     """
+    said = bool(rows) and BLOCK in rows[0]
     out, start = [], 0
     for index in range(1, len(rows) + 1):
-        ended = (index == len(rows)
-                 or rows[index].get(over) != rows[start].get(over)
-                 or _changed_beyond(rows[index], rows[start], over))
+        if said:
+            ended = (index == len(rows)
+                     or rows[index].get(BLOCK) != rows[start].get(BLOCK))
+        else:
+            ended = (index == len(rows)
+                     or rows[index].get(over) != rows[start].get(over)
+                     or _changed_beyond(rows[index], rows[start], over))
         if ended:
             if index - start > 1:
                 out.append((start, index - 1))

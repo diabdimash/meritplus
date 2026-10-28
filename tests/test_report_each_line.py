@@ -1,0 +1,210 @@
+"""
+The latest remaining life per joint per line.
+
+The report somebody asks for, stated so it cannot come out blank:
+
+    For each joint and each line, the remaining life from the most recent
+    confirmed assessment that recorded a remaining life for that line, and
+    the date of that assessment.
+
+The latest assessment is often an annual one, and an annual assessment
+carries no remaining life; Merit does not reliably say which assessments
+were for a major, so filtering on the type is not the answer. The report
+looks for the reading itself, line by line, newest first. Remaining life is
+only on the assessment detail, so it reads each joint's assessments newest
+first and stops as soon as the four lines every joint carries are found.
+"""
+import io
+
+from openpyxl import load_workbook
+
+from domain.report_fields import FIELDS
+from domain.reporting import EACH_LINE, Attach, Expand, Narrow, Report, cells
+from features.reports import gather, page, rules, saved, sheet, wording
+
+LINES = ('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')
+
+REPORT = Report(
+    name='Latest remaining life by line', spine='risers',
+    links=(Attach('assessments', on='riser_id', by='assessed_date',
+                  reduce=EACH_LINE,
+                  where=(Narrow('status_name', among=('CONFIRMED',)),)),),
+    expand=Expand(over='anomalies',
+                  where=(Narrow('remaining_life', present=True),),
+                  order=LINES, order_on='part'),
+    columns=('risers.joint_number', 'lines.part', 'lines.remaining_life',
+             'assessments.assessed_date'))
+
+MAJOR, KILL_FIX, ANNUAL, NEWER_ANNUAL = (1740000000, 1750000000,
+                                          1760000000, 1770000000)
+
+
+class FakeMerit:
+    """Two joints. J1: major, a kill-line update, then two annuals.
+    J2: only annuals, never a remaining life."""
+
+    def __init__(self):
+        self.asked = []
+        self.held = {}
+        self._add('J1', 'a-major', MAJOR,
+                  {'mainTube': 6.4, 'chokeLine': 5.1, 'killLine': 7.8,
+                   'mudBoost': 4.2})
+        self._add('J1', 'a-kill', KILL_FIX, {'killLine': 3.0})
+        self._add('J1', 'a-annual', ANNUAL, {})
+        self._add('J1', 'a-annual-2', NEWER_ANNUAL, {})
+        self._add('J1', 'a-draft', NEWER_ANNUAL + 10, {'mainTube': 99},
+                  status=1)
+        for n in range(8):
+            self._add('J2', f'b-{n}', ANNUAL + n, {})
+
+    def _add(self, joint, mark, when, lives, status=3):
+        named = {1: 'DRAFT', 3: 'CONFIRMED'}[status]
+        self.held[mark] = {
+            'row': {'id': mark, 'assessedDate': when, 'assessor': 'K',
+                    'status': {'id': status, 'name': named},
+                    'riser': {'id': f'r-{joint}', 'jointNumber': joint}},
+            'detail': {'id': mark, 'riserId': f'r-{joint}',
+                       'assessedDate': when, 'status': status,
+                       **{f'{k}RemainingLife': v for k, v in lives.items()}}}
+
+    def risers_on_site(self, site_id, *, every_state=False):
+        return [{'id': 'r-J1', 'jointNumber': 'J1', 'site': {'name': 'R'}},
+                {'id': 'r-J2', 'jointNumber': 'J2', 'site': {'name': 'R'}}]
+
+    def search_assessments(self, site_ids, count=2000, **_):
+        return [one['row'] for one in self.held.values()]
+
+    def get_assessment(self, mark):
+        self.asked.append(mark)
+        return {'data': self.held[mark]['detail'], 'success': True}
+
+
+def run(report=REPORT):
+    merit = FakeMerit()
+    rows = gather.run(merit, report, ['s'], FIELDS)
+    return rows, cells(report, rows, FIELDS), merit
+
+
+def joint(out, name):
+    return [row for row in out if row['Joint Number'] == name]
+
+
+def test_each_line_comes_from_the_newest_assessment_that_has_it():
+    _, out, _ = run()
+    lives = {row['Line']: row['Remaining Life (yrs)']
+             for row in joint(out, 'J1')}
+    assert lives == {'Main Tube': 6.4, 'Choke Line': 5.1, 'Kill Line': 3.0,
+                     'Mud Boost': 4.2}, \
+        'the annuals are blank and passed over; the kill line update wins'
+
+
+def test_each_line_says_which_assessment_it_came_from():
+    from datetime import datetime
+    _, out, _ = run()
+    dates = {row['Line']: row['Assessed Date'] for row in joint(out, 'J1')}
+    assert dates['Kill Line'] == datetime.fromtimestamp(KILL_FIX)
+    assert dates['Main Tube'] == datetime.fromtimestamp(MAJOR)
+
+
+def test_the_lines_come_main_tube_first():
+    _, out, _ = run()
+    assert [row['Line'] for row in joint(out, 'J1')] == list(LINES)
+
+
+def test_a_draft_is_not_read_at_all():
+    _, _, merit = run()
+    assert 'a-draft' not in merit.asked
+
+
+def test_reading_stops_once_the_four_lines_are_found():
+    _, _, merit = run()
+    theirs = [mark for mark in merit.asked if mark.startswith('a-')]
+    assert theirs == ['a-annual-2', 'a-annual', 'a-kill', 'a-major'], \
+        'newest first, and nothing older than the major'
+
+
+def test_a_joint_that_never_had_a_reading_reads_a_few_and_stays_one_row():
+    _, out, merit = run()
+    assert len([m for m in merit.asked if m.startswith('b-')]) == \
+        gather.MOST_PER_JOINT
+    theirs = joint(out, 'J2')
+    assert len(theirs) == 1 and theirs[0]['Remaining Life (yrs)'] is None
+
+
+def test_the_plain_latest_would_have_been_blank():
+    """What this replaces: the newest assessment, an annual, has nothing."""
+    from dataclasses import replace
+    plain = replace(REPORT, links=(replace(REPORT.links[0],
+                                           reduce='latest'),))
+    _, out, _ = run(plain)
+    assert [row['Remaining Life (yrs)'] for row in joint(out, 'J1')] == \
+        [None]
+
+
+def test_the_workbook_merges_the_joint_but_not_the_dates():
+    from dataclasses import replace
+    report = replace(REPORT, columns=('risers.site_name',) + REPORT.columns)
+    rows, out, _ = run(report)
+    merge = page.merged_titles(report)
+    assert 'Assessed Date' not in merge and 'Joint Number' in merge
+    numbers = page.blocks_of(rows, ['assessments'])
+    assert numbers[:4] == [0, 0, 0, 0] and numbers[4] == 1
+    heads = list(out[0])
+    blob = sheet.write(report.name, heads,
+                       [{**c, sheet.BLOCK: numbers[at]}
+                        for at, c in enumerate(out)], repeated=merge)
+    book = load_workbook(io.BytesIO(blob))
+    ranges = {str(r) for r in book[book.sheetnames[1]].merged_cells.ranges}
+    assert 'B4:B7' in ranges, 'Joint Number over its four lines'
+    assert not any(r.startswith('A4:A8') or r == 'A4:A8' for r in ranges), \
+        'the Rig column is not merged across two joints'
+    assert not any(r.startswith('E') for r in ranges), \
+        'each line keeps the date of its own reading'
+
+
+# -- how it is asked for --------------------------------------------------
+
+def test_it_is_offered_only_once_the_rows_are_split_into_lines():
+    linked = page.linked(page.starting('risers', 'x'), 'assessments')
+    each = {o.value: o for o in rules.reduce_options(linked, 'assessments')}
+    assert not each[EACH_LINE].enabled
+    assert 'Split the rows into lines first' in each[EACH_LINE].why
+    split = page.split(linked, 'anomalies')
+    each = {o.value: o for o in rules.reduce_options(split, 'assessments')}
+    assert each[EACH_LINE].enabled
+
+
+def test_it_needs_to_be_told_what_counts_on_a_line():
+    from dataclasses import replace
+    report = page.reduced(page.split(page.linked(
+        page.starting('risers', 'x'), 'assessments'), 'anomalies'),
+        'assessments', EACH_LINE)
+    assert not rules.run_blockers(report, 1)
+    bare = replace(report, expand=replace(report.expand, where=()))
+    assert any('which lines count' in b for b in rules.run_blockers(bare, 1))
+
+
+def test_removing_the_split_keeps_the_assessment_as_the_plain_latest():
+    report = page.split(page.reduced(page.split(page.linked(
+        page.starting('risers', 'x'), 'assessments'), 'anomalies'),
+        'assessments', EACH_LINE), '')
+    tidy = rules.tidied(report)
+    assert tidy.link('assessments').reduce == 'latest'
+
+
+def test_it_reads_as_the_question_was_asked():
+    assert wording.sentence(REPORT) == (
+        "One row per riser, with each line's latest assessment where the "
+        "status is Confirmed, split by line with a remaining life.")
+
+
+def test_the_reads_are_said_before_the_run():
+    said = gather.estimate(REPORT, FIELDS, rigs=1)
+    assert f'up to {gather.MOST_PER_JOINT} assessments a joint' in said
+
+
+def test_the_built_in_remaining_life_report_asks_it_this_way():
+    built = next(r for r in saved.BUILT_IN
+                 if r.name == 'Remaining life by line')
+    assert built.link('assessments').reduce == EACH_LINE
+    assert not rules.run_blockers(built, 1)

@@ -167,10 +167,24 @@ def reduce_all(records: Sequence, by: str = '') -> List:
     return dated + undated
 
 
+def reduce_newest_first(records: Sequence, by: str) -> List:
+    """Every one carrying the date, newest first."""
+    return [r for _, r in reversed(_dated(records, by))]
+
+
+#: For each line, the newest record in which that line has what the split
+#: asks for. The answer to "the latest remaining life per joint per line":
+#: the latest assessment is often an annual one with no remaining life on
+#: it, and the one before -- the major -- is the one with the figure.
+#: Merit does not reliably say which assessments were for a major, so the
+#: report does not ask that; it asks for the reading itself, line by line.
+EACH_LINE = 'latest_each'
+
 REDUCERS: Dict[str, Callable[..., List]] = {
     'latest': reduce_latest,
     'first': reduce_first,
     'all': reduce_all,
+    EACH_LINE: reduce_newest_first,
     # `exists` and `count` attach nothing and are read off the column
     # instead; see Row.matched and Row.matches.
     'exists': lambda records, by='': [],
@@ -180,7 +194,7 @@ REDUCERS: Dict[str, Callable[..., List]] = {
 #: The reducers that hand a record to the row. The other two only count, so
 #: nothing downstream -- a column off the record, a split over its lines --
 #: has anything to read.
-KEEPS_RECORD = ('latest', 'first', 'all')
+KEEPS_RECORD = ('latest', 'first', 'all', EACH_LINE)
 
 
 # ------------------------------------------------------------- the narrowing
@@ -372,9 +386,21 @@ class Expand:
             return 'spine'
         return f'link.{carrier}'
 
+    def keeps(self, part) -> bool:
+        return all(rule.holds(part) for rule in self.where)
+
     def narrowed(self, parts: Sequence) -> List:
-        kept = [p for p in parts
-                if all(rule.holds(p) for rule in self.where)]
+        return self.ordered([p for p in parts if self.keeps(p)])
+
+    def name_of(self, part) -> str:
+        """Which part this is -- the line's name -- for telling them apart."""
+        said = _get(self.order_on or 'part')(part)
+        if said in (None, ''):
+            return f'#{id(part)}'
+        return str(said).strip().casefold()
+
+    def ordered(self, kept: Sequence) -> List:
+        kept = list(kept)
         if not self.order or not self.order_on:
             return kept
         reader = _get(self.order_on)
@@ -441,6 +467,9 @@ class Row:
     #: and `exists` columns read this, and it is what a coverage grid
     #: counts.
     matches: Dict[str, int] = field(default_factory=dict)
+    #: For a link reduced to each line's latest: every record it matched,
+    #: newest first, for the split to choose a record per line from.
+    history: Dict[str, List] = field(default_factory=dict)
 
     def matched(self, source: str) -> bool:
         return self.matches.get(source, 0) > 0
@@ -497,11 +526,14 @@ def pick(report: Report, spine: Sequence,
                      if link.multiplies and kept.get(link.source)), None)
         single = {source: (records[0] if records else None)
                   for source, records in kept.items() if source != many}
+        history = {link.source: kept.get(link.source, [])
+                   for link in report.links if link.reduce == EACH_LINE}
         for record in (kept[many] if many else [None]):
             held = dict(single)
             if many:
                 held[many] = record
-            rows.append(Row(spine=one, linked=held, matches=dict(matches)))
+            rows.append(Row(spine=one, linked=held, matches=dict(matches),
+                            history=dict(history)))
     return rows
 
 
@@ -517,7 +549,12 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
         return list(rows)
     out: List[Row] = []
     by = report.expand.carried_by(report)
+    source = by[len('link.'):] if by.startswith('link.') else ''
+    link = report.link(source) if source else None
     for row in rows:
+        if link is not None and link.reduce == EACH_LINE:
+            out += _each_line(report.expand, row, source)
+            continue
         parts = report.expand.narrowed(
             _get(report.expand.over)(row.of(by)) or [])
         if not parts:
@@ -526,6 +563,32 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
         out += [Row(spine=row.spine, linked=row.linked, part=part,
                     matches=row.matches) for part in parts]
     return out
+
+
+def _each_line(expand: Expand, row: Row, source: str) -> List[Row]:
+    """
+    A row per line, each carrying the newest record in which that line
+    passes the split's conditions -- so a line blank on the latest
+    assessment is read from the one before, and a line updated since the
+    major is read from the update.
+
+    A joint none of whose records has a line worth a row stays one row,
+    carrying its newest record, so the joint still shows.
+    """
+    chosen: Dict[str, Tuple[Any, Any]] = {}
+    for record in row.history.get(source, []):
+        for part in _get(expand.over)(record) or []:
+            name = expand.name_of(part)
+            if name not in chosen and expand.keeps(part):
+                chosen[name] = (record, part)
+    if not chosen:
+        return [row]
+    by_part = {id(part): record for record, part in chosen.values()}
+    parts = expand.ordered([part for _, part in chosen.values()])
+    return [Row(spine=row.spine, linked={**row.linked,
+                                         source: by_part[id(part)]},
+                part=part, matches=row.matches, history=row.history)
+            for part in parts]
 
 
 def build(report: Report, spine: Sequence,

@@ -206,7 +206,22 @@ def link_problem(report: Report, link) -> str:
         return 'Daily readings are not connected here yet.'
     if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
         return 'Merit holds one current certificate against a joint.'
+    if link.reduce == reporting.EACH_LINE:
+        return _why_not_each_line(report)
     return _multiplied_by(report, link.source) if link.multiplies else ''
+
+
+def _why_not_each_line(report: Report) -> str:
+    """Why "each line's latest" cannot be had here, or ''."""
+    over = report.expand.over if report.expand else ''
+    if over not in ('anomalies', 'recorded_anomalies'):
+        return ("Split the rows into lines first: this picks an assessment "
+                "for each line.")
+    if not report.expand.where:
+        return ('Say which lines count, under "keeping" -- for remaining '
+                'life, "Remaining Life is not blank". Without it the newest '
+                'assessment always counts, blank or not.')
+    return ''
 
 
 # ------------------------------------------------------------ which of them
@@ -281,8 +296,17 @@ def reduce_options(report: Report, source: str = 'assessments'
             every = _off(every, why)
     found = [o for o in FIELDS.values() if o.source == source and o.counts]
     named = {o.counts: o.title for o in found}
-    options = [
-        latest, first, every,
+    options = [latest]
+    if source == 'assessments':
+        each = Option(
+            reporting.EACH_LINE, "each line's latest",
+            hint="For each line, the newest assessment that has it -- a "
+                 "line blank on the latest is read from the one before. "
+                 "Up to 6 assessments a joint, newest first.")
+        why = _why_not_each_line(report)
+        options.append(_off(each, why) if why else each)
+    options += [
+        first, every,
         Option('exists', 'whether there is any',
                hint=f'Yes or no, in a {named.get("exists", "Found")} column. '
                     f'Keeps no {thing} to show or split.'),
@@ -814,6 +838,10 @@ def tidied(report: Report) -> Report:
 
     links = []
     for link in report.links:
+        if link.reduce == reporting.EACH_LINE and link_problem(report, link):
+            # Without its split it is still a linked assessment; keep the
+            # link as the plain latest rather than losing its conditions.
+            link = replace(link, reduce='latest')
         if link_problem(report, link):
             continue
         links.append(replace(link, where=kept(on_link(link.source),
