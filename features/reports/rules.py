@@ -1,0 +1,695 @@
+"""
+What each choice in the builder allows, given the choices before it.
+
+A report is built a step at a time -- what a row is, what hangs off it,
+which of those, how a row splits, which columns -- and every step narrows
+what the next can be. Lines are on an assessment, so "split into each line"
+means nothing on a riser with inspections attached. "Whether there is any"
+keeps no record, so there is nothing to split and no assessor to show. An
+inspection type is MAJOR, ANNUAL or ADHOC and nothing else.
+
+The first builder hid what did not fit. A hidden option is one nobody can
+ask about: somebody looking for the split, not finding it, and not knowing
+it needs an assessment attached first, has learned nothing. So here every
+option is returned, and the ones that do not fit come back disabled with
+the reason in a sentence -- which the page shows beside the greyed-out
+option rather than leaving the person to guess.
+
+The other direction matters as much. A change upstream can make something
+already chosen stop meaning anything -- attach inspections instead of
+assessments and the Assessor column has nowhere to come from. That column
+is not silently dropped: `column_problems` and `condition_problems` flag
+it, `run_blockers` will not let the report run with it, and the page says
+which and why.
+
+Everything enumerable comes from Merit's catalogues (domain/catalogs.json)
+or, for the lines of a riser, from the list the domain already keeps.
+Nothing a person picks from is typed in.
+
+No drawing here and no network: these are the builder's decisions, and
+they are tested without a browser.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from domain import catalog, reporting
+from domain.report_fields import FIELDS, SOURCE_TITLES, by_path, of_source
+from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
+                              Field, Narrow, Report)
+from features.reports import gather
+
+
+@dataclass(frozen=True)
+class Option:
+    """One thing that can be chosen, and whether it can be now."""
+
+    value: str
+    label: str
+    enabled: bool = True
+    #: Why not, in a sentence, when it cannot be.
+    why: str = ''
+    #: What choosing it gives, said under the label.
+    hint: str = ''
+
+
+def _off(option: Option, why: str) -> Option:
+    return Option(option.value, option.label, False, why, option.hint)
+
+
+# ------------------------------------------------------------- what a row is
+
+SPINES: Tuple[Option, ...] = (
+    Option('risers', 'riser',
+           hint='Every joint on the rigs, including ones with nothing '
+                'attached — the gaps are what you are looking for'),
+    Option('assessments', 'assessment',
+           hint='Every assessment made on the rigs. A joint assessed twice '
+                'is two rows'),
+    Option('inspections', 'inspection',
+           hint='Every inspection recorded: when, what type, by whom'),
+    Option('operations', 'well',
+           hint='Every well the rigs drilled, latched to unlatched'),
+)
+
+#: For the start screen: what each kind of row is good for.
+EXAMPLES = {
+    'risers': 'Which joints have not had a major inspection this year',
+    'assessments': 'Every major assessment in 2026, with its assessor',
+    'inspections': 'Every pending inspection, oldest first',
+    'operations': 'Days on each well, and the water depth',
+}
+
+ROW_WORD = {'risers': 'riser', 'assessments': 'assessment',
+            'inspections': 'inspection', 'operations': 'well'}
+
+
+def spine_options() -> List[Option]:
+    return list(SPINES)
+
+
+# ------------------------------------------------------ what hangs off it
+
+_LINKS = (
+    Option('assessments', 'assessment',
+           hint='What was decided about the joint, and when'),
+    Option('inspections', 'inspection',
+           hint='The record of a visit: when, what type, by whom'),
+    Option('daily_reports', 'daily reading',
+           hint='Weather, currents and riser angle, a row a day'),
+)
+
+
+def link_options(report: Report) -> List[Option]:
+    """
+    What can be hung off this report's rows.
+
+    A riser can carry its assessments or its inspections. An assessment or
+    an inspection is already about one riser -- that riser's columns are
+    offered directly -- so nothing hangs off it. A well's daily readings
+    exist in Merit but are read one well at a time, and nothing here reads
+    them for a whole rig yet.
+    """
+    out = []
+    for option in _LINKS:
+        if option.value == 'daily_reports':
+            if report.spine != 'operations':
+                continue
+            out.append(_off(option, 'Daily readings are read one well at a '
+                                    'time in Merit, and are not connected '
+                                    'here yet.'))
+            continue
+        if report.spine == 'risers':
+            out.append(option)
+        elif report.spine == 'operations':
+            out.append(_off(option, 'A well is not about one joint. Start a '
+                                    'riser report to see assessments.'))
+        else:
+            row = ROW_WORD.get(report.spine, report.spine)
+            out.append(_off(option, f'Each {row} is already about one riser, '
+                                    f'and its riser\'s columns can be added '
+                                    f'directly.'))
+    return out
+
+
+def can_link(report: Report) -> bool:
+    return any(o.enabled for o in link_options(report))
+
+
+def link_problem(report: Report) -> str:
+    """Why what is attached no longer fits, or '' when it does."""
+    if not report.attach:
+        return ''
+    for option in link_options(report):
+        if option.value == report.attach.source:
+            return option.why
+    return 'Nothing can be attached to these rows.'
+
+
+# ------------------------------------------------------------ which of them
+
+def reduce_options(report: Report) -> List[Option]:
+    """How many of the attached records a row keeps, and what that gives."""
+    source = report.attach.source if report.attach else 'assessments'
+    thing = {'assessments': 'assessment', 'inspections': 'inspection'}.get(
+        source, 'record')
+    row = ROW_WORD.get(report.spine, report.spine)
+    by = {'assessments': 'assessed date', 'inspections': 'inspection date'}\
+        .get(source, 'date')
+    return [
+        Option('latest', 'the latest',
+               hint=f'The newest {thing} by {by}. One row a {row}.'),
+        Option('first', 'the first',
+               hint=f'The oldest {thing} by {by}. One row a {row}.'),
+        Option('all', 'every',
+               hint=f'A row for each {thing}: a {row} with three gives three '
+                    f'rows.'),
+        Option('exists', 'whether there is any',
+               hint=f'Yes or no, in a Found column. Keeps no {thing} to '
+                    f'show or split.'),
+        Option('count', 'how many',
+               hint=f'A number, in a How Many column. Keeps no {thing} to '
+                    f'show or split.'),
+    ]
+
+
+# --------------------------------------------------------- how a row splits
+
+_SPLITS = (
+    Option('anomalies', 'each line',
+           hint='Up to six rows a joint, main tube first: '
+                'Main Tube, Choke Line, Kill Line, Mud Boost and the '
+                'hydraulic lines. Lines with no remaining life are left out'),
+    Option('recorded_anomalies', 'each line with an anomaly',
+           hint='Only the lines something was found on'),
+    Option('welds', 'each weld',
+           hint='Three rows a joint: welds A, B and C'),
+    Option('daily_reports', 'each day',
+           hint='A row for every day on the well'),
+)
+
+
+def _why_no_lines(report: Report) -> str:
+    """Why this report holds no assessment to split, or ''."""
+    if gather._holder(report):
+        return ''
+    if report.spine == 'inspections':
+        return 'Lines and welds are recorded on an assessment, not an ' \
+               'inspection. Start from assessments instead.'
+    if report.spine != 'risers':
+        return 'Lines and welds are on an assessment.'
+    if not report.attach:
+        return 'Lines and welds are on an assessment. Attach one first.'
+    if report.attach.source != 'assessments':
+        return 'Lines and welds are recorded on an assessment, not an ' \
+               'inspection. Attach an assessment instead.'
+    said = {'exists': 'whether there is any', 'count': 'how many'}.get(
+        report.attach.reduce, report.attach.reduce)
+    return (f'"{said}" keeps no assessment to split. Choose the latest, '
+            f'the first or every.')
+
+
+def split_options(report: Report) -> List[Option]:
+    out = []
+    for option in _SPLITS:
+        if option.value == 'daily_reports':
+            if report.spine == 'operations':
+                out.append(_off(option, 'Daily readings are not connected '
+                                        'here yet.'))
+            continue
+        if report.spine == 'operations':
+            continue
+        why = _why_no_lines(report)
+        out.append(_off(option, why) if why else option)
+    return out
+
+
+def can_split(report: Report) -> bool:
+    return any(o.enabled for o in split_options(report))
+
+
+def split_problem(report: Report) -> str:
+    """Why the chosen split no longer means anything, or ''."""
+    if not report.expand:
+        return ''
+    for option in split_options(report):
+        if option.value == report.expand.over:
+            return option.why
+    return 'These rows have nothing to split.'
+
+
+# ----------------------------------------------------------------- columns
+
+def _unreached(report: Report, source: str) -> str:
+    """Why fields from `source` cannot fill a column of this report."""
+    what = SOURCE_TITLES.get(source, source).lower()
+    row = ROW_WORD.get(report.spine, report.spine)
+    if source == 'days':
+        return 'Daily readings are not connected here yet.'
+    if source == 'match':
+        return 'Counts what is attached, and nothing is.'
+    if source in ('lines', 'welds'):
+        return _why_no_lines(report) or \
+            f'Split into each {what} first: a column per {what} needs a ' \
+            f'row per {what}.'
+    if report.attach and report.attach.source == source \
+            and not report.attach.keeps_record:
+        said = {'exists': 'whether there is any', 'count': 'how many'}.get(
+            report.attach.reduce, report.attach.reduce)
+        return f'"{said}" keeps no {what} to read this from.'
+    if source == 'operations':
+        return 'Wells are rows of their own. Start a report on wells.'
+    if report.spine == 'operations':
+        return f'A well is not about one {what}.'
+    if source in ('assessments', 'inspections') and report.spine == 'risers':
+        if report.attach and report.attach.source != source:
+            linked = SOURCE_TITLES.get(report.attach.source,
+                                       report.attach.source).lower()
+            return (f'This report links {linked}s, and a row carries one '
+                    f'kind of record. Change the link to show {what}s.')
+        return f'Attach {"an" if what[0] in "aeiou" else "a"} {what} first.'
+    return f'Each {row} is not about one {what}.'
+
+
+#: Which sources each kind of report shows in the column chooser, in order.
+#: The ones that cannot be reached are still shown, greyed, with the reason.
+_SHOWN = {
+    'risers': ('risers', 'assessments', 'inspections', 'lines', 'welds',
+               'match'),
+    'assessments': ('assessments', 'risers', 'lines', 'welds'),
+    'inspections': ('inspections', 'risers'),
+    'operations': ('operations', 'days'),
+}
+
+
+def field_state(report: Report, key: str) -> Option:
+    """Whether a column can be filled in this report, and what it costs."""
+    found = FIELDS.get(key)
+    if found is None:
+        return Option(key, key, False, 'No longer a field Merit Plus reads.')
+    hint = 'Slower: one read from Merit per assessment' if found.costly else ''
+    option = Option(key, found.title, hint=hint)
+    if found.source == 'days' or reporting.reach(report, found.source) is None:
+        return _off(option, _unreached(report, found.source))
+    # A part's column is reached through the split, so a split stranded by
+    # a change above it strands these with it, for the same reason.
+    if reporting.reach(report, found.source) == 'part' \
+            and split_problem(report):
+        return _off(option, split_problem(report))
+    return option
+
+
+@dataclass(frozen=True)
+class Group:
+    """A heading in the column chooser and the fields under it."""
+
+    source: str
+    title: str
+    fields: Tuple[Option, ...]
+    enabled: bool = True
+    why: str = ''
+
+
+def column_groups(report: Report) -> List[Group]:
+    """
+    The column chooser, grouped by where each field comes from.
+
+    A whole group that cannot be reached is shown once, greyed, with its
+    reason at the head -- twenty greyed fields each saying "attach an
+    assessment first" is noise, and one heading saying it is not.
+    """
+    out = []
+    for source in _SHOWN.get(report.spine, ()):
+        options = tuple(field_state(report, one.key)
+                        for one in _fields_of(source))
+        reached = any(o.enabled for o in options)
+        why = '' if reached else (options[0].why if options else '')
+        out.append(Group(source, SOURCE_TITLES.get(source, source), options,
+                         enabled=reached, why=why))
+    return out
+
+
+def _fields_of(source: str) -> List[Field]:
+    if source == 'match':
+        return [FIELDS['match.exists'], FIELDS['match.count']]
+    return of_source(source)
+
+
+def column_problems(report: Report) -> Dict[str, str]:
+    """The chosen columns that cannot be filled now, and why."""
+    out = {}
+    for key in report.columns:
+        state = field_state(report, key)
+        if not state.enabled:
+            out[key] = state.why
+    return out
+
+
+def source_of_column(report: Report, key: str) -> str:
+    found = FIELDS.get(key)
+    return found.source if found else ''
+
+
+# -------------------------------------------------------------- conditions
+
+#: Where a condition sits: on the rows themselves, on what is attached
+#: before it is reduced, or on the parts a row is split over.
+ON_ROWS, ON_ATTACHED, ON_PARTS = 'rows', 'attached', 'parts'
+
+
+@dataclass(frozen=True)
+class Choosable:
+    """A field a condition can be on, as the condition will name it."""
+
+    field: Field
+    #: The attribute path from the record the condition is checked against.
+    path: str
+    option: Option
+
+
+def condition_fields(report: Report, place: str) -> List[Choosable]:
+    """
+    What a condition in `place` can be on.
+
+    A costly field is shown and disabled on the rows and on what is
+    attached. Those conditions decide which records to keep, from the
+    search rows, before any detail is read -- a condition on Final
+    Condition there would see a blank on every record and keep none. On the
+    lines it is fine: they are narrowed after the details are in.
+    """
+    out: List[Choosable] = []
+
+    def add(field: Field, path: str, slow_matters: bool):
+        if not field.path:
+            return
+        option = Option(field.key, field.title)
+        if slow_matters and field.costly:
+            option = _off(option, 'Only on the detail, which is read after '
+                                  'the rows are chosen. Add it as a column '
+                                  'instead.')
+        out.append(Choosable(field, path, option))
+
+    if place == ON_ROWS:
+        for field in of_source(report.spine):
+            add(field, field.path, True)
+        if report.spine in reporting.HOLDS_RISER:
+            for field in of_source('risers'):
+                add(field, f'riser.{field.path}', True)
+    elif place == ON_ATTACHED and report.attach:
+        for field in of_source(report.attach.source):
+            add(field, field.path, True)
+    elif place == ON_PARTS and report.expand:
+        source = reporting.PART_SOURCE.get(report.expand.over, '')
+        stranded = split_problem(report)
+        for field in of_source(source):
+            add(field, field.path, False)
+            if stranded and out and out[-1].field is field:
+                out[-1] = Choosable(field, field.path,
+                                    _off(out[-1].option, stranded))
+    return out
+
+
+def field_for(report: Report, place: str, path: str) -> Optional[Field]:
+    """The field a condition already in the report is on."""
+    for one in condition_fields(report, place):
+        if one.path == path:
+            return one.field
+    return None
+
+
+def condition_problems(report: Report) -> Dict[Tuple[str, int], str]:
+    """
+    Conditions that no longer mean anything, keyed (place, position).
+
+    A condition on an assessment's status, left behind after switching to
+    inspections, would quietly match nothing -- or, because an inspection
+    has a status too, quietly match something else.
+    """
+    out = {}
+    places = ((ON_ROWS, report.where),
+              (ON_ATTACHED, report.attach.where if report.attach else ()),
+              (ON_PARTS, report.expand.where if report.expand else ()))
+    for place, items in places:
+        offered = {c.path: c for c in condition_fields(report, place)}
+        for at, rule in enumerate(items):
+            found = offered.get(rule.field)
+            if found is None:
+                out[(place, at)] = 'This condition is on something these ' \
+                                   'records do not have.'
+            elif not found.option.enabled:
+                out[(place, at)] = found.option.why
+    return out
+
+
+# ------------------------------------------- what a condition can say
+
+#: How a condition reads, by the kind of field it is on. The value is the
+#: word in the condition's middle button.
+OPERATORS = {
+    CHOICE: (('is', 'is'), ('is_not', 'is not'), ('empty', 'is blank'),
+             ('present', 'is not blank')),
+    DATE: (('this_year', 'is this year'), ('last', 'is in the last'),
+           ('year', 'is in the year'), ('between', 'is between'),
+           ('after', 'is on or after'), ('before', 'is on or before'),
+           ('empty', 'is blank'), ('present', 'is not blank')),
+    NUMBER: (('at_least', 'is at least'), ('at_most', 'is at most'),
+             ('between', 'is between'), ('empty', 'is blank'),
+             ('present', 'is not blank')),
+    TEXT: (('contains', 'contains'), ('is', 'is'), ('is_not', 'is not'),
+           ('empty', 'is blank'), ('present', 'is not blank')),
+    FLAG: (('yes', 'is yes'), ('no', 'is no')),
+}
+
+#: The spans "is in the last" offers, in days.
+SPANS = ((30, 'last 30 days'), (90, 'last 90 days'),
+         (182, 'last 6 months'), (365, 'last 12 months'),
+         (730, 'last 2 years'))
+
+
+def operator_options(field: Field) -> List[Option]:
+    return [Option(value, label)
+            for value, label in OPERATORS.get(field.kind, OPERATORS[TEXT])]
+
+
+def values_for(field: Field, report: Optional[Report] = None) -> List[Option]:
+    """
+    The values a CHOICE can take, from Merit's own list.
+
+    Labelled as a person writes them -- Major, Ad hoc -- and valued as Merit
+    spells them, so the condition compares against what Merit sends.
+
+    A riser's scrapped and not-in-programme states are only on the rows
+    when the report reads the whole fleet, so on a report that does not,
+    those two are offered disabled with the reason: picking one would find
+    nothing and look like an answer.
+    """
+    if field.choices:
+        names = list(field.choices)
+    elif field.catalog:
+        names = list(catalog.catalogs().get(field.catalog, {}).values())
+    else:
+        return []
+    out = []
+    seen = set()
+    for name in names:
+        if name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        option = Option(name, _label(field, name))
+        if report is not None and field.catalog == 'RiserStates' \
+                and field.source == 'risers' and report.spine == 'risers' \
+                and not report.whole_fleet \
+                and name.casefold() in GONE_STATES:
+            option = _off(option, 'Only on the rows when scrapped and '
+                                  'not-in-programme joints are included.')
+        out.append(option)
+    return out
+
+
+#: The riser states Merit's own search leaves out.
+GONE_STATES = ('scrapped', 'not in program')
+
+
+def _label(field: Field, name: str) -> str:
+    if field.catalog == 'Conditions':
+        return name
+    return reporting.pretty(name)
+
+
+def years(now: Optional[datetime] = None, back: int = 12) -> List[int]:
+    """The years a date condition offers, newest first."""
+    year = (now or datetime.now()).year
+    return list(range(year, year - back, -1))
+
+
+def rule_for(path: str, operator: str, *, values: Sequence[str] = (),
+             text: str = '', low: Optional[float] = None,
+             high: Optional[float] = None, year: Optional[int] = None,
+             days: Optional[int] = None,
+             start: Optional[datetime] = None,
+             end: Optional[datetime] = None) -> Narrow:
+    """
+    A condition from what the condition editor holds.
+
+    Raises ValueError with something to tell the person when what is held
+    does not make a condition -- no value ticked, a range the wrong way
+    round -- rather than making one that matches nothing.
+    """
+    if operator in ('is', 'is_not'):
+        picked = tuple(v for v in values if str(v).strip()) or \
+            ((text.strip(),) if text.strip() else ())
+        if not picked:
+            raise ValueError('Choose at least one value.')
+        return Narrow(path, among=picked, negate=operator == 'is_not')
+    if operator == 'empty':
+        return Narrow(path, present=False)
+    if operator == 'present':
+        return Narrow(path, present=True)
+    if operator == 'yes':
+        return Narrow(path, equals=True)
+    if operator == 'no':
+        return Narrow(path, equals=False)
+    if operator == 'contains':
+        if not text.strip():
+            raise ValueError('Type what it should contain.')
+        return Narrow(path, contains=text.strip())
+    if operator == 'at_least':
+        if low is None:
+            raise ValueError('Give a number.')
+        return Narrow(path, at_least=low)
+    if operator == 'at_most':
+        if high is None:
+            raise ValueError('Give a number.')
+        return Narrow(path, at_most=high)
+    if operator == 'between' and (low is not None or high is not None):
+        if low is None or high is None:
+            raise ValueError('Give both ends of the range.')
+        if low > high:
+            raise ValueError('The first number is bigger than the second.')
+        return Narrow(path, at_least=low, at_most=high)
+    if operator == 'this_year':
+        return Narrow(path, year=THIS_YEAR)
+    if operator == 'year':
+        if not year:
+            raise ValueError('Choose a year.')
+        return Narrow(path, year=int(year))
+    if operator == 'last':
+        if not days:
+            raise ValueError('Choose how far back.')
+        return Narrow(path, within_days=int(days))
+    if operator in ('between', 'after', 'before'):
+        if operator in ('between', 'after') and start is None:
+            raise ValueError('Choose a date.')
+        if operator in ('between', 'before') and end is None:
+            raise ValueError('Choose a date.')
+        if start and end and start > end:
+            raise ValueError('The first date is after the second.')
+        # "On or before 3 March" includes all of 3 March.
+        until = end.replace(hour=23, minute=59, second=59) if end else None
+        return Narrow(path, after=start if operator != 'before' else None,
+                      before=until if operator != 'after' else None)
+    raise ValueError(f'Nothing reads {operator!r}.')
+
+
+def operator_of(rule: Narrow, field: Optional[Field] = None) -> str:
+    """Which operator an existing condition was made with."""
+    if rule.present is False:
+        return 'empty'
+    if rule.present is True:
+        return 'present'
+    if rule.equals is True:
+        return 'yes'
+    if rule.equals is False:
+        return 'no'
+    if rule.among is not None or rule.equals is not None:
+        return 'is_not' if rule.negate else 'is'
+    if rule.contains is not None:
+        return 'contains'
+    if rule.year is not None:
+        return 'this_year' if rule.year == THIS_YEAR else 'year'
+    if rule.within_days is not None:
+        return 'last'
+    if rule.at_least is not None and rule.at_most is not None:
+        return 'between'
+    if rule.at_least is not None:
+        return 'at_least'
+    if rule.at_most is not None:
+        return 'at_most'
+    if rule.after is not None and rule.before is not None:
+        return 'between'
+    if rule.after is not None:
+        return 'after'
+    if rule.before is not None:
+        return 'before'
+    return 'present'
+
+
+# -------------------------------------------------------------- the run
+
+def run_blockers(report: Report, rig_count: int) -> List[str]:
+    """
+    Everything that stops this report running, each as a sentence.
+
+    Listed rather than one disabled button, so somebody looking at a Run
+    they cannot press is told what to do about it.
+    """
+    out = []
+    if not rig_count:
+        out.append('Choose at least one rig.')
+    if not report.columns:
+        out.append('Add at least one column.')
+    why = link_problem(report)
+    if why:
+        out.append(why)
+    why = split_problem(report)
+    if why:
+        out.append(f'The split: {why}')
+    bad = column_problems(report)
+    if bad:
+        named = ', '.join(FIELDS[k].title if k in FIELDS else k for k in bad)
+        many = len(bad)
+        out.append(f'{many} column{"" if many == 1 else "s"} cannot be '
+                   f'filled: {named}.')
+    conditions = condition_problems(report)
+    if conditions:
+        many = len(conditions)
+        out.append(f'{many} condition{"" if many == 1 else "s"} no longer '
+                   f'appl{"ies" if many == 1 else "y"}.')
+    return out
+
+
+def tidied(report: Report) -> Report:
+    """
+    The report with everything that cannot be filled taken out.
+
+    Offered as one button beside the list of problems, for after a big
+    change -- switching what a row is leaves most columns stranded, and
+    removing them one by one is a chore nobody needs.
+    """
+    from dataclasses import replace
+    bad_columns = column_problems(report)
+    bad_conditions = condition_problems(report)
+
+    def kept(place, items):
+        return tuple(r for at, r in enumerate(items)
+                     if (place, at) not in bad_conditions)
+
+    attach = report.attach
+    if attach and link_problem(report):
+        attach = None
+    elif attach:
+        attach = replace(attach, where=kept(ON_ATTACHED, attach.where))
+    made = replace(report, attach=attach,
+                   where=kept(ON_ROWS, report.where),
+                   columns=tuple(k for k in report.columns
+                                 if k not in bad_columns))
+    if made.expand:
+        if split_problem(made):
+            made = replace(made, expand=None)
+        else:
+            made = replace(made, expand=replace(
+                made.expand, where=kept(ON_PARTS, made.expand.where)))
+    if made != report:
+        return tidied(made)
+    return made

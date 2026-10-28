@@ -5,20 +5,24 @@ A definition is six fields and a tuple of filters, and shown as six fields
 and a tuple of filters it is a database form -- the kind somebody fills in
 once, gets a wrong answer from, and never opens again. Read back as
 
-    One row per riser, with the latest assessment where the status is
-    Confirmed, split by line.
+    One row per riser, with the latest assessment where the assessment
+    status is Confirmed, split by line with a remaining life.
 
 it is checkable by somebody who has never seen the builder. That is the
 whole of the design: the builder writes this sentence a phrase at a time,
 and the sentence is on screen the entire while.
 
-The same words appear in the builder's dropdowns, so choosing "the latest"
-and reading "the latest" back are plainly the same act.
+The same words appear in the builder's menus, so choosing "the latest" and
+reading "the latest" back are plainly the same act. Merit's values are
+written as a person writes them -- Major, Ad hoc, Confirmed -- not as the
+catalogue shouts them.
 """
 
-from typing import Dict, List, Optional, Sequence
+import re
+from typing import List, Sequence
 
-from domain.reporting import Attach, Expand, Narrow, Report
+from domain.report_fields import by_path
+from domain.reporting import PART_SOURCE, Narrow, Report, pretty
 
 #: What one row is, in words. The key is the collection's name.
 ONE_ROW = {
@@ -32,11 +36,11 @@ ONE_ROW = {
 ATTACHED = {
     'assessments': 'assessment',
     'inspections': 'inspection',
-    'daily_reports': 'daily report',
+    'daily_reports': 'daily reading',
 }
 
 #: How a reduce reads. Written as the phrase it occupies in the sentence,
-#: so the dropdown and the sentence cannot drift apart.
+#: so the menu and the sentence cannot drift apart.
 REDUCED = {
     'latest': 'the latest',
     'first': 'the first',
@@ -54,51 +58,133 @@ SPLIT = {
     'daily_reports': 'day',
 }
 
-#: Field names as a sentence says them, where the attribute is not already
+#: Field names as a sentence says them, where the field's own title is not
 #: the word somebody would use.
 PLAINLY = {
     'status_name': 'status',
     'present_riser_status_name': 'final condition',
-    'riser_state_name': 'state',
     'assessed_date': 'assessed date',
     'inspection_type': 'inspection type',
     'remaining_life': 'remaining life',
     'created_by': 'inspector',
     'date': 'date',
     'type': 'type',
+    'part': 'line',
 }
 
 
-def plainly(field: str) -> str:
-    return PLAINLY.get(field, field.replace('_', ' '))
+def plainly(field: str, source: str = '') -> str:
+    """
+    A condition's field as the sentence says it.
+
+    Looked up from the field's own title where it can be -- the title is
+    what the column chooser and the condition editor show, so the sentence
+    names it the same way -- with any unit in brackets left off: "the
+    remaining life is at least 5", not "the remaining life (yrs)".
+    """
+    if field in PLAINLY:
+        return PLAINLY[field]
+    found = None
+    if source:
+        found = by_path(source, field)
+        if found is None and field.startswith('riser.'):
+            found = by_path('risers', field[len('riser.'):])
+    if found is not None:
+        return re.sub(r'\s*\(.*?\)', '', found.title).lower()
+    return field.split('.')[-1].replace('_', ' ')
 
 
-def a_rule(rule: Narrow) -> str:
-    """One filter, as a clause."""
-    field = plainly(rule.field)
-    if rule.year is not None:
-        return f'the {field} is this year' if rule.year == 0 \
-            else f'the {field} is in {rule.year}'
-    if rule.present is True:
-        return f'it has a {field}'
-    if rule.present is False:
-        return f'it has no {field}'
+def _values(items) -> str:
+    said = [pretty(v) if isinstance(v, str) else str(v) for v in items]
+    if len(said) <= 1:
+        return said[0] if said else ''
+    return ', '.join(said[:-1]) + ' or ' + said[-1]
+
+
+def _number(value: float) -> str:
+    return f'{value:g}'
+
+
+def span(days: int) -> str:
+    named = {30: 'the last 30 days', 90: 'the last 90 days',
+             182: 'the last 6 months', 365: 'the last 12 months',
+             730: 'the last 2 years'}
+    return named.get(days, f'the last {days} days')
+
+
+def value_of(rule: Narrow) -> str:
+    """The part of a condition after its field and operator, as shown."""
+    if rule.present is not None:
+        return ''
+    if rule.equals is True or rule.equals is False:
+        return ''
     if rule.among:
-        return f'the {field} is one of ' + ', '.join(str(o) for o in rule.among)
+        return _values(rule.among)
     if rule.equals is not None:
-        return f'the {field} is {rule.equals}'
+        return _values([rule.equals])
+    if rule.contains is not None:
+        return f'"{rule.contains}"'
+    if rule.at_least is not None and rule.at_most is not None:
+        return f'{_number(rule.at_least)} and {_number(rule.at_most)}'
+    if rule.at_least is not None:
+        return _number(rule.at_least)
+    if rule.at_most is not None:
+        return _number(rule.at_most)
+    if rule.year is not None:
+        return '' if rule.year == 0 else str(rule.year)
+    if rule.within_days is not None:
+        return span(rule.within_days)[len('the last '):]
     if rule.after and rule.before:
-        return (f'the {field} is between {rule.after:%d %b %Y} and '
+        return f'{rule.after:%d %b %Y} and {rule.before:%d %b %Y}'
+    if rule.after:
+        return f'{rule.after:%d %b %Y}'
+    if rule.before:
+        return f'{rule.before:%d %b %Y}'
+    return ''
+
+
+def a_rule(rule: Narrow, source: str = '') -> str:
+    """One filter, as a clause."""
+    field = plainly(rule.field, source)
+    no = 'not ' if rule.negate else ''
+    if rule.present is True:
+        return f'it has no {field}' if rule.negate else f'it has a {field}'
+    if rule.present is False:
+        return f'it has a {field}' if rule.negate else f'it has no {field}'
+    if rule.equals is True or rule.equals is False:
+        yes = rule.equals != rule.negate
+        return f'the {field} is {"yes" if yes else "no"}'
+    if rule.among:
+        return f'the {field} is {no}{_values(rule.among)}'
+    if rule.equals is not None:
+        return f'the {field} is {no}{_values([rule.equals])}'
+    if rule.contains is not None:
+        verb = 'does not contain' if rule.negate else 'contains'
+        return f'the {field} {verb} "{rule.contains}"'
+    if rule.at_least is not None and rule.at_most is not None:
+        return (f'the {field} is {no}between {_number(rule.at_least)} and '
+                f'{_number(rule.at_most)}')
+    if rule.at_least is not None:
+        return f'the {field} is {no}at least {_number(rule.at_least)}'
+    if rule.at_most is not None:
+        return f'the {field} is {no}at most {_number(rule.at_most)}'
+    if rule.year is not None:
+        return f'the {field} is {no}this year' if rule.year == 0 \
+            else f'the {field} is {no}in {rule.year}'
+    if rule.within_days is not None:
+        return f'the {field} is {no}in {span(rule.within_days)}'
+    if rule.after and rule.before:
+        return (f'the {field} is {no}between {rule.after:%d %b %Y} and '
                 f'{rule.before:%d %b %Y}')
     if rule.after:
-        return f'the {field} is after {rule.after:%d %b %Y}'
+        return f'the {field} is {no}on or after {rule.after:%d %b %Y}'
     if rule.before:
-        return f'the {field} is before {rule.before:%d %b %Y}'
+        return f'the {field} is {no}on or before {rule.before:%d %b %Y}'
     return f'the {field} is anything'
 
 
-def rules(items: Sequence[Narrow]) -> str:
-    said = [a_rule(one) for one in items]
+def rules(items: Sequence[Narrow], source: str = '') -> str:
+    said = [a_rule(one, source) for one in items]
     if not said:
         return ''
     if len(said) == 1:
@@ -106,7 +192,7 @@ def rules(items: Sequence[Narrow]) -> str:
     return ', '.join(said[:-1]) + ' and ' + said[-1]
 
 
-def a_kept_part(rule: Narrow) -> str:
+def a_kept_part(rule: Narrow, source: str = '') -> str:
     """
     One filter on an expansion, which sits in a different part of the
     sentence and so wants different words.
@@ -114,21 +200,24 @@ def a_kept_part(rule: Narrow) -> str:
     "split by line that it has a remaining life" is what the clause form
     gives; "split by line with a remaining life" is what somebody says.
     """
-    field = plainly(rule.field)
-    if rule.present is True:
+    field = plainly(rule.field, source)
+    if rule.present is True and not rule.negate:
         return f'with a {field}'
-    if rule.present is False:
+    if rule.present is False and not rule.negate:
         return f'with no {field}'
-    if rule.equals is not None:
-        return f'whose {field} is {rule.equals}'
-    return a_rule(rule)
+    clause = a_rule(rule, source)
+    return 'whose ' + clause[4:] if clause.startswith('the ') else clause
 
 
-def kept(items: Sequence[Narrow]) -> str:
-    said = [a_kept_part(one) for one in items]
+def kept(items: Sequence[Narrow], source: str = '') -> str:
+    said = [a_kept_part(one, source) for one in items]
     if len(said) <= 1:
         return said[0] if said else ''
     return ', '.join(said[:-1]) + ' and ' + said[-1]
+
+
+def part_source(report: Report) -> str:
+    return PART_SOURCE.get(report.expand.over, '') if report.expand else ''
 
 
 def sentence(report: Report) -> str:
@@ -136,21 +225,25 @@ def sentence(report: Report) -> str:
     row = ONE_ROW.get(report.spine, report.spine)
     said = f'One row per {row}'
 
+    if report.whole_fleet and report.spine == 'risers':
+        said += ', scrapped and not-in-programme joints included'
+
     if report.where:
-        said += f' where {rules(report.where)}'
+        said += f' where {rules(report.where, report.spine)}'
 
     if report.attach:
         what = ATTACHED.get(report.attach.source, report.attach.source)
         how = REDUCED.get(report.attach.reduce, report.attach.reduce)
         said += f', with {how} {what}'
         if report.attach.where:
-            said += f' where {rules(report.attach.where)}'
+            said += (f' where '
+                     f'{rules(report.attach.where, report.attach.source)}')
 
     if report.expand:
         piece = SPLIT.get(report.expand.over, report.expand.over)
         said += f', split by {piece}'
         if report.expand.where:
-            said += f' {kept(report.expand.where)}'
+            said += f' {kept(report.expand.where, part_source(report))}'
 
     if report.attach and not report.keep_all:
         said += ', leaving out the ones with none'
@@ -178,18 +271,19 @@ def reads_as(report: Report, titles: Sequence[str]) -> List[str]:
     """
     out = [f'One row per {ONE_ROW.get(report.spine, report.spine)}']
     if report.where:
-        out.append(f'where {rules(report.where)}')
+        out.append(f'where {rules(report.where, report.spine)}')
     if report.attach:
         what = ATTACHED.get(report.attach.source, report.attach.source)
         how = REDUCED.get(report.attach.reduce, report.attach.reduce)
         clause = f'with {how} {what}'
         if report.attach.where:
-            clause += f' where {rules(report.attach.where)}'
+            clause += (f' where '
+                       f'{rules(report.attach.where, report.attach.source)}')
         out.append(clause)
     if report.expand:
         piece = SPLIT.get(report.expand.over, report.expand.over)
         out.append(f'split by {piece}'
-                   + (f' {kept(report.expand.where)}'
+                   + (f' {kept(report.expand.where, part_source(report))}'
                       if report.expand.where else ''))
     out.append('showing ' + ', '.join(titles) if titles
                else 'showing nothing yet')

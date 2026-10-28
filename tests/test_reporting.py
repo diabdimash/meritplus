@@ -91,7 +91,7 @@ def test_a_joint_with_nothing_attached_is_still_a_row():
     point of them: a joint with no confirmed assessment is the row somebody
     opened the report to find. Dropping it turns the answer upside down.
     """
-    report = Report(name='latest', spine='risers', columns=('spine.joint_number',),
+    report = Report(name='latest', spine='risers', columns=('risers.joint_number',),
                     attach=Attach('assessments', on='riser_id',
                                   reduce='latest', by='assessed_date'))
     held = group([Assessment('a-1', 'r-1', JAN)], on='riser_id')
@@ -104,7 +104,7 @@ def test_a_joint_with_nothing_attached_is_still_a_row():
 
 
 def test_a_report_can_be_told_to_drop_them_instead():
-    report = Report(name='x', spine='risers', columns=('spine.joint_number',),
+    report = Report(name='x', spine='risers', columns=('risers.joint_number',),
                     keep_all=False,
                     attach=Attach('assessments', on='riser_id',
                                   reduce='latest', by='assessed_date'))
@@ -120,7 +120,7 @@ INSPECTED_THIS_YEAR = Report(
     attach=Attach('inspections', on='riser.id',
                   where=(Narrow('date', year=2026),),
                   reduce='exists', by='date'),
-    columns=('spine.joint_number', 'spine.serial_number', 'match.exists',
+    columns=('risers.joint_number', 'risers.serial_number', 'match.exists',
              'match.count'),
 )
 
@@ -152,7 +152,7 @@ def test_major_inspection_this_year():
                       where=(Narrow('type', equals='Major'),
                              Narrow('date', year=2026)),
                       reduce='exists', by='date'),
-        columns=('spine.joint_number', 'match.exists'))
+        columns=('risers.joint_number', 'match.exists'))
     held = group([Inspection('i-1', A, JAN, type='Major'),
                   Inspection('i-2', B, JUL, type='Annual'),
                   Inspection('i-3', C, LAST_YEAR, type='Major')], 'riser.id')
@@ -183,8 +183,8 @@ LATEST_CONFIRMED = Report(
     attach=Attach('assessments', on='riser_id',
                   where=(Narrow('status_name', equals='Confirmed'),),
                   reduce='latest', by='assessed_date'),
-    columns=('spine.joint_number', 'attached.assessed_date',
-             'attached.present_riser_status_name'),
+    columns=('risers.joint_number', 'assessments.assessed_date',
+             'assessments.present_riser_status_name'),
 )
 
 
@@ -197,7 +197,8 @@ def test_the_latest_confirmed_assessment_wins():
     out = cells(LATEST_CONFIRMED, build(LATEST_CONFIRMED, FLEET, held), FIELDS)
 
     assert out[0]['Assessed Date'] == JUL
-    assert out[0]['Final Condition'] == 'SEVERE', 'the newer one'
+    # Merit's SEVERE, written as a person writes it.
+    assert out[0]['Final Condition'] == 'Severe', 'the newer one'
     assert out[1]['Final Condition'] is None, 'a draft is not confirmed'
     assert out[2]['Final Condition'] is None, 'never assessed'
 
@@ -222,8 +223,8 @@ REMAINING_LIFE = Report(
                   where=(Narrow('inspection_type', equals='Major'),),
                   reduce='latest', by='assessed_date'),
     expand=Expand(over='anomalies'),
-    columns=('spine.joint_number', 'attached.assessed_date',
-             'part.part', 'part.remaining_life'),
+    columns=('risers.joint_number', 'assessments.assessed_date',
+             'lines.part', 'lines.remaining_life'),
 )
 
 
@@ -273,7 +274,7 @@ def test_an_assessment_can_be_the_spine_and_a_joint_can_repeat():
         where=(Narrow('inspection_type', equals='Major'),
                Narrow('assessed_date', year=2026)),
         expand=Expand(over='anomalies'),
-        columns=('spine.assessed_date', 'part.part', 'part.remaining_life'))
+        columns=('assessments.assessed_date', 'lines.part', 'lines.remaining_life'))
     every = [Assessment('a', 'r-1', JAN, anomalies=lines()),
              Assessment('b', 'r-1', JUL, anomalies=lines()),
              Assessment('c', 'r-2', LAST_YEAR, anomalies=lines())]
@@ -291,15 +292,20 @@ def test_the_costly_columns_are_named_before_the_run():
     a hundred joints is a hundred reads. Somebody choosing it should be
     told that rather than watch a progress bar for four minutes.
     """
-    assert costs(LATEST_CONFIRMED, FIELDS) == []
+    # Final Condition is not on a searchAssessments row: one read each.
+    assert costs(LATEST_CONFIRMED, FIELDS) == ['Final Condition']
     report = Report(name='x', spine='risers',
-                    columns=('spine.joint_number', 'attached.worst_anomaly'))
-    assert costs(report, FIELDS) == ['Worst Anomaly']
+                    columns=('risers.joint_number', 'assessments.assessor'))
+    assert costs(report, FIELDS) == []
+    report = Report(name='x', spine='risers',
+                    columns=('risers.joint_number',
+                             'assessments.worst_anomaly.part'))
+    assert costs(report, FIELDS) == ['Worst Line']
 
 
 def test_a_column_naming_nothing_comes_out_empty_rather_than_raising():
     report = Report(name='x', spine='risers',
-                    columns=('spine.joint_number', 'nonsense.field'))
+                    columns=('risers.joint_number', 'nonsense.field'))
     out = cells(report, build(report, [A]), FIELDS)
     assert out[0]['Joint Number'] == 'DDS1-104'
     assert out[0]['nonsense.field'] is None
@@ -340,16 +346,16 @@ def test_which_object_the_expansion_reads_from_can_be_said_outright():
         name='x', spine='risers', expand=Expand(over='anomalies'),
         attach=Attach('assessments', on='riser_id', reduce='latest',
                       by='assessed_date'),
-        columns=('part.part',))
+        columns=('lines.part',))
     assert attached_report.expand.carried_by(attached_report) == 'attached'
 
     spined = Report(name='y', spine='assessments',
-                    expand=Expand(over='anomalies'), columns=('part.part',))
+                    expand=Expand(over='anomalies'), columns=('lines.part',))
     assert spined.expand.carried_by(spined) == 'spine'
 
     told = Report(name='z', spine='risers', expand=Expand(over='x', of='spine'),
                   attach=Attach('assessments', on='riser_id'),
-                  columns=('part.part',))
+                  columns=('lines.part',))
     assert told.expand.carried_by(told) == 'spine'
 
 
@@ -369,7 +375,7 @@ def test_an_expansion_can_be_narrowed_to_the_parts_worth_a_row():
                       by='assessed_date'),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),)),
-        columns=('part.part',))
+        columns=('lines.part',))
     held = group([Assessment('a', 'r-1', JUL, anomalies=full)], 'riser_id')
     out = cells(report, build(report, [A], held), FIELDS)
     assert [c['Line'] for c in out] == \
@@ -391,7 +397,7 @@ def test_an_expansion_comes_out_in_the_order_the_report_asked_for():
         expand=Expand(over='anomalies', order_on='part',
                       order=('Main Tube', 'Choke Line', 'Kill Line',
                              'Mud Boost')),
-        columns=('part.part',))
+        columns=('lines.part',))
     held = group([Assessment('a', 'r-1', JUL, anomalies=alphabetical)],
                  'riser_id')
     out = cells(report, build(report, [A], held), FIELDS)
@@ -406,7 +412,7 @@ def test_a_part_the_order_does_not_name_keeps_its_place_at_the_end():
         name='x', spine='assessments', expand=Expand(
             over='anomalies', order_on='part',
             order=('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')),
-        columns=('part.part',))
+        columns=('lines.part',))
     out = cells(report, build(report, [Assessment('a', 'r-1', JUL,
                                                   anomalies=with_new)]), FIELDS)
     assert [c['Line'] for c in out][-1] == 'Booster Line'

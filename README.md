@@ -71,6 +71,7 @@ not exist.
 | Bolts & Inserts | bolt and insert inspections, and bulk asset edits |
 | Inspection Gap Analysis | the latest inspection against the one before it |
 | Analytics Dashboard | the fleet, and what each riser's record says |
+| Report Builder | any report over Merit's records as a workbook, defined once and run again |
 
 ## Adding one
 
@@ -101,7 +102,7 @@ than the one you opened first.
 python -m pytest -q
 ```
 
-Around 2,200 of them, and they are the specification in practice. Several
+Around 2,500 of them, and they are the specification in practice. Several
 guard the architecture rather than the behaviour:
 
 - `test_architecture.py` — the layer rules above

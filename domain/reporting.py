@@ -7,18 +7,26 @@ narrowed and then reduced to one record or to all of them. Sometimes a row
 that becomes several, because a riser's remaining life is four lines and not
 one number. Then columns.
 
-    all risers inspected this year      risers ← inspections in 2026, exists
-    major inspection this year          risers ← inspections Major 2026, exists
+    all risers inspected this year      risers ← inspections this year, exists
+    major inspection this year          risers ← inspections Major, this year
     latest confirmed assessment         risers ← assessments Confirmed, latest
-    remaining life by line              risers ← assessments Major, latest,
+    remaining life by line              risers ← assessments, latest,
                                         expanded over the lines
-    every major assessment in 2026      assessments Major 2026, all
+    every major assessment this year    assessments Major this year, all
 
 The spine keeps every row whether anything attached or not. That is not a
 default somebody can change for convenience: two of the reports this was
 written from say in as many words that the inventory stays visible, because
 a joint with no confirmed assessment is the single most interesting row in
 the report and dropping it turns the answer upside down.
+
+A run is three steps, not one, because Merit is two-tiered. A search row
+carries a record's decision -- its date, status and type -- and not what is
+inside it: the per-line remaining life and the welds are on the detail, a
+call per record. So rows are PICKED from the search rows, the records that
+survived are then read whole where the report needs it, and only then are
+rows EXPANDED over the lines. Expanding first, which the first version did,
+split every joint over a list that was always empty.
 
 What is not here: fetching, Excel, sheets, merged cells, colour. This takes
 lists of already-read domain objects and returns lists of dicts. It can be
@@ -28,10 +36,14 @@ rig and a network to find.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 # --------------------------------------------------------------- the fields
+
+#: What kind of value a field holds, which decides how a condition on it is
+#: asked: a choice from Merit's own list, a date, a number, text, yes or no.
+CHOICE, DATE, NUMBER, TEXT, FLAG = 'choice', 'date', 'number', 'text', 'flag'
 
 
 @dataclass(frozen=True)
@@ -41,16 +53,28 @@ class Field:
     key: str
     title: str
     #: Which object in a row it comes from: the spine, the attached record,
-    #: or the part a row was expanded over.
-    of: str
-    read: Callable[[Any], Any]
-    #: True where having it means a call per row rather than one per rig.
+    #: or the part a row was expanded over. Left blank it is worked out from
+    #: `source` and the report -- an assessment's assessor is on the spine of
+    #: one report and the attached record of another, and is the same field.
+    of: str = ''
+    read: Callable[[Any], Any] = lambda _: None
+    #: True where having it means a call per record rather than one per rig.
     costly: bool = False
-    #: Which collection it belongs to, for the fields read off an attached
-    #: record. A report attaching inspections must not be offered a well's
-    #: columns: they would be chosen, come out empty on every row, and look
-    #: like Merit holding nothing rather than the report asking wrongly.
+    #: Which collection it belongs to. A report attaching inspections must
+    #: not be offered a well's columns: they would be chosen, come out empty
+    #: on every row, and look like Merit holding nothing rather than the
+    #: report asking wrongly.
     source: str = ''
+    kind: str = TEXT
+    #: For a CHOICE: the Merit catalogue its values come from, so a
+    #: condition offers Merit's own list rather than a box to type into.
+    catalog: str = ''
+    #: For a CHOICE whose values are not a catalogue -- the lines of a
+    #: riser, which are this app's own list -- the values themselves.
+    choices: Tuple[str, ...] = ()
+    #: The attribute it is read from, for a condition to name. Blank where
+    #: the field is not a plain attribute and so cannot be narrowed on.
+    path: str = ''
 
 
 def _get(name: str) -> Callable[[Any], Any]:
@@ -69,11 +93,10 @@ def _get(name: str) -> Callable[[Any], Any]:
 def fields_of(of: str, *names: str, costly: bool = False,
               source: str = '') -> Tuple[Field, ...]:
     """
-    Declare fields from `attribute` or `attribute as Title` strings.
+    Declare plain text fields from `attribute` or `attribute as Title`.
 
-    The titles are written out rather than derived from the attribute name,
-    because `joint_number` wants to read "Joint Number" and
-    `well_api_number` does not want to read "Well Api Number".
+    Kept for the simple case. domain/report_fields.py declares most fields
+    one at a time, because most of them have a kind and a catalogue to say.
     """
     out = []
     for name in names:
@@ -82,8 +105,25 @@ def fields_of(of: str, *names: str, costly: bool = False,
         out.append(Field(
             key=f'{of}.{path}',
             title=title.strip() or path.replace('_', ' ').title(),
-            of=of, read=_get(path), costly=costly, source=source))
+            of=of, read=_get(path), costly=costly, source=source,
+            path=path))
     return tuple(out)
+
+
+def pretty(value) -> str:
+    """
+    A catalogue name as a person writes it.
+
+    Merit's catalogues shout -- MAJOR, CONFIRMED, ADHOC -- and a spreadsheet
+    that does the same reads as an error log. Mixed-case names are already
+    written to be read and are left alone.
+    """
+    text = str(value or '').strip()
+    if not text or not (text.isupper() or text.islower()):
+        return text
+    if text.casefold() in ('adhoc', 'ad hoc'):
+        return 'Ad hoc'
+    return text.capitalize()
 
 
 # ------------------------------------------------------------- the reducers
@@ -115,7 +155,12 @@ def reduce_first(records: Sequence, by: str) -> List:
 
 
 def reduce_all(records: Sequence, by: str = '') -> List:
-    return list(records)
+    """Every one, oldest first where they carry the date."""
+    if not by:
+        return list(records)
+    dated = [r for _, r in _dated(records, by)]
+    undated = [r for r in records if _get(by)(r) is None]
+    return dated + undated
 
 
 REDUCERS: Dict[str, Callable[..., List]] = {
@@ -128,37 +173,55 @@ REDUCERS: Dict[str, Callable[..., List]] = {
     'count': lambda records, by='': [],
 }
 
+#: The reducers that hand a record to the row. The other two only count, so
+#: nothing downstream -- a column off the record, a split over its lines --
+#: has anything to read.
+KEEPS_RECORD = ('latest', 'first', 'all')
+
 
 # ------------------------------------------------------------- the narrowing
+
+#: A year of 0 is whichever year it is when the report runs, so a report
+#: called "this year" keeps being about this year.
+THIS_YEAR = 0
+
 
 @dataclass(frozen=True)
 class Narrow:
     """
-    One condition on an attached collection.
+    One condition.
 
-    `equals` compares case-insensitively on text, because Merit spells a
-    type Major in one place and major in another, and a report that
-    silently found nothing would read as a rig with no major inspections.
+    Text is compared case-insensitively, because Merit spells a type MAJOR
+    in its catalogue, Major in one response and major in another, and a
+    report that silently found nothing would read as a rig with no major
+    inspections.
     """
 
     field: str
     equals: Any = None
+    #: Any of these. What a condition on a choice from Merit's list holds.
     among: Optional[Tuple] = None
     after: Optional[datetime] = None
     before: Optional[datetime] = None
-    #: Calendar year, which is how every one of these reports is asked for.
+    #: Calendar year, which is how most of these reports are asked for.
+    #: THIS_YEAR (0) is resolved when it runs.
     year: Optional[int] = None
     #: Whether the field has anything in it at all.
-    #:
-    #: A line with seven years left and no anomaly recorded against it is
-    #: assessed and sound, which a remaining-life report wants and an
-    #: anomaly report does not. Asking for the parts carrying a life says
-    #: that outright, where `recorded_anomalies` answers the other
-    #: question and quietly drops them.
     present: Optional[bool] = None
+    #: The opposite of what the rest of the condition says: "is not".
+    negate: bool = False
+    at_least: Optional[float] = None
+    at_most: Optional[float] = None
+    contains: Optional[str] = None
+    #: The last this many days, counted back from when it runs. Twelve months
+    #: is 365, and a report asking for it keeps meaning the last year.
+    within_days: Optional[int] = None
 
-    def holds(self, record) -> bool:
-        value = _get(self.field)(record)
+    def holds(self, record, now: Optional[datetime] = None) -> bool:
+        matched = self._matches(_get(self.field)(record), now or datetime.now())
+        return not matched if self.negate else matched
+
+    def _matches(self, value, now: datetime) -> bool:
         if self.present is not None:
             has = value not in (None, '', [], ())
             if has is not self.present:
@@ -168,8 +231,25 @@ class Narrow:
         if self.among is not None and not any(
                 _same(value, one) for one in self.among):
             return False
+        if self.contains is not None and \
+                self.contains.strip().casefold() not in \
+                str(value or '').casefold():
+            return False
+        if any(x is not None for x in (self.at_least, self.at_most)):
+            number = _as_number(value)
+            if number is None:
+                return False
+            if self.at_least is not None and number < self.at_least:
+                return False
+            if self.at_most is not None and number > self.at_most:
+                return False
         if self.year is not None:
-            if not isinstance(value, datetime) or value.year != self.year:
+            wanted = now.year if self.year == THIS_YEAR else self.year
+            if not isinstance(value, (datetime, date)) or value.year != wanted:
+                return False
+        if self.within_days is not None:
+            if not isinstance(value, datetime) or \
+                    value < now - timedelta(days=self.within_days):
                 return False
         if self.after is not None:
             if not isinstance(value, datetime) or value < self.after:
@@ -185,6 +265,15 @@ def _same(value, wanted) -> bool:
         return str(value or '').strip().casefold() == \
             str(wanted or '').strip().casefold()
     return value == wanted
+
+
+def _as_number(value) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- the report
@@ -207,6 +296,15 @@ class Attach:
         return [r for r in records
                 if all(rule.holds(r) for rule in self.where)]
 
+    @property
+    def keeps_record(self) -> bool:
+        return self.reduce in KEEPS_RECORD
+
+
+#: The lists only an assessment's detail carries. A split over one of these
+#: needs the record read whole before it can split anything.
+DETAIL_LISTS = ('anomalies', 'recorded_anomalies', 'welds')
+
 
 @dataclass(frozen=True)
 class Expand:
@@ -222,28 +320,18 @@ class Expand:
     #: and a real one: an assessment's `anomalies` is every part Merit
     #: records against -- six, with two hydraulic lines -- and
     #: `recorded_anomalies` is the ones something was found on. A
-    #: remaining-life report wants the second, or every joint grows two
-    #: empty rows; an audit of what was looked at wants the first.
+    #: remaining-life report wants the first, narrowed to lines carrying a
+    #: life; an anomaly report wants the second.
     over: str
     #: Which object carries the list: 'attached' or 'spine'. Left blank it
-    #: is whichever the report has -- the attached record where something is
-    #: attached, the spine where nothing is.
-    #:
-    #: Both are real. "Remaining life per joint" hangs the assessment off
-    #: the riser and expands the attached one; "every major assessment this
-    #: year" makes the assessment the spine and expands that. The same four
-    #: lines either way.
+    #: is whichever the report has.
     of: str = ''
     #: Which of them to keep. Same rules as an attached collection's.
     where: Tuple[Narrow, ...] = ()
-    #: The order to put them in, by the value of `order_on`.
-    #:
-    #: The domain lists a riser's parts alphabetically, which is how their
-    #: Merit keys sort and means nothing on a page: every one of these
-    #: reports is written Main Tube first, because the main tube is the
-    #: riser and the rest are lines hung off it. Anything unnamed keeps
-    #: its place at the end, so adding a part to Merit does not drop it
-    #: out of a report written before it existed.
+    #: The order to put them in, by the value of `order_on`. The domain lists
+    #: a riser's parts alphabetically, which is how their Merit keys sort and
+    #: means nothing on a page: these reports are written main tube first.
+    #: Anything unnamed keeps its place at the end.
     order: Tuple[str, ...] = ()
     order_on: str = ''
 
@@ -279,6 +367,10 @@ class Report:
     #: Every spine row, attached or not. See the module note: a joint with
     #: no confirmed assessment is the row somebody is looking for.
     keep_all: bool = True
+    #: Risers only: read the whole fleet, scrapped and not-in-programme
+    #: joints with it. Merit's own search leaves those two out, which is
+    #: right for "what is on the rig" and wrong for "what did we scrap".
+    whole_fleet: bool = False
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
@@ -303,19 +395,22 @@ class Row:
         return self.matches > 0
 
     def of(self, which: str):
-        return {'spine': self.spine, 'attached': self.attached,
-                'part': self.part}.get(which)
+        """The object at `spine`, `attached`, `part` or a path below one."""
+        head, _, rest = (which or '').partition('.')
+        held = {'spine': self.spine, 'attached': self.attached,
+                'part': self.part}.get(head)
+        return _get(rest)(held) if rest else held
 
 
-def build(report: Report, spine: Sequence,
-          attached: Optional[Dict[str, List]] = None) -> List[Row]:
+def pick(report: Report, spine: Sequence,
+         attached: Optional[Dict[str, List]] = None) -> List[Row]:
     """
-    The rows of a report, from objects somebody else has already read.
+    One row per spine record and per kept attached record, not yet split.
 
     `attached` is the attached collection grouped by the key it joins on,
-    which the caller builds once rather than this scanning the whole list
-    per spine row -- a hundred joints against four hundred assessments is
-    forty thousand comparisons done the obvious way.
+    built once by the caller rather than scanned per spine row -- a hundred
+    joints against four hundred assessments is forty thousand comparisons
+    done the obvious way.
     """
     rows: List[Row] = []
     joined = attached or {}
@@ -335,23 +430,94 @@ def build(report: Report, spine: Sequence,
             kept = [None]
 
         for record in kept:
-            rows += _expanded(report, one, record, len(found))
+            rows.append(Row(spine=one, attached=record, matches=len(found)))
     return rows
 
 
-def _expanded(report: Report, spine, attached, matches: int) -> List[Row]:
-    if not report.expand:
-        return [Row(spine=spine, attached=attached, matches=matches)]
+def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
+    """
+    Each picked row split over the list it carries, where the report splits.
 
-    holder = attached if report.expand.carried_by(report) == 'attached' \
-        else spine
-    parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
-    if not parts:
-        # Nothing to expand over -- a joint with no assessment, or one whose
-        # assessment recorded no lines. One row, so the joint still shows.
-        return [Row(spine=spine, attached=attached, matches=matches)]
-    return [Row(spine=spine, attached=attached, part=part, matches=matches)
-            for part in parts]
+    A row whose record has nothing to split over -- a joint with no
+    assessment, or one whose assessment recorded no lines -- stays one row,
+    so the joint still shows.
+    """
+    if not report.expand:
+        return list(rows)
+    out: List[Row] = []
+    by = report.expand.carried_by(report)
+    for row in rows:
+        holder = row.attached if by == 'attached' else row.spine
+        parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
+        if not parts:
+            out.append(row)
+            continue
+        out += [Row(spine=row.spine, attached=row.attached, part=part,
+                    matches=row.matches) for part in parts]
+    return out
+
+
+def build(report: Report, spine: Sequence,
+          attached: Optional[Dict[str, List]] = None) -> List[Row]:
+    """
+    Pick and expand in one go, for records already read whole.
+
+    A run against Merit does the two apart, with the details read between
+    them -- see `needs_detail`.
+    """
+    return expand_rows(report, pick(report, spine, attached))
+
+
+#: Which collection each split's parts belong to, for the fields to know
+#: whether they can be reached. Both kinds of line are lines.
+PART_SOURCE = {
+    'anomalies': 'lines',
+    'recorded_anomalies': 'lines',
+    'welds': 'welds',
+    'daily_reports': 'days',
+}
+
+#: Records that carry the riser they are about, so a report over them can
+#: still show the joint number without attaching anything.
+HOLDS_RISER = ('assessments', 'inspections')
+
+
+def reach(report: Report, source: str) -> Optional[str]:
+    """
+    Where in a row of this report a field from `source` is read, or None.
+
+    None is the answer that matters. A column the report cannot reach comes
+    out empty on every row, which reads as Merit holding nothing rather than
+    the report asking wrongly -- so the builder asks this before offering
+    one, and flags a chosen one when a later change makes it None.
+    """
+    if source == 'match':
+        return 'spine' if report.attach else None
+    if source == report.spine:
+        return 'spine'
+    if report.attach and source == report.attach.source:
+        return 'attached' if report.attach.keeps_record else None
+    if report.expand and source == PART_SOURCE.get(report.expand.over):
+        return 'part'
+    if source == 'risers' and report.spine in HOLDS_RISER:
+        return 'spine.riser'
+    return None
+
+
+def needs_detail(report: Report, catalogue: Dict[str, Field]) -> bool:
+    """
+    Whether the records a run picks must be read whole before the end.
+
+    A costly column needs it. So does a split over the lines or the welds,
+    which are on the detail and nowhere else, and so does a condition on
+    one of those lines -- "remaining life under five" narrows a list that a
+    search row does not have.
+    """
+    if costs(report, catalogue):
+        return True
+    if report.expand and report.expand.over in DETAIL_LISTS:
+        return True
+    return False
 
 
 def group(records: Sequence, on: str) -> Dict[str, List]:
@@ -391,7 +557,11 @@ def cells(report: Report, rows: Sequence[Row],
             elif key == 'match.exists':
                 made[found.title] = row.matched
             else:
-                made[found.title] = found.read(row.of(found.of))
+                where = found.of or reach(report, found.source)
+                value = found.read(row.of(where)) if where else None
+                if found.kind == CHOICE and isinstance(value, str):
+                    value = pretty(value)
+                made[found.title] = value
         out.append(made)
     return out
 

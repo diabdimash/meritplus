@@ -7,7 +7,13 @@ a Report literal goes in, Merit's own JSON shapes go through, and a file
 comes out with the right joints on the right sheets.
 
 The report run here is the one asked for most often: remaining life per
-line, from the latest major assessment, with the inventory kept visible.
+line, from the latest confirmed assessment, with the inventory kept visible.
+
+The fake answers in Merit's two tiers, which the first version of this test
+did not: a searchAssessments row carries the decision -- date, status as a
+named reference, the riser -- and not the lines, which are only on
+getAssessment. A fake that put the lines on the search row passed while the
+real thing split every joint over an empty list.
 """
 import io
 
@@ -15,15 +21,14 @@ import pytest
 from openpyxl import load_workbook
 
 from domain.report_fields import FIELDS
-from domain.reporting import (Attach, Expand, Narrow, Report, build, cells,
-                              titles)
+from domain.reporting import (Attach, Expand, Narrow, Report, cells, titles)
 from features.reports import gather, sheet
 
 REMAINING_LIFE = Report(
     name='Remaining life by line',
     spine='risers',
     attach=Attach('assessments', on='riser_id',
-                  where=(Narrow('status_name', equals='Confirmed'),),
+                  where=(Narrow('status_name', among=('CONFIRMED',)),),
                   reduce='latest', by='assessed_date'),
     # The lines that carry a remaining life. `recorded_anomalies`
     # answers a different question -- was an anomaly found -- and
@@ -32,8 +37,9 @@ REMAINING_LIFE = Report(
                   where=(Narrow('remaining_life', present=True),),
                   order=('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost'),
                   order_on='part'),
-    columns=('spine.site_name', 'spine.joint_number',
-             'attached.assessed_date', 'part.part', 'part.remaining_life'),
+    columns=('risers.site_name', 'risers.joint_number',
+             'assessments.assessed_date', 'lines.part',
+             'lines.remaining_life'),
 )
 
 
@@ -51,7 +57,15 @@ class FakeMerit:
 
     def search_assessments(self, site_ids, count=2000, **filters):
         self.asked.append(('assessments', tuple(site_ids)))
-        return [a for a in self._assessments if a['_site'] in site_ids]
+        return [a['row'] for a in self._assessments
+                if a['row']['_site'] in site_ids]
+
+    def get_assessment(self, assessment_id):
+        self.asked.append(('detail', assessment_id))
+        for one in self._assessments:
+            if one['row']['id'] == assessment_id:
+                return {'data': one['detail'], 'success': True}
+        return None
 
 
 def a_riser(site, joint, serial, rig):
@@ -59,15 +73,27 @@ def a_riser(site, joint, serial, rig):
             'serialNumber': serial, 'site': {'name': rig}}
 
 
-def an_assessment(site, riser_joint, when, status=3, lives=(6.4, 5.1, 7.8, 4.2)):
+def an_assessment(site, riser_joint, when, status=3,
+                  lives=(6.4, 5.1, 7.8, 4.2)):
+    """The search row and the detail, as Merit sends each."""
+    mark = f'a-{riser_joint}-{when}'
+    named = {1: 'DRAFT', 2: 'PENDING', 3: 'CONFIRMED', 4: 'REJECTED'}
+    row = {'_site': site, 'id': mark, 'assessedDate': when,
+           'assessor': 'K Dighe',
+           'status': {'id': status, 'name': named[status]},
+           'riserState': 3,
+           'riser': {'id': f'r-{riser_joint}', 'jointNumber': riser_joint,
+                     'inspection': {'type': {'id': 1, 'name': 'Major'}},
+                     'site': {'name': 'Tidal Action'}}}
     main, choke, kill, boost = lives
-    return {'_site': site, 'id': f'a-{riser_joint}-{when}',
-            'riserId': f'r-{riser_joint}', 'assessedDate': when,
-            'status': status, 'assessor': 'K Dighe',
-            'mainTubeRemainingLife': main, 'mainTubeBoxAnomaly': 1,
-            'chokeLineRemainingLife': choke, 'chokeLineBoxAnomaly': 2,
-            'killLineRemainingLife': kill,
-            'mudBoostRemainingLife': boost}
+    detail = {'id': mark, 'riserId': f'r-{riser_joint}',
+              'assessedDate': when, 'status': status,
+              'presentRiserStatus': 2,
+              'mainTubeRemainingLife': main, 'mainTubeBoxAnomaly': 1,
+              'chokeLineRemainingLife': choke, 'chokeLineBoxAnomaly': 2,
+              'killLineRemainingLife': kill,
+              'mudBoostRemainingLife': boost}
+    return {'row': row, 'detail': detail}
 
 
 JAN_2026 = 1768392000     # mid-January, comfortably inside the year
@@ -82,14 +108,15 @@ def merit():
                 a_riser('s-2', 'LGS-045', '20091483-104', 'Deepwater Aquila')],
         assessments=[
             an_assessment('s-1', 'DDS1-104', JAN_2026, lives=(1, 1, 1, 1)),
-            an_assessment('s-1', 'DDS1-104', JUL_2026, lives=(6.4, 5.1, 7.8, 4.2)),
-            an_assessment('s-2', 'LGS-045', JAN_2026, lives=(9.9, 8.8, 7.7, 6.6)),
+            an_assessment('s-1', 'DDS1-104', JUL_2026,
+                          lives=(6.4, 5.1, 7.8, 4.2)),
+            an_assessment('s-2', 'LGS-045', JAN_2026,
+                          lives=(9.9, 8.8, 7.7, 6.6)),
         ])
 
 
-def run(merit, report=REMAINING_LIFE, sites=('s-1', 's-2')):
-    spine, attached = gather.read(merit, report, list(sites))
-    rows = build(report, spine, attached)
+def run(merit, report=REMAINING_LIFE, sites=('s-1', 's-2'), stop=None):
+    rows = gather.run(merit, report, list(sites), FIELDS, stop=stop)
     return cells(report, rows, FIELDS), titles(report, FIELDS)
 
 
@@ -111,15 +138,54 @@ def test_the_latest_assessment_is_the_one_reported(merit):
     assert lives['Choke Line'] == 5.1
 
 
+def test_only_the_kept_assessments_are_read_whole(merit):
+    """
+    Two of DDS1-104's assessments are on the search rows, and only July's
+    is the latest: January's detail is never asked for.
+    """
+    run(merit)
+    details = [a[1] for a in merit.asked if a[0] == 'detail']
+    assert sorted(details) == [f'a-DDS1-104-{JUL_2026}',
+                               f'a-LGS-045-{JAN_2026}']
+
+
 def test_merit_is_asked_once_per_collection_not_once_per_joint(merit):
     run(merit)
     assert merit.asked.count(('assessments', ('s-1', 's-2'))) == 1
     assert len([a for a in merit.asked if a[0] == 'risers']) == 2, 'a rig each'
 
 
+def test_a_report_with_no_detail_columns_reads_no_details(merit):
+    plain = Report(name='x', spine='risers',
+                   attach=REMAINING_LIFE.attach,
+                   columns=('risers.joint_number',
+                            'assessments.assessed_date'))
+    run(merit, report=plain)
+    assert not [a for a in merit.asked if a[0] == 'detail']
+
+
+def test_a_detail_column_is_filled_from_the_detail(merit):
+    report = Report(name='x', spine='risers', attach=REMAINING_LIFE.attach,
+                    columns=('risers.joint_number',
+                             'assessments.present_riser_status_name',
+                             'assessments.inspection_type'))
+    made, _ = run(merit, report=report)
+    theirs = {r['Joint Number']: r for r in made}
+    assert theirs['DDS1-104']['Final Condition'] == 'Slight'
+    # From the search row, which the detail does not carry: merged, so it
+    # survives the detail being read.
+    assert theirs['DDS1-104']['Inspection Type'] == 'Major'
+
+
 def test_a_rig_with_nothing_on_it_is_not_an_error(merit):
     made, _ = run(merit, sites=('s-9',))
     assert made == []
+
+
+def test_a_cancelled_run_stops_between_reads(merit):
+    with pytest.raises(gather.Stopped):
+        run(merit, stop=lambda: True)
+    assert merit.asked == []
 
 
 def test_the_whole_thing_comes_out_as_a_workbook(merit, tmp_path):
@@ -137,9 +203,12 @@ def test_the_whole_thing_comes_out_as_a_workbook(merit, tmp_path):
     # which is the whole point of merging it.
     assert 'B4:B7' in {str(r) for r in page.merged_cells.ranges}
     assert page.cell(row=4, column=2).value == 'DDS1-104'
-    assert [page.cell(row=r, column=2).value for r in (5, 6, 7)] ==         [None, None, None]
-    assert page.cell(row=8, column=2).value == 'DDS1-105',         'never assessed, and still on the sheet'
-    assert [page.cell(row=r, column=4).value for r in range(4, 8)] ==         ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
+    assert [page.cell(row=r, column=2).value for r in (5, 6, 7)] == \
+        [None, None, None]
+    assert page.cell(row=8, column=2).value == 'DDS1-105', \
+        'never assessed, and still on the sheet'
+    assert [page.cell(row=r, column=4).value for r in range(4, 8)] == \
+        ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
 
     # And it is a file somebody can open.
     written = tmp_path / sheet.filename(REMAINING_LIFE.name)
@@ -148,7 +217,7 @@ def test_the_whole_thing_comes_out_as_a_workbook(merit, tmp_path):
 
 
 def test_a_draft_assessment_is_not_the_latest_confirmed(merit):
-    """status 3 is Confirmed; anything else should not be reported as one."""
+    """Status 3 is Confirmed; anything else should not be reported as one."""
     merit._assessments.append(
         an_assessment('s-1', 'DDS1-105', JUL_2026, status=1,
                       lives=(2, 2, 2, 2)))
@@ -159,15 +228,22 @@ def test_a_draft_assessment_is_not_the_latest_confirmed(merit):
 
 # -- what the run will cost, said before it starts ------------------------
 
-def test_a_free_report_says_how_many_reads():
+def test_a_report_with_nothing_on_the_detail_says_how_many_reads():
+    plain = Report(name='x', spine='risers', attach=REMAINING_LIFE.attach,
+                   columns=('risers.joint_number',))
+    assert gather.estimate(plain, FIELDS, rigs=2) == '4 reads from Merit'
+
+
+def test_a_split_by_line_is_said_to_need_the_details():
     said = gather.estimate(REMAINING_LIFE, FIELDS, rigs=2)
-    assert said == '4 reads from Merit'
+    assert 'the lines' in said
 
 
 def test_a_report_wanting_a_detail_per_record_says_so():
     costly = Report(name='x', spine='risers',
                     attach=Attach('assessments', on='riser_id'),
-                    columns=('spine.joint_number', 'attached.worst_anomaly'))
-    assert 'Worst Anomaly' in gather.estimate(costly, FIELDS, rigs=1)
+                    columns=('risers.joint_number',
+                             'assessments.worst_anomaly.part'))
+    assert 'Worst Line' in gather.estimate(costly, FIELDS, rigs=1)
     said = gather.estimate(costly, FIELDS, rigs=1, joints=100)
     assert '102 in all' in said

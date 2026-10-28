@@ -1,26 +1,25 @@
 """
 The Report Builder page's decisions, apart from its drawing.
 
-The page is a sentence that is its own control and a spreadsheet header row
-that is its own column list. What can be tested without a browser is what
-it decides: which reports a search leaves, where a column moves, whether a
-split means anything, what a column says it will hold before there is
-anything in it, and which sheets the file will have.
+What can be tested without a browser is what the page decides: which
+reports a search leaves, where a column moves, what each step does to the
+definition, what a column says it will hold before there is anything in it,
+the ghost of the file's shape, and which sheets the file will have.
 """
 import pytest
 
-from domain.reporting import Attach, Expand, Report
-from features.reports import page, saved
+from domain.reporting import Attach, Expand, Narrow, Report, Row
+from features.reports import page, rules, saved
 
 
 def a_report(**changes):
     base = dict(name='x', spine='risers',
-                columns=('spine.joint_number', 'spine.serial_number'))
+                columns=('risers.joint_number', 'risers.serial_number'))
     base.update(changes)
     return Report(**base)
 
 
-# -- the shelf ------------------------------------------------------------
+# -- the library ----------------------------------------------------------
 
 def test_a_search_finds_a_report_by_its_name():
     found = page.shown(saved.BUILT_IN, 'remaining')
@@ -33,6 +32,7 @@ def test_a_search_finds_a_report_by_what_it_does():
     names = {r.name for r in found}
     assert 'Latest confirmed assessment' in names
     assert 'Remaining life by line' in names
+    assert 'Major assessments this year' in names
     assert 'Risers inspected this year' not in names
 
 
@@ -56,41 +56,114 @@ def test_a_column_moves_one_place_and_no_further(key, step, expected):
     assert page.moved(COLS, key, step) == expected
 
 
-# -- whether a split means anything ---------------------------------------
+# -- what each step does to the definition --------------------------------
 
-def test_a_riser_report_can_split_only_with_an_assessment_attached():
-    """
-    The lines are on an assessment. A riser with inspections attached would
-    have nothing to split, and every row would stay one row.
-    """
-    assert not page.can_split(a_report())
-    assert not page.can_split(a_report(
-        attach=Attach('inspections', on='riser.id')))
-    assert page.can_split(a_report(
-        attach=Attach('assessments', on='riser_id')))
+def test_linking_a_record_brings_its_columns_with_it():
+    made = page.linked(a_report(), 'assessments')
+    assert made.attach.source == 'assessments'
+    assert made.attach.on == 'riser_id' and made.attach.by == 'assessed_date'
+    assert 'assessments.assessed_date' in made.columns
 
 
-def test_an_assessment_report_can_always_split():
-    assert page.can_split(a_report(spine='assessments', columns=()))
+def test_unlinking_keeps_the_columns_so_they_can_be_flagged():
+    """Removing them unasked loses somebody's choices without a word."""
+    linked = page.linked(a_report(), 'assessments')
+    gone = page.linked(linked, '')
+    assert gone.attach is None
+    assert 'assessments.assessed_date' in gone.columns
+    assert 'assessments.assessed_date' in rules.column_problems(gone)
+
+
+def test_whether_there_is_any_brings_a_found_column():
+    made = page.reduced(page.linked(a_report(), 'inspections'), 'exists')
+    assert made.attach.reduce == 'exists'
+    assert 'match.exists' in made.columns
+
+
+def test_splitting_by_line_keeps_lines_with_a_life_main_tube_first():
+    made = page.split(page.linked(a_report(), 'assessments'), 'anomalies')
+    assert made.expand.over == 'anomalies'
+    assert made.expand.order[0] == 'Main Tube'
+    assert made.expand.where == (Narrow('remaining_life', present=True),)
+    assert {'lines.part', 'lines.remaining_life'} <= set(made.columns)
+
+
+def test_a_condition_is_added_replaced_and_removed_in_its_place():
+    report = page.linked(a_report(), 'assessments')
+    first = Narrow('status_name', among=('CONFIRMED',))
+    second = Narrow('assessed_date', year=0)
+    report = page.with_rule(report, rules.ON_ATTACHED, None, first)
+    report = page.with_rule(report, rules.ON_ATTACHED, None, second)
+    assert report.attach.where == (first, second)
+    other = Narrow('status_name', among=('PENDING',))
+    report = page.with_rule(report, rules.ON_ATTACHED, 0, other)
+    assert report.attach.where == (other, second)
+    report = page.without_rule(report, rules.ON_ATTACHED, 0)
+    assert report.attach.where == (second,)
+    assert report.where == ()
+
+
+def test_a_new_report_runs_as_it_stands():
+    for option in rules.spine_options():
+        made = page.starting(option.value, 'n')
+        assert made.columns
+        assert not rules.column_problems(made)
 
 
 # -- what a column says before there is anything in it --------------------
 
 def test_an_empty_column_says_where_its_values_will_come_from():
-    """
-    The preview row before a run. It is what tells somebody that adding
-    Assessor gives one per row and adding Remaining Life gives four.
-    """
     report = a_report(
         attach=Attach('assessments', on='riser_id'),
         expand=Expand(over='anomalies'),
-        columns=('spine.joint_number', 'attached.assessor',
-                 'part.remaining_life', 'match.exists'))
-    assert page.where_from(report, 'spine.joint_number') == 'from the riser'
-    assert page.where_from(report, 'attached.assessor') == 'from the assessment'
-    assert page.where_from(report, 'part.remaining_life') == 'per line'
+        columns=('risers.joint_number', 'assessments.assessor',
+                 'lines.remaining_life', 'match.exists'))
+    assert page.where_from(report, 'risers.joint_number') == 'from the riser'
+    assert page.where_from(report, 'assessments.assessor') == \
+        'from the assessment'
+    assert page.where_from(report, 'lines.remaining_life') == 'per line'
     assert page.where_from(report, 'match.exists') == 'yes or no'
     assert page.where_from(report, 'nonsense') == ''
+
+
+# -- the ghost of the file ------------------------------------------------
+
+def test_the_ghost_shows_a_joint_split_into_its_lines_and_one_with_none():
+    report = page.split(page.linked(a_report(), 'assessments'), 'anomalies')
+    rows = page.ghost(report)
+    lines = [r['cells']['lines.part'] for r in rows if r['block'] == 0]
+    assert lines == ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
+    gap = [r for r in rows if r['block'] == 1]
+    assert len(gap) == 1 and 'stays' in gap[0]['gap']
+    assert gap[0]['cells']['lines.part'] is None
+
+
+def test_the_ghost_leaves_out_the_gap_when_those_rows_are_dropped():
+    report = page.linked(a_report(), 'assessments')
+    from dataclasses import replace
+    assert not [r for r in page.ghost(replace(report, keep_all=False))
+                if r['gap']]
+
+
+def test_merged_cells_cover_a_block_and_are_drawn_once():
+    rows = [{'block': 0}, {'block': 0}, {'block': 0}, {'block': 1},
+            {'block': 2}, {'block': 2}]
+    assert page.spans(rows) == [3, 0, 0, 1, 2, 0]
+
+
+def test_rows_split_from_one_record_share_a_block():
+    joint, other, assessment = object(), object(), object()
+    rows = [Row(joint, assessment, 'Main Tube'),
+            Row(joint, assessment, 'Kill Line'), Row(other)]
+    assert page.blocks_of(rows) == [0, 0, 1]
+
+
+def test_only_columns_off_the_record_are_merged_down_a_split():
+    report = page.split(page.linked(a_report(), 'assessments'), 'anomalies')
+    merged = page.merged_titles(report)
+    assert 'Joint Number' in merged and 'Assessed Date' in merged
+    assert 'Line' not in merged and 'Remaining Life (yrs)' not in merged
+    assert page.merged_titles(a_report()) == []
 
 
 # -- the file's sheets ----------------------------------------------------
@@ -105,6 +178,11 @@ def test_the_sheets_drawn_are_the_sheets_the_file_will_have(rigs, expected):
     """The same rule as sheet.write, so the strip never promises a tab the
     workbook does not have."""
     assert page.workbook_sheets(rigs) == expected
+
+
+def test_without_a_rig_column_the_file_is_one_sheet():
+    assert page.workbook_sheets(['A', 'B'], has_rig=False, name='Mine') == \
+        ['Summary', 'Mine']
 
 
 def test_the_strip_agrees_with_the_workbook_it_describes():
@@ -126,14 +204,12 @@ def test_a_preview_cell_reads_as_the_workbook_will():
     assert page.said(True) == 'Yes'
     assert page.said(None) == ''
     assert page.said(6.4) == '6.4'
+    assert page.said(7.0) == '7'
 
 
-# -- what the + offers ----------------------------------------------------
-
-def test_the_match_columns_are_only_offered_when_something_is_attached():
-    """Found and How Many count what attached; with nothing, they are noise."""
-    keys = {k for k, _ in page._offered(a_report())}
-    assert 'match.exists' not in keys
-    keys = {k for k, _ in page._offered(a_report(
-        attach=Attach('inspections', on='riser.id')))}
-    assert 'match.exists' in keys
+def test_the_gaps_counted_are_records_with_nothing_attached():
+    report = page.linked(a_report(), 'assessments')
+    joint, other = object(), object()
+    rows = [Row(joint, 'a', matches=1), Row(other, None, matches=0)]
+    assert page.gaps_in(report, rows) == 1
+    assert page.gaps_in(a_report(), rows) == 0
