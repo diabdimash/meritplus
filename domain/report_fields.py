@@ -189,12 +189,20 @@ DAY = (
 
 # ------------------------------------------------------- about the matching
 
-#: Not read off any record: answered by how many attached. "Was this joint
-#: inspected this year" is this with an `exists` reduce and a year narrow,
-#: which is two of the reports this was built from.
+#: Not read off any record: answered by how many of a link matched. "Was
+#: this joint inspected this year" is Any Inspection with a year condition
+#: on the inspections, which is two of the reports this was built from.
+#: One pair per kind of record that can be linked, so a riser carrying both
+#: its assessments and its inspections can count each.
 MATCHING = (
-    Field('match.exists', 'Found', source='match', kind=FLAG),
-    Field('match.count', 'How Many', source='match', kind=NUMBER),
+    Field('assessments.found', 'Any Assessment', source='assessments',
+          kind=FLAG, counts='exists'),
+    Field('assessments.count', 'Assessments', source='assessments',
+          kind=NUMBER, counts='count'),
+    Field('inspections.found', 'Any Inspection', source='inspections',
+          kind=FLAG, counts='exists'),
+    Field('inspections.count', 'Inspections', source='inspections',
+          kind=NUMBER, counts='count'),
 )
 
 
@@ -221,7 +229,6 @@ SOURCE_TITLES = {
     'lines': 'Line',
     'welds': 'Weld',
     'days': 'Day',
-    'match': 'Match',
 }
 
 #: What can be the spine of a report, and what it may attach.
@@ -233,8 +240,10 @@ SPINES = {
 }
 
 
-def of_source(source: str):
-    return [one for one in FIELDS.values() if one.source == source]
+def of_source(source: str, counted: bool = False):
+    """A source's fields: the ones read off it, or the ones counting it."""
+    return [one for one in FIELDS.values()
+            if one.source == source and bool(one.counts) == counted]
 
 
 def by_path(source: str, path: str) -> Optional[Field]:
@@ -266,6 +275,9 @@ def migrate(key: str, spine: str, attached: str = '',
     """
     if key in FIELDS:
         return key
+    if key in ('match.exists', 'match.count'):
+        made = f'{attached}.{"found" if key.endswith("exists") else "count"}'
+        return made if made in FIELDS else None
     where, _, path = key.partition('.')
     source = {
         'spine': spine,

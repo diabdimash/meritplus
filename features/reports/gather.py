@@ -111,9 +111,13 @@ SAID = {
 
 
 def read(api, report: reporting.Report, site_ids: Sequence[str],
-         told: Told = None, stop: Stop = None) -> Tuple[List, Dict[str, List]]:
+         told: Told = None, stop: Stop = None
+         ) -> Tuple[List, Dict[str, Dict[str, List]]]:
     """
-    (the spine, the attached collection grouped by its join key).
+    (the spine, each linked collection grouped by its join key).
+
+    One read per collection, so linking both assessments and inspections
+    to a riser costs one call more, not one per joint.
 
     Returns empty rather than raising where Merit gives nothing: a report
     over a rig with no assessments is a report of a rig with no
@@ -128,28 +132,27 @@ def read(api, report: reporting.Report, site_ids: Sequence[str],
     spine = SOURCES[report.spine](api, site_ids, report)
     logger.info(f'report {report.name!r}: {len(spine)} {report.spine}')
 
-    if not report.attach:
-        return spine, {}
-
-    source = report.attach.source
-    if source not in SOURCES:
-        raise ValueError(f'nothing reads {source!r} yet')
-    _check(stop)
-    if told:
-        told(f'Reading {SAID.get(source, source)}', 0, 1)
-    records = SOURCES[source](api, site_ids, report)
-    logger.info(f'report {report.name!r}: {len(records)} {source}')
-
-    on = report.attach.on or JOINS.get(source, 'riser_id')
-    return spine, reporting.group(records, on)
+    linked: Dict[str, Dict[str, List]] = {}
+    for link in report.links:
+        source = link.source
+        if source not in SOURCES:
+            raise ValueError(f'nothing reads {source!r} yet')
+        _check(stop)
+        if told:
+            told(f'Reading {SAID.get(source, source)}', 0, 1)
+        records = SOURCES[source](api, site_ids, report)
+        logger.info(f'report {report.name!r}: {len(records)} {source}')
+        on = link.on or JOINS.get(source, 'riser_id')
+        linked[source] = reporting.group(records, on)
+    return spine, linked
 
 
 def run(api, report: reporting.Report, site_ids: Sequence[str],
         catalogue: Dict[str, reporting.Field], told: Told = None,
         stop: Stop = None) -> List[reporting.Row]:
     """The whole of a run, up to the rows: read, pick, read details, split."""
-    spine, attached = read(api, report, site_ids, told=told, stop=stop)
-    rows = reporting.pick(report, spine, attached)
+    spine, linked = read(api, report, site_ids, told=told, stop=stop)
+    rows = reporting.pick(report, spine, linked)
     if reporting.needs_detail(report, catalogue):
         rows = deepen(api, report, rows, told=told, stop=stop)
     _check(stop)
@@ -160,9 +163,9 @@ def _holder(report: reporting.Report) -> str:
     """Which object in a row is the assessment a detail would be read for."""
     if report.spine == 'assessments':
         return 'spine'
-    if report.attach and report.attach.source == 'assessments' \
-            and report.attach.keeps_record:
-        return 'attached'
+    link = report.link('assessments')
+    if link is not None and link.keeps_record:
+        return 'link.assessments'
     return ''
 
 
@@ -209,7 +212,11 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
         if mark not in whole:
             out.append(row)
             continue
-        out.append(dataclasses.replace(row, **{holder: whole[mark]}))
+        if holder == 'spine':
+            out.append(dataclasses.replace(row, spine=whole[mark]))
+        else:
+            out.append(dataclasses.replace(
+                row, linked={**row.linked, 'assessments': whole[mark]}))
     return out
 
 
@@ -279,7 +286,7 @@ def estimate(report: reporting.Report, catalogue: Dict[str, reporting.Field],
     and a busy one, and a number of seconds that turns out to be wrong is
     worse than no number at all.
     """
-    flat = rigs * (2 if report.attach else 1)
+    flat = rigs * (1 + len(report.links))
     slow = slow_parts(report, catalogue) \
         if reporting.needs_detail(report, catalogue) else []
     if not slow:

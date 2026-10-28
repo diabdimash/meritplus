@@ -92,23 +92,24 @@ def test_a_joint_with_nothing_attached_is_still_a_row():
     opened the report to find. Dropping it turns the answer upside down.
     """
     report = Report(name='latest', spine='risers', columns=('risers.joint_number',),
-                    attach=Attach('assessments', on='riser_id',
-                                  reduce='latest', by='assessed_date'))
+                    links=(Attach('assessments', on='riser_id',
+                                  reduce='latest', by='assessed_date'),))
     held = group([Assessment('a-1', 'r-1', JAN)], on='riser_id')
-    rows = build(report, FLEET, held)
+    rows = build(report, FLEET, {'assessments': held})
 
     assert [r.spine.joint_number for r in rows] == \
         ['DDS1-104', 'DDS1-105', 'DDS1-106']
-    assert rows[0].attached is not None
-    assert rows[1].attached is None and rows[2].attached is None
+    assert rows[0].linked.get('assessments') is not None
+    assert rows[1].linked.get('assessments') is None and rows[2].linked.get('assessments') is None
 
 
 def test_a_report_can_be_told_to_drop_them_instead():
     report = Report(name='x', spine='risers', columns=('risers.joint_number',),
-                    keep_all=False,
-                    attach=Attach('assessments', on='riser_id',
-                                  reduce='latest', by='assessed_date'))
-    rows = build(report, FLEET, group([Assessment('a', 'r-2', JAN)], 'riser_id'))
+                    links=(Attach('assessments', on='riser_id',
+                                  reduce='latest', by='assessed_date',
+                                  required=True),))
+    rows = build(report, FLEET, {'assessments': group(
+        [Assessment('a', 'r-2', JAN)], 'riser_id')})
     assert [r.spine.joint_number for r in rows] == ['DDS1-105']
 
 
@@ -117,30 +118,30 @@ def test_a_report_can_be_told_to_drop_them_instead():
 INSPECTED_THIS_YEAR = Report(
     name='Risers inspected this year',
     spine='risers',
-    attach=Attach('inspections', on='riser.id',
+    links=(Attach('inspections', on='riser.id',
                   where=(Narrow('date', year=2026),),
-                  reduce='exists', by='date'),
-    columns=('risers.joint_number', 'risers.serial_number', 'match.exists',
-             'match.count'),
+                  reduce='exists', by='date'),),
+    columns=('risers.joint_number', 'risers.serial_number', 'inspections.found',
+             'inspections.count'),
 )
 
 
 def test_risers_inspected_this_year():
     held = group([Inspection('i-1', A, JAN), Inspection('i-2', A, JUL),
                   Inspection('i-3', B, LAST_YEAR)], on='riser.id')
-    rows = build(INSPECTED_THIS_YEAR, FLEET, held)
+    rows = build(INSPECTED_THIS_YEAR, FLEET, {'inspections': held})
     out = cells(INSPECTED_THIS_YEAR, rows, FIELDS)
 
     assert [c['Joint Number'] for c in out] == \
         ['DDS1-104', 'DDS1-105', 'DDS1-106']
-    assert [c['Found'] for c in out] == [True, False, False]
-    assert [c['How Many'] for c in out] == [2, 0, 0], \
+    assert [c['Any Inspection'] for c in out] == [True, False, False]
+    assert [c['Inspections'] for c in out] == [2, 0, 0], \
         'B was inspected, but last year'
 
 
 def test_the_columns_come_out_in_the_order_they_were_asked_for():
     assert titles(INSPECTED_THIS_YEAR, FIELDS) == \
-        ['Joint Number', 'Serial Number', 'Found', 'How Many']
+        ['Joint Number', 'Serial Number', 'Any Inspection', 'Inspections']
 
 
 # -- "a major inspection this year" ---------------------------------------
@@ -148,16 +149,16 @@ def test_the_columns_come_out_in_the_order_they_were_asked_for():
 def test_major_inspection_this_year():
     report = Report(
         name='Major this year', spine='risers',
-        attach=Attach('inspections', on='riser.id',
+        links=(Attach('inspections', on='riser.id',
                       where=(Narrow('type', equals='Major'),
                              Narrow('date', year=2026)),
-                      reduce='exists', by='date'),
-        columns=('risers.joint_number', 'match.exists'))
+                      reduce='exists', by='date'),),
+        columns=('risers.joint_number', 'inspections.found'))
     held = group([Inspection('i-1', A, JAN, type='Major'),
                   Inspection('i-2', B, JUL, type='Annual'),
                   Inspection('i-3', C, LAST_YEAR, type='Major')], 'riser.id')
-    out = cells(report, build(report, FLEET, held), FIELDS)
-    assert [c['Found'] for c in out] == [True, False, False]
+    out = cells(report, build(report, FLEET, {'inspections': held}), FIELDS)
+    assert [c['Any Inspection'] for c in out] == [True, False, False]
 
 
 def test_a_type_merit_spelled_differently_still_matches():
@@ -167,12 +168,12 @@ def test_a_type_merit_spelled_differently_still_matches():
     which is a believable answer and a wrong one.
     """
     report = Report(name='x', spine='risers',
-                    attach=Attach('inspections', on='riser.id',
+                    links=(Attach('inspections', on='riser.id',
                                   where=(Narrow('type', equals='Major'),),
-                                  reduce='exists', by='date'),
-                    columns=('match.exists',))
+                                  reduce='exists', by='date'),),
+                    columns=('inspections.found',))
     held = group([Inspection('i', A, JAN, type='  major ')], 'riser.id')
-    assert cells(report, build(report, FLEET, held), FIELDS)[0]['Found'] is True
+    assert cells(report, build(report, FLEET, {'inspections': held}), FIELDS)[0]['Any Inspection'] is True
 
 
 # -- "latest confirmed assessment per joint" ------------------------------
@@ -180,9 +181,9 @@ def test_a_type_merit_spelled_differently_still_matches():
 LATEST_CONFIRMED = Report(
     name='Latest confirmed assessment',
     spine='risers',
-    attach=Attach('assessments', on='riser_id',
+    links=(Attach('assessments', on='riser_id',
                   where=(Narrow('status_name', equals='Confirmed'),),
-                  reduce='latest', by='assessed_date'),
+                  reduce='latest', by='assessed_date'),),
     columns=('risers.joint_number', 'assessments.assessed_date',
              'assessments.present_riser_status_name'),
 )
@@ -194,7 +195,7 @@ def test_the_latest_confirmed_assessment_wins():
         Assessment('new', 'r-1', JUL, final='SEVERE'),
         Assessment('draft', 'r-2', JUL, status_name='Draft', final='NONE'),
     ], on='riser_id')
-    out = cells(LATEST_CONFIRMED, build(LATEST_CONFIRMED, FLEET, held), FIELDS)
+    out = cells(LATEST_CONFIRMED, build(LATEST_CONFIRMED, FLEET, {'assessments': held}), FIELDS)
 
     assert out[0]['Assessed Date'] == JUL
     # Merit's SEVERE, written as a person writes it.
@@ -210,8 +211,8 @@ def test_an_assessment_with_no_date_cannot_be_the_latest():
     whichever happened to be first in the list.
     """
     held = group([Assessment('a', 'r-1', None)], on='riser_id')
-    rows = build(LATEST_CONFIRMED, [A], held)
-    assert rows[0].attached is None
+    rows = build(LATEST_CONFIRMED, [A], {'assessments': held})
+    assert rows[0].linked.get('assessments') is None
 
 
 # -- "remaining life per line" --------------------------------------------
@@ -219,9 +220,9 @@ def test_an_assessment_with_no_date_cannot_be_the_latest():
 REMAINING_LIFE = Report(
     name='Remaining life by line',
     spine='risers',
-    attach=Attach('assessments', on='riser_id',
+    links=(Attach('assessments', on='riser_id',
                   where=(Narrow('inspection_type', equals='Major'),),
-                  reduce='latest', by='assessed_date'),
+                  reduce='latest', by='assessed_date'),),
     expand=Expand(over='anomalies'),
     columns=('risers.joint_number', 'assessments.assessed_date',
              'lines.part', 'lines.remaining_life'),
@@ -230,7 +231,7 @@ REMAINING_LIFE = Report(
 
 def test_one_joint_becomes_one_row_per_line():
     held = group([Assessment('a', 'r-1', JUL, anomalies=lines())], 'riser_id')
-    out = cells(REMAINING_LIFE, build(REMAINING_LIFE, [A], held), FIELDS)
+    out = cells(REMAINING_LIFE, build(REMAINING_LIFE, [A], {'assessments': held}), FIELDS)
 
     assert [c['Line'] for c in out] == \
         ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
@@ -242,9 +243,8 @@ def test_one_joint_becomes_one_row_per_line():
 def test_a_joint_with_no_major_assessment_is_one_row_not_four():
     """It still appears -- the inventory stays visible -- but there are no
     lines to show, and four empty rows would read as four missing lines."""
-    rows = build(REMAINING_LIFE, FLEET,
-                 group([Assessment('a', 'r-1', JUL, anomalies=lines())],
-                       'riser_id'))
+    rows = build(REMAINING_LIFE, FLEET, {'assessments': group(
+        [Assessment('a', 'r-1', JUL, anomalies=lines())], 'riser_id')})
     by_joint = {}
     for row in rows:
         by_joint.setdefault(row.spine.joint_number, []).append(row)
@@ -258,7 +258,7 @@ def test_the_latest_major_is_the_one_expanded():
         Assessment('old', 'r-1', LAST_YEAR, anomalies=lines(main=1.0)),
         Assessment('new', 'r-1', JUL, anomalies=lines(main=9.0)),
     ], on='riser_id')
-    out = cells(REMAINING_LIFE, build(REMAINING_LIFE, [A], held), FIELDS)
+    out = cells(REMAINING_LIFE, build(REMAINING_LIFE, [A], {'assessments': held}), FIELDS)
     assert out[0]['Remaining Life (yrs)'] == 9.0
 
 
@@ -338,23 +338,23 @@ def test_a_join_key_can_reach_through_an_object():
 
 def test_which_object_the_expansion_reads_from_can_be_said_outright():
     """
-    Left blank it is whichever the report has. Said outright it is that
-    one -- which matters for a report that attaches something and still
-    wants the spine's own list.
+    Left blank it is whichever record in the row carries the list -- the
+    linked assessment on a riser report. Said outright it is that one.
     """
     attached_report = Report(
         name='x', spine='risers', expand=Expand(over='anomalies'),
-        attach=Attach('assessments', on='riser_id', reduce='latest',
-                      by='assessed_date'),
+        links=(Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),),
         columns=('lines.part',))
-    assert attached_report.expand.carried_by(attached_report) == 'attached'
+    assert attached_report.expand.carried_by(attached_report) == \
+        'link.assessments'
 
     spined = Report(name='y', spine='assessments',
                     expand=Expand(over='anomalies'), columns=('lines.part',))
     assert spined.expand.carried_by(spined) == 'spine'
 
     told = Report(name='z', spine='risers', expand=Expand(over='x', of='spine'),
-                  attach=Attach('assessments', on='riser_id'),
+                  links=(Attach('assessments', on='riser_id'),),
                   columns=('lines.part',))
     assert told.expand.carried_by(told) == 'spine'
 
@@ -371,13 +371,13 @@ def test_an_expansion_can_be_narrowed_to_the_parts_worth_a_row():
     full = lines() + [Anomaly('Hydraulic Line 1'), Anomaly('Hydraulic Line 2')]
     report = Report(
         name='x', spine='risers',
-        attach=Attach('assessments', on='riser_id', reduce='latest',
-                      by='assessed_date'),
+        links=(Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),)),
         columns=('lines.part',))
     held = group([Assessment('a', 'r-1', JUL, anomalies=full)], 'riser_id')
-    out = cells(report, build(report, [A], held), FIELDS)
+    out = cells(report, build(report, [A], {'assessments': held}), FIELDS)
     assert [c['Line'] for c in out] == \
         ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
 
@@ -392,15 +392,15 @@ def test_an_expansion_comes_out_in_the_order_the_report_asked_for():
                     Anomaly('Main Tube', 6.4), Anomaly('Mud Boost', 4.2)]
     report = Report(
         name='x', spine='risers',
-        attach=Attach('assessments', on='riser_id', reduce='latest',
-                      by='assessed_date'),
+        links=(Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),),
         expand=Expand(over='anomalies', order_on='part',
                       order=('Main Tube', 'Choke Line', 'Kill Line',
                              'Mud Boost')),
         columns=('lines.part',))
     held = group([Assessment('a', 'r-1', JUL, anomalies=alphabetical)],
                  'riser_id')
-    out = cells(report, build(report, [A], held), FIELDS)
+    out = cells(report, build(report, [A], {'assessments': held}), FIELDS)
     assert [c['Line'] for c in out] == \
         ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
 
@@ -426,3 +426,58 @@ def test_present_asks_whether_there_is_anything_there(value, present, kept):
     """Nought is a reading. Nothing is not."""
     rule = Narrow('remaining_life', present=present)
     assert rule.holds(Anomaly('Main Tube', value)) is kept
+
+
+# -- more than one kind of record on a row --------------------------------
+
+BOTH = Report(
+    name='Assessed and inspected', spine='risers',
+    links=(Attach('assessments', on='riser_id', reduce='latest',
+                  by='assessed_date'),
+           Attach('inspections', on='riser.id', reduce='count', by='date',
+                  where=(Narrow('date', year=2026),))),
+    columns=('risers.joint_number', 'assessments.assessed_date',
+             'inspections.found', 'inspections.count'))
+
+
+def both_held():
+    return {
+        'assessments': group([Assessment('a', 'r-1', JUL),
+                              Assessment('b', 'r-2', JAN)], 'riser_id'),
+        'inspections': group([Inspection('i', A, JAN),
+                              Inspection('j', A, JUL),
+                              Inspection('k', C, JUL)], 'riser.id'),
+    }
+
+
+def test_a_riser_carries_its_assessment_and_its_inspections_side_by_side():
+    out = cells(BOTH, build(BOTH, FLEET, both_held()), FIELDS)
+    assert [c['Assessed Date'] for c in out] == [JUL, JAN, None]
+    assert [c['Any Inspection'] for c in out] == [True, False, True]
+    assert [c['Inspections'] for c in out] == [2, 0, 1]
+
+
+def test_one_link_may_repeat_a_row_and_the_others_ride_along():
+    every = Report(
+        name='x', spine='risers',
+        links=(Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),
+               Attach('inspections', on='riser.id', reduce='all', by='date')),
+        columns=('risers.joint_number', 'assessments.assessed_date',
+                 'inspections.date'))
+    out = cells(every, build(every, [A], both_held()), FIELDS)
+    assert [c['Inspection Date'] for c in out] == [JAN, JUL]
+    assert [c['Assessed Date'] for c in out] == [JUL, JUL]
+
+
+def test_each_link_decides_for_itself_whether_a_row_without_it_stays():
+    picky = Report(
+        name='x', spine='risers',
+        links=(Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),
+               Attach('inspections', on='riser.id', reduce='exists',
+                      by='date', required=True)),
+        columns=('risers.joint_number',))
+    out = cells(picky, build(picky, FLEET, both_held()), FIELDS)
+    assert [c['Joint Number'] for c in out] == ['DDS1-104', 'DDS1-106'], \
+        'B has an assessment but no inspection, and inspections are required'

@@ -10,22 +10,26 @@ The workbench, top to bottom:
 
   What the report is   a line per choice, each joined to the one above:
                        One row per [riser] / with [the latest] [assessment]
-                       / where [Status is Confirmed] / split into [each
-                       line]. The highlighted words are the controls.
+                       / where [Status is Confirmed] / and [whether there
+                       is any] [inspection] / split into [each line]. The
+                       highlighted words are the controls.
   The spreadsheet      the columns as the header row of the file, each
-                       tagged with the record it comes from. Before a run a
-                       ghost of the file's shape; after one, the real rows,
-                       a tab per sheet.
+                       tagged with the record it comes from and dragged to
+                       where it should sit. Before a run a ghost of the
+                       file's shape; after one, the real rows, a tab per
+                       sheet.
   Run on               the rigs, what it will ask Merit for, and the run,
                        with anything stopping it listed underneath.
 
 Every choice depends on the ones above it, and the page never decides that
 itself: features/reports/rules.py says what each step allows and why not,
 and this draws an option that does not fit greyed with that reason beside
-it. Nothing is hidden for not fitting -- somebody looking for "split into
-each line" should find it, and be told it needs an assessment attached.
-A change that strands something already chosen marks it in red and lists
-it under Run, rather than deleting what somebody built.
+it. A change that strands something already chosen marks it in red and
+lists it under Run, rather than deleting what somebody built.
+
+The look is a working tool's, not a poster's: 13px text, controls the
+height of a line of it, and colour kept for what the colour means -- the
+record a column comes from, and what is wrong.
 
 What this page does not do is decide anything about reports. The shape of
 one is domain/reporting.py, the fields domain/report_fields.py, what is
@@ -46,10 +50,9 @@ from core.job_manager import JobStatus, job_manager
 from core.logger import logger
 from domain import reporting
 from domain.report_fields import FIELDS, LINE_ORDER, SOURCE_TITLES
-from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, Attach, Expand,
-                              Narrow, Report)
+from domain.reporting import CHOICE, DATE, NUMBER, Attach, Expand, Narrow, Report
 from features.reports import gather, look, rules, saved, sheet, wording
-from features.reports.rules import ON_ATTACHED, ON_PARTS, ON_ROWS, Option
+from features.reports.rules import ON_PARTS, ON_ROWS, Option, on_link
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 
@@ -60,6 +63,9 @@ KIND = 'report'
 #: a joint with nothing -- without becoming the spreadsheet.
 PREVIEW_ROWS = 200
 SHOWN_ROWS = 60
+
+#: A choice list longer than this gets a box to find a value in.
+FIND_FROM = 8
 
 #: The columns a new report starts with, by what a row is.
 STARTING_COLUMNS = {
@@ -77,8 +83,8 @@ STARTING_COLUMNS = {
                    'operations.days'),
 }
 
-#: The columns that come with attaching something, so a link shows up in
-#: the spreadsheet the moment it is made.
+#: The columns that come with linking something, so a link shows up in the
+#: spreadsheet the moment it is made.
 LINKED_COLUMNS = {
     'assessments': ('assessments.assessed_date', 'assessments.status_name'),
     'inspections': ('inspections.date', 'inspections.type'),
@@ -89,6 +95,64 @@ SPLIT_COLUMNS = {
     'recorded_anomalies': ('lines.part', 'lines.severity'),
     'welds': ('welds.name', 'welds.life'),
 }
+
+#: Column dragging. Native drag and drop, sent to the server as one move;
+#: the grip also takes the arrow keys, for anybody not using a mouse.
+DRAG_JS = """<script>
+(function () {
+  if (window.rpDrag) return;
+  window.rpDrag = true;
+  var held = null;
+  function clear() {
+    document.querySelectorAll('.rp-drop-before, .rp-drop-after')
+      .forEach(function (x) {
+        x.classList.remove('rp-drop-before', 'rp-drop-after');
+      });
+  }
+  function side(th, e) {
+    var r = th.getBoundingClientRect();
+    return e.clientX > r.left + r.width / 2;
+  }
+  document.addEventListener('dragstart', function (e) {
+    var th = e.target.closest && e.target.closest('[data-rp-col]');
+    if (!th) return;
+    held = th.getAttribute('data-rp-col');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', held);
+    th.classList.add('rp-dragging');
+  });
+  document.addEventListener('dragend', function () {
+    document.querySelectorAll('.rp-dragging')
+      .forEach(function (x) { x.classList.remove('rp-dragging'); });
+    clear();
+    held = null;
+  });
+  document.addEventListener('dragover', function (e) {
+    var th = e.target.closest && e.target.closest('[data-rp-col]');
+    if (!th || !held) return;
+    e.preventDefault();
+    clear();
+    th.classList.add(side(th, e) ? 'rp-drop-after' : 'rp-drop-before');
+  });
+  document.addEventListener('drop', function (e) {
+    var th = e.target.closest && e.target.closest('[data-rp-col]');
+    if (!th || !held) return;
+    e.preventDefault();
+    var to = th.getAttribute('data-rp-col');
+    if (to !== held) {
+      emitEvent('rp_move', {key: held, to: to, after: side(th, e)});
+    }
+    clear();
+  });
+  document.addEventListener('keydown', function (e) {
+    var grip = e.target.closest && e.target.closest('[data-rp-grip]');
+    if (!grip || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    emitEvent('rp_step', {key: grip.getAttribute('data-rp-grip'),
+                          step: e.key === 'ArrowLeft' ? -1 : 1});
+  });
+})();
+</script>"""
 
 
 # ------------------------------------------------- the decisions, testable
@@ -115,15 +179,23 @@ def moved(columns: Sequence[str], key: str, step: int) -> tuple:
     return tuple(out)
 
 
+def placed(columns: Sequence[str], key: str, to: str, after: bool) -> tuple:
+    """The columns with `key` dropped before or after `to`."""
+    out = [k for k in columns if k != key]
+    if key not in columns or to not in out:
+        return tuple(columns)
+    at = out.index(to) + (1 if after else 0)
+    out.insert(at, key)
+    return tuple(out)
+
+
 def where_from(report: Report, key: str) -> str:
     """What a column will hold, said before there is anything in it."""
     found = FIELDS.get(key)
     if found is None:
         return ''
-    if key == 'match.exists':
-        return 'yes or no'
-    if key == 'match.count':
-        return 'a count'
+    if found.counts:
+        return 'yes or no' if found.counts == 'exists' else 'a count'
     place = reporting.reach(report, found.source)
     if place is None:
         return ''
@@ -171,35 +243,60 @@ def _add_columns(columns: Sequence[str], extra: Sequence[str]) -> tuple:
     return tuple(columns) + tuple(k for k in extra if k not in columns)
 
 
-def linked(report: Report, source: str) -> Report:
-    """
-    The report with `source` hung off its rows, or with nothing ('').
+def _new_link(source: str, reduce: str = 'latest') -> Attach:
+    return Attach(source, on=gather.JOINS.get(source, 'riser_id'),
+                  by=gather.NEWEST_BY.get(source, ''), reduce=reduce)
 
-    Columns and conditions belonging to what was there before stay, and
-    are flagged by rules if they no longer fit. Removing them unasked is
-    how a careful set of twelve columns becomes four without anybody
-    noticing which went.
-    """
-    if not source:
-        return replace(report, attach=None)
-    now = report.attach
-    if now and now.source == source:
+
+def linked(report: Report, source: str) -> Report:
+    """The report with `source` linked to its rows, and its columns added."""
+    if report.link(source) is not None:
         return report
-    made = Attach(source, on=gather.JOINS.get(source, 'riser_id'),
-                  by=gather.NEWEST_BY.get(source, ''),
-                  reduce=now.reduce if now else 'latest')
-    return replace(report, attach=made,
+    return replace(report.with_link(_new_link(source)),
                    columns=_add_columns(report.columns,
                                         LINKED_COLUMNS.get(source, ())))
 
 
-def reduced(report: Report, how: str) -> Report:
-    """The attached records reduced another way."""
-    if not report.attach or report.attach.reduce == how:
+def unlinked(report: Report, source: str) -> Report:
+    """
+    The report without its link to `source`.
+
+    Its columns and conditions stay, and are flagged: removing them
+    unasked is how a careful set of twelve columns becomes four without
+    anybody noticing which went.
+    """
+    return report.without_link(source)
+
+
+def relinked(report: Report, old: str, new: str) -> Report:
+    """The link to `old` swapped for one to `new`, in the same place."""
+    link = report.link(old)
+    if link is None or old == new or report.link(new) is not None:
         return report
-    extra = {'exists': ('match.exists',), 'count': ('match.count',)}
-    return replace(report, attach=replace(report.attach, reduce=how),
-                   columns=_add_columns(report.columns, extra.get(how, ())))
+    made = _new_link(new, link.reduce)
+    return replace(report,
+                   links=tuple(made if one.source == old else one
+                               for one in report.links),
+                   columns=_add_columns(report.columns,
+                                        LINKED_COLUMNS.get(new, ())))
+
+
+def reduced(report: Report, source: str, how: str) -> Report:
+    """One link's records reduced another way."""
+    link = report.link(source)
+    if link is None or link.reduce == how:
+        return report
+    extra = {'exists': (f'{source}.found',), 'count': (f'{source}.count',)}
+    return replace(report.with_link(replace(link, reduce=how)),
+                   columns=_add_columns(report.columns,
+                                        extra.get(how, ())))
+
+
+def required(report: Report, source: str, on: bool) -> Report:
+    link = report.link(source)
+    if link is None:
+        return report
+    return report.with_link(replace(link, required=on))
 
 
 def split(report: Report, over: str) -> Report:
@@ -224,19 +321,23 @@ def split(report: Report, over: str) -> Report:
 def conditions_in(report: Report, place: str) -> tuple:
     if place == ON_ROWS:
         return report.where
-    if place == ON_ATTACHED:
-        return report.attach.where if report.attach else ()
-    return report.expand.where if report.expand else ()
+    if place == ON_PARTS:
+        return report.expand.where if report.expand else ()
+    link = report.link(rules.linked_source(place))
+    return link.where if link else ()
 
 
 def _with_conditions(report: Report, place: str, items: tuple) -> Report:
     if place == ON_ROWS:
         return replace(report, where=items)
-    if place == ON_ATTACHED and report.attach:
-        return replace(report, attach=replace(report.attach, where=items))
-    if place == ON_PARTS and report.expand:
-        return replace(report, expand=replace(report.expand, where=items))
-    return report
+    if place == ON_PARTS:
+        if report.expand:
+            return replace(report, expand=replace(report.expand, where=items))
+        return report
+    link = report.link(rules.linked_source(place))
+    if link is None:
+        return report
+    return report.with_link(replace(link, where=items))
 
 
 def with_rule(report: Report, place: str, at: Optional[int],
@@ -264,10 +365,10 @@ def place_of_column(report: Report, key: str) -> Optional[str]:
     reach = reporting.reach(report, found.source)
     if reach in ('spine', 'spine.riser'):
         return ON_ROWS
-    if reach == 'attached':
-        return ON_ATTACHED
     if reach == 'part':
         return ON_PARTS
+    if reach and reach.startswith('link.'):
+        return on_link(found.source)
     return None
 
 
@@ -295,34 +396,37 @@ def ghost(report: Report) -> List[Dict]:
 
     A block of rows for one record -- four for a joint split by line, two
     for "every" inspection -- then the row for a record with nothing
-    attached, which is the one a report like this is usually for. Each
-    cell is '' for a placeholder bar, text where the shape alone says what
-    goes there (the line names, Yes and No), or None for a blank.
+    linked, which is the one a report like this is usually for. Each cell
+    is '' for a placeholder bar, text where the shape alone says what goes
+    there (the line names, Yes and No), or None for a blank.
     """
     part = _part_source(report)
-    attach = report.attach
     bad = rules.column_problems(report)
+    links = [link for link in report.links
+             if not rules.link_problem(report, link)]
+    many = next((link for link in links if link.multiplies), None)
 
     if part == 'lines':
         parts = LINE_ORDER[:4] if report.expand.over == 'anomalies' \
             else ('Main Tube', 'Kill Line')
     elif part == 'welds':
         parts = ('A', 'B', 'C')
-    elif attach and attach.reduce == 'all' and not rules.link_problem(report):
+    elif many is not None:
         parts = (None, None)
     else:
         parts = (None,)
+
+    linked_sources = {link.source for link in links}
 
     def cell(key: str, part_name, matched: bool):
         found = FIELDS.get(key)
         if found is None or key in bad:
             return None
-        if key == 'match.exists':
-            return 'Yes' if matched else 'No'
-        if key == 'match.count':
-            return '2' if matched else '0'
-        if not matched and found.source in (
-                attach.source if attach else '', part):
+        if found.counts:
+            if matched:
+                return 'Yes' if found.counts == 'exists' else '2'
+            return 'No' if found.counts == 'exists' else '0'
+        if not matched and found.source in linked_sources | {part}:
             return None
         if part and found.source == part and found.path in ('part', 'name'):
             return part_name
@@ -332,15 +436,14 @@ def ghost(report: Report) -> List[Dict]:
     for name in parts:
         out.append({'block': 0, 'gap': '',
                     'cells': {k: cell(k, name, True) for k in report.columns}})
-    if attach and not rules.link_problem(report) and report.keep_all:
-        thing = wording.ATTACHED.get(attach.source, attach.source)
+    kept = [link for link in links if not link.required]
+    if kept:
         row = wording.ONE_ROW.get(report.spine, report.spine)
-        if attach.keeps_record:
-            which = ' that matches' if attach.where else ''
-            gap = (f'No {thing}{which}. The {row} stays, so the gap '
-                   f'shows.')
-        else:
-            gap = ''
+        first = kept[0]
+        thing = wording.ATTACHED.get(first.source, first.source)
+        which = ' that matches' if first.where else ''
+        gap = (f'No {thing}{which}. The {row} stays, so the gap shows.'
+               if any(link.keeps_record for link in kept) else '')
         out.append({'block': 1, 'gap': gap,
                     'cells': {k: cell(k, None, False)
                               for k in report.columns}})
@@ -356,7 +459,8 @@ def blocks_of(rows: Sequence[reporting.Row]) -> List[int]:
     seen = None
     block = -1
     for row in rows:
-        mark = (id(row.spine), id(row.attached))
+        mark = (id(row.spine),
+                tuple(sorted((k, id(v)) for k, v in row.linked.items())))
         if mark != seen:
             block += 1
             seen = mark
@@ -381,11 +485,11 @@ def spans(rows: Sequence[Dict]) -> List[int]:
     return out
 
 
-def gaps_in(report: Report, rows: Sequence[reporting.Row]) -> int:
-    """How many rows' records had nothing attached."""
-    if not report.attach:
-        return 0
-    return len({id(r.spine) for r in rows if not r.matched})
+def gaps_in(report: Report, rows: Sequence[reporting.Row]) -> Dict[str, int]:
+    """How many rows' records had none of each link, by its source."""
+    return {link.source: len({id(r.spine) for r in rows
+                              if not r.matched(link.source)})
+            for link in report.links}
 
 
 # -------------------------------------------------------------------- page
@@ -399,6 +503,7 @@ def create_reports_page():
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + look.CSS
                      + '</style>')
     ui.add_body_html(sitepicker.JS)
+    ui.add_body_html(DRAG_JS)
 
     state: Dict = {
         'reports': saved.mine(),
@@ -444,6 +549,8 @@ def create_reports_page():
                         .classes('rp-runbar-row')
                 state['blockers'] = ui.element('div')
 
+    ui.on('rp_move', lambda e: _dropped(state, getattr(e, 'args', None)))
+    ui.on('rp_step', lambda e: _stepped(state, getattr(e, 'args', None)))
     _redraw(state)
     ui.timer(0.7, lambda: _tick(state))
 
@@ -509,15 +616,15 @@ def _draw_library(state: Dict):
     with spot, ui.element('div').classes('rp-lib'):
         ui.button('New report', icon='add',
                   on_click=lambda: _new(state)) \
-            .props('unelevated no-caps').classes('rp-new w-full')
+            .props('unelevated no-caps dense').classes('rp-new w-full')
         box = ui.input(placeholder='Find a report', value=state['find']) \
             .props('outlined dense clearable hide-bottom-space '
-                   'aria-label="Find a report"').classes('w-full')
+                   'aria-label="Find a report"').classes('w-full rp-find')
         with box.add_slot('prepend'):
-            ui.icon('search').classes('text-base')
+            ui.icon('search').classes('text-sm')
         box.on_value_change(lambda e: _find(state, e.value))
         state['shelves'] = ui.element('div') \
-            .classes('flex flex-col gap-4 w-full')
+            .classes('flex flex-col gap-3 w-full')
         _draw_shelves(state)
 
 
@@ -540,8 +647,8 @@ def _draw_shelves(state: Dict):
                         f'name">{title}</span><span class="rp-shelf-count">'
                         f'{len(items)}</span></div>')
                 if not items:
-                    ui.html('<div class="rp-none">None yet. New report, or '
-                            'copy a built-in one.</div>')
+                    ui.html('<div class="rp-none">None yet. Start one, or '
+                            'copy a built-in report.</div>')
                 for report in items:
                     _library_item(state, report)
 
@@ -557,7 +664,7 @@ def _library_item(state: Dict, report: Report):
         ui.html(f'<span class="rp-item-name">{escape(report.name)}</span>'
                 f'<span class="rp-item-says">'
                 f'{escape(wording.sentence(report))}</span>', tag='span') \
-            .classes('flex flex-col gap-0.5')
+            .classes('flex flex-col')
 
 
 def _find(state: Dict, wanted: Optional[str]):
@@ -570,8 +677,7 @@ def _choose(state: Dict, report: Report):
     state['view'] = 'edit'
     state['editing'] = False
     state['tab'] = ''
-    state['note'] = ('quiet', 'Built in · read-only') \
-        if saved.is_built_in(report.name) else ('saved', 'Saved')
+    state['note'] = ('saved', 'Saved')
     _redraw(state)
 
 
@@ -590,7 +696,7 @@ def _draw_head(state: Dict):
     spot.clear()
     report = state['chosen']
     with spot, ui.element('header').classes('rp-head'):
-        with ui.element('div').classes('flex flex-col gap-1 min-w-0'):
+        with ui.element('div').classes('flex flex-col min-w-0'):
             shelf = ('New report' if state['view'] == 'start'
                      else 'Built in' if _locked(state) else 'Your reports')
             ui.html(f'<nav aria-label="Breadcrumb" class="rp-crumb">'
@@ -598,8 +704,7 @@ def _draw_head(state: Dict):
                     f'</span><span>{shelf}</span></nav>')
             with ui.element('div').classes('rp-title-row'):
                 if report is None:
-                    ui.html('<span class="rp-dlg-title" style="font-size:24px'
-                            '">New report</span>')
+                    ui.html('<h1 class="rp-title-text">New report</h1>')
                     ui.html('<span class="rp-state quiet">Saved once you '
                             'choose what a row is</span>')
                     return
@@ -616,28 +721,23 @@ def _draw_head(state: Dict):
                     if _locked(state) else state['note']
                 icon = {'saved': 'check', 'quiet': 'lock',
                         'bad': 'error_outline'}[kind]
-                with ui.element('span').classes(
-                        f'rp-state{" quiet" if kind == "quiet" else ""}'
-                        f'{" bad" if kind == "bad" else ""}'):
-                    ui.icon(icon).classes('text-base')
+                with ui.element('span').classes(f'rp-state {kind}'):
+                    ui.icon(icon)
                     ui.html(escape(words), tag='span')
         if report is None:
             return
-        with ui.element('div').classes('flex gap-2'):
+        with ui.element('div').classes('flex gap-1.5 items-center'):
             ui.button('Duplicate', icon='content_copy',
                       on_click=lambda: _duplicate(state)) \
-                .props('flat no-caps').classes('rp-head-btn')
+                .props('flat no-caps dense').classes('rp-quiet-btn')
             with ui.button(icon='more_horiz') \
-                    .props('flat aria-label="More actions"') \
-                    .classes('rp-head-btn'):
-                with ui.menu():
+                    .props('flat dense aria-label="More actions"') \
+                    .classes('rp-quiet-btn rp-icon-btn'):
+                with ui.menu().classes('rp-menu'):
                     _option_item(
-                        Option('delete', 'Delete this report',
+                        Option('delete', 'Delete report',
                                enabled=not _locked(state),
-                               why='Built-in reports ship with the app and '
-                                   'cannot be deleted.',
-                               hint='Gone for everyone using this '
-                                    'deployment'),
+                               why='Built-in reports ship with the app.'),
                         False, lambda _: _confirm_delete(state))
 
 
@@ -675,19 +775,18 @@ def _keep_new(state: Dict, made: Report):
 def _confirm_delete(state: Dict):
     report = state['chosen']
     with ui.dialog() as dialog, ui.card().classes('rp-dlg'):
-        with ui.element('div').classes('rp-dlg-head'):
-            ui.html(f'<div class="rp-dlg-title">Delete '
-                    f'{escape(report.name)}?</div>')
-        with ui.element('div').classes('rp-dlg-body'):
-            ui.html('<div class="rp-quiet">The definition goes for everyone '
-                    'on this deployment. Spreadsheets already downloaded '
-                    'are not affected.</div>')
+        dialog.on('hide', dialog.delete)
+        ui.html(f'<div class="rp-dlg-title">Delete {escape(report.name)}?'
+                f'</div><div class="rp-quiet" style="margin-top:6px;">The '
+                f'definition goes for everyone on this deployment. Files '
+                f'already downloaded are not affected.</div>')
         with ui.element('div').classes('rp-dlg-foot'):
             ui.button('Cancel', on_click=dialog.close) \
-                .props('flat no-caps')
+                .props('flat no-caps dense').classes('rp-quiet-btn')
             ui.button('Delete', on_click=lambda: (dialog.close(),
                                                   _delete(state))) \
-                .props('unelevated no-caps color=negative')
+                .props('unelevated no-caps dense color=negative') \
+                .classes('rp-small-btn')
     dialog.open()
 
 
@@ -709,11 +808,10 @@ def _draw_start(state: Dict):
         return
     with spot, ui.element('section').classes('rp-card rp-start') \
             .props('aria-labelledby="start-q"'):
-        ui.html('<div class="rp-start-kicker">Start here</div>'
-                '<h2 id="start-q" class="rp-start-q">What should each row of '
-                'the spreadsheet be?</h2><p class="rp-start-sub">Everything '
-                'else hangs off this. You can link other records, filter '
-                'them and split rows afterwards.</p>')
+        ui.html('<h2 id="start-q" class="rp-start-q">What should each row '
+                'of the spreadsheet be?</h2><p class="rp-start-sub">Everything '
+                'else hangs off this: you can link other records to it, '
+                'filter, and split rows afterwards.</p>')
         with ui.element('div').classes('rp-spines'):
             for option in rules.spine_options():
                 card = ui.element('button').classes('rp-spine') \
@@ -724,19 +822,18 @@ def _draw_start(state: Dict):
                             f'{escape(option.label)}</span>'
                             f'<span class="rp-spine-means">'
                             f'{escape(option.hint)}.</span>'
-                            f'<span class="rp-spine-eg">For example: '
+                            f'<span class="rp-spine-eg">e.g. '
                             f'{escape(rules.EXAMPLES[option.value])}</span>',
-                            tag='span').classes('flex flex-col gap-1.5 h-full')
+                            tag='span').classes('flex flex-col gap-1 h-full')
         with ui.element('div').classes('rp-copies'):
-            ui.html('<div class="rp-dlg-label">Or start from a copy of a '
-                    'built-in report</div>')
+            ui.html('<div class="rp-label">Or copy a built-in report</div>')
             with ui.element('div').classes('rp-chip-row'):
                 for report in saved.BUILT_IN:
-                    ui.button(report.name, icon='content_copy',
+                    ui.button(report.name,
                               on_click=lambda r=report: _keep_new(
                                   state, saved.copy_of(
                                       r, {x.name for x in state['reports']}))) \
-                        .props('flat no-caps').classes('rp-copy')
+                        .props('flat no-caps dense').classes('rp-copy')
 
 
 def _begin(state: Dict, spine: str):
@@ -757,14 +854,12 @@ def _draw_builder(state: Dict):
         return
     with spot:
         if _locked(state):
-            with ui.element('div').classes('rp-lock').style(
-                    'margin-bottom: 18px;'):
-                ui.icon('lock').style('color: var(--accent);')
-                ui.html('<span style="flex: 1 1 280px;">Built in, so it '
-                        'stays as it ships. Make a copy to change it.</span>')
-                ui.button('Make a copy', icon='content_copy',
-                          on_click=lambda: _duplicate(state)) \
-                    .props('unelevated no-caps')
+            with ui.element('div').classes('rp-lock'):
+                ui.icon('lock')
+                ui.html('<span>Built in, so it stays as it ships. Make a '
+                        'copy to change it.</span>').style('flex: 1 1 auto;')
+                ui.button('Make a copy', on_click=lambda: _duplicate(state)) \
+                    .props('unelevated no-caps dense').classes('rp-small-btn')
         if _result(state) is not None and not state['editing']:
             _draw_fold(state, report)
             return
@@ -772,15 +867,14 @@ def _draw_builder(state: Dict):
                 .props('aria-labelledby="what-h"'):
             with ui.element('div').classes('rp-card-head ruled'):
                 ui.html('<h2 id="what-h" class="rp-h">What the report is</h2>')
-                ui.html('<span class="rp-note">Each line reads into the '
-                        'next. Greyed choices say why.</span>')
+                ui.html('<span class="rp-note">Greyed choices say why '
+                        'not.</span>')
             with ui.element('div').classes('rp-clauses'):
                 _clause_spine(state, report)
                 _clause_conditions(state, report, ON_ROWS)
-                _clause_link(state, report)
-                if report.attach:
-                    _clause_conditions(state, report, ON_ATTACHED)
-                    _clause_keep_all(state, report)
+                for at, link in enumerate(report.links):
+                    _clause_link(state, report, link, first=at == 0)
+                _clause_add_link(state, report)
                 _clause_split(state, report)
                 if report.expand:
                     _clause_conditions(state, report, ON_PARTS)
@@ -788,16 +882,15 @@ def _draw_builder(state: Dict):
 
 def _draw_fold(state: Dict, report: Report):
     """After a run: what was asked, in one line, with the way back in."""
-    with ui.element('section').classes('rp-card'):
-        with ui.element('div').classes('rp-fold'):
-            ui.html('<span class="rp-h">The report</span>') \
-                .style('flex: 0 0 auto;')
-            ui.html(f'<span>{escape(wording.sentence(report))}</span>') \
-                .classes('rp-fold-says')
-            if not _locked(state):
-                ui.button('Edit', icon='edit',
-                          on_click=lambda: _edit_again(state)) \
-                    .props('flat no-caps').classes('rp-plain')
+    with ui.element('section').classes('rp-card rp-fold'):
+        ui.html('<span class="rp-h">The report</span>') \
+            .style('flex: 0 0 auto;')
+        ui.html(f'<span>{escape(wording.sentence(report))}</span>') \
+            .classes('rp-fold-says')
+        if not _locked(state):
+            ui.button('Edit', icon='edit',
+                      on_click=lambda: _edit_again(state)) \
+                .props('flat no-caps dense').classes('rp-quiet-btn')
 
 
 def _edit_again(state: Dict):
@@ -812,8 +905,13 @@ def _clause(join: str, *, sub: bool = False, bad: bool = False):
     with row:
         ui.html(f'<span class="rp-join">{escape(join)}</span>')
         what = ui.element('div').classes('rp-what')
-        end = ui.element('div')
+        end = ui.element('div').classes('rp-end')
     return what, end
+
+
+def _hint(text: str):
+    if text:
+        ui.html(f'<span class="rp-hint">{escape(text)}</span>')
 
 
 def _clause_spine(state: Dict, report: Report):
@@ -826,78 +924,84 @@ def _clause_spine(state: Dict, report: Report):
                report.spine, lambda v: _change(state, replace(
                    report, spine=v)),
                'What one row is', locked)
-        ui.html(f'<span class="rp-hint">{escape(current.hint if current else "")}'
-                f'</span>')
         if report.spine == 'risers':
-            ui.switch('Include scrapped and not-in-programme joints',
-                      value=report.whole_fleet,
-                      on_change=lambda e: _change(state, replace(
-                          report, whole_fleet=bool(e.value)))) \
-                .props('dense' + (' disable' if locked else '')) \
-                .classes('rp-hint')
+            ui.checkbox('include scrapped and not-in-programme',
+                        value=report.whole_fleet,
+                        on_change=lambda e: _change(state, replace(
+                            report, whole_fleet=bool(e.value)))) \
+                .props('dense size=xs' + (' disable' if locked else '')) \
+                .classes('rp-tick-box')
 
 
-def _clause_link(state: Dict, report: Report):
+def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
     locked = _locked(state)
-    attach = report.attach
-    problem = rules.link_problem(report)
-    what, end = _clause('with', bad=bool(problem))
-    options = rules.link_options(report)
+    problem = rules.link_problem(report, link)
+    what, end = _clause('with' if first else 'and', bad=bool(problem))
     with what:
-        if attach:
-            _token(wording.REDUCED.get(attach.reduce, attach.reduce),
-                   rules.reduce_options(report), attach.reduce,
-                   lambda v: _change(state, reduced(report, v)),
-                   'Which of them', locked)
-            _token(wording.ATTACHED.get(attach.source, attach.source),
-                   options, attach.source,
-                   lambda v: _change(state, linked(report, v)),
-                   'Linked record', locked, bad=bool(problem))
-            if problem:
-                _why(problem)
-            else:
-                by = {'assessments': 'by assessed date',
-                      'inspections': 'by inspection date'}.get(attach.source)
-                if attach.reduce in ('latest', 'first') and by:
-                    ui.html(f'<span class="rp-hint">{by}</span>')
-        else:
-            enabled = [o for o in options if o.enabled]
-            _add_menu('Link a record', options, None,
-                      lambda v: _change(state, linked(report, v)),
-                      locked or not enabled)
-            if not enabled:
-                _why(options[0].why if options else
-                     'Nothing can be linked to these rows.', quiet=True)
-            else:
-                ui.html('<span class="rp-hint">Optional. Each row can carry '
-                        'one of its records, or a count of them.</span>')
-    if attach and not locked:
+        _token(wording.REDUCED.get(link.reduce, link.reduce),
+               rules.reduce_options(report, link.source), link.reduce,
+               lambda v: _change(state, reduced(report, link.source, v)),
+               'Which of them', locked)
+        _token(wording.ATTACHED.get(link.source, link.source),
+               rules.link_options(report, current=link.source), link.source,
+               lambda v: _change(state, relinked(report, link.source, v)),
+               'Linked record', locked, bad=bool(problem))
+        if problem:
+            _why(problem)
+        elif link.reduce in ('latest', 'first'):
+            _hint({'assessments': 'by assessed date',
+                   'inspections': 'by inspection date'}.get(link.source, ''))
+    if not locked:
         with end:
             _remove_button(f'Remove the linked '
-                           f'{wording.ATTACHED.get(attach.source, "record")}',
-                           lambda: _change(state, linked(report, '')))
+                           f'{wording.ATTACHED.get(link.source, "record")}',
+                           lambda: _change(state,
+                                           unlinked(report, link.source)))
+    _clause_conditions(state, report, on_link(link.source))
+    _clause_required(state, report, link)
 
 
-def _clause_keep_all(state: Dict, report: Report):
-    what, _ = _clause('and', sub=True)
+def _clause_required(state: Dict, report: Report, link: Attach):
+    what, _ = _clause('', sub=True)
     row = wording.ONE_ROW.get(report.spine, report.spine)
-    thing = wording.ATTACHED.get(report.attach.source, 'record')
+    thing = wording.ATTACHED.get(link.source, 'record')
     with what:
-        ui.switch(f'Keep {row}s with no {thing}', value=report.keep_all,
-                  on_change=lambda e: _change(state, replace(
-                      report, keep_all=bool(e.value)))) \
-            .props('dense' + (' disable' if _locked(state) else ''))
-        ui.html(f'<span class="rp-hint">'
-                + ('On, so the gaps show.' if report.keep_all else
-                   f'Off: a {row} with none is left out of the file.')
-                + '</span>')
+        ui.checkbox(f'leave out {row}s with no {thing}'
+                    + (' that matches' if link.where else ''),
+                    value=link.required,
+                    on_change=lambda e: _change(state, required(
+                        report, link.source, bool(e.value)))) \
+            .props('dense size=xs'
+                   + (' disable' if _locked(state) else '')) \
+            .classes('rp-tick-box')
+
+
+def _clause_add_link(state: Dict, report: Report):
+    options = rules.link_options(report)
+    if not options:
+        return
+    enabled = [o for o in options if o.enabled]
+    if report.links and not enabled:
+        return
+    what, _ = _clause('with' if not report.links else 'and')
+    with what:
+        _add_menu('Link a record' if not report.links
+                  else 'Link another record', options, None,
+                  lambda v: _change(state, linked(report, v)),
+                  _locked(state) or not enabled)
+        if not enabled:
+            _why(options[0].why, quiet=True)
+        elif not report.links:
+            _hint('optional — its latest, every one, or a count of them')
 
 
 def _clause_split(state: Dict, report: Report):
     locked = _locked(state)
     problem = rules.split_problem(report)
-    what, end = _clause('split into', bad=bool(problem))
     options = rules.split_options(report)
+    if not options and not report.expand:
+        return
+    what, end = _clause('split into', bad=bool(problem))
     with what:
         if report.expand:
             current = next((o for o in options
@@ -909,21 +1013,16 @@ def _clause_split(state: Dict, report: Report):
             if problem:
                 _why(problem)
             elif current:
-                ui.html(f'<span class="rp-hint">{escape(current.hint)}'
-                        f'</span>')
+                _hint(current.hint)
         else:
             enabled = [o for o in options if o.enabled]
             _add_menu('Split rows', options, None,
                       lambda v: _change(state, split(report, v)),
                       locked or not enabled)
-            if not options:
-                ui.html('<span class="rp-hint">These rows have nothing to '
-                        'split.</span>')
-            elif not enabled:
+            if not enabled:
                 _why(options[0].why, quiet=True)
             else:
-                ui.html('<span class="rp-hint">Optional. One row per line '
-                        'or weld instead of one per record.</span>')
+                _hint('optional — a row per line or weld')
     if report.expand and not locked:
         with end:
             _remove_button('Stop splitting rows',
@@ -934,33 +1033,29 @@ def _clause_conditions(state: Dict, report: Report, place: str):
     locked = _locked(state)
     items = conditions_in(report, place)
     problems = rules.condition_problems(report)
-    join = {ON_ROWS: 'where', ON_ATTACHED: 'where', ON_PARTS: 'keeping'}[place]
+    sub = place != ON_ROWS
+    join = {ON_ROWS: 'where', ON_PARTS: 'keeping'}.get(place, 'where')
     bad = any((place, at) in problems for at in range(len(items)))
-    what, _ = _clause(join, sub=place != ON_ROWS, bad=bad)
     choosable = [c for c in rules.condition_fields(report, place)
                  if c.option.enabled]
+    if sub and not items and (locked or not choosable):
+        return
+    what, _ = _clause(join, sub=sub, bad=bad)
     with what:
         for at, rule in enumerate(items):
             _condition_chip(state, report, place, at, rule,
                             problems.get((place, at), ''), locked)
-        add = ui.button('Condition', icon='add',
-                        on_click=lambda: _edit_condition(state, place)) \
-            .props('flat no-caps dense').classes('rp-add')
-        if locked or not choosable:
-            add.disable()
+        if not locked and choosable:
+            ui.button('Condition', icon='add',
+                      on_click=lambda: _edit_condition(state, place)) \
+                .props('flat no-caps dense').classes('rp-add')
         if not items:
             row = wording.ONE_ROW.get(report.spine, report.spine)
-            hint = {
-                ON_ROWS: f'Optional. Only the {row}s that match.',
-                ON_ATTACHED: (
-                    f'Optional. Which '
-                    f'{wording.ATTACHED.get(report.attach.source, "record")}s'
-                    f' count, before choosing '
-                    f'{wording.REDUCED.get(report.attach.reduce, "")}.')
-                if report.attach else '',
-                ON_PARTS: 'Optional. Which of them get a row.',
-            }[place]
-            ui.html(f'<span class="rp-hint">{escape(hint)}</span>')
+            source = rules.linked_source(place)
+            _hint({ON_ROWS: f'optional — only the {row}s that match',
+                   ON_PARTS: 'optional — which of them get a row'}.get(
+                place, f'optional — which '
+                       f'{wording.ATTACHED.get(source, "record")}s count'))
 
 
 def _condition_chip(state: Dict, report: Report, place: str, at: int,
@@ -979,15 +1074,16 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
         f'rp-cond{" bad" if problem else ""}{" locked" if locked else ""}') \
         .props(f'role=group aria-label="Condition: {escape(clause)}"')
     with group:
-        for text, kind in ((title, ''), (op, ' op'), (value, ' val')):
-            if not text:
-                continue
-            part = ui.element('button').classes(f'rp-cond-part{kind}') \
-                .props('type=button')
-            if not locked:
-                part.on('click', lambda: _edit_condition(state, place, at))
-            with part:
-                ui.html(escape(text), tag='span')
+        body = ui.element('button').classes('rp-cond-body') \
+            .props(f'type=button aria-label="Change condition: '
+                   f'{escape(clause)}"')
+        if not locked:
+            body.on('click', lambda: _edit_condition(state, place, at))
+        with body:
+            ui.html(f'<span class="rp-cond-field">{escape(title)}</span> '
+                    f'<span class="rp-cond-op">{escape(op)}</span> '
+                    + (f'<span class="rp-cond-val">{escape(value)}</span>'
+                       if value else ''), tag='span')
         if not locked:
             x = ui.element('button').classes('rp-cond-x') \
                 .props(f'type=button aria-label="Remove condition: '
@@ -995,7 +1091,7 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
             x.on('click', lambda: _change(state,
                                           without_rule(report, place, at)))
             with x:
-                ui.html('&times;', tag='span')
+                ui.icon('close')
         if problem:
             ui.tooltip(problem)
     if problem:
@@ -1005,14 +1101,15 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
 def _source_for(report: Report, place: str) -> str:
     if place == ON_ROWS:
         return report.spine
-    if place == ON_ATTACHED and report.attach:
-        return report.attach.source
-    return wording.part_source(report)
+    if place == ON_PARTS:
+        return wording.part_source(report)
+    return rules.linked_source(place)
 
 
 # ------------------------------------------------- shared bits of drawing
 
-def _option_item(option: Option, on: bool, on_pick: Callable[[str], None]):
+def _option_item(option: Option, on: bool, on_pick: Callable[[str], None],
+                 show_why: bool = True):
     """A menu entry: what it is, what it gives, and why not if it cannot."""
     item = ui.menu_item(on_click=lambda: on_pick(option.value)) \
         .classes(f'rp-opt{" on" if on else ""}')
@@ -1028,9 +1125,8 @@ def _option_item(option: Option, on: bool, on_pick: Callable[[str], None]):
             if option.hint:
                 ui.html(f'<div class="rp-opt-means">{escape(option.hint)}'
                         f'</div>')
-            if not option.enabled and option.why:
-                ui.html(f'<div class="rp-opt-why"><span aria-hidden="true">'
-                        f'&#9888;</span><span>{escape(option.why)}</span>'
+            if show_why and not option.enabled and option.why:
+                ui.html(f'<div class="rp-opt-why">{escape(option.why)}'
                         f'</div>')
 
 
@@ -1046,7 +1142,7 @@ def _token(label: str, options: Sequence[Option], current: str,
         button.props(remove='icon-right')
         button.disable()
         return
-    with button, ui.menu():
+    with button, ui.menu().classes('rp-menu'):
         for option in options:
             _option_item(option, option.value == current,
                          lambda v: None if v == current else on_pick(v))
@@ -1059,22 +1155,20 @@ def _add_menu(label: str, options: Sequence[Option], current,
     if disabled:
         button.disable()
         return
-    with button, ui.menu():
+    with button, ui.menu().classes('rp-menu'):
         for option in options:
             _option_item(option, option.value == current, on_pick)
 
 
 def _remove_button(label: str, on_click: Callable[[], None]):
     ui.button(icon='close', on_click=on_click) \
-        .props(f'flat round dense aria-label="{escape(label)}"') \
+        .props(f'flat round dense size=sm aria-label="{escape(label)}"') \
         .classes('rp-x').tooltip(label)
 
 
 def _why(text: str, quiet: bool = False):
-    css = 'rp-why-quiet' if quiet else 'rp-why'
-    icon = 'info' if quiet else 'error_outline'
-    with ui.element('span').classes(css):
-        ui.icon(icon).classes('text-base')
+    with ui.element('span').classes('rp-why-quiet' if quiet else 'rp-why'):
+        ui.icon('info_outline' if quiet else 'error_outline')
         ui.html(escape(text), tag='span')
 
 
@@ -1094,15 +1188,15 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
     fields = rules.condition_fields(report, place)
     if not fields:
         return
-    rule = conditions_in(report, place)[at] \
-        if at is not None and at < len(conditions_in(report, place)) else None
+    items = conditions_in(report, place)
+    rule = items[at] if at is not None and at < len(items) else None
     wanted = rule.field if rule else starting_on
     first = next((c for c in fields if wanted and c.path == wanted), None) \
         or next((c for c in fields if c.option.enabled), fields[0])
 
     held: Dict = {'field': first, 'op': '', 'values': set(), 'text': '',
                   'low': None, 'high': None, 'year': rules.years()[0],
-                  'days': 365, 'start': '', 'end': ''}
+                  'days': 365, 'start': '', 'end': '', 'find': ''}
     if rule is not None:
         held['op'] = rules.operator_of(rule, first.field)
         held['values'] = set(rule.among or (
@@ -1120,61 +1214,70 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
     if not held['op']:
         held['op'] = rules.operator_options(first.field)[0].value
 
-    where = {ON_ROWS: f'the {wording.ONE_ROW.get(report.spine, "row")}',
-             ON_ATTACHED: f'the linked '
-                          f'{wording.ATTACHED.get(report.attach.source, "") if report.attach else ""}',
-             ON_PARTS: f'each {wording.SPLIT.get(report.expand.over, "part") if report.expand else ""}'}[place]
+    source = rules.linked_source(place)
+    where = {ON_ROWS: f'Only {wording.ONE_ROW.get(report.spine, "row")}s '
+                      f'where',
+             ON_PARTS: 'Only lines where' if _part_source(report) == 'lines'
+             else 'Only parts where'}.get(
+        place, f'Only {wording.ATTACHED.get(source, "record")}s where')
 
     with ui.dialog() as dialog, ui.card().classes('rp-dlg'):
-        with ui.element('div').classes('rp-dlg-head'):
-            ui.html(f'<div class="rp-dlg-title">Only where {escape(where)}'
-                    f'</div>')
-        body = ui.element('div').classes('rp-dlg-body')
+        ui.html(f'<div class="rp-dlg-title">{escape(where)}</div>')
+        # Gone once closed, so dialogs do not pile up in the page.
+        dialog.on('hide', dialog.delete)
+        body = ui.element('div').classes('rp-form')
         with ui.element('div').classes('rp-dlg-foot'):
             error = ui.html('', tag='span').classes('rp-dlg-err')
-            ui.button('Cancel', on_click=dialog.close).props('flat no-caps')
+            ui.button('Cancel', on_click=dialog.close) \
+                .props('flat no-caps dense').classes('rp-quiet-btn')
             ui.button('Apply', on_click=lambda: _apply_condition(
                 state, place, at, held, dialog, error)) \
-                .props('unelevated no-caps').classes('rp-primary')
+                .props('unelevated no-caps dense').classes('rp-small-btn')
 
     def draw():
         body.clear()
         error.set_content('')
         chosen = held['field']
         with body:
-            with ui.element('div'):
-                ui.html('<div class="rp-dlg-label">Field</div>')
-                with ui.button(chosen.field.title) \
-                        .props('flat no-caps aria-haspopup=menu '
-                               'icon-right=expand_more') \
-                        .classes('rp-field'):
-                    with ui.menu().props('max-height=420px'):
-                        _field_menu(fields, report, chosen.path, pick_field)
-            with ui.element('div'):
-                ui.html('<div class="rp-dlg-label">Is</div>')
-                operators = {o.value: o.label
-                             for o in rules.operator_options(chosen.field)}
-                if held['op'] not in operators:
-                    held['op'] = next(iter(operators))
-                ui.toggle(operators, value=held['op'],
-                          on_change=lambda e: pick_op(e.value)) \
-                    .props('no-caps unelevated toggle-color=primary '
-                           'color=white text-color=dark spread') \
-                    .classes('rp-ops flex-wrap')
-            _condition_value(held, report, redraw=draw)
+            ui.html('<label class="rp-form-label">Field</label>')
+            with ui.button(_field_title(chosen, report)) \
+                    .props('flat no-caps dense aria-haspopup=menu '
+                           'icon-right=unfold_more') \
+                    .classes('rp-select'):
+                with ui.menu().props('max-height=360px').classes('rp-menu'):
+                    _field_menu(fields, report, chosen.path, pick_field)
+
+            ui.html('<label class="rp-form-label">Condition</label>')
+            operators = {o.value: o.label
+                         for o in rules.operator_options(chosen.field)}
+            if held['op'] not in operators:
+                held['op'] = next(iter(operators))
+            ui.select(operators, value=held['op'],
+                      on_change=lambda e: pick_op(e.value)) \
+                .props('outlined dense options-dense hide-bottom-space '
+                       'aria-label=Condition').classes('rp-form-input')
+            _condition_value(held, report)
 
     def pick_field(path: str):
         held['field'] = next(c for c in fields if c.path == path)
         held['values'] = set()
+        held['find'] = ''
         held['op'] = rules.operator_options(held['field'].field)[0].value
         draw()
 
     def pick_op(value: str):
-        held['op'] = value
-        draw()
+        if value != held['op']:
+            held['op'] = value
+            draw()
 
     draw()
     dialog.open()
+
+
+def _field_title(one, report: Report) -> str:
+    if one.path.startswith('riser.') and report.spine != 'risers':
+        return f'Riser: {one.option.label}'
+    return one.option.label
 
 
 def _field_menu(fields, report: Report, current: str,
@@ -1184,118 +1287,138 @@ def _field_menu(fields, report: Report, current: str,
     cannot under each reason, said once. Fifteen greyed fields each saying
     "only on the detail" is a wall; one heading saying it is not.
     """
-    def title(one) -> str:
-        if one.path.startswith('riser.') and report.spine != 'risers':
-            return f'Riser: {one.option.label}'
-        return one.option.label
-
     for one in fields:
         if one.option.enabled:
-            _option_item(Option(one.path, title(one)), one.path == current,
-                         on_pick)
+            _option_item(Option(one.path, _field_title(one, report)),
+                         one.path == current, on_pick)
     reasons: Dict[str, List] = {}
     for one in fields:
         if not one.option.enabled:
             reasons.setdefault(one.option.why, []).append(one)
     for why, theirs in reasons.items():
         ui.separator()
-        ui.html(f'<div class="rp-pick-off" style="padding-top:10px;">'
-                f'<b>{escape(why)}</b></div>')
+        ui.html(f'<div class="rp-menu-note">{escape(why)}</div>')
         for one in theirs:
-            _option_item(Option(one.path, title(one), False), False, on_pick)
+            _option_item(Option(one.path, _field_title(one, report), False),
+                         False, on_pick)
 
 
-def _condition_value(held: Dict, report: Report, redraw: Callable):
+def _condition_value(held: Dict, report: Report):
     field = held['field'].field
     op = held['op']
-    if op in ('empty', 'present', 'yes', 'no', 'this_year'):
-        if op == 'this_year':
-            ui.html('<div class="rp-quiet">Moves on by itself each January, '
-                    'so the report keeps meaning this year.</div>')
+    if op in ('empty', 'present', 'yes', 'no'):
         return
-    with ui.element('div'):
+    if op == 'this_year':
+        ui.html('<span></span>')
+        ui.html('<div class="rp-quiet">Moves on by itself each January.'
+                '</div>')
+        return
+    label = {'is': 'Values', 'is_not': 'Values', 'last': 'Within',
+             'year': 'Year', 'between': 'Between', 'after': 'Date',
+             'before': 'Date', 'at_least': 'Value', 'at_most': 'Value',
+             'contains': 'Text'}.get(op, 'Value')
+    ui.html(f'<label class="rp-form-label top">{label}</label>')
+    with ui.element('div').classes('rp-form-value'):
         if field.kind == CHOICE and op in ('is', 'is_not'):
-            ui.html('<div class="rp-dlg-label">Any of</div>')
-            values = rules.values_for(field, report)
-            with ui.element('div').classes('rp-chips'):
-                for option in values:
-                    on = any(option.value.casefold() == str(v).casefold()
-                             for v in held['values'])
-                    chip = ui.element('button').classes(
-                        f'rp-chip{" on" if on else ""}') \
-                        .props(f'type=button aria-pressed={str(on).lower()}')
-                    if not option.enabled:
-                        chip.props('disabled')
-                        with chip:
-                            ui.tooltip(option.why)
-                    else:
-                        chip.on('click', lambda o=option: toggle(o.value))
-                    with chip:
-                        if on:
-                            ui.icon('check').classes('text-sm')
-                        ui.html(escape(option.label), tag='span')
-            off = [o for o in values if not o.enabled]
-            if off:
-                ui.html(f'<div class="rp-quiet" style="margin-top:8px;">'
-                        f'{escape(off[0].why)}</div>')
-            ui.html('<div class="rp-quiet" style="margin-top:8px;">Merit\'s '
-                    'own list. Tick more than one for any of them.</div>')
+            _checklist(held, field, report)
         elif op == 'last':
-            ui.html('<div class="rp-dlg-label">How far back</div>')
-            ui.select({days: label.capitalize() for days, label
+            ui.select({days: text.capitalize() for days, text
                        in rules.SPANS}, value=held['days'],
                       on_change=lambda e: held.update(days=e.value)) \
-                .props('outlined dense').classes('w-64')
-            ui.html('<div class="rp-quiet" style="margin-top:8px;">Counted '
-                    'back from the moment the report runs.</div>')
+                .props('outlined dense options-dense hide-bottom-space') \
+                .classes('rp-form-input')
         elif op == 'year':
-            ui.html('<div class="rp-dlg-label">Year</div>')
             ui.select(rules.years(), value=held['year'],
                       on_change=lambda e: held.update(year=e.value)) \
-                .props('outlined dense').classes('w-40')
+                .props('outlined dense options-dense hide-bottom-space') \
+                .classes('rp-form-input narrow')
         elif field.kind == DATE:
-            with ui.element('div').classes('rp-chip-row'):
+            with ui.element('div').classes('rp-pair'):
                 if op in ('between', 'after'):
-                    ui.input('From' if op == 'between' else 'On or after',
-                             value=held['start'],
+                    ui.input(value=held['start'],
                              on_change=lambda e: held.update(start=e.value)) \
-                        .props('outlined dense type=date stack-label')
+                        .props('outlined dense type=date hide-bottom-space '
+                               'aria-label=From').classes('rp-form-input')
                 if op == 'between':
                     ui.html('<span class="rp-quiet">and</span>')
                 if op in ('between', 'before'):
-                    ui.input('To' if op == 'between' else 'On or before',
-                             value=held['end'],
+                    ui.input(value=held['end'],
                              on_change=lambda e: held.update(end=e.value)) \
-                        .props('outlined dense type=date stack-label')
+                        .props('outlined dense type=date hide-bottom-space '
+                               'aria-label=To').classes('rp-form-input')
         elif field.kind == NUMBER:
-            with ui.element('div').classes('rp-chip-row'):
+            with ui.element('div').classes('rp-pair'):
                 if op in ('at_least', 'between'):
-                    ui.number('At least' if op == 'at_least' else 'From',
-                              value=held['low'],
+                    ui.number(value=held['low'],
                               on_change=lambda e: held.update(low=e.value)) \
-                        .props('outlined dense').classes('w-40')
+                        .props('outlined dense hide-bottom-space '
+                               'aria-label=From').classes('rp-form-input')
                 if op == 'between':
                     ui.html('<span class="rp-quiet">and</span>')
                 if op in ('at_most', 'between'):
-                    ui.number('At most' if op == 'at_most' else 'To',
-                              value=held['high'],
+                    ui.number(value=held['high'],
                               on_change=lambda e: held.update(high=e.value)) \
-                        .props('outlined dense').classes('w-40')
+                        .props('outlined dense hide-bottom-space '
+                               'aria-label=To').classes('rp-form-input')
         else:
-            ui.input('Text', value=held['text'],
+            ui.input(value=held['text'],
                      on_change=lambda e: held.update(text=e.value or '')) \
-                .props('outlined dense').classes('w-full')
-            ui.html('<div class="rp-quiet" style="margin-top:8px;">Matched '
-                    'whatever its capitals.</div>')
+                .props('outlined dense hide-bottom-space aria-label=Text') \
+                .classes('rp-form-input')
+            ui.html('<div class="rp-quiet">Matched whatever its capitals.'
+                    '</div>')
 
-    def toggle(value: str):
+
+def _checklist(held: Dict, field, report: Report):
+    """
+    Merit's own values for a field, ticked like a spreadsheet's filter.
+
+    A box to find one in when the list is long -- a manufacturer's models
+    run to dozens -- and the values Merit's search leaves out shown greyed,
+    with why, rather than missing.
+    """
+    values = rules.values_for(field, report)
+    find = None
+    if len(values) > FIND_FROM:
+        find = ui.input(placeholder='Find a value', value=held['find']) \
+            .props('outlined dense clearable hide-bottom-space '
+                   'aria-label="Find a value"').classes('rp-form-input') \
+            .style('margin-bottom: 6px;')
+    box = ui.element('div').classes('rp-checks')
+
+    def draw():
+        box.clear()
+        wanted = (held['find'] or '').strip().casefold()
+        with box:
+            for option in values:
+                if wanted and wanted not in option.label.casefold():
+                    continue
+                on = any(option.value.casefold() == str(v).casefold()
+                         for v in held['values'])
+                tick = ui.checkbox(option.label, value=on,
+                                   on_change=lambda e, o=option: pick(
+                                       o.value, e.value)) \
+                    .props('dense size=xs').classes('rp-check')
+                if not option.enabled:
+                    tick.props('disable')
+                    tick.tooltip(option.why)
+
+    def pick(value: str, on: bool):
         same = {v for v in held['values']
                 if str(v).casefold() == value.casefold()}
-        if same:
-            held['values'] -= same
-        else:
+        held['values'] -= same
+        if on:
             held['values'].add(value)
-        redraw()
+
+    if find is not None:
+        find.on_value_change(lambda e: (held.update(find=e.value or ''),
+                                        draw()))
+    draw()
+    off = [o for o in values if not o.enabled]
+    if off:
+        ui.html(f'<div class="rp-quiet">{escape(off[0].why)}</div>')
+    ui.html('<div class="rp-quiet">From Merit\'s own list. Tick several '
+            'for any of them.</div>')
 
 
 def _apply_condition(state: Dict, place: str, at: Optional[int],
@@ -1333,7 +1456,10 @@ def _draw_status(state: Dict):
         if state['job']:
             _status_running(state)
         elif state['made_for'] == report.name and state['failed']:
-            _status_failed(state)
+            _status_card('fail', 'error_outline', "The report didn't finish",
+                         f'{state["failed"]} Nothing was downloaded.',
+                         [('Try again', 'refresh', True,
+                           lambda: _run(state))])
         elif state['made_for'] == report.name and state['cancelled']:
             _status_card('empty', 'block', 'Stopped',
                          'Nothing was downloaded. The definition is as you '
@@ -1349,9 +1475,9 @@ def _status_card(kind: str, icon: str, big: str, small: str, buttons,
             .props('aria-live=polite'):
         with ui.element('div').classes('rp-status-icon'):
             if kind == 'busy':
-                ui.spinner(size='22px').style('color: var(--accent);')
+                ui.spinner(size='16px')
             else:
-                ui.icon(icon).classes('text-2xl')
+                ui.icon(icon)
         with ui.element('div').classes('rp-status-text'):
             ui.html(f'<div class="rp-status-big">{escape(big)}</div>'
                     f'<div class="rp-status-small">{escape(small)}</div>')
@@ -1359,8 +1485,9 @@ def _status_card(kind: str, icon: str, big: str, small: str, buttons,
                 extra()
         for label, icon_name, primary, on_click in buttons:
             ui.button(label, icon=icon_name, on_click=on_click) \
-                .props('flat no-caps') \
-                .classes('rp-primary' if primary else 'rp-plain')
+                .props('flat no-caps dense' if not primary
+                       else 'unelevated no-caps dense') \
+                .classes('rp-small-btn' if primary else 'rp-quiet-btn')
 
 
 def _status_running(state: Dict):
@@ -1375,19 +1502,13 @@ def _status_running(state: Dict):
     def bar():
         if progress and progress.total > 1:
             ui.linear_progress(value=progress.current / progress.total,
-                               show_value=False, size='6px') \
-                .classes('rp-progress').style('margin-top: 10px;')
+                               show_value=False, size='3px') \
+                .classes('rp-progress')
 
     _status_card('busy', '', f'{what}{" · " + count if count else ""}',
                  f'{rigs}. You can leave this page; the file waits here.',
                  [('Cancel', 'close', False, lambda: _cancel(state))],
                  extra=bar)
-
-
-def _status_failed(state: Dict):
-    _status_card('fail', 'error_outline', "The report didn't finish",
-                 f'{state["failed"]} Nothing was downloaded.',
-                 [('Try again', 'refresh', True, lambda: _run(state))])
 
 
 def _status_done(state: Dict, made: Dict):
@@ -1399,20 +1520,22 @@ def _status_done(state: Dict, made: Dict):
         (f'Run {at:%d %b at %H:%M}' if isinstance(at, datetime) else 'Run')
     reads = made.get('reads', 0)
     bits = [when, f'{reads} read{"" if reads == 1 else "s"} from Merit']
-    gaps = made.get('gaps', 0)
     report = state['chosen']
-    if gaps and report.attach:
-        row = wording.ONE_ROW.get(report.spine, report.spine)
-        thing = wording.ATTACHED.get(report.attach.source, 'record')
-        which = ' matching' if report.attach.where else ''
+    row = wording.ONE_ROW.get(report.spine, report.spine)
+    for source, gaps in (made.get('gaps') or {}).items():
+        link = report.link(source)
+        if not gaps or link is None:
+            continue
+        thing = wording.ATTACHED.get(source, 'record')
+        which = ' matching' if link.where else ''
         bits.append(f'{gaps} {row}{"" if gaps == 1 else "s"} with no'
                     f'{which} {thing}')
     if not made['rows']:
         conditions = [wording.rules(report.where, report.spine)] \
             if report.where else []
-        if report.attach and report.attach.where and not report.keep_all:
-            conditions.append(wording.rules(report.attach.where,
-                                            report.attach.source))
+        conditions += [wording.rules(link.where, link.source)
+                       for link in report.links
+                       if link.where and link.required]
         why = (f'Nothing there matches: {"; ".join(conditions)}. Try '
                f'another rig, or loosen a condition.' if conditions else
                'Merit holds nothing of this kind on these rigs.')
@@ -1421,8 +1544,9 @@ def _status_done(state: Dict, made: Dict):
                        lambda: _edit_again(state))])
         return
     many = made['rows']
-    _status_card('ok', 'task_alt', f'{many:,} row{"" if many == 1 else "s"}'
-                 f' from {on}', ' · '.join(bits),
+    _status_card('ok', 'check_circle',
+                 f'{many:,} row{"" if many == 1 else "s"} from {on}',
+                 ' · '.join(bits),
                  [('Run again', 'refresh', False, lambda: _run(state)),
                   ('Download .xlsx', 'download', True,
                    lambda: ui.download(made['blob'], made['name']))])
@@ -1444,12 +1568,14 @@ def _draw_sheet(state: Dict):
             .props('aria-labelledby="sheet-h"'):
         with ui.element('div').classes('rp-card-head'):
             many = len(report.columns)
-            ui.html(f'<div class="flex items-baseline gap-2.5"><h2 id='
+            ui.html(f'<div class="flex items-baseline gap-2"><h2 id='
                     f'"sheet-h" class="rp-h">Spreadsheet</h2><span class='
                     f'"rp-note">{many} column{"" if many == 1 else "s"}'
-                    + (f' · <span style="color: var(--critical);">'
-                       f'{len(problems)} cannot be filled</span>'
-                       if problems else '') + '</span></div>')
+                    + (f' · <span class="rp-bad-text">{len(problems)} '
+                       f'cannot be filled</span>' if problems else '')
+                    + ('' if _locked(state) else
+                       ' · drag a header to move it')
+                    + '</span></div>')
             sources = []
             for key in report.columns:
                 found = FIELDS.get(key)
@@ -1481,15 +1607,13 @@ def _draw_sheet(state: Dict):
                     ui.html(f'<span>The first {shown_now:,} of {total:,} '
                             f'rows. The file has every one.</span>')
                 else:
-                    ui.html(f'<span>All {total:,} rows shown. Same as the '
-                            f'downloaded file.</span>')
+                    ui.html(f'<span>All {total:,} rows shown, as in the '
+                            f'file.</span>')
             has_rig = any(FIELDS.get(k) is not None
                           and FIELDS[k].title == 'Rig'
                           for k in report.columns)
             tabs = workbook_sheets(_rig_names(state), has_rig, report.name)
-            ui.html('<span class="rp-sheets"><span class="material-icons" '
-                    'aria-hidden="true" style="font-size:16px">grid_on</span>'
-                    f'Sheets: {escape(", ".join(tabs))}</span>')
+            ui.html(f'<span>Sheets: {escape(", ".join(tabs))}</span>')
 
 
 def _sheet_tabs(state: Dict, made: Dict):
@@ -1562,59 +1686,73 @@ def _header(state: Dict, report: Report, key: str, problem: str,
     title = found.title if found else key
     source = found.source if found else ''
     colour = look.SOURCE_COLOURS.get(source, '#5f6b7a')
-    at = report.columns.index(key)
-    with ui.element('th').classes('bad' if problem else '') \
-            .props('scope=col'):
-        with ui.element('div').classes('rp-th'):
-            with ui.element('span').classes('rp-th-text'):
-                ui.html(f'<span class="rp-th-title">{escape(title)}</span>'
-                        f'<span class="rp-th-from"><span class="rp-dot" '
-                        f'style="background:{colour}"></span>'
-                        f'{escape(SOURCE_TITLES.get(source, "Unknown"))}'
-                        + ('<span class="rp-th-slow">· Slower</span>'
-                           if found and found.costly else '')
-                        + '</span>'
-                        + (f'<span class="rp-th-bad">{escape(problem)}</span>'
-                           if problem else ''), tag='span') \
-                    .classes('flex flex-col gap-0.5')
-            if locked:
-                return
-            with ui.button(icon='more_horiz').props(
-                    f'flat round dense aria-label="Column options: '
-                    f'{escape(title)}"').classes('rp-th-menu'):
-                with ui.menu():
-                    _option_item(Option('left', 'Move left',
-                                        enabled=at > 0,
-                                        why='Already the first column.'),
-                                 False, lambda _: _change(state, replace(
-                                     report, columns=moved(report.columns,
-                                                           key, -1))))
-                    _option_item(Option('right', 'Move right',
-                                        enabled=at < len(report.columns) - 1,
-                                        why='Already the last column.'),
-                                 False, lambda _: _change(state, replace(
-                                     report, columns=moved(report.columns,
-                                                           key, 1))))
-                    place = place_of_column(report, key)
-                    filterable = place is not None and any(
-                        c.field.key == key and c.option.enabled
-                        for c in rules.condition_fields(report, place))
-                    _option_item(
-                        Option('filter', 'Only rows where…',
-                               enabled=filterable,
-                               why=('Read from the detail, after the rows are '
-                                    'chosen, so it cannot choose them.'
-                                    if found and found.costly
-                                    else 'Not something a condition can '
-                                         'be on.'),
-                               hint='Add a condition on this column'),
-                        False, lambda _: _condition_on(state, key))
-                    ui.separator()
-                    _option_item(Option('remove', 'Remove column'), False,
-                                 lambda _: _change(state, replace(
-                                     report, columns=tuple(
-                                         k for k in report.columns
-                                         if k != key))))
+    th = ui.element('th').classes(f'rp-col{" bad" if problem else ""}') \
+        .props(f'scope=col data-rp-col="{escape(key)}"'
+               + ('' if locked else ' draggable=true'))
+    with th, ui.element('div').classes('rp-th'):
+        if not locked:
+            ui.html(f'<span class="rp-grip" tabindex="0" role="button" '
+                    f'data-rp-grip="{escape(key)}" aria-label="Move '
+                    f'{escape(title)}: drag, or use the left and right arrow '
+                    f'keys" title="Drag to move">'
+                    f'<span class="material-icons">drag_indicator</span>'
+                    f'</span>', tag='span')
+        ui.html(f'<span class="rp-th-title">{escape(title)}</span>'
+                f'<span class="rp-th-from"><span class="rp-dot" '
+                f'style="background:{colour}"></span>'
+                f'{escape(SOURCE_TITLES.get(source, "Unknown"))}'
+                + (' · <span class="rp-th-slow">slower</span>'
+                   if found and found.costly else '')
+                + '</span>'
+                + (f'<span class="rp-th-bad">{escape(problem)}</span>'
+                   if problem else ''), tag='span').classes('rp-th-text')
+        if locked:
+            return
+        with ui.button(icon='more_vert').props(
+                f'flat round dense size=xs aria-label="Column options: '
+                f'{escape(title)}"').classes('rp-th-menu'):
+            with ui.menu().classes('rp-menu'):
+                place = place_of_column(report, key)
+                filterable = place is not None and any(
+                    c.field.key == key and c.option.enabled
+                    for c in rules.condition_fields(report, place))
+                _option_item(
+                    Option('filter', 'Filter on this column',
+                           enabled=filterable,
+                           why=('Read from the detail, after the rows are '
+                                'chosen, so it cannot choose them.'
+                                if found and found.costly
+                                else 'Not something a condition can be on.')),
+                    False, lambda _: _condition_on(state, key))
+                _option_item(Option('remove', 'Remove column'), False,
+                             lambda _: _change(state, replace(
+                                 report, columns=tuple(
+                                     k for k in report.columns
+                                     if k != key))))
+
+
+def _dropped(state: Dict, args):
+    """A header dragged onto another: put it before or after that one."""
+    report = state['chosen']
+    if report is None or _locked(state) or not isinstance(args, dict):
+        return
+    _change(state, replace(report, columns=placed(
+        report.columns, str(args.get('key')), str(args.get('to')),
+        bool(args.get('after')))))
+
+
+def _stepped(state: Dict, args):
+    """A header's grip moved with an arrow key."""
+    report = state['chosen']
+    if report is None or _locked(state) or not isinstance(args, dict):
+        return
+    key = str(args.get('key'))
+    _change(state, replace(report, columns=moved(
+        report.columns, key, -1 if args.get('step') == -1 else 1)))
+    # The header row is redrawn by the move, so the grip is a new element
+    # and keyboard focus has to be handed to it again.
+    ui.run_javascript(f'setTimeout(function () {{ var g = document.querySelector'
+                      f'(\'[data-rp-grip="{key}"]\'); if (g) g.focus(); }}, 80)')
 
 
 def _condition_on(state: Dict, key: str):
@@ -1631,19 +1769,17 @@ def _condition_on(state: Dict, key: str):
 
 def _column_chooser(state: Dict, report: Report, locked: bool):
     button = ui.button('Add column', icon='add') \
-        .props('flat no-caps aria-haspopup=menu').classes('rp-add-col')
+        .props('flat no-caps dense aria-haspopup=menu').classes('rp-add')
     if locked:
         button.disable()
         return
-    with button, ui.menu().classes('rp-pick').props('max-height=520px'):
+    with button, ui.menu().classes('rp-menu rp-pick') \
+            .props('max-height=480px'):
         with ui.element('div').classes('rp-pick-find'):
             find = ui.input(placeholder='Find a column') \
-                .props('outlined dense clearable autofocus '
+                .props('outlined dense clearable autofocus hide-bottom-space '
                        'aria-label="Find a column"').classes('w-full')
         listing = ui.element('div')
-        ui.html('<div class="rp-pick-foot">Slower columns read Merit once '
-                'per assessment: fine for one rig, a few minutes for a big '
-                'fleet.</div>')
 
     def draw(wanted: str = ''):
         listing.clear()
@@ -1659,11 +1795,7 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
                         f'style="background:{colour}"></span>'
                         f'{escape(group.title)}</div>')
                 if not group.enabled:
-                    names = ', '.join(o.label for o in fields[:6])
-                    more = len(fields) - 6
-                    ui.html(f'<div class="rp-pick-off"><b>{escape(group.why)}'
-                            f'</b><br>{escape(names)}'
-                            f'{f" and {more} more" if more > 0 else ""}'
+                    ui.html(f'<div class="rp-menu-note">{escape(group.why)}'
                             f'</div>')
                     continue
                 for option in fields:
@@ -1674,17 +1806,16 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
                         .classes('rp-pick-item')
                     if taken or not option.enabled:
                         item.props('disable')
-                    with item:
-                        with ui.element('div').classes('rp-opt-row'):
-                            ui.html(escape(option.label), tag='span')
-                            if taken:
-                                ui.icon('check').classes('rp-tick')
-                            elif FIELDS[option.value].costly:
-                                ui.html('<span class="rp-slow">Slower</span>',
-                                        tag='span')
-                        if not option.enabled and not taken:
-                            ui.html(f'<div class="rp-opt-why">'
-                                    f'{escape(option.why)}</div>')
+                    with item, ui.element('div').classes('rp-opt-row'):
+                        ui.html(escape(option.label), tag='span')
+                        if taken:
+                            ui.icon('check').classes('rp-tick')
+                        elif FIELDS[option.value].costly:
+                            ui.html('<span class="rp-slow">slower</span>',
+                                    tag='span')
+                        elif not option.enabled:
+                            ui.icon('block').classes('rp-tick') \
+                                .tooltip(option.why)
 
     find.on_value_change(lambda e: draw(e.value))
     draw()
@@ -1723,7 +1854,7 @@ def _ghost_rows(report: Report):
 
 
 def _bar_width(title: str) -> int:
-    return max(30, min(110, len(title) * 6))
+    return max(24, min(90, len(title) * 5))
 
 
 def _real_rows(report: Report, made: Dict, rows: Sequence[Dict]):
@@ -1739,10 +1870,10 @@ def _real_rows(report: Report, made: Dict, rows: Sequence[Dict]):
                 value = row['cells'].get(title)
                 number = isinstance(value, (int, float)) \
                     and not isinstance(value, bool)
-                css = 'num' if number else ''
                 props = f'rowspan={span[at]}' \
                     if title in merge and span[at] > 1 else ''
-                with ui.element('td').classes(css).props(props):
+                with ui.element('td').classes('num' if number else '') \
+                        .props(props):
                     ui.html(escape(said(value)), tag='span')
             ui.element('td').classes('end')
 
@@ -1764,24 +1895,22 @@ def _draw_run(state: Dict):
     with spot:
         slow = reporting.needs_detail(report, FIELDS)
         with ui.element('span').classes(f'rp-cost{" slow" if slow else ""}'):
-            ui.icon('bolt' if slow else 'sync_alt').classes('text-base')
-            if state['sites']:
-                ui.html(escape(gather.estimate(report, FIELDS,
-                                               rigs=len(state['sites']))),
-                        tag='span')
-            else:
-                ui.html('Choose a rig to see what this asks Merit for',
-                        tag='span')
+            ui.icon('bolt' if slow else 'sync_alt')
+            ui.html(escape(gather.estimate(report, FIELDS,
+                                           rigs=len(state['sites'])))
+                    if state['sites'] else 'Choose a rig to see what this '
+                                           'asks Merit for', tag='span')
         run = ui.button('Run report', icon='play_arrow',
                         on_click=lambda: _run(state)) \
-            .props('unelevated no-caps').classes('rp-run')
+            .props('unelevated no-caps dense').classes('rp-small-btn rp-run')
         if blockers or busy:
             run.disable()
     if not blockers:
         return
     fixable = bool(rules.column_problems(report)
                    or rules.condition_problems(report)
-                   or rules.link_problem(report)
+                   or any(rules.link_problem(report, link)
+                          for link in report.links)
                    or rules.split_problem(report))
     with stop, ui.element('div').classes('rp-block') \
             .props('role=status aria-label="What stops this running"'):
@@ -1789,14 +1918,13 @@ def _draw_run(state: Dict):
             quiet = words.startswith(('Choose at least', 'Add at least'))
             with ui.element('span').classes(
                     f'rp-block-item{" quiet" if quiet else ""}'):
-                ui.icon('info' if quiet else 'error_outline') \
-                    .classes('text-base')
+                ui.icon('info_outline' if quiet else 'error_outline')
                 ui.html(escape(words), tag='span')
         if fixable and not _locked(state):
-            ui.button('Remove what cannot be filled', icon='cleaning_services',
+            ui.button('Remove what cannot be filled',
                       on_click=lambda: _change(state,
                                                rules.tidied(report))) \
-                .props('flat no-caps').classes('rp-tidy')
+                .props('flat no-caps dense').classes('rp-tidy')
 
 
 def _resite(state: Dict, chosen: List[str]):

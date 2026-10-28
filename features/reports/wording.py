@@ -19,7 +19,7 @@ catalogue shouts them.
 """
 
 import re
-from typing import List, Sequence
+from typing import Sequence
 
 from domain.report_fields import by_path
 from domain.reporting import PART_SOURCE, Narrow, Report, pretty
@@ -220,6 +220,18 @@ def part_source(report: Report) -> str:
     return PART_SOURCE.get(report.expand.over, '') if report.expand else ''
 
 
+def a_link(link, row: str) -> str:
+    """One linked collection, as the clause the sentence reads it in."""
+    what = ATTACHED.get(link.source, link.source)
+    how = REDUCED.get(link.reduce, link.reduce)
+    said = f'{how} {what}'
+    if link.where:
+        said += f' where {rules(link.where, link.source)}'
+    if link.required:
+        said += f' (leaving out {row}s with none)'
+    return said
+
+
 def sentence(report: Report) -> str:
     """The whole definition, in one line somebody can check."""
     row = ONE_ROW.get(report.spine, report.spine)
@@ -231,22 +243,14 @@ def sentence(report: Report) -> str:
     if report.where:
         said += f' where {rules(report.where, report.spine)}'
 
-    if report.attach:
-        what = ATTACHED.get(report.attach.source, report.attach.source)
-        how = REDUCED.get(report.attach.reduce, report.attach.reduce)
-        said += f', with {how} {what}'
-        if report.attach.where:
-            said += (f' where '
-                     f'{rules(report.attach.where, report.attach.source)}')
+    for at, link in enumerate(report.links):
+        said += (', with ' if at == 0 else ', and ') + a_link(link, row)
 
     if report.expand:
         piece = SPLIT.get(report.expand.over, report.expand.over)
         said += f', split by {piece}'
         if report.expand.where:
             said += f' {kept(report.expand.where, part_source(report))}'
-
-    if report.attach and not report.keep_all:
-        said += ', leaving out the ones with none'
 
     return said + '.'
 
@@ -260,31 +264,3 @@ def summary(report: Report) -> str:
         piece = SPLIT.get(report.expand.over, report.expand.over)
         return f'a row per {row} per {piece}, {wide}'
     return f'a row per {row}, {wide}'
-
-
-def reads_as(report: Report, titles: Sequence[str]) -> List[str]:
-    """
-    The sentence broken into the phrases the builder edits.
-
-    Returned as a list so the page can lay each beside the control that
-    changes it, which is what keeps the two from saying different things.
-    """
-    out = [f'One row per {ONE_ROW.get(report.spine, report.spine)}']
-    if report.where:
-        out.append(f'where {rules(report.where, report.spine)}')
-    if report.attach:
-        what = ATTACHED.get(report.attach.source, report.attach.source)
-        how = REDUCED.get(report.attach.reduce, report.attach.reduce)
-        clause = f'with {how} {what}'
-        if report.attach.where:
-            clause += (f' where '
-                       f'{rules(report.attach.where, report.attach.source)}')
-        out.append(clause)
-    if report.expand:
-        piece = SPLIT.get(report.expand.over, report.expand.over)
-        out.append(f'split by {piece}'
-                   + (f' {kept(report.expand.where, part_source(report))}'
-                      if report.expand.where else ''))
-    out.append('showing ' + ', '.join(titles) if titles
-               else 'showing nothing yet')
-    return out

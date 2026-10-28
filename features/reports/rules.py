@@ -1,10 +1,10 @@
 """
 What each choice in the builder allows, given the choices before it.
 
-A report is built a step at a time -- what a row is, what hangs off it,
-which of those, how a row splits, which columns -- and every step narrows
-what the next can be. Lines are on an assessment, so "split into each line"
-means nothing on a riser with inspections attached. "Whether there is any"
+A report is built a step at a time -- what a row is, what is linked to
+it, which of those, how a row splits, which columns -- and every step
+narrows what the next can be. Lines are on an assessment, so "split into
+each line" means nothing until an assessment is linked. "Whether there is any"
 keeps no record, so there is nothing to split and no assessor to show. An
 inspection type is MAJOR, ANNUAL or ADHOC and nothing else.
 
@@ -100,16 +100,25 @@ _LINKS = (
            hint='Weather, currents and riser angle, a row a day'),
 )
 
+THING = {'assessments': 'assessment', 'inspections': 'inspection',
+         'daily_reports': 'daily reading'}
 
-def link_options(report: Report) -> List[Option]:
+
+def on_link(source: str) -> str:
+    """The place a condition on a linked collection sits."""
+    return f'link.{source}'
+
+
+def link_options(report: Report, current: str = '') -> List[Option]:
     """
-    What can be hung off this report's rows.
+    What can be linked to this report's rows -- as a new link, or in place
+    of `current`.
 
-    A riser can carry its assessments or its inspections. An assessment or
-    an inspection is already about one riser -- that riser's columns are
-    offered directly -- so nothing hangs off it. A well's daily readings
-    exist in Merit but are read one well at a time, and nothing here reads
-    them for a whole rig yet.
+    A riser can carry its assessments and its inspections, one link of
+    each. An assessment or an inspection is already about one riser -- that
+    riser's columns are offered directly -- so nothing hangs off it. A
+    well's daily readings exist in Merit but are read one well at a time,
+    and nothing here reads them for a whole rig yet.
     """
     out = []
     for option in _LINKS:
@@ -120,56 +129,103 @@ def link_options(report: Report) -> List[Option]:
                                     'time in Merit, and are not connected '
                                     'here yet.'))
             continue
-        if report.spine == 'risers':
-            out.append(option)
-        elif report.spine == 'operations':
+        if report.spine == 'operations':
             out.append(_off(option, 'A well is not about one joint. Start a '
                                     'riser report to see assessments.'))
-        else:
+        elif report.spine != 'risers':
             row = ROW_WORD.get(report.spine, report.spine)
             out.append(_off(option, f'Each {row} is already about one riser, '
                                     f'and its riser\'s columns can be added '
                                     f'directly.'))
+        elif option.value != current and report.link(option.value):
+            out.append(_off(option, f'Already linked. A row carries one '
+                                    f'{THING[option.value]}, or a count of '
+                                    f'them.'))
+        else:
+            out.append(option)
     return out
 
 
-def can_link(report: Report) -> bool:
+def can_link_more(report: Report) -> bool:
     return any(o.enabled for o in link_options(report))
 
 
-def link_problem(report: Report) -> str:
-    """Why what is attached no longer fits, or '' when it does."""
-    if not report.attach:
-        return ''
-    for option in link_options(report):
-        if option.value == report.attach.source:
-            return option.why
-    return 'Nothing can be attached to these rows.'
+def link_problem(report: Report, link) -> str:
+    """Why a link no longer fits, or '' when it does."""
+    if report.spine != 'risers':
+        row = ROW_WORD.get(report.spine, report.spine)
+        return f'Each {row} is already about one riser, so nothing is ' \
+               f'linked to it.'
+    if link.source not in ('assessments', 'inspections'):
+        return 'Nothing reads these yet.'
+    why = _multiplied_by(report, link.source) if link.multiplies else ''
+    return why
 
 
 # ------------------------------------------------------------ which of them
 
-def reduce_options(report: Report) -> List[Option]:
-    """How many of the attached records a row keeps, and what that gives."""
-    source = report.attach.source if report.attach else 'assessments'
-    thing = {'assessments': 'assessment', 'inspections': 'inspection'}.get(
-        source, 'record')
+def _multiplier(report: Report, leaving_out: str) -> str:
+    """
+    The source already giving a row more than one row, other than
+    `leaving_out`, or ''.
+
+    A row may repeat for one thing: every inspection, or every assessment
+    and its lines. Two at once is a row per pair -- three inspections and
+    four lines make twelve rows that mean nothing.
+    """
+    for link in report.links:
+        if link.source != leaving_out and link.multiplies:
+            return link.source
+    if report.expand:
+        carrier = reporting.SPLITS_FROM.get(report.expand.over, '')
+        if carrier and carrier != leaving_out and carrier != report.spine:
+            return carrier
+    return ''
+
+
+def _multiplied_by(report: Report, source: str) -> str:
+    other = _multiplier(report, source)
+    if not other:
+        return ''
+    if report.expand and reporting.SPLITS_FROM.get(report.expand.over) \
+            == other and not (report.link(other)
+                              and report.link(other).multiplies):
+        said = wording_split(report.expand.over)
+        return (f'Rows already split into {said}. A row for every '
+                f'{THING.get(source, source)} as well would pair each '
+                f'with each.')
+    return (f'Rows already repeat for every {THING.get(other, other)}. A '
+            f'row for every {THING.get(source, source)} as well would pair '
+            f'each with each.')
+
+
+def wording_split(over: str) -> str:
+    return {'anomalies': 'lines', 'recorded_anomalies': 'lines',
+            'welds': 'welds', 'daily_reports': 'days'}.get(over, over)
+
+
+def reduce_options(report: Report, source: str = 'assessments'
+                   ) -> List[Option]:
+    """How many of a linked collection a row keeps, and what that gives."""
+    thing = THING.get(source, 'record')
     row = ROW_WORD.get(report.spine, report.spine)
     by = {'assessments': 'assessed date', 'inspections': 'inspection date'}\
         .get(source, 'date')
+    every = Option('all', 'every',
+                   hint=f'A row for each {thing}: a {row} with three gives '
+                        f'three rows.')
+    why = _multiplied_by(report, source)
     return [
         Option('latest', 'the latest',
                hint=f'The newest {thing} by {by}. One row a {row}.'),
         Option('first', 'the first',
                hint=f'The oldest {thing} by {by}. One row a {row}.'),
-        Option('all', 'every',
-               hint=f'A row for each {thing}: a {row} with three gives three '
-                    f'rows.'),
+        _off(every, why) if why else every,
         Option('exists', 'whether there is any',
-               hint=f'Yes or no, in a Found column. Keeps no {thing} to '
-                    f'show or split.'),
+               hint=f'Yes or no, in an Any {thing.title()} column. Keeps no '
+                    f'{thing} to show or split.'),
         Option('count', 'how many',
-               hint=f'A number, in a How Many column. Keeps no {thing} to '
+               hint=f'A number, in a column of its own. Keeps no {thing} to '
                     f'show or split.'),
     ]
 
@@ -192,22 +248,25 @@ _SPLITS = (
 
 def _why_no_lines(report: Report) -> str:
     """Why this report holds no assessment to split, or ''."""
-    if gather._holder(report):
-        return ''
-    if report.spine == 'inspections':
-        return 'Lines and welds are recorded on an assessment, not an ' \
-               'inspection. Start from assessments instead.'
-    if report.spine != 'risers':
-        return 'Lines and welds are on an assessment.'
-    if not report.attach:
-        return 'Lines and welds are on an assessment. Attach one first.'
-    if report.attach.source != 'assessments':
-        return 'Lines and welds are recorded on an assessment, not an ' \
-               'inspection. Attach an assessment instead.'
-    said = {'exists': 'whether there is any', 'count': 'how many'}.get(
-        report.attach.reduce, report.attach.reduce)
-    return (f'"{said}" keeps no assessment to split. Choose the latest, '
-            f'the first or every.')
+    if not gather._holder(report):
+        if report.spine == 'inspections':
+            return 'Lines and welds are recorded on an assessment, not an ' \
+                   'inspection. Start from assessments instead.'
+        if report.spine != 'risers':
+            return 'Lines and welds are on an assessment.'
+        link = report.link('assessments')
+        if link is None:
+            return 'Lines and welds are on an assessment. Link one first.'
+        said = {'exists': 'whether there is any', 'count': 'how many'}.get(
+            link.reduce, link.reduce)
+        return (f'"{said}" keeps no assessment to split. Choose the latest, '
+                f'the first or every.')
+    other = _multiplier(report, 'assessments')
+    if other:
+        return (f'Rows already repeat for every {THING.get(other, other)}. '
+                f'Splitting into lines as well would pair each line with '
+                f'each {THING.get(other, other)}.')
+    return ''
 
 
 def split_options(report: Report) -> List[Option]:
@@ -242,41 +301,33 @@ def split_problem(report: Report) -> str:
 # ----------------------------------------------------------------- columns
 
 def _unreached(report: Report, source: str) -> str:
-    """Why fields from `source` cannot fill a column of this report."""
+    """Why fields read off `source` cannot fill a column of this report."""
     what = SOURCE_TITLES.get(source, source).lower()
     row = ROW_WORD.get(report.spine, report.spine)
     if source == 'days':
         return 'Daily readings are not connected here yet.'
-    if source == 'match':
-        return 'Counts what is attached, and nothing is.'
     if source in ('lines', 'welds'):
         return _why_no_lines(report) or \
             f'Split into each {what} first: a column per {what} needs a ' \
             f'row per {what}.'
-    if report.attach and report.attach.source == source \
-            and not report.attach.keeps_record:
+    link = report.link(source)
+    if link is not None and not link.keeps_record:
         said = {'exists': 'whether there is any', 'count': 'how many'}.get(
-            report.attach.reduce, report.attach.reduce)
+            link.reduce, link.reduce)
         return f'"{said}" keeps no {what} to read this from.'
     if source == 'operations':
         return 'Wells are rows of their own. Start a report on wells.'
     if report.spine == 'operations':
         return f'A well is not about one {what}.'
     if source in ('assessments', 'inspections') and report.spine == 'risers':
-        if report.attach and report.attach.source != source:
-            linked = SOURCE_TITLES.get(report.attach.source,
-                                       report.attach.source).lower()
-            return (f'This report links {linked}s, and a row carries one '
-                    f'kind of record. Change the link to show {what}s.')
-        return f'Attach {"an" if what[0] in "aeiou" else "a"} {what} first.'
+        return f'Link {"an" if what[0] in "aeiou" else "a"} {what} first.'
     return f'Each {row} is not about one {what}.'
 
 
 #: Which sources each kind of report shows in the column chooser, in order.
 #: The ones that cannot be reached are still shown, greyed, with the reason.
 _SHOWN = {
-    'risers': ('risers', 'assessments', 'inspections', 'lines', 'welds',
-               'match'),
+    'risers': ('risers', 'assessments', 'inspections', 'lines', 'welds'),
     'assessments': ('assessments', 'risers', 'lines', 'welds'),
     'inspections': ('inspections', 'risers'),
     'operations': ('operations', 'days'),
@@ -290,13 +341,24 @@ def field_state(report: Report, key: str) -> Option:
         return Option(key, key, False, 'No longer a field Merit Plus reads.')
     hint = 'Slower: one read from Merit per assessment' if found.costly else ''
     option = Option(key, found.title, hint=hint)
-    if found.source == 'days' or reporting.reach(report, found.source) is None:
+    if found.counts:
+        if report.link(found.source) is None:
+            thing = THING.get(found.source, found.source)
+            return _off(option, f'Counts the linked {thing}s, and none are '
+                                f'linked.')
+        return option
+    place = reporting.reach(report, found.source)
+    if found.source == 'days' or place is None:
         return _off(option, _unreached(report, found.source))
     # A part's column is reached through the split, so a split stranded by
     # a change above it strands these with it, for the same reason.
-    if reporting.reach(report, found.source) == 'part' \
-            and split_problem(report):
+    if place == 'part' and split_problem(report):
         return _off(option, split_problem(report))
+    if place.startswith('link.'):
+        link = report.link(found.source)
+        why = link_problem(report, link)
+        if why:
+            return _off(option, why)
     return option
 
 
@@ -316,24 +378,20 @@ def column_groups(report: Report) -> List[Group]:
     The column chooser, grouped by where each field comes from.
 
     A whole group that cannot be reached is shown once, greyed, with its
-    reason at the head -- twenty greyed fields each saying "attach an
-    assessment first" is noise, and one heading saying it is not.
+    reason at the head -- twenty greyed fields each saying "link an
+    assessment first" is noise, and one heading saying it is not. A linked
+    collection's counts come first in its group, because with "whether
+    there is any" they are the only columns it has.
     """
     out = []
     for source in _SHOWN.get(report.spine, ()):
-        options = tuple(field_state(report, one.key)
-                        for one in _fields_of(source))
+        fields = of_source(source, counted=True) + of_source(source)
+        options = tuple(field_state(report, one.key) for one in fields)
         reached = any(o.enabled for o in options)
-        why = '' if reached else (options[0].why if options else '')
+        why = '' if reached else (options[-1].why if options else '')
         out.append(Group(source, SOURCE_TITLES.get(source, source), options,
                          enabled=reached, why=why))
     return out
-
-
-def _fields_of(source: str) -> List[Field]:
-    if source == 'match':
-        return [FIELDS['match.exists'], FIELDS['match.count']]
-    return of_source(source)
 
 
 def column_problems(report: Report) -> Dict[str, str]:
@@ -346,16 +404,12 @@ def column_problems(report: Report) -> Dict[str, str]:
     return out
 
 
-def source_of_column(report: Report, key: str) -> str:
-    found = FIELDS.get(key)
-    return found.source if found else ''
-
-
 # -------------------------------------------------------------- conditions
 
-#: Where a condition sits: on the rows themselves, on what is attached
-#: before it is reduced, or on the parts a row is split over.
-ON_ROWS, ON_ATTACHED, ON_PARTS = 'rows', 'attached', 'parts'
+#: Where a condition sits: on the rows themselves, on a linked collection
+#: before it is reduced (`on_link(source)`), or on the parts a row is split
+#: over.
+ON_ROWS, ON_PARTS = 'rows', 'parts'
 
 
 @dataclass(frozen=True)
@@ -368,45 +422,49 @@ class Choosable:
     option: Option
 
 
+def linked_source(place: str) -> str:
+    return place[len('link.'):] if place.startswith('link.') else ''
+
+
 def condition_fields(report: Report, place: str) -> List[Choosable]:
     """
     What a condition in `place` can be on.
 
-    A costly field is shown and disabled on the rows and on what is
-    attached. Those conditions decide which records to keep, from the
-    search rows, before any detail is read -- a condition on Final
-    Condition there would see a blank on every record and keep none. On the
-    lines it is fine: they are narrowed after the details are in.
+    A costly field is shown and disabled on the rows and on a link. Those
+    conditions decide which records to keep, from the search rows, before
+    any detail is read -- a condition on Final Condition there would see a
+    blank on every record and keep none. On the lines it is fine: they are
+    narrowed after the details are in.
     """
     out: List[Choosable] = []
 
-    def add(field: Field, path: str, slow_matters: bool):
+    def add(field: Field, path: str, slow_matters: bool, why: str = ''):
         if not field.path:
             return
         option = Option(field.key, field.title)
-        if slow_matters and field.costly:
+        if why:
+            option = _off(option, why)
+        elif slow_matters and field.costly:
             option = _off(option, 'Only on the detail, which is read after '
                                   'the rows are chosen. Add it as a column '
                                   'instead.')
         out.append(Choosable(field, path, option))
 
+    source = linked_source(place)
     if place == ON_ROWS:
         for field in of_source(report.spine):
             add(field, field.path, True)
         if report.spine in reporting.HOLDS_RISER:
             for field in of_source('risers'):
                 add(field, f'riser.{field.path}', True)
-    elif place == ON_ATTACHED and report.attach:
-        for field in of_source(report.attach.source):
+    elif source and report.link(source):
+        for field in of_source(source):
             add(field, field.path, True)
     elif place == ON_PARTS and report.expand:
-        source = reporting.PART_SOURCE.get(report.expand.over, '')
+        part = reporting.PART_SOURCE.get(report.expand.over, '')
         stranded = split_problem(report)
-        for field in of_source(source):
-            add(field, field.path, False)
-            if stranded and out and out[-1].field is field:
-                out[-1] = Choosable(field, field.path,
-                                    _off(out[-1].option, stranded))
+        for field in of_source(part):
+            add(field, field.path, False, stranded)
     return out
 
 
@@ -418,6 +476,15 @@ def field_for(report: Report, place: str, path: str) -> Optional[Field]:
     return None
 
 
+def places(report: Report) -> List[Tuple[str, tuple]]:
+    """Every place a condition can sit in this report, with what is there."""
+    out = [(ON_ROWS, report.where)]
+    out += [(on_link(link.source), link.where) for link in report.links]
+    if report.expand:
+        out.append((ON_PARTS, report.expand.where))
+    return out
+
+
 def condition_problems(report: Report) -> Dict[Tuple[str, int], str]:
     """
     Conditions that no longer mean anything, keyed (place, position).
@@ -427,10 +494,7 @@ def condition_problems(report: Report) -> Dict[Tuple[str, int], str]:
     has a status too, quietly match something else.
     """
     out = {}
-    places = ((ON_ROWS, report.where),
-              (ON_ATTACHED, report.attach.where if report.attach else ()),
-              (ON_PARTS, report.expand.where if report.expand else ()))
-    for place, items in places:
+    for place, items in places(report):
         offered = {c.path: c for c in condition_fields(report, place)}
         for at, rule in enumerate(items):
             found = offered.get(rule.field)
@@ -639,9 +703,11 @@ def run_blockers(report: Report, rig_count: int) -> List[str]:
         out.append('Choose at least one rig.')
     if not report.columns:
         out.append('Add at least one column.')
-    why = link_problem(report)
-    if why:
-        out.append(why)
+    for link in report.links:
+        why = link_problem(report, link)
+        if why:
+            out.append(f'The linked {THING.get(link.source, "record")}: '
+                       f'{why}')
     why = split_problem(report)
     if why:
         out.append(f'The split: {why}')
@@ -675,12 +741,13 @@ def tidied(report: Report) -> Report:
         return tuple(r for at, r in enumerate(items)
                      if (place, at) not in bad_conditions)
 
-    attach = report.attach
-    if attach and link_problem(report):
-        attach = None
-    elif attach:
-        attach = replace(attach, where=kept(ON_ATTACHED, attach.where))
-    made = replace(report, attach=attach,
+    links = []
+    for link in report.links:
+        if link_problem(report, link):
+            continue
+        links.append(replace(link, where=kept(on_link(link.source),
+                                              link.where)))
+    made = replace(report, links=tuple(links),
                    where=kept(ON_ROWS, report.where),
                    columns=tuple(k for k in report.columns
                                  if k not in bad_columns))

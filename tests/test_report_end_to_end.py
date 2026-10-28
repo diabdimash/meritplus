@@ -27,9 +27,9 @@ from features.reports import gather, sheet
 REMAINING_LIFE = Report(
     name='Remaining life by line',
     spine='risers',
-    attach=Attach('assessments', on='riser_id',
+    links=(Attach('assessments', on='riser_id',
                   where=(Narrow('status_name', among=('CONFIRMED',)),),
-                  reduce='latest', by='assessed_date'),
+                  reduce='latest', by='assessed_date'),),
     # The lines that carry a remaining life. `recorded_anomalies`
     # answers a different question -- was an anomaly found -- and
     # drops a line assessed and sound, which is one this wants.
@@ -157,7 +157,7 @@ def test_merit_is_asked_once_per_collection_not_once_per_joint(merit):
 
 def test_a_report_with_no_detail_columns_reads_no_details(merit):
     plain = Report(name='x', spine='risers',
-                   attach=REMAINING_LIFE.attach,
+                   links=REMAINING_LIFE.links,
                    columns=('risers.joint_number',
                             'assessments.assessed_date'))
     run(merit, report=plain)
@@ -165,7 +165,7 @@ def test_a_report_with_no_detail_columns_reads_no_details(merit):
 
 
 def test_a_detail_column_is_filled_from_the_detail(merit):
-    report = Report(name='x', spine='risers', attach=REMAINING_LIFE.attach,
+    report = Report(name='x', spine='risers', links=REMAINING_LIFE.links,
                     columns=('risers.joint_number',
                              'assessments.present_riser_status_name',
                              'assessments.inspection_type'))
@@ -229,7 +229,7 @@ def test_a_draft_assessment_is_not_the_latest_confirmed(merit):
 # -- what the run will cost, said before it starts ------------------------
 
 def test_a_report_with_nothing_on_the_detail_says_how_many_reads():
-    plain = Report(name='x', spine='risers', attach=REMAINING_LIFE.attach,
+    plain = Report(name='x', spine='risers', links=REMAINING_LIFE.links,
                    columns=('risers.joint_number',))
     assert gather.estimate(plain, FIELDS, rigs=2) == '4 reads from Merit'
 
@@ -241,7 +241,7 @@ def test_a_split_by_line_is_said_to_need_the_details():
 
 def test_a_report_wanting_a_detail_per_record_says_so():
     costly = Report(name='x', spine='risers',
-                    attach=Attach('assessments', on='riser_id'),
+                    links=(Attach('assessments', on='riser_id'),),
                     columns=('risers.joint_number',
                              'assessments.worst_anomaly.part'))
     assert 'Worst Line' in gather.estimate(costly, FIELDS, rigs=1)

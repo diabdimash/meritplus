@@ -42,19 +42,20 @@ BUILT_IN: List[Report] = [
     Report(
         name='Risers inspected this year',
         spine='risers',
-        attach=Attach('inspections', on='riser.id',
+        links=(Attach('inspections', on='riser.id',
                       where=(Narrow('date', year=THIS_YEAR),),
-                      reduce='exists', by='date'),
+                      reduce='exists', by='date'),),
         columns=('risers.joint_number', 'risers.serial_number',
-                 'risers.site_name', 'match.exists', 'match.count'),
+                 'risers.site_name', 'inspections.found',
+                 'inspections.count'),
     ),
     Report(
         name='Risers with a major inspection this year',
         spine='risers',
-        attach=Attach('inspections', on='riser.id',
+        links=(Attach('inspections', on='riser.id',
                       where=(Narrow('type', among=('MAJOR',)),
                              Narrow('date', year=THIS_YEAR)),
-                      reduce='latest', by='date'),
+                      reduce='latest', by='date'),),
         columns=('risers.joint_number', 'risers.serial_number',
                  'risers.site_name', 'inspections.date',
                  'inspections.created_by', 'inspections.status'),
@@ -62,9 +63,9 @@ BUILT_IN: List[Report] = [
     Report(
         name='Latest confirmed assessment',
         spine='risers',
-        attach=Attach('assessments', on='riser_id',
+        links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),),
-                      reduce='latest', by='assessed_date'),
+                      reduce='latest', by='assessed_date'),),
         columns=('risers.joint_number', 'risers.serial_number',
                  'risers.site_name', 'assessments.assessed_date',
                  'assessments.assessor', 'assessments.inspection_type',
@@ -73,9 +74,9 @@ BUILT_IN: List[Report] = [
     Report(
         name='Remaining life by line',
         spine='risers',
-        attach=Attach('assessments', on='riser_id',
+        links=(Attach('assessments', on='riser_id',
                       where=(Narrow('status_name', among=('CONFIRMED',)),),
-                      reduce='latest', by='assessed_date'),
+                      reduce='latest', by='assessed_date'),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),),
                       order=LINE_ORDER, order_on='part'),
@@ -107,13 +108,12 @@ def for_running(report: Report, year: int) -> Report:
         return tuple(dataclasses.replace(r, year=year)
                      if r.year == THIS_YEAR else r for r in rules)
 
-    attach = report.attach
-    if attach:
-        attach = dataclasses.replace(attach, where=fixed(attach.where))
+    links = tuple(dataclasses.replace(link, where=fixed(link.where))
+                  for link in report.links)
     expand = report.expand
     if expand:
         expand = dataclasses.replace(expand, where=fixed(expand.where))
-    return dataclasses.replace(report, attach=attach, expand=expand,
+    return dataclasses.replace(report, links=links, expand=expand,
                                where=fixed(report.where))
 
 
@@ -172,15 +172,15 @@ def _as_dict(report: Report) -> Dict:
         return [_rule_dict(r) for r in items]
 
     out: Dict = {'name': report.name, 'spine': report.spine,
-                 'columns': list(report.columns), 'keep_all': report.keep_all,
+                 'columns': list(report.columns),
                  'whole_fleet': report.whole_fleet}
     if report.where:
         out['where'] = rules(report.where)
-    if report.attach:
-        a = report.attach
-        out['attach'] = {'source': a.source, 'on': a.on, 'to': a.to,
+    if report.links:
+        out['links'] = [{'source': a.source, 'on': a.on, 'to': a.to,
                          'reduce': a.reduce, 'by': a.by,
-                         'where': rules(a.where)}
+                         'required': a.required, 'where': rules(a.where)}
+                        for a in report.links]
     if report.expand:
         e = report.expand
         out['expand'] = {'over': e.over, 'of': e.of, 'where': rules(e.where),
@@ -192,13 +192,24 @@ def _as_report(body: Dict) -> Report:
     def rules(items):
         return tuple(_rule(one) for one in (items or []))
 
-    attach = body.get('attach')
     expand = body.get('expand')
     spine = str(body.get('spine') or 'risers')
+    # The first version linked one collection, as `attach`, and left out
+    # rows with none of it for the whole report, as `keep_all`.
+    bodies = list(body.get('links') or [])
+    if body.get('attach'):
+        bodies = [dict(body['attach'],
+                       required=not body.get('keep_all', True))]
+    links = tuple(
+        Attach(source=one['source'], on=one.get('on', ''),
+               to=one.get('to', 'id'), where=rules(one.get('where')),
+               reduce=one.get('reduce', 'latest'), by=one.get('by', ''),
+               required=bool(one.get('required', False)))
+        for one in bodies)
+    first = links[0].source if links else ''
     columns = []
     for key in body.get('columns') or ():
-        made = migrate(key, spine,
-                       attach.get('source', '') if attach else '',
+        made = migrate(key, spine, first,
                        expand.get('over', '') if expand else '')
         if made is None:
             logger.warning(f'report {body.get("name")!r}: column {key!r} '
@@ -209,15 +220,12 @@ def _as_report(body: Dict) -> Report:
         name=str(body.get('name') or 'Untitled'),
         spine=spine,
         columns=tuple(columns),
-        keep_all=bool(body.get('keep_all', True)),
         whole_fleet=bool(body.get('whole_fleet', False)),
         where=rules(body.get('where')),
-        attach=Attach(source=attach['source'], on=attach.get('on', ''),
-                      to=attach.get('to', 'id'),
-                      where=rules(attach.get('where')),
-                      reduce=attach.get('reduce', 'latest'),
-                      by=attach.get('by', '')) if attach else None,
-        expand=Expand(over=expand['over'], of=expand.get('of', ''),
+        links=links,
+        expand=Expand(over=expand['over'],
+                      of='' if expand.get('of') == 'attached'
+                      else expand.get('of', ''),
                       where=rules(expand.get('where')),
                       order=tuple(expand.get('order') or ()),
                       order_on=expand.get('order_on', '')) if expand else None,

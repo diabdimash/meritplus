@@ -55,20 +55,58 @@ def test_a_wells_daily_readings_are_shown_but_not_offered_yet():
 def test_lines_need_an_assessment_attached_first():
     options = rules.split_options(riser_report())
     assert not enabled(options)
-    assert 'Attach one first' in options[0].why
+    assert 'Link one first' in options[0].why
 
 
-def test_lines_are_not_on_an_inspection():
-    report = riser_report(attach=Attach('inspections', on='riser.id'))
+def test_an_inspection_alone_gives_no_lines_to_split():
+    """Linked inspections leave the assessment still to be linked."""
+    report = riser_report(links=(Attach('inspections', on='riser.id'),))
     options = rules.split_options(report)
+    assert not enabled(options)
+    assert 'Link one first' in options[0].why
+
+
+def test_an_inspection_report_is_told_lines_are_not_on_an_inspection():
+    options = rules.split_options(riser_report(spine='inspections'))
     assert not enabled(options)
     assert 'not an inspection' in options[0].why
 
 
+def test_a_riser_links_each_kind_of_record_once():
+    report = riser_report(links=(ASSESSED,))
+    options = {o.value: o for o in rules.link_options(report)}
+    assert options['inspections'].enabled
+    assert not options['assessments'].enabled
+    assert 'Already linked' in options['assessments'].why
+
+
+def test_rows_repeat_for_one_thing_at_most():
+    """Every inspection and every line at once would pair each with each."""
+    report = riser_report(links=(
+        ASSESSED, Attach('inspections', on='riser.id', reduce='all')))
+    assert not enabled(rules.split_options(report))
+    assert 'repeat for every inspection' in rules.split_options(report)[0].why
+    split = riser_report(links=(ASSESSED, Attach('inspections',
+                                                 on='riser.id')),
+                         expand=Expand(over='anomalies'))
+    every = {o.value: o for o in rules.reduce_options(split, 'inspections')}
+    assert not every['all'].enabled and 'split into lines' in every['all'].why
+    mine = {o.value: o for o in rules.reduce_options(split, 'assessments')}
+    assert mine['all'].enabled, 'every assessment, each split by line, is fine'
+
+
+def test_counting_columns_belong_to_their_link():
+    state = rules.field_state(riser_report(), 'inspections.count')
+    assert not state.enabled and 'none are linked' in state.why
+    report = riser_report(links=(Attach('inspections', on='riser.id',
+                                        reduce='latest'),))
+    assert rules.field_state(report, 'inspections.count').enabled
+
+
 @pytest.mark.parametrize('how', ['exists', 'count'])
 def test_counting_assessments_keeps_none_to_split(how):
-    report = riser_report(attach=Attach('assessments', on='riser_id',
-                                        reduce=how))
+    report = riser_report(links=(Attach('assessments', on='riser_id',
+                                        reduce=how),))
     options = rules.split_options(report)
     assert not enabled(options)
     assert 'keeps no assessment' in options[0].why
@@ -76,8 +114,8 @@ def test_counting_assessments_keeps_none_to_split(how):
 
 @pytest.mark.parametrize('how', ['latest', 'first', 'all'])
 def test_keeping_an_assessment_allows_every_split(how):
-    report = riser_report(attach=Attach('assessments', on='riser_id',
-                                        reduce=how))
+    report = riser_report(links=(Attach('assessments', on='riser_id',
+                                        reduce=how),))
     assert enabled(rules.split_options(report)) == \
         {'anomalies', 'recorded_anomalies', 'welds'}
 
@@ -87,8 +125,8 @@ def test_an_assessment_report_can_always_split():
 
 
 def test_a_split_stranded_by_a_later_change_is_named_not_dropped():
-    report = riser_report(attach=Attach('assessments', on='riser_id',
-                                        reduce='exists'),
+    report = riser_report(links=(Attach('assessments', on='riser_id',
+                                        reduce='exists'),),
                           expand=Expand(over='anomalies'))
     assert 'keeps no assessment' in rules.split_problem(report)
     assert any(b.startswith('The split') for b in
@@ -97,7 +135,7 @@ def test_a_split_stranded_by_a_later_change_is_named_not_dropped():
 
 def test_a_stranded_split_strands_its_columns_and_conditions_too():
     report = riser_report(
-        attach=Attach('assessments', on='riser_id', reduce='exists'),
+        links=(Attach('assessments', on='riser_id', reduce='exists'),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', present=True),)),
         columns=('risers.joint_number', 'lines.part'))
@@ -111,14 +149,14 @@ def test_a_stranded_split_strands_its_columns_and_conditions_too():
 
 def test_an_assessment_column_needs_an_assessment_attached():
     state = rules.field_state(riser_report(), 'assessments.assessor')
-    assert not state.enabled and 'Attach an assessment' in state.why
-    state = rules.field_state(riser_report(attach=ASSESSED),
+    assert not state.enabled and 'Link an assessment' in state.why
+    state = rules.field_state(riser_report(links=(ASSESSED,)),
                               'assessments.assessor')
     assert state.enabled
 
 
 def test_a_slower_column_says_so():
-    state = rules.field_state(riser_report(attach=ASSESSED),
+    state = rules.field_state(riser_report(links=(ASSESSED,)),
                               'assessments.present_riser_status_name')
     assert state.enabled and 'Slower' in state.hint
 
@@ -131,7 +169,7 @@ def test_a_riser_column_reaches_through_an_assessment_to_its_riser():
 
 
 def test_columns_a_change_strands_are_flagged_with_the_reason():
-    report = riser_report(attach=Attach('inspections', on='riser.id'),
+    report = riser_report(links=(Attach('inspections', on='riser.id'),),
                           columns=('risers.joint_number',
                                    'assessments.assessor',
                                    'inspections.date'))
@@ -145,7 +183,7 @@ def test_the_chooser_shows_unreachable_groups_greyed_with_one_reason():
     groups = {g.source: g for g in rules.column_groups(riser_report())}
     assert groups['risers'].enabled
     assert not groups['assessments'].enabled
-    assert 'Attach an assessment' in groups['assessments'].why
+    assert 'Link an assessment' in groups['assessments'].why
     assert not groups['lines'].enabled
 
 
@@ -159,9 +197,9 @@ def test_wells_are_offered_their_own_columns_and_not_a_risers():
 
 def test_a_detail_only_field_cannot_choose_the_rows():
     """Rows are chosen from search rows, before any detail is read."""
-    report = riser_report(attach=ASSESSED)
+    report = riser_report(links=(ASSESSED,))
     fields = {c.field.key: c.option for c in
-              rules.condition_fields(report, rules.ON_ATTACHED)}
+              rules.condition_fields(report, rules.on_link('assessments'))}
     assert fields['assessments.status_name'].enabled
     assert not fields['assessments.present_riser_status_name'].enabled
     assert 'read after the rows are chosen' in \
@@ -169,7 +207,7 @@ def test_a_detail_only_field_cannot_choose_the_rows():
 
 
 def test_a_line_condition_may_use_anything_on_the_line():
-    report = riser_report(attach=ASSESSED, expand=Expand(over='anomalies'))
+    report = riser_report(links=(ASSESSED,), expand=Expand(over='anomalies'))
     fields = rules.condition_fields(report, rules.ON_PARTS)
     assert all(c.option.enabled for c in fields)
     assert {c.path for c in fields} >= {'part', 'remaining_life'}
@@ -182,10 +220,11 @@ def test_an_assessment_report_can_be_narrowed_on_its_risers_fields():
 
 
 def test_a_condition_left_behind_by_a_change_is_flagged():
-    report = riser_report(attach=Attach(
+    report = riser_report(links=(Attach(
         'inspections', on='riser.id',
-        where=(Narrow('status_name', among=('CONFIRMED',)),)))
-    assert (rules.ON_ATTACHED, 0) in rules.condition_problems(report)
+        where=(Narrow('status_name', among=('CONFIRMED',)),)),))
+    assert (rules.on_link('inspections'), 0) in \
+        rules.condition_problems(report)
 
 
 # -- values come from Merit, not a text box -------------------------------
@@ -309,10 +348,10 @@ def test_a_condition_reopens_on_the_operator_it_was_made_with(operator,
 # -- the sentence ---------------------------------------------------------
 
 def test_the_sentence_writes_merits_values_as_a_person_does():
-    report = riser_report(attach=Attach(
+    report = riser_report(links=(Attach(
         'assessments', on='riser_id', reduce='latest',
         where=(Narrow('status_name', among=('CONFIRMED',)),
-               Narrow('inspection_type', among=('MAJOR', 'ADHOC')))))
+               Narrow('inspection_type', among=('MAJOR', 'ADHOC')))),))
     said = wording.sentence(report)
     assert 'the status is Confirmed' in said
     assert 'the inspection type is Major or Ad hoc' in said
@@ -320,8 +359,8 @@ def test_the_sentence_writes_merits_values_as_a_person_does():
 
 def test_the_sentence_says_a_span_and_a_bound():
     report = riser_report(
-        attach=Attach('assessments', on='riser_id',
-                      where=(Narrow('assessed_date', within_days=365),)),
+        links=(Attach('assessments', on='riser_id',
+                      where=(Narrow('assessed_date', within_days=365),)),),
         expand=Expand(over='anomalies',
                       where=(Narrow('remaining_life', at_most=5),)))
     said = wording.sentence(report)
@@ -347,13 +386,13 @@ def test_nothing_runs_without_a_rig_or_a_column():
 def test_tidying_takes_out_exactly_what_cannot_be_filled():
     stranded = Report(
         name='x', spine='assessments',
-        attach=Attach('inspections', on='riser.id'),
+        links=(Attach('inspections', on='riser.id'),),
         where=(Narrow('status_name', among=('CONFIRMED',)),
                Narrow('nonsense', present=True)),
         columns=('risers.joint_number', 'assessments.assessor',
                  'inspections.date', 'operations.well_name'))
     tidy = rules.tidied(stranded)
-    assert tidy.attach is None
+    assert tidy.links == ()
     assert tidy.columns == ('risers.joint_number', 'assessments.assessor')
     assert tidy.where == (Narrow('status_name', among=('CONFIRMED',)),)
     assert rules.run_blockers(tidy, 1) == []
@@ -412,11 +451,11 @@ def test_a_saved_built_in_name_comes_back_as_a_copy(tmp_path, monkeypatch):
 
 def test_a_condition_with_dates_survives_saving(tmp_path, monkeypatch):
     monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
-    report = riser_report(name='Dated', attach=Attach(
+    report = riser_report(name='Dated', links=(Attach(
         'assessments', on='riser_id',
         where=(Narrow('assessed_date', after=datetime(2026, 1, 1),
                       before=datetime(2026, 3, 1)),
-               Narrow('status_name', among=('PENDING',), negate=True))))
+               Narrow('status_name', among=('PENDING',), negate=True))),))
     saved.keep(report)
     back = next(r for r in saved.mine() if r.name == 'Dated')
     assert back == report

@@ -75,6 +75,10 @@ class Field:
     #: The attribute it is read from, for a condition to name. Blank where
     #: the field is not a plain attribute and so cannot be narrowed on.
     path: str = ''
+    #: Not read off a record but counted: 'exists' or 'count' of how many
+    #: records of `source` matched a row. "Was this joint inspected this
+    #: year" is a column of these.
+    counts: str = ''
 
 
 def _get(name: str) -> Callable[[Any], Any]:
@@ -280,7 +284,14 @@ def _as_number(value) -> Optional[float]:
 
 @dataclass(frozen=True)
 class Attach:
-    """A collection hung off the spine, narrowed and then reduced."""
+    """
+    A collection linked to the rows, narrowed and then reduced.
+
+    A report may link several -- a riser's latest assessment and whether it
+    was inspected this year sit side by side on one row -- but only one of
+    each kind, so a column such as Assessor always means the one linked
+    assessment and never "which of the two".
+    """
 
     source: str
     #: How a record finds its spine row. Both sides are read with a dotted
@@ -291,6 +302,10 @@ class Attach:
     where: Tuple[Narrow, ...] = ()
     reduce: str = 'latest'
     by: str = ''
+    #: Leave out a row with none of these. Off by default, and for a reason
+    #: the module note gives: the joint with no confirmed assessment is the
+    #: row somebody is looking for.
+    required: bool = False
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
@@ -300,16 +315,29 @@ class Attach:
     def keeps_record(self) -> bool:
         return self.reduce in KEEPS_RECORD
 
+    @property
+    def multiplies(self) -> bool:
+        """Whether this link can give a row more than one row."""
+        return self.reduce == 'all'
+
 
 #: The lists only an assessment's detail carries. A split over one of these
 #: needs the record read whole before it can split anything.
 DETAIL_LISTS = ('anomalies', 'recorded_anomalies', 'welds')
 
+#: Which collection carries the lists a row can be split over.
+SPLITS_FROM = {
+    'anomalies': 'assessments',
+    'recorded_anomalies': 'assessments',
+    'welds': 'assessments',
+    'daily_reports': 'operations',
+}
+
 
 @dataclass(frozen=True)
 class Expand:
     """
-    One row becoming several, over a list the attached record carries.
+    One row becoming several, over a list a record in the row carries.
 
     The four lines of a riser, read off an assessment's anomalies. Merit
     records a remaining life per line and a report that showed one number
@@ -323,10 +351,11 @@ class Expand:
     #: remaining-life report wants the first, narrowed to lines carrying a
     #: life; an anomaly report wants the second.
     over: str
-    #: Which object carries the list: 'attached' or 'spine'. Left blank it
-    #: is whichever the report has.
+    #: Which object carries the list: 'spine', or 'link.<source>'. Left
+    #: blank it is worked out: the rows themselves if they are what carries
+    #: the list, else the linked record that does.
     of: str = ''
-    #: Which of them to keep. Same rules as an attached collection's.
+    #: Which of them to keep. Same rules as a linked collection's.
     where: Tuple[Narrow, ...] = ()
     #: The order to put them in, by the value of `order_on`. The domain lists
     #: a riser's parts alphabetically, which is how their Merit keys sort and
@@ -336,7 +365,12 @@ class Expand:
     order_on: str = ''
 
     def carried_by(self, report: 'Report') -> str:
-        return self.of or ('attached' if report.attach else 'spine')
+        if self.of and self.of != 'attached':
+            return self.of
+        carrier = SPLITS_FROM.get(self.over, '')
+        if not carrier or report.spine == carrier:
+            return 'spine'
+        return f'link.{carrier}'
 
     def narrowed(self, parts: Sequence) -> List:
         kept = [p for p in parts
@@ -361,12 +395,11 @@ class Report:
     name: str
     spine: str
     columns: Tuple[str, ...]
-    attach: Optional[Attach] = None
+    #: What is linked to each row, at most one of each kind, in the order
+    #: the sentence reads them.
+    links: Tuple[Attach, ...] = ()
     expand: Optional[Expand] = None
     where: Tuple[Narrow, ...] = ()
-    #: Every spine row, attached or not. See the module note: a joint with
-    #: no confirmed assessment is the row somebody is looking for.
-    keep_all: bool = True
     #: Risers only: read the whole fleet, scrapped and not-in-programme
     #: joints with it. Merit's own search leaves those two out, which is
     #: right for "what is on the rig" and wrong for "what did we scrap".
@@ -376,6 +409,23 @@ class Report:
         return [r for r in records
                 if all(rule.holds(r) for rule in self.where)]
 
+    def link(self, source: str) -> Optional[Attach]:
+        return next((one for one in self.links if one.source == source), None)
+
+    def with_link(self, made: Attach) -> 'Report':
+        """This report with `made` in place of its link of the same kind."""
+        from dataclasses import replace
+        if self.link(made.source) is None:
+            return replace(self, links=self.links + (made,))
+        return replace(self, links=tuple(
+            made if one.source == made.source else one
+            for one in self.links))
+
+    def without_link(self, source: str) -> 'Report':
+        from dataclasses import replace
+        return replace(self, links=tuple(one for one in self.links
+                                         if one.source != source))
+
 
 # ------------------------------------------------------------------ the rows
 
@@ -384,53 +434,74 @@ class Row:
     """One line of the answer, before anybody decides what it looks like."""
 
     spine: Any
-    attached: Any = None
+    #: The record each link kept for this row, by the link's source.
+    linked: Dict[str, Any] = field(default_factory=dict)
     part: Any = None
-    #: How many records matched before reducing. The `count` and `exists`
-    #: reducers read this, and it is what a coverage grid counts.
-    matches: int = 0
+    #: How many records of each link matched before reducing. The `count`
+    #: and `exists` columns read this, and it is what a coverage grid
+    #: counts.
+    matches: Dict[str, int] = field(default_factory=dict)
 
-    @property
-    def matched(self) -> bool:
-        return self.matches > 0
+    def matched(self, source: str) -> bool:
+        return self.matches.get(source, 0) > 0
 
     def of(self, which: str):
-        """The object at `spine`, `attached`, `part` or a path below one."""
+        """
+        The object at `spine`, `part`, `link.<source>`, or a path below
+        one of them.
+        """
         head, _, rest = (which or '').partition('.')
-        held = {'spine': self.spine, 'attached': self.attached,
-                'part': self.part}.get(head)
+        if head == 'link':
+            source, _, rest = rest.partition('.')
+            held = self.linked.get(source)
+        else:
+            held = {'spine': self.spine, 'part': self.part}.get(head)
         return _get(rest)(held) if rest else held
 
 
 def pick(report: Report, spine: Sequence,
-         attached: Optional[Dict[str, List]] = None) -> List[Row]:
+         linked: Optional[Dict[str, Dict[str, List]]] = None) -> List[Row]:
     """
-    One row per spine record and per kept attached record, not yet split.
+    One row per spine record and per kept linked record, not yet split.
 
-    `attached` is the attached collection grouped by the key it joins on,
-    built once by the caller rather than scanned per spine row -- a hundred
-    joints against four hundred assessments is forty thousand comparisons
-    done the obvious way.
+    `linked` holds each linked collection grouped by the key it joins on,
+    keyed by its source, built once by the caller rather than scanned per
+    spine row -- a hundred joints against four hundred assessments is forty
+    thousand comparisons done the obvious way.
+
+    Only one link may keep every record (the builder will not let a second
+    one): two would give a row for each pair, and a joint with three
+    inspections and two assessments would come out as six rows that mean
+    nothing.
     """
     rows: List[Row] = []
-    joined = attached or {}
+    joined = linked or {}
 
     for one in report.narrowed(spine):
-        found = []
-        if report.attach:
-            key = _get(report.attach.to)(one)
-            found = report.attach.narrowed(joined.get(_key(key), []))
-            kept = REDUCERS[report.attach.reduce](found, report.attach.by)
-        else:
-            kept = [None]
+        kept: Dict[str, List] = {}
+        matches: Dict[str, int] = {}
+        left_out = False
+        for link in report.links:
+            key = _get(link.to)(one)
+            found = link.narrowed(joined.get(link.source, {})
+                                  .get(_key(key), []))
+            matches[link.source] = len(found)
+            if not found and link.required:
+                left_out = True
+                break
+            kept[link.source] = REDUCERS[link.reduce](found, link.by)
+        if left_out:
+            continue
 
-        if not kept:
-            if not report.keep_all:
-                continue
-            kept = [None]
-
-        for record in kept:
-            rows.append(Row(spine=one, attached=record, matches=len(found)))
+        many = next((link.source for link in report.links
+                     if link.multiplies and kept.get(link.source)), None)
+        single = {source: (records[0] if records else None)
+                  for source, records in kept.items() if source != many}
+        for record in (kept[many] if many else [None]):
+            held = dict(single)
+            if many:
+                held[many] = record
+            rows.append(Row(spine=one, linked=held, matches=dict(matches)))
     return rows
 
 
@@ -447,25 +518,25 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
     out: List[Row] = []
     by = report.expand.carried_by(report)
     for row in rows:
-        holder = row.attached if by == 'attached' else row.spine
-        parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
+        parts = report.expand.narrowed(
+            _get(report.expand.over)(row.of(by)) or [])
         if not parts:
             out.append(row)
             continue
-        out += [Row(spine=row.spine, attached=row.attached, part=part,
+        out += [Row(spine=row.spine, linked=row.linked, part=part,
                     matches=row.matches) for part in parts]
     return out
 
 
 def build(report: Report, spine: Sequence,
-          attached: Optional[Dict[str, List]] = None) -> List[Row]:
+          linked: Optional[Dict[str, Dict[str, List]]] = None) -> List[Row]:
     """
     Pick and expand in one go, for records already read whole.
 
     A run against Merit does the two apart, with the details read between
     them -- see `needs_detail`.
     """
-    return expand_rows(report, pick(report, spine, attached))
+    return expand_rows(report, pick(report, spine, linked))
 
 
 #: Which collection each split's parts belong to, for the fields to know
@@ -478,11 +549,11 @@ PART_SOURCE = {
 }
 
 #: Records that carry the riser they are about, so a report over them can
-#: still show the joint number without attaching anything.
+#: still show the joint number without linking anything.
 HOLDS_RISER = ('assessments', 'inspections')
 
 
-def reach(report: Report, source: str) -> Optional[str]:
+def reach(report: Report, source: str, counted: bool = False) -> Optional[str]:
     """
     Where in a row of this report a field from `source` is read, or None.
 
@@ -490,13 +561,17 @@ def reach(report: Report, source: str) -> Optional[str]:
     out empty on every row, which reads as Merit holding nothing rather than
     the report asking wrongly -- so the builder asks this before offering
     one, and flags a chosen one when a later change makes it None.
+
+    A counted field (how many inspections) needs the link to exist and
+    nothing more; a read one needs the link to keep a record to read.
     """
-    if source == 'match':
-        return 'spine' if report.attach else None
+    if counted:
+        return 'spine' if report.link(source) else None
     if source == report.spine:
         return 'spine'
-    if report.attach and source == report.attach.source:
-        return 'attached' if report.attach.keeps_record else None
+    link = report.link(source)
+    if link is not None:
+        return f'link.{source}' if link.keeps_record else None
     if report.expand and source == PART_SOURCE.get(report.expand.over):
         return 'part'
     if source == 'risers' and report.spine in HOLDS_RISER:
@@ -521,7 +596,7 @@ def needs_detail(report: Report, catalogue: Dict[str, Field]) -> bool:
 
 
 def group(records: Sequence, on: str) -> Dict[str, List]:
-    """An attached collection keyed by what it joins on."""
+    """A linked collection keyed by what it joins on."""
     reader = _get(on)
     out: Dict[str, List] = {}
     for record in records:
@@ -540,8 +615,8 @@ def cells(report: Report, rows: Sequence[Row],
     """
     Each row as {column title: value}, in the order the report asked for.
 
-    A column naming a field this report cannot reach -- the attached record
-    where nothing is attached -- comes out empty rather than raising. A
+    A column naming a field this report cannot reach -- a linked record
+    where nothing is linked -- comes out empty rather than raising. A
     report is run by somebody who wants the rows they can have.
     """
     out = []
@@ -552,16 +627,19 @@ def cells(report: Report, rows: Sequence[Row],
             if found is None:
                 made[key] = None
                 continue
-            if key == 'match.count':
-                made[found.title] = row.matches
-            elif key == 'match.exists':
-                made[found.title] = row.matched
-            else:
-                where = found.of or reach(report, found.source)
-                value = found.read(row.of(where)) if where else None
-                if found.kind == CHOICE and isinstance(value, str):
-                    value = pretty(value)
-                made[found.title] = value
+            if found.counts:
+                if report.link(found.source) is None:
+                    made[found.title] = None
+                elif found.counts == 'count':
+                    made[found.title] = row.matches.get(found.source, 0)
+                else:
+                    made[found.title] = row.matched(found.source)
+                continue
+            where = found.of or reach(report, found.source)
+            value = found.read(row.of(where)) if where else None
+            if found.kind == CHOICE and isinstance(value, str):
+                value = pretty(value)
+            made[found.title] = value
         out.append(made)
     return out
 

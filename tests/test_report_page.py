@@ -60,24 +60,44 @@ def test_a_column_moves_one_place_and_no_further(key, step, expected):
 
 def test_linking_a_record_brings_its_columns_with_it():
     made = page.linked(a_report(), 'assessments')
-    assert made.attach.source == 'assessments'
-    assert made.attach.on == 'riser_id' and made.attach.by == 'assessed_date'
+    link = made.link('assessments')
+    assert link.on == 'riser_id' and link.by == 'assessed_date'
     assert 'assessments.assessed_date' in made.columns
+
+
+def test_a_riser_can_carry_its_assessment_and_its_inspections():
+    """Linking one no longer rules out the other."""
+    made = page.linked(page.linked(a_report(), 'inspections'), 'assessments')
+    assert [link.source for link in made.links] == ['inspections',
+                                                    'assessments']
+    assert not rules.run_blockers(made, 1)
 
 
 def test_unlinking_keeps_the_columns_so_they_can_be_flagged():
     """Removing them unasked loses somebody's choices without a word."""
-    linked = page.linked(a_report(), 'assessments')
-    gone = page.linked(linked, '')
-    assert gone.attach is None
+    gone = page.unlinked(page.linked(a_report(), 'assessments'),
+                         'assessments')
+    assert gone.links == ()
     assert 'assessments.assessed_date' in gone.columns
     assert 'assessments.assessed_date' in rules.column_problems(gone)
 
 
-def test_whether_there_is_any_brings_a_found_column():
-    made = page.reduced(page.linked(a_report(), 'inspections'), 'exists')
-    assert made.attach.reduce == 'exists'
-    assert 'match.exists' in made.columns
+def test_relinking_swaps_the_record_in_its_place():
+    report = page.linked(page.linked(a_report(), 'assessments'),
+                         'inspections')
+    report = page.reduced(report, 'assessments', 'count')
+    swapped = page.relinked(report, 'inspections', 'assessments')
+    assert swapped == report, 'already linked: nothing to swap to'
+    alone = page.relinked(page.linked(a_report(), 'assessments'),
+                          'assessments', 'inspections')
+    assert [link.source for link in alone.links] == ['inspections']
+
+
+def test_whether_there_is_any_brings_its_own_column():
+    made = page.reduced(page.linked(a_report(), 'inspections'),
+                        'inspections', 'exists')
+    assert made.link('inspections').reduce == 'exists'
+    assert 'inspections.found' in made.columns
 
 
 def test_splitting_by_line_keeps_lines_with_a_life_main_tube_first():
@@ -89,18 +109,20 @@ def test_splitting_by_line_keeps_lines_with_a_life_main_tube_first():
 
 
 def test_a_condition_is_added_replaced_and_removed_in_its_place():
-    report = page.linked(a_report(), 'assessments')
+    report = page.linked(page.linked(a_report(), 'assessments'),
+                         'inspections')
+    place = rules.on_link('assessments')
     first = Narrow('status_name', among=('CONFIRMED',))
     second = Narrow('assessed_date', year=0)
-    report = page.with_rule(report, rules.ON_ATTACHED, None, first)
-    report = page.with_rule(report, rules.ON_ATTACHED, None, second)
-    assert report.attach.where == (first, second)
+    report = page.with_rule(report, place, None, first)
+    report = page.with_rule(report, place, None, second)
+    assert report.link('assessments').where == (first, second)
     other = Narrow('status_name', among=('PENDING',))
-    report = page.with_rule(report, rules.ON_ATTACHED, 0, other)
-    assert report.attach.where == (other, second)
-    report = page.without_rule(report, rules.ON_ATTACHED, 0)
-    assert report.attach.where == (second,)
-    assert report.where == ()
+    report = page.with_rule(report, place, 0, other)
+    assert report.link('assessments').where == (other, second)
+    report = page.without_rule(report, place, 0)
+    assert report.link('assessments').where == (second,)
+    assert report.where == () and report.link('inspections').where == ()
 
 
 def test_a_new_report_runs_as_it_stands():
@@ -114,15 +136,15 @@ def test_a_new_report_runs_as_it_stands():
 
 def test_an_empty_column_says_where_its_values_will_come_from():
     report = a_report(
-        attach=Attach('assessments', on='riser_id'),
+        links=(Attach('assessments', on='riser_id'),),
         expand=Expand(over='anomalies'),
         columns=('risers.joint_number', 'assessments.assessor',
-                 'lines.remaining_life', 'match.exists'))
+                 'lines.remaining_life', 'assessments.found'))
     assert page.where_from(report, 'risers.joint_number') == 'from the riser'
     assert page.where_from(report, 'assessments.assessor') == \
         'from the assessment'
     assert page.where_from(report, 'lines.remaining_life') == 'per line'
-    assert page.where_from(report, 'match.exists') == 'yes or no'
+    assert page.where_from(report, 'assessments.found') == 'yes or no'
     assert page.where_from(report, 'nonsense') == ''
 
 
@@ -139,10 +161,9 @@ def test_the_ghost_shows_a_joint_split_into_its_lines_and_one_with_none():
 
 
 def test_the_ghost_leaves_out_the_gap_when_those_rows_are_dropped():
-    report = page.linked(a_report(), 'assessments')
-    from dataclasses import replace
-    assert not [r for r in page.ghost(replace(report, keep_all=False))
-                if r['gap']]
+    report = page.required(page.linked(a_report(), 'assessments'),
+                           'assessments', True)
+    assert not [r for r in page.ghost(report) if r['gap']]
 
 
 def test_merged_cells_cover_a_block_and_are_drawn_once():
@@ -153,8 +174,8 @@ def test_merged_cells_cover_a_block_and_are_drawn_once():
 
 def test_rows_split_from_one_record_share_a_block():
     joint, other, assessment = object(), object(), object()
-    rows = [Row(joint, assessment, 'Main Tube'),
-            Row(joint, assessment, 'Kill Line'), Row(other)]
+    rows = [Row(joint, {'assessments': assessment}, 'Main Tube'),
+            Row(joint, {'assessments': assessment}, 'Kill Line'), Row(other)]
     assert page.blocks_of(rows) == [0, 0, 1]
 
 
@@ -208,8 +229,20 @@ def test_a_preview_cell_reads_as_the_workbook_will():
 
 
 def test_the_gaps_counted_are_records_with_nothing_attached():
-    report = page.linked(a_report(), 'assessments')
+    report = page.linked(page.linked(a_report(), 'assessments'),
+                         'inspections')
     joint, other = object(), object()
-    rows = [Row(joint, 'a', matches=1), Row(other, None, matches=0)]
-    assert page.gaps_in(report, rows) == 1
-    assert page.gaps_in(a_report(), rows) == 0
+    rows = [Row(joint, {'assessments': 'a'},
+                matches={'assessments': 1, 'inspections': 0}),
+            Row(other, {}, matches={'assessments': 0, 'inspections': 0})]
+    assert page.gaps_in(report, rows) == {'assessments': 1, 'inspections': 2}
+    assert page.gaps_in(a_report(), rows) == {}
+
+
+def test_a_dragged_column_lands_before_or_after_the_one_it_is_dropped_on():
+    cols = ('a', 'b', 'c', 'd')
+    assert page.placed(cols, 'a', 'c', after=False) == ('b', 'a', 'c', 'd')
+    assert page.placed(cols, 'a', 'c', after=True) == ('b', 'c', 'a', 'd')
+    assert page.placed(cols, 'd', 'a', after=False) == ('d', 'a', 'b', 'c')
+    assert page.placed(cols, 'b', 'b', after=True) == cols
+    assert page.placed(cols, 'z', 'a', after=True) == cols
