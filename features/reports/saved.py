@@ -81,9 +81,7 @@ BUILT_IN: List[Report] = [
                       where=(Narrow('status_name', among=('CONFIRMED',)),),
                       reduce='latest_each', by='assessed_date',
                       reading='remaining_life'),),
-        expand=Expand(over='anomalies',
-                      where=(Narrow('remaining_life', present=True),),
-                      order=LINE_ORDER, order_on='part'),
+        expand=Expand(over='anomalies', order=LINE_ORDER, order_on='part'),
         columns=('risers.site_name', 'risers.joint_number',
                  'assessments.assessed_date', 'lines.part',
                  'lines.remaining_life', 'lines.severity'),
@@ -198,6 +196,14 @@ def _as_report(body: Dict) -> Report:
         return tuple(_rule(one) for one in (items or []))
 
     expand = body.get('expand')
+    if expand and expand.get('over') == 'anomalies' and \
+            expand.get('where') == [{'field': 'remaining_life',
+                                     'present': True}]:
+        # Splitting into lines used to add "remaining life is not blank"
+        # by itself. Nobody chose it, and it hid the hydraulic lines and
+        # every joint never given a remaining life; a split saved with
+        # exactly that and nothing else had it from the default.
+        expand = dict(expand, where=[])
     spine = str(body.get('spine') or 'risers')
     # The first version linked one collection, as `attach`, and left out
     # rows with none of it for the whole report, as `keep_all`.

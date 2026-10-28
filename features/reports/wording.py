@@ -259,7 +259,9 @@ def a_link(link, row: str) -> str:
         how = 'the current'
     said = f'{how} {what}'
     if link.reduce == 'latest_each' and link.reading:
-        said += f' that records its {plainly(link.reading, "lines")}'
+        # "each line's latest remaining life from its assessments"
+        reading = plainly(link.reading, 'lines')
+        said = f'{how} {reading} from its {plural(what)}'
     if link.where:
         comma = ',' if link.reduce == 'latest_each' and link.reading else ''
         said += f'{comma} where {rules(link.where, link.source)}'

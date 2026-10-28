@@ -100,11 +100,14 @@ def test_whether_there_is_any_brings_its_own_column():
     assert 'inspections.found' in made.columns
 
 
-def test_splitting_by_line_keeps_lines_with_a_life_main_tube_first():
+def test_splitting_by_line_keeps_every_line_main_tube_first():
+    """No filter of its own: a hydraulic line with nothing on it, and a
+    joint never given a remaining life, are part of the answer."""
     made = page.split(page.linked(a_report(), 'assessments'), 'anomalies')
     assert made.expand.over == 'anomalies'
     assert made.expand.order[0] == 'Main Tube'
-    assert made.expand.where == (Narrow('remaining_life', present=True),)
+    assert len(made.expand.order) == 6
+    assert made.expand.where == ()
     assert {'lines.part', 'lines.remaining_life'} <= set(made.columns)
 
 
@@ -154,7 +157,8 @@ def test_the_ghost_shows_a_joint_split_into_its_lines_and_one_with_none():
     report = page.split(page.linked(a_report(), 'assessments'), 'anomalies')
     rows = page.ghost(report)
     lines = [r['cells']['lines.part'] for r in rows if r['block'] == 0]
-    assert lines == ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
+    assert lines == ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost',
+                     'Hydraulic Line 1', 'Hydraulic Line 2']
     gap = [r for r in rows if r['block'] == 1]
     assert len(gap) == 1 and 'stays' in gap[0]['gap']
     assert gap[0]['cells']['lines.part'] is None

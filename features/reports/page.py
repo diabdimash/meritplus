@@ -300,10 +300,14 @@ def reduced(report: Report, source: str, how: str) -> Report:
     # it is asked for, so that is where it starts.
     reading = link.reading or (
         'remaining_life' if how == reporting.EACH_LINE else '')
-    return replace(report.with_link(replace(link, reduce=how,
+    made = replace(report.with_link(replace(link, reduce=how,
                                             reading=reading)),
                    columns=_add_columns(report.columns,
                                         extra.get(how, ())))
+    if how == reporting.EACH_LINE and not made.expand:
+        # A line's latest is per line, so the rows become lines.
+        made = split(made, 'anomalies')
+    return made
 
 
 def required(report: Report, source: str, on: bool) -> Report:
@@ -320,9 +324,10 @@ def split(report: Report, over: str) -> Report:
     if report.expand and report.expand.over == over:
         return report
     if over == 'anomalies':
-        made = Expand(over=over,
-                      where=(Narrow('remaining_life', present=True),),
-                      order=LINE_ORDER, order_on='part')
+        # Every line, blank or not: a line nothing was recorded on is part
+        # of the answer, and filtering it out unasked hid the hydraulic
+        # lines and every joint never given a remaining life.
+        made = Expand(over=over, order=LINE_ORDER, order_on='part')
     elif over == 'recorded_anomalies':
         made = Expand(over=over, order=LINE_ORDER, order_on='part')
     else:
@@ -426,7 +431,7 @@ def ghost(report: Report) -> List[Dict]:
     many = next((link for link in links if link.multiplies), None)
 
     if part == 'lines':
-        parts = LINE_ORDER[:4] if report.expand.over == 'anomalies' \
+        parts = LINE_ORDER if report.expand.over == 'anomalies' \
             else ('Main Tube', 'Kill Line')
     elif part == 'welds':
         parts = ('A', 'B', 'C')
@@ -964,13 +969,27 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
     problem = rules.link_problem(report, link)
     what, end = _clause('with' if first else 'and', bad=bool(problem))
     reduces = rules.reduce_options(report, link.source)
+    each = link.reduce == reporting.EACH_LINE
     with what:
         _token(next((o.label for o in reduces if o.value == link.reduce),
                     wording.REDUCED.get(link.reduce, link.reduce)),
                reduces, link.reduce,
                lambda v: _change(state, reduced(report, link.source, v)),
                'Which of them', locked)
-        _token(wording.ATTACHED.get(link.source, link.source),
+        if each:
+            # "each line's latest [remaining life] from its [assessments]"
+            readings = rules.reading_options()
+            current = next((o for o in readings if o.value == link.reading),
+                           None)
+            _token(current.label if current else 'choose', readings,
+                   link.reading,
+                   lambda v: _change(state, report.with_link(
+                       replace(link, reading=v))),
+                   'What each line is the latest of', locked,
+                   bad=current is None)
+            _hint('from its')
+        _token(wording.ATTACHED.get(link.source, link.source)
+               + ('s' if each else ''),
                rules.link_options(report, current=link.source), link.source,
                lambda v: _change(state, relinked(report, link.source, v)),
                'Linked record', locked, bad=bool(problem))
@@ -978,18 +997,9 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
             _why(problem)
         elif link.source == 'certificates':
             _hint('one read per riser')
-        elif link.reduce == reporting.EACH_LINE:
-            readings = rules.reading_options()
-            current = next((o for o in readings if o.value == link.reading),
-                           None)
-            _hint('that records its')
-            _token(current.label if current else 'choose', readings,
-                   link.reading,
-                   lambda v: _change(state, report.with_link(
-                       replace(link, reading=v))),
-                   'What each line is the latest of', locked,
-                   bad=current is None)
-            _hint(f'newest first, up to {gather.MOST_PER_JOINT} a joint')
+        elif each:
+            _hint(f'read newest first, up to {gather.MOST_PER_JOINT} a '
+                  f'joint')
         elif link.source == 'operations':
             _hint("on the riser's rig"
                   + (', by latch date' if link.keeps_record

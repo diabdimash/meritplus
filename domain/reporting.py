@@ -571,6 +571,16 @@ def expand_rows(report: Report, rows: Sequence[Row]) -> List[Row]:
     return out
 
 
+class _Blank:
+    """A line nothing was recorded against: its name, and nothing else."""
+
+    def __init__(self, **said):
+        self.__dict__.update(said)
+
+    def __getattr__(self, name):
+        return None
+
+
 def has_reading(part, reading: str) -> bool:
     """Whether a line holds the reading each line's latest is looking for."""
     if not reading:
@@ -602,6 +612,15 @@ def _each_line(expand: Expand, row: Row, link: 'Attach') -> List[Row]:
                 chosen[name] = (record, part)
     for name, held in fallback.items():
         chosen.setdefault(name, held)
+    if not chosen and not row.history.get(source):
+        # A joint with no record at all still gets a row per line, so the
+        # sheet is every joint by every line and its gaps line up with the
+        # rest: the line named, nothing else filled.
+        named = expand.order_on or 'part'
+        for name in expand.order:
+            stand_in = _Blank(**{named: name})
+            if expand.keeps(stand_in):
+                chosen[expand.name_of(stand_in)] = (None, stand_in)
     if not chosen:
         return [row]
     by_part = {id(part): record for record, part in chosen.values()}

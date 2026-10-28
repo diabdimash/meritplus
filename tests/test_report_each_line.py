@@ -164,14 +164,22 @@ def test_the_workbook_merges_the_joint_but_not_the_dates():
 
 # -- how it is asked for --------------------------------------------------
 
-def test_it_is_offered_only_once_the_rows_are_split_into_lines():
+def test_it_is_offered_as_soon_as_an_assessment_is_linked():
+    """Choosing it splits the rows into lines; nothing to do first."""
     linked = page.linked(page.starting('risers', 'x'), 'assessments')
     each = {o.value: o for o in rules.reduce_options(linked, 'assessments')}
-    assert not each[EACH_LINE].enabled
-    assert 'Split the rows into lines first' in each[EACH_LINE].why
-    split = page.split(linked, 'anomalies')
-    each = {o.value: o for o in rules.reduce_options(split, 'assessments')}
     assert each[EACH_LINE].enabled
+    made = page.reduced(linked, 'assessments', EACH_LINE)
+    assert made.expand.over == 'anomalies' and made.expand.where == ()
+    assert 'lines.remaining_life' in made.columns
+    assert not rules.run_blockers(made, 1)
+
+
+def test_it_is_not_offered_on_rows_split_into_welds():
+    welds = page.split(page.linked(page.starting('risers', 'x'),
+                                   'assessments'), 'welds')
+    each = {o.value: o for o in rules.reduce_options(welds, 'assessments')}
+    assert not each[EACH_LINE].enabled and 'welds' in each[EACH_LINE].why
 
 
 def test_it_starts_as_the_latest_remaining_life():
@@ -246,9 +254,9 @@ def test_removing_the_split_keeps_the_assessment_as_the_plain_latest():
 
 def test_it_reads_as_the_question_was_asked():
     assert wording.sentence(REPORT) == (
-        "One row per riser, with each line's latest assessment that records "
-        "its remaining life, where the status is Confirmed, split by line "
-        "with a remaining life.")
+        "One row per riser, with each line's latest remaining life from its "
+        "assessments, where the status is Confirmed, split by line with a "
+        "remaining life.")
 
 
 def test_the_reads_are_said_before_the_run():
@@ -261,3 +269,60 @@ def test_the_built_in_remaining_life_report_asks_it_this_way():
                  if r.name == 'Remaining life by line')
     assert built.link('assessments').reduce == EACH_LINE
     assert not rules.run_blockers(built, 1)
+
+
+# -- every line, every joint ----------------------------------------------
+
+def every_line():
+    """As the builder makes it now: split into lines with no filter."""
+    from dataclasses import replace
+    return replace(REPORT, expand=replace(REPORT.expand, where=(),
+                                          order=('Main Tube', 'Choke Line',
+                                                 'Kill Line', 'Mud Boost',
+                                                 'Hydraulic Line 1',
+                                                 'Hydraulic Line 2')))
+
+
+def test_the_hydraulic_lines_are_rows_blank_where_never_recorded():
+    _, out, _ = run(every_line())
+    lives = [(row['Line'], row['Remaining Life (yrs)'])
+             for row in joint(out, 'J1')]
+    assert lives == [('Main Tube', 6.4), ('Choke Line', 5.1),
+                     ('Kill Line', 3.0), ('Mud Boost', 4.2),
+                     ('Hydraulic Line 1', None), ('Hydraulic Line 2', None)]
+
+
+def test_a_joint_never_given_a_remaining_life_shows_every_line_blank():
+    _, out, _ = run(every_line())
+    theirs = joint(out, 'J2')
+    assert [row['Line'] for row in theirs] == list(every_line().expand.order)
+    assert {row['Remaining Life (yrs)'] for row in theirs} == {None}
+
+
+def test_a_joint_with_no_assessment_at_all_still_shows_its_lines():
+    from features.reports import gather
+    merit = FakeMerit()
+    merit.risers_on_site = lambda site_id, every_state=False: [
+        {'id': 'r-J9', 'jointNumber': 'J9', 'site': {'name': 'R'}}]
+    rows = gather.run(merit, every_line(), ['s'], FIELDS)
+    out = cells(every_line(), rows, FIELDS)
+    assert [row['Line'] for row in out] == list(every_line().expand.order)
+    assert {row['Assessed Date'] for row in out} == {None}
+
+
+def test_a_report_saved_with_the_old_default_filter_loses_it(tmp_path,
+                                                            monkeypatch):
+    """Splitting used to add "remaining life is not blank" by itself."""
+    monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
+    (tmp_path / 'reports.json').write_text("""{"reports": [{
+        "name": "Mine", "spine": "risers",
+        "columns": ["risers.joint_number", "lines.part"],
+        "links": [{"source": "assessments", "on": "riser_id",
+                   "reduce": "latest_each", "by": "assessed_date",
+                   "reading": "remaining_life", "where": []}],
+        "expand": {"over": "anomalies", "order": ["Main Tube"],
+                   "order_on": "part",
+                   "where": [{"field": "remaining_life",
+                              "present": true}]}}]}""", encoding='utf-8')
+    mine = next(r for r in saved.mine() if r.name == 'Mine')
+    assert mine.expand.where == ()

@@ -211,12 +211,22 @@ def link_problem(report: Report, link) -> str:
     return _multiplied_by(report, link.source) if link.multiplies else ''
 
 
-def _why_not_each_line(report: Report) -> str:
-    """Why "each line's latest" cannot be had here, or ''."""
+def _why_not_each_line(report: Report, choosing: bool = False) -> str:
+    """
+    Why "each line's latest" cannot be had here, or ''.
+
+    `choosing` asks whether it can be picked, rather than whether a report
+    that has it still makes sense. Picking it splits the rows into lines
+    itself, so no split yet is fine; a split into welds is not.
+    """
     over = report.expand.over if report.expand else ''
+    if choosing and not over:
+        return ''
     if over not in ('anomalies', 'recorded_anomalies'):
-        return ("Split the rows into lines first: this picks an assessment "
-                "for each line.")
+        return ("The rows are split into welds; this picks an assessment "
+                "for each line." if over else
+                "The rows need splitting into lines: this picks an "
+                "assessment for each line.")
     link = report.link('assessments')
     if link is not None and link.reduce == reporting.EACH_LINE \
             and link.reading not in {o.value for o in reading_options()}:
@@ -309,21 +319,21 @@ def reduce_options(report: Report, source: str = 'assessments'
     if source == 'assessments':
         each = Option(
             reporting.EACH_LINE, "each line's latest",
-            hint="For each line, the newest assessment that has it -- a "
-                 "line blank on the latest is read from the one before. "
-                 "Up to 6 assessments a joint, newest first.")
-        why = _why_not_each_line(report)
+            hint="Each line's remaining life from the newest assessment "
+                 "that recorded it — a line blank on the latest annual is "
+                 "read from the major before. Splits the rows into lines.")
+        why = _why_not_each_line(report, choosing=True)
         options.append(_off(each, why) if why else each)
     options += [
         first, every,
         Option('exists', 'whether there is any',
-               hint=f'Yes or no, in a {named.get("exists", "Found")} column. '
+               hint=f'Yes or no, in the {named.get("exists", "Found")} column. '
                     f'Keeps no {thing} to show or split.'),
     ]
     if 'count' in named:
         options.append(Option(
             'count', 'how many',
-            hint=f'A number, in a {named["count"]} column. Keeps no {thing} '
+            hint=f'A number, in the {named["count"]} column. Keeps no {thing} '
                  f'to show or split.'))
     return options
 
@@ -332,9 +342,9 @@ def reduce_options(report: Report, source: str = 'assessments'
 
 _SPLITS = (
     Option('anomalies', 'each line',
-           hint='Up to six rows a joint, main tube first: '
-                'Main Tube, Choke Line, Kill Line, Mud Boost and the '
-                'hydraulic lines. Lines with no remaining life are left out'),
+           hint='Six rows a joint, main tube first: Main Tube, Choke '
+                'Line, Kill Line, Mud Boost and the two hydraulic lines — '
+                'blank where nothing was recorded'),
     Option('recorded_anomalies', 'each line with an anomaly',
            hint='Only the lines something was found on'),
     Option('welds', 'each weld',
