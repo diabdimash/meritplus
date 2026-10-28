@@ -5,7 +5,7 @@ report they make possible without anything specific to it.
 The report, as it is asked:
 
     One row per riser, with the latest assessment where the status is
-    Confirmed and a line has a remaining life, split by line.
+    Confirmed and any line has a remaining life, split by line.
 
 The latest assessment is often an annual one, which carries no remaining
 life; Merit does not reliably say which assessments were for a major, so
@@ -174,7 +174,7 @@ def test_the_workbook_merges_each_joint_over_its_lines():
 def test_it_reads_as_it_is_asked():
     assert wording.sentence(REPORT) == (
         'One row per riser, with the latest assessment where the status is '
-        'Confirmed and a line has a remaining life, split by line.')
+        'Confirmed and any line has a remaining life, split by line.')
 
 
 def test_a_line_s_fields_are_offered_as_conditions_on_the_assessment():
@@ -209,14 +209,15 @@ def test_there_is_no_special_reduction_any_more():
 
 def test_the_built_in_remaining_life_report_asks_it_per_line():
     built = next(r for r in saved.BUILT_IN
-                 if r.name == 'Remaining life by line')
+                 if r.name == 'Latest remaining life per line')
     link = built.link('assessments')
     assert link.reduce == 'latest'
     assert Narrow('line.remaining_life', present=True) in link.where
     assert not rules.run_blockers(built, 1)
     assert wording.sentence(built) == (
-        'One row per riser, split by line, with the latest assessment where '
-        'the status is Confirmed and this line has a remaining life.')
+        'One row per riser, split by line, each line with the latest '
+        'assessment where the status is Confirmed and that line has a '
+        'remaining life.')
 
 
 def test_reports_saved_with_each_line_s_latest_are_asked_the_new_way(

@@ -206,13 +206,14 @@ def _why_not_this_line(report: Report, link) -> str:
     """
     over = report.expand.over if report.expand else ''
     if over not in ('anomalies', 'recorded_anomalies'):
-        return ('"This line" is the line each row is: split the rows into '
-                'lines first.')
+        return ('Each line can only come from its own assessment once the '
+                'rows are lines: split the rows into lines first.')
     if report.expand.carried_by(report) != f'link.{link.source}':
         return 'The rows are not split from this record\'s lines.'
     if link.reduce not in ('latest', 'first'):
-        return ('"This line" picks one record for each line: choose the '
-                'latest or the first.')
+        return ('Each line from its own assessment picks one assessment '
+                'per line: choose the latest or the first, not every or a '
+                'count.')
     return ''
 
 

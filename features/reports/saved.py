@@ -72,7 +72,7 @@ BUILT_IN: List[Report] = [
                  'assessments.present_riser_status_name'),
     ),
     Report(
-        name='Remaining life by line',
+        name='Latest remaining life per line',
         spine='risers',
         # Not the latest assessment: that is often an annual with no
         # remaining life on it, and every line would come out blank. For

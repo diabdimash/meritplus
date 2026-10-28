@@ -186,6 +186,7 @@ CSS = """
 .rp-cond-field { font-weight: 500; }
 .rp-cond-op { color: var(--text-muted); }
 .rp-cond-val { font-weight: 600; color: var(--accent); }
+.rp-cond-scope { color: var(--text-muted); font-size: 12px; }
 .rp-cond-x { width: 24px; border: 0; border-left: 1px solid var(--border);
              background: transparent; color: var(--text-muted);
              cursor: pointer; display: flex; align-items: center;
@@ -358,6 +359,31 @@ CSS = """
 .rp-check.disabled .q-checkbox__label { color: var(--text-faint); }
 .rp-pair { display: flex; align-items: center; gap: 8px; }
 .rp-pair .rp-form-input { flex: 1 1 0; }
+/* Where each line's reading comes from: two choices, each saying what it
+   gives, rather than two look-alike fields. */
+.rp-scope { grid-column: 1 / -1; margin-top: 4px; padding-top: 12px;
+            border-top: 1px solid var(--border); display: flex;
+            flex-direction: column; gap: 6px; }
+.rp-scope-q { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+.rp-scope-choice { display: flex; gap: 10px; align-items: flex-start;
+                   text-align: left; width: 100%; padding: 8px 10px;
+                   border: 1px solid var(--border); border-radius: 8px;
+                   background: var(--surface); font: inherit;
+                   cursor: pointer; }
+.rp-scope-choice:hover { border-color: #a9bbd2; }
+.rp-scope-choice.on { border-color: var(--accent);
+                      background: var(--accent-soft); }
+.rp-scope-choice:disabled { cursor: not-allowed; opacity: .75; }
+.rp-scope-choice > span { display: flex; gap: 10px; align-items: flex-start; }
+.rp-scope-dot { width: 14px; height: 14px; border-radius: 50%;
+                border: 1.5px solid var(--border-strong); flex: 0 0 auto;
+                margin-top: 2px; }
+.rp-scope-choice.on .rp-scope-dot { border: 4px solid var(--accent); }
+.rp-scope-text { display: flex; flex-direction: column; gap: 2px;
+                 font-size: 12.5px; color: var(--text-muted);
+                 line-height: 1.4; }
+.rp-scope-text b { font-size: 13px; color: var(--text); font-weight: 600; }
+.rp-scope-why { color: var(--caution); }
 .rp-dlg-foot { display: flex; justify-content: flex-end; gap: 6px;
                align-items: center; margin-top: 16px; }
 .rp-dlg-err { color: var(--critical); font-size: 12px; margin-right: auto; }
@@ -418,6 +444,14 @@ CSS = """
 .rp-start { padding: 18px 18px 16px; }
 .rp-start-q { font-size: 16px; font-weight: 650; margin: 0 0 2px; }
 .rp-start-sub { font-size: 13px; color: var(--text-muted); margin: 0 0 14px; }
+.rp-quick { text-align: left; width: 100%; padding: 12px 14px;
+            border: 1px solid #c9d5e6; border-radius: 8px; font: inherit;
+            background: var(--accent-soft); cursor: pointer; }
+.rp-quick:hover { border-color: var(--accent); }
+.rp-quick-tag { font-size: 11px; font-weight: 600; letter-spacing: .05em;
+                text-transform: uppercase; color: var(--accent); }
+.rp-quick-name { font-size: 14px; font-weight: 600; color: var(--text); }
+.rp-quick-means { font-size: 12.5px; color: var(--text-muted); }
 .rp-spines { display: grid; gap: 8px;
              grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .rp-spine { text-align: left; border: 1px solid var(--border-strong);

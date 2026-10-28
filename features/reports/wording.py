@@ -254,9 +254,9 @@ def an_any_rule(rule: Narrow) -> str:
     inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
     clause = a_rule(inner, 'lines')
     if clause.startswith('it has'):
-        return 'a line has' + clause[len('it has'):]
+        return 'any line has' + clause[len('it has'):]
     if clause.startswith('the '):
-        return "a line's " + clause[len('the '):]
+        return "any line's " + clause[len('the '):]
     return clause
 
 
@@ -265,9 +265,9 @@ def a_this_line_rule(rule: Narrow) -> str:
     inner = Narrow(**{**vars(rule), 'field': rule.field.split('.', 1)[1]})
     clause = a_rule(inner, 'lines')
     if clause.startswith('it has'):
-        return 'this line has' + clause[len('it has'):]
+        return 'that line has' + clause[len('it has'):]
     if clause.startswith('the '):
-        return "this line's " + clause[len('the '):]
+        return "that line's " + clause[len('the '):]
     return clause
 
 
@@ -327,7 +327,13 @@ def sentence(report: Report) -> str:
         said += split
 
     for at, link in enumerate(report.links):
-        said += (', with ' if at == 0 else ', and ') + a_link(link, row)
+        # "each line with the latest assessment where ... that line has a
+        # remaining life": the record is chosen per line, and said so.
+        per_line = first and bool(link.line_rules)
+        joint = ', with ' if at == 0 else ', and '
+        if per_line:
+            joint = ', each line with ' if at == 0 else ', and each line with '
+        said += joint + a_link(link, row)
 
     if split and not first:
         said += split

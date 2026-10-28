@@ -23,7 +23,7 @@ def a_report(**changes):
 
 def test_a_search_finds_a_report_by_its_name():
     found = page.shown(saved.BUILT_IN, 'remaining')
-    assert [r.name for r in found] == ['Remaining life by line']
+    assert [r.name for r in found] == ['Latest remaining life per line']
 
 
 def test_a_search_finds_a_report_by_what_it_does():
@@ -31,7 +31,7 @@ def test_a_search_finds_a_report_by_what_it_does():
     found = page.shown(saved.BUILT_IN, 'assessment')
     names = {r.name for r in found}
     assert 'Latest confirmed assessment' in names
-    assert 'Remaining life by line' in names
+    assert 'Latest remaining life per line' in names
     assert 'Major assessments this year' in names
     assert 'Risers inspected this year' not in names
 

@@ -58,6 +58,9 @@ from ui.layout import app_shell, require_sign_in
 
 KIND = 'report'
 
+#: The built-in offered first on the start screen.
+QUICK_START = 'Latest remaining life per line'
+
 
 #: A choice list longer than this gets a box to find a value in.
 FIND_FROM = 8
@@ -833,6 +836,25 @@ def _draw_start(state: Dict):
                 'of the spreadsheet be?</h2><p class="rp-start-sub">Everything '
                 'else hangs off this: you can link other records to it, '
                 'filter, and split rows afterwards.</p>')
+        quick = next((r for r in saved.BUILT_IN
+                      if r.name == QUICK_START), None)
+        if quick is not None:
+            # The report asked for most, one click away: nobody should
+            # have to learn how a line's condition works to get it.
+            card = ui.element('button').classes('rp-quick') \
+                .props('type=button')
+            card.on('click', lambda: _keep_new(state, saved.copy_of(
+                quick, {x.name for x in state['reports']})))
+            with card:
+                ui.html('<span class="rp-quick-tag">Most asked</span>'
+                        f'<span class="rp-quick-name">{escape(QUICK_START)}'
+                        '</span><span class="rp-quick-means">Every joint, '
+                        'every line, each line\'s remaining life from the '
+                        'newest confirmed assessment that recorded it — '
+                        'with that assessment\'s date beside it.</span>',
+                        tag='span').classes('flex flex-col gap-0.5')
+            ui.html('<div class="rp-label" style="margin-top:16px;">Or '
+                    'start from what each row should be</div>')
         with ui.element('div').classes('rp-spines'):
             for option in rules.spine_options():
                 card = ui.element('button').classes('rp-spine') \
@@ -890,15 +912,25 @@ def _draw_builder(state: Dict):
                 ui.html('<h2 id="what-h" class="rp-h">What the report is</h2>')
                 ui.html('<span class="rp-note">Greyed choices say why '
                         'not.</span>')
+            # The split is drawn above the links where one of them picks a
+            # record per line: "that line" needs the rows to be lines, and
+            # the builder reads top to bottom in the order it is done, as
+            # the sentence does.
+            split_first = bool(report.expand) and any(
+                link.line_rules for link in report.links)
             with ui.element('div').classes('rp-clauses'):
                 _clause_spine(state, report)
                 _clause_conditions(state, report, ON_ROWS)
+                if split_first:
+                    _clause_split(state, report)
+                    _clause_conditions(state, report, ON_PARTS)
                 for at, link in enumerate(report.links):
                     _clause_link(state, report, link, first=at == 0)
                 _clause_add_link(state, report)
-                _clause_split(state, report)
-                if report.expand:
-                    _clause_conditions(state, report, ON_PARTS)
+                if not split_first:
+                    _clause_split(state, report)
+                    if report.expand:
+                        _clause_conditions(state, report, ON_PARTS)
 
 
 def _draw_fold(state: Dict, report: Report):
@@ -973,7 +1005,12 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
             _why(problem)
         elif link.source == 'certificates':
             _hint('one read per riser')
-        elif gather.detail_rules(link) or link.line_rules:
+        elif link.line_rules:
+            _hint('each line can come from a different assessment — the '
+                  'Assessed Date column shows which. Read '
+                  + ('newest' if link.reduce == 'latest' else 'oldest')
+                  + f' first, up to {gather.MOST_PER_JOINT} a joint')
+        elif gather.detail_rules(link):
             # A condition only the detail answers: read until one passes.
             _hint(f'by {rules.BY.get(link.source, "date")}, read '
                   + ('newest' if link.reduce == 'latest' else 'oldest')
@@ -1101,6 +1138,9 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
     title = found.title if found else wording.plainly(rule.field)
     if rule.field.startswith('riser.') and report.spine != 'risers':
         title = f'Riser {title.lower()}'
+    scope = LINE_SCOPES.get(rule.field.split('.')[0], '')
+    if scope:
+        title = _line_title(title)
     operator = rules.operator_of(rule, found)
     words = dict(rules.OPERATORS.get(found.kind if found else '', ())) \
         or dict(rules.OPERATORS[reporting.TEXT])
@@ -1120,7 +1160,9 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
             ui.html(f'<span class="rp-cond-field">{escape(title)}</span> '
                     f'<span class="rp-cond-op">{escape(op)}</span> '
                     + (f'<span class="rp-cond-val">{escape(value)}</span>'
-                       if value else ''), tag='span')
+                       if value else '')
+                    + (f' <span class="rp-cond-scope">· {escape(scope)}'
+                       f'</span>' if scope else ''), tag='span')
         if not locked:
             x = ui.element('button').classes('rp-cond-x') \
                 .props(f'type=button aria-label="Remove condition: '
@@ -1222,18 +1264,39 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
     misspelt into a condition that quietly matches no row.
     """
     report = state['chosen']
-    fields = rules.condition_fields(report, place)
-    if not fields:
+    every = rules.condition_fields(report, place)
+    if not every:
         return
+    # A line's field is offered once; whether it is about the row's own
+    # line or any line is asked underneath, in words, rather than as two
+    # look-alike fields a word apart.
+    own = {c.path[len(reporting.THIS_LINE):]: c for c in every
+           if c.path.startswith(reporting.THIS_LINE)}
+    fields = [c for c in every if not c.path.startswith(reporting.THIS_LINE)]
     items = conditions_in(report, place)
     rule = items[at] if at is not None and at < len(items) else None
     wanted = rule.field if rule else starting_on
+    scope = ''
+    if wanted.startswith(reporting.THIS_LINE):
+        wanted, scope = 'anomalies.' + wanted[len(reporting.THIS_LINE):], \
+            'own'
     first = next((c for c in fields if wanted and c.path == wanted), None) \
         or next((c for c in fields if c.option.enabled), fields[0])
 
+    def own_for(choosable):
+        if not choosable.path.startswith('anomalies.'):
+            return None
+        return own.get(choosable.path[len('anomalies.'):])
+
+    def default_scope(choosable):
+        mine = own_for(choosable)
+        return 'own' if mine is not None and mine.option.enabled else 'one'
+
     held: Dict = {'field': first, 'op': '', 'values': set(), 'text': '',
                   'low': None, 'high': None, 'year': rules.years()[0],
-                  'days': 365, 'start': '', 'end': '', 'find': ''}
+                  'days': 365, 'start': '', 'end': '', 'find': '',
+                  'scope': scope or default_scope(first),
+                  'own_for': own_for}
     if rule is not None:
         held['op'] = rules.operator_of(rule, first.field)
         held['values'] = set(rule.among or (
@@ -1296,12 +1359,15 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
                 .props('outlined dense options-dense hide-bottom-space '
                        'aria-label=Condition').classes('rp-form-input')
             _condition_value(held, report)
+            if chosen.path.startswith('anomalies.'):
+                _line_scope(held, report, place, draw)
 
     def pick_field(path: str):
         held['field'] = next(c for c in fields if c.path == path)
         held['values'] = set()
         held['find'] = ''
         held['op'] = rules.operator_options(held['field'].field)[0].value
+        held['scope'] = default_scope(held['field'])
         draw()
 
     def pick_op(value: str):
@@ -1316,7 +1382,75 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
 def _field_title(one, report: Report) -> str:
     if one.path.startswith('riser.') and report.spine != 'risers':
         return f'Riser: {one.option.label}'
+    if one.path.startswith('anomalies.'):
+        return _line_title(one.option.label)
     return one.option.label
+
+
+#: What a condition on a line says about where the line comes from, on its
+#: chip. Keyed by how the condition is written.
+LINE_SCOPES = {
+    'line': 'each line from its own assessment',
+    'anomalies': 'all lines from one assessment',
+}
+
+
+def _line_title(title: str) -> str:
+    """"A line's remaining life" or "This line's ..." as "Line's ..."."""
+    _, cut, rest = title.partition("'s ")
+    return f"Line's {rest}" if cut else title
+
+
+def _line_scope(held: Dict, report: Report, place: str, redraw: Callable):
+    """
+    Where each line's reading comes from, asked in words.
+
+    The same condition can be about the row's own line -- every line its
+    own latest assessment -- or about any line -- one assessment for the
+    whole joint. They give different answers where a line was re-measured
+    on its own, and a pair of fields a word apart did not say so.
+    """
+    chosen = held['field']
+    noun = _line_title(chosen.option.label)[len("Line's "):]
+    link = report.link(rules.linked_source(place))
+    newest = 'oldest' if link is not None and link.reduce == 'first' \
+        else 'newest'
+    latest = 'first' if newest == 'oldest' else 'latest'
+    mine = held['own_for'](chosen)
+    example = (' A line re-measured on its own is read from the '
+               're-measurement, the others from the major.'
+               if noun == 'remaining life' else '')
+    choices = (
+        ('own', f'Each line from its own {latest} assessment',
+         f"For every line, the {newest} assessment where that line's "
+         f'{noun} meets the condition above. Lines can come from '
+         f'different assessments.{example}',
+         mine is not None and mine.option.enabled,
+         mine.option.why if mine is not None else ''),
+        ('one', 'All lines from one assessment',
+         f"The {newest} assessment where any line's {noun} meets the "
+         f'condition above. The whole joint is read from that one '
+         f'assessment, so every line shows the same date.', True, ''),
+    )
+    with ui.element('div').classes('rp-scope'):
+        ui.html(f"<div class=\"rp-scope-q\">Where should each line's "
+                f'{escape(noun)} come from?</div>')
+        for value, title, means, can, why in choices:
+            on = held['scope'] == value
+            box = ui.element('button').classes(
+                f'rp-scope-choice{" on" if on else ""}') \
+                .props(f'type=button role=radio aria-checked='
+                       f'{str(on).lower()}' + ('' if can else ' disabled'))
+            if can:
+                box.on('click', lambda v=value: (held.update(scope=v),
+                                                 redraw()))
+            with box:
+                ui.html(f'<span class="rp-scope-dot"></span>'
+                        f'<span class="rp-scope-text"><b>{escape(title)}</b>'
+                        f'<span>{escape(means)}</span>'
+                        + (f'<span class="rp-scope-why">{escape(why)}</span>'
+                           if not can and why else '')
+                        + '</span>', tag='span')
 
 
 def _field_menu(fields, report: Report, current: str,
@@ -1467,9 +1601,12 @@ def _apply_condition(state: Dict, place: str, at: Optional[int],
     def when(text: str) -> Optional[datetime]:
         return datetime.fromisoformat(text) if text else None
 
+    path = held['field'].path
+    if path.startswith('anomalies.') and held.get('scope') == 'own':
+        path = reporting.THIS_LINE + path[len('anomalies.'):]
     try:
         rule = rules.rule_for(
-            held['field'].path, held['op'],
+            path, held['op'],
             values=sorted(held['values']), text=held['text'],
             low=held['low'], high=held['high'], year=held['year'],
             days=held['days'], start=when(held['start']),
@@ -1478,7 +1615,14 @@ def _apply_condition(state: Dict, place: str, at: Optional[int],
         error.set_content(escape(str(exc)))
         return
     dialog.close()
-    _change(state, with_rule(report, place, at, rule))
+    made = with_rule(report, place, at, rule)
+    if path.startswith(reporting.THIS_LINE) and \
+            'assessments.assessed_date' not in made.columns:
+        # Each line may come from a different assessment; without the date
+        # nobody can see which, or check it.
+        made = replace(made, columns=made.columns
+                       + ('assessments.assessed_date',))
+    _change(state, made)
 
 
 # --------------------------------------------------------------- status
