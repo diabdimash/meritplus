@@ -46,6 +46,11 @@ class Field:
     read: Callable[[Any], Any]
     #: True where having it means a call per row rather than one per rig.
     costly: bool = False
+    #: Which collection it belongs to, for the fields read off an attached
+    #: record. A report attaching inspections must not be offered a well's
+    #: columns: they would be chosen, come out empty on every row, and look
+    #: like Merit holding nothing rather than the report asking wrongly.
+    source: str = ''
 
 
 def _get(name: str) -> Callable[[Any], Any]:
@@ -61,7 +66,8 @@ def _get(name: str) -> Callable[[Any], Any]:
     return reader
 
 
-def fields_of(of: str, *names: str, costly: bool = False) -> Tuple[Field, ...]:
+def fields_of(of: str, *names: str, costly: bool = False,
+              source: str = '') -> Tuple[Field, ...]:
     """
     Declare fields from `attribute` or `attribute as Title` strings.
 
@@ -76,7 +82,7 @@ def fields_of(of: str, *names: str, costly: bool = False) -> Tuple[Field, ...]:
         out.append(Field(
             key=f'{of}.{path}',
             title=title.strip() or path.replace('_', ' ').title(),
-            of=of, read=_get(path), costly=costly))
+            of=of, read=_get(path), costly=costly, source=source))
     return tuple(out)
 
 

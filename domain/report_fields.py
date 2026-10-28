@@ -65,11 +65,12 @@ ASSESSMENT = fields_of(
     'riser_state_name as Riser State',
     'present_riser_status_name as Final Condition',
     'next_inspection_type_name as Next Inspection Type',
+    source='assessments',
 ) + fields_of(
     'attached',
     'notes as Assessment Notes',
     'worst_anomaly as Worst Anomaly',
-    costly=True,
+    costly=True, source='assessments',
 )
 
 #: An inspection hung off a riser.
@@ -78,7 +79,7 @@ INSPECTION = fields_of(
     'date as Inspection Date',
     'type as Inspection Type',
     'status as Inspection Status',
-    'created_by as Inspected By',
+    'created_by as Inspected By',    source='inspections',
 )
 
 #: An operation hung off a rig.
@@ -89,7 +90,7 @@ OPERATION = fields_of(
     'latched as Latched',
     'unlatched as Unlatched',
     'days as Days On Well',
-    'water_depth as Water Depth',
+    'water_depth as Water Depth',    source='operations',
 )
 
 # ----------------------------------------------------------------- the part
@@ -105,6 +106,7 @@ LINE = fields_of(
     'pin as Pin End',
     'worst as Worst End',
     'severity as Severity',
+    source='anomalies',
 )
 
 #: A day of a well.
@@ -121,6 +123,7 @@ DAY = fields_of(
     'mud_weight as Mud Weight',
     'vessel_offset as Vessel Offset',
     'abnormalities as Abnormalities',
+    source='daily_reports',
 )
 
 # ------------------------------------------------------- about the matching

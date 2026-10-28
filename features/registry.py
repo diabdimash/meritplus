@@ -25,6 +25,7 @@ from features.disposition.page import create_disposition_page
 from features.ndt.page import create_ndt_page
 from features.bolts.page import create_bolts_page
 from features.gap.page import create_gap_page
+from features.reports.page import create_reports_page
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,16 @@ FEATURES = [
         colour='#8a4a5f',
         slug='analytics',
         build=create_analytics_page,
+        status='active',
+    ),
+    Feature(
+        title='Report Builder',
+        description='Any report, as a spreadsheet: pick what one row is, '
+                    'what hangs off it and which columns to show',
+        icon='table_view',
+        colour='#4a7c6f',
+        slug='reports',
+        build=create_reports_page,
         status='active',
     ),
 ]
