@@ -142,9 +142,21 @@ class Narrow:
     before: Optional[datetime] = None
     #: Calendar year, which is how every one of these reports is asked for.
     year: Optional[int] = None
+    #: Whether the field has anything in it at all.
+    #:
+    #: A line with seven years left and no anomaly recorded against it is
+    #: assessed and sound, which a remaining-life report wants and an
+    #: anomaly report does not. Asking for the parts carrying a life says
+    #: that outright, where `recorded_anomalies` answers the other
+    #: question and quietly drops them.
+    present: Optional[bool] = None
 
     def holds(self, record) -> bool:
         value = _get(self.field)(record)
+        if self.present is not None:
+            has = value not in (None, '', [], ())
+            if has is not self.present:
+                return False
         if self.equals is not None and not _same(value, self.equals):
             return False
         if self.among is not None and not any(
@@ -200,6 +212,12 @@ class Expand:
     per joint would be showing whichever line the writer happened to pick.
     """
 
+    #: The attribute holding the list. Which list is the report's choice
+    #: and a real one: an assessment's `anomalies` is every part Merit
+    #: records against -- six, with two hydraulic lines -- and
+    #: `recorded_anomalies` is the ones something was found on. A
+    #: remaining-life report wants the second, or every joint grows two
+    #: empty rows; an audit of what was looked at wants the first.
     over: str
     #: Which object carries the list: 'attached' or 'spine'. Left blank it
     #: is whichever the report has -- the attached record where something is
@@ -210,9 +228,36 @@ class Expand:
     #: year" makes the assessment the spine and expands that. The same four
     #: lines either way.
     of: str = ''
+    #: Which of them to keep. Same rules as an attached collection's.
+    where: Tuple[Narrow, ...] = ()
+    #: The order to put them in, by the value of `order_on`.
+    #:
+    #: The domain lists a riser's parts alphabetically, which is how their
+    #: Merit keys sort and means nothing on a page: every one of these
+    #: reports is written Main Tube first, because the main tube is the
+    #: riser and the rest are lines hung off it. Anything unnamed keeps
+    #: its place at the end, so adding a part to Merit does not drop it
+    #: out of a report written before it existed.
+    order: Tuple[str, ...] = ()
+    order_on: str = ''
 
     def carried_by(self, report: 'Report') -> str:
         return self.of or ('attached' if report.attach else 'spine')
+
+    def narrowed(self, parts: Sequence) -> List:
+        kept = [p for p in parts
+                if all(rule.holds(p) for rule in self.where)]
+        if not self.order or not self.order_on:
+            return kept
+        reader = _get(self.order_on)
+        wanted = {name.strip().casefold(): at
+                  for at, name in enumerate(self.order)}
+
+        def place(pair):
+            at, part = pair
+            said = str(reader(part) or '').strip().casefold()
+            return (wanted.get(said, len(wanted)), at)
+        return [part for _, part in sorted(enumerate(kept), key=place)]
 
 
 @dataclass(frozen=True)
@@ -294,7 +339,7 @@ def _expanded(report: Report, spine, attached, matches: int) -> List[Row]:
 
     holder = attached if report.expand.carried_by(report) == 'attached' \
         else spine
-    parts = _get(report.expand.over)(holder) or []
+    parts = report.expand.narrowed(_get(report.expand.over)(holder) or [])
     if not parts:
         # Nothing to expand over -- a joint with no assessment, or one whose
         # assessment recorded no lines. One row, so the joint still shows.

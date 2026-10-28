@@ -117,7 +117,7 @@ DETAIL = {'success': True, 'data': {'operation': {
 
 def test_the_detail_carries_the_rig_geometry(client, auth):
     auth.answer(body=DETAIL)
-    got = OperationDetail.read(client.get_operation('op-1'))
+    got = OperationDetail.from_merit(client.get_operation('op-1'))
     assert got.bop_height == 18.3
     assert got.slip_joint_stroke == 15.0
     assert got.rkb_to_wellhead == 1925.2
@@ -178,7 +178,7 @@ def test_a_shape_that_is_not_rows_is_no_rows(client, auth, body):
 # -- reading them ---------------------------------------------------------
 
 def test_an_operation_reads_off_the_search_row():
-    got = Operation.read(AN_OPERATION)
+    got = Operation.from_merit(AN_OPERATION)
     assert got.id == 'op-1'
     assert got.well_name == 'Whale 4'
     assert got.well_api_number == '608174019900'
@@ -190,26 +190,26 @@ def test_an_operation_reads_off_the_search_row():
 
 def test_both_spellings_of_the_api_number_are_read():
     """The search says wellAPINumber and the detail says wellApiNumber."""
-    assert Operation.read({'wellAPINumber': 'A'}).well_api_number == 'A'
-    assert Operation.read({'wellApiNumber': 'B'}).well_api_number == 'B'
+    assert Operation.from_merit({'wellAPINumber': 'A'}).well_api_number == 'A'
+    assert Operation.from_merit({'wellApiNumber': 'B'}).well_api_number == 'B'
 
 
 def test_an_operator_sent_bare_reads_the_same_as_one_in_an_object():
-    assert Operation.read({'operator': 7}).operator_id == 7
-    assert Operation.read({'operator': {'id': 7}}).operator_id == 7
+    assert Operation.from_merit({'operator': 7}).operator_id == 7
+    assert Operation.from_merit({'operator': {'id': 7}}).operator_id == 7
 
 
 def test_a_well_with_no_unlatch_date_is_still_running():
-    assert Operation.read(AN_OPERATION).running is True
-    assert Operation.read({**AN_OPERATION,
+    assert Operation.from_merit(AN_OPERATION).running is True
+    assert Operation.from_merit({**AN_OPERATION,
                            'unlatchDate': 1761912000 + 86400 * 30}).running \
         is False
 
 
 def test_how_long_the_riser_was_on_the_well():
     thirty = {**AN_OPERATION, 'unlatchDate': 1761912000 + 86400 * 30}
-    assert Operation.read(thirty).days == 30
-    assert Operation.read(AN_OPERATION).days is None, 'still running'
+    assert Operation.from_merit(thirty).days == 30
+    assert Operation.from_merit(AN_OPERATION).days is None, 'still running'
 
 
 def test_a_well_spanning_the_clock_change_is_not_a_day_short():
@@ -224,13 +224,13 @@ def test_a_well_spanning_the_clock_change_is_not_a_day_short():
             1761912000 + 86400 * 30).tm_isdst:
         pytest.skip('this machine is not on a clock that changes here')
     across = {**AN_OPERATION, 'unlatchDate': 1761912000 + 86400 * 30}
-    got = Operation.read(across)
+    got = Operation.from_merit(across)
     assert (got.unlatched - got.latched).days == 29, 'the trap is still there'
     assert got.days == 30, 'and it is handled'
 
 
 def test_a_daily_row_reads_every_reading():
-    got = DailyReport.read(A_DAY)
+    got = DailyReport.from_merit(A_DAY)
     assert got.id == 'day-1' and got.operation_id == 'op-1'
     assert got.max_wave_height == 3.4
     assert got.wave_period == 8.0
@@ -246,7 +246,7 @@ def test_a_missing_reading_stays_missing_rather_than_becoming_zero():
     typed by a person -- and a zero would travel into an assessment's
     averages as a real measurement.
     """
-    got = DailyReport.read({'id': 'd', 'date': 1761912000,
+    got = DailyReport.from_merit({'id': 'd', 'date': 1761912000,
                             'maxWaveHeight': None, 'mudWeight': ''})
     assert got.max_wave_height is None
     assert got.mud_weight is None
@@ -254,18 +254,18 @@ def test_a_missing_reading_stays_missing_rather_than_becoming_zero():
 
 
 def test_a_zero_reading_is_kept_as_a_zero():
-    got = DailyReport.read({'id': 'd', 'maxRiserAngle': 0})
+    got = DailyReport.from_merit({'id': 'd', 'maxRiserAngle': 0})
     assert got.max_riser_angle == 0.0
     assert got.max_riser_angle is not None
 
 
 def test_a_day_with_nothing_on_it_says_so():
-    assert DailyReport.read({'id': 'd', 'date': 1761912000}).recorded is False
-    assert DailyReport.read(A_DAY).recorded is True
+    assert DailyReport.from_merit({'id': 'd', 'date': 1761912000}).recorded is False
+    assert DailyReport.from_merit(A_DAY).recorded is True
 
 
 def test_the_operation_id_is_taken_from_the_call_when_the_row_omits_it():
-    got = DailyReport.read({'id': 'd'}, operation_id='op-2')
+    got = DailyReport.from_merit({'id': 'd'}, operation_id='op-2')
     assert got.operation_id == 'op-2'
 
 
@@ -276,8 +276,8 @@ def test_dates_are_read_the_way_the_rest_of_this_app_reads_them():
     inspection must not mix two conventions.
     """
     expected = datetime.fromtimestamp(1761912000)
-    assert Operation.read(AN_OPERATION).latched == expected
-    assert DailyReport.read(A_DAY).day == expected
+    assert Operation.from_merit(AN_OPERATION).latched == expected
+    assert DailyReport.from_merit(A_DAY).day == expected
 
 
 # -- what an operator is called -------------------------------------------

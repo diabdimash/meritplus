@@ -128,7 +128,7 @@ class Operation:
         return max(0, round(spanned))
 
     @classmethod
-    def read(cls, body: Dict[str, Any]) -> 'Operation':
+    def from_merit(cls, body: Dict[str, Any]) -> 'Operation':
         site = body.get('site') if isinstance(body.get('site'), dict) else {}
         rig = body.get('rig') if isinstance(body.get('rig'), dict) else {}
         where = site or rig
@@ -171,13 +171,13 @@ class OperationDetail:
     longitude: Optional[float] = None
 
     @classmethod
-    def read(cls, source: Dict[str, Any]) -> 'OperationDetail':
+    def from_merit(cls, source: Dict[str, Any]) -> 'OperationDetail':
         if isinstance(source.get('data'), dict):
             source = source['data']
         body = (source.get('operation')
                 if isinstance(source.get('operation'), dict) else source)
         return cls(
-            operation=Operation.read(body),
+            operation=Operation.from_merit(body),
             bop_height=_number(body.get('bopHeight')),
             slip_joint_length=_number(body.get('slipJointLength')),
             slip_joint_stroke=_number(body.get('slipJointStroke')),
@@ -237,7 +237,7 @@ class DailyReport:
                    for name in SEA_FIELDS + RIG_FIELDS)
 
     @classmethod
-    def read(cls, body: Dict[str, Any],
+    def from_merit(cls, body: Dict[str, Any],
              operation_id: str = '') -> 'DailyReport':
         return cls(
             id=_text(body.get('id')),

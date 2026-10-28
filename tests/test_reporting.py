@@ -351,3 +351,72 @@ def test_which_object_the_expansion_reads_from_can_be_said_outright():
                   attach=Attach('assessments', on='riser_id'),
                   columns=('part.part',))
     assert told.expand.carried_by(told) == 'spine'
+
+
+# -- narrowing and ordering an expansion ----------------------------------
+
+def test_an_expansion_can_be_narrowed_to_the_parts_worth_a_row():
+    """
+    A line with seven years left and no anomaly recorded against it is
+    assessed and sound, which a remaining-life report wants. Merit records
+    six parts on a riser, two of them hydraulic lines that often carry
+    nothing, and six rows a joint where four are blank is a worse report.
+    """
+    full = lines() + [Anomaly('Hydraulic Line 1'), Anomaly('Hydraulic Line 2')]
+    report = Report(
+        name='x', spine='risers',
+        attach=Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),
+        expand=Expand(over='anomalies',
+                      where=(Narrow('remaining_life', present=True),)),
+        columns=('part.part',))
+    held = group([Assessment('a', 'r-1', JUL, anomalies=full)], 'riser_id')
+    out = cells(report, build(report, [A], held), FIELDS)
+    assert [c['Line'] for c in out] == \
+        ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
+
+
+def test_an_expansion_comes_out_in_the_order_the_report_asked_for():
+    """
+    The domain lists parts alphabetically, which is how their Merit keys
+    sort and means nothing on a page. Every one of these reports is
+    written main tube first.
+    """
+    alphabetical = [Anomaly('Choke Line', 5.1), Anomaly('Kill Line', 7.8),
+                    Anomaly('Main Tube', 6.4), Anomaly('Mud Boost', 4.2)]
+    report = Report(
+        name='x', spine='risers',
+        attach=Attach('assessments', on='riser_id', reduce='latest',
+                      by='assessed_date'),
+        expand=Expand(over='anomalies', order_on='part',
+                      order=('Main Tube', 'Choke Line', 'Kill Line',
+                             'Mud Boost')),
+        columns=('part.part',))
+    held = group([Assessment('a', 'r-1', JUL, anomalies=alphabetical)],
+                 'riser_id')
+    out = cells(report, build(report, [A], held), FIELDS)
+    assert [c['Line'] for c in out] == \
+        ['Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost']
+
+
+def test_a_part_the_order_does_not_name_keeps_its_place_at_the_end():
+    """So a part added to Merit does not fall out of an older report."""
+    with_new = lines() + [Anomaly('Booster Line', 3.3)]
+    report = Report(
+        name='x', spine='assessments', expand=Expand(
+            over='anomalies', order_on='part',
+            order=('Main Tube', 'Choke Line', 'Kill Line', 'Mud Boost')),
+        columns=('part.part',))
+    out = cells(report, build(report, [Assessment('a', 'r-1', JUL,
+                                                  anomalies=with_new)]), FIELDS)
+    assert [c['Line'] for c in out][-1] == 'Booster Line'
+
+
+@pytest.mark.parametrize('value, present, kept', [
+    (6.4, True, True), (None, True, False), (0.0, True, True),
+    (None, False, True), (6.4, False, False), ('', True, False),
+])
+def test_present_asks_whether_there_is_anything_there(value, present, kept):
+    """Nought is a reading. Nothing is not."""
+    rule = Narrow('remaining_life', present=present)
+    assert rule.holds(Anomaly('Main Tube', value)) is kept
