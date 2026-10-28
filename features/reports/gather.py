@@ -28,9 +28,12 @@ domain.reporting does the shaping and knows nothing about any of this.
 import dataclasses
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from core import sites
 from core.logger import logger
 from domain import reporting
 from domain.assessment import Assessment
+from domain.bolts import BoltInsert, BoltInspection
+from domain.library import LibraryDocument
 from domain.model import Inspection, Riser
 from domain.operations import Operation
 
@@ -77,20 +80,105 @@ def _operations(api, site_ids: Sequence[str], report=None) -> List:
             for row in api.search_operations(list(site_ids))]
 
 
+def _rig_names() -> Dict[str, str]:
+    """Site id to the rig's own name, without the account a picker adds."""
+    try:
+        named = {site.id: site.name for site in sites.sites()}
+    except Exception:
+        named = {}
+    # The picker's labels, for any site the roster does not name: a label
+    # with its account in brackets is better than an id.
+    return {**sites.options(), **named}
+
+
+def _library(api, site_ids: Sequence[str], report=None) -> List:
+    """
+    Every document on the rigs, one search a rig.
+
+    Asked rig by rig because the row carries no rig: asked for several at
+    once, every document would come back with nobody able to say where it
+    is. Asked at once rather than one after another where the client can.
+    """
+    names = _rig_names()
+
+    def one(site_id):
+        rig = names.get(site_id, site_id)
+        return [LibraryDocument.from_merit(row, rig=rig)
+                for row in api.search_library([site_id])]
+
+    found = _each(api, list(site_ids), one)
+    return [doc for lot in found for doc in lot if doc is not None]
+
+
+def _bolts(api, site_ids: Sequence[str], report=None) -> List:
+    return [made for made in (BoltInsert.from_merit(row) for row
+                              in api.search_bolt_assets(list(site_ids)))
+            if made is not None]
+
+
+def _bolt_inspections(api, site_ids: Sequence[str], report=None) -> List:
+    return [made for made in (BoltInspection.from_merit(row) for row
+                              in api.search_bolt_inspections(list(site_ids),
+                                                             count=500))
+            if made is not None]
+
+
 #: Each collection, and the one call that reads it for a set of rigs.
 SOURCES: Dict[str, Callable] = {
     'risers': _risers,
     'assessments': _assessments,
     'inspections': _inspections,
     'operations': _operations,
+    'library': _library,
+    'bolts': _bolts,
+    'bolt_inspections': _bolt_inspections,
 }
 
-#: What a record of each kind joins on when it hangs off a riser. The
+
+def _certificates(api, spine: Sequence, told: Told = None,
+                  stop: Stop = None) -> List:
+    """
+    Each riser's certificate, read off the riser: one read a joint.
+
+    The library search cannot say which joint a document is for, and the
+    riser record can -- `attachment`, the one document Merit holds against
+    it as current. So this is the slow way, said so before the run, and
+    done for the joints the report has rather than the whole rig.
+    """
+    def one(riser):
+        try:
+            body = api.get_riser_info(riser.id) or {}
+        except Exception as exc:
+            logger.warning(f'could not read riser {riser.id}: {exc}')
+            return None
+        return LibraryDocument.from_merit(
+            body.get('attachment'), rig=getattr(riser, 'site_name', ''),
+            riser_id=riser.id)
+
+    found = _each(api, [r for r in spine if getattr(r, 'id', '')], one,
+                  told=told, what='Reading each riser\'s certificate',
+                  stop=stop)
+    return [doc for doc in found if doc is not None]
+
+
+#: Linked collections read per record of the rows rather than per rig.
+PER_RECORD: Dict[str, Callable] = {
+    'certificates': _certificates,
+}
+
+#: What a linked record joins on -- its side, then the row's side. The
 #: definition may say otherwise; this is what it means when it does not.
 JOINS = {
     'assessments': 'riser_id',
     'inspections': 'riser.id',
+    'operations': 'rig_name',
+    'certificates': 'riser_id',
+    'bolt_inspections': 'bolt_id',
     'daily_reports': 'operation_id',
+}
+LINK_TO = {
+    # A well is the rig's, so a riser finds its rig's wells by the rig.
+    'operations': 'site_name',
 }
 
 #: The date each collection is newest by, for "the latest" and "the first".
@@ -98,6 +186,9 @@ NEWEST_BY = {
     'assessments': 'assessed_date',
     'inspections': 'date',
     'operations': 'latched',
+    'certificates': 'issued',
+    'library': 'created',
+    'bolt_inspections': 'date',
     'daily_reports': 'day',
 }
 
@@ -107,7 +198,37 @@ SAID = {
     'assessments': 'assessments',
     'inspections': 'inspections',
     'operations': 'wells',
+    'library': 'the library',
+    'bolts': 'bolts and inserts',
+    'bolt_inspections': 'bolt and insert inspections',
 }
+
+#: How many reads go at once where the client can run them together.
+AT_ONCE = 8
+
+
+def _each(api, items: Sequence, one: Callable, told: Told = None,
+          what: str = '', stop: Stop = None) -> List:
+    """
+    `one` for every item, in order, a handful at once where the client can.
+
+    In lots, so a cancel is noticed between them and the progress line
+    moves; one after another where the client cannot run reads together,
+    which is every fake in the tests.
+    """
+    out: List = []
+    spread = getattr(api, 'spread', None) if hasattr(api, 'spread') else None
+    step = AT_ONCE if spread else 1
+    for start in range(0, len(items), step):
+        _check(stop)
+        lot = items[start:start + step]
+        if told and what:
+            told(what, start + len(lot), len(items))
+        if spread and len(lot) > 1:
+            out.extend(spread([lambda item=item: one(item) for item in lot]))
+        else:
+            out.extend(one(item) for item in lot)
+    return out
 
 
 def read(api, report: reporting.Report, site_ids: Sequence[str],
@@ -117,7 +238,8 @@ def read(api, report: reporting.Report, site_ids: Sequence[str],
     (the spine, each linked collection grouped by its join key).
 
     One read per collection, so linking both assessments and inspections
-    to a riser costs one call more, not one per joint.
+    to a riser costs one call more, not one per joint. A riser's
+    certificate is the exception, read riser by riser.
 
     Returns empty rather than raising where Merit gives nothing: a report
     over a rig with no assessments is a report of a rig with no
@@ -135,12 +257,16 @@ def read(api, report: reporting.Report, site_ids: Sequence[str],
     linked: Dict[str, Dict[str, List]] = {}
     for link in report.links:
         source = link.source
-        if source not in SOURCES:
-            raise ValueError(f'nothing reads {source!r} yet')
         _check(stop)
-        if told:
-            told(f'Reading {SAID.get(source, source)}', 0, 1)
-        records = SOURCES[source](api, site_ids, report)
+        if source in PER_RECORD:
+            records = PER_RECORD[source](api, report.narrowed(spine),
+                                         told=told, stop=stop)
+        elif source in SOURCES:
+            if told:
+                told(f'Reading {SAID.get(source, source)}', 0, 1)
+            records = SOURCES[source](api, site_ids, report)
+        else:
+            raise ValueError(f'nothing reads {source!r} yet')
         logger.info(f'report {report.name!r}: {len(records)} {source}')
         on = link.on or JOINS.get(source, 'riser_id')
         linked[source] = reporting.group(records, on)
@@ -154,25 +280,45 @@ def run(api, report: reporting.Report, site_ids: Sequence[str],
     spine, linked = read(api, report, site_ids, told=told, stop=stop)
     rows = reporting.pick(report, spine, linked)
     if reporting.needs_detail(report, catalogue):
-        rows = deepen(api, report, rows, told=told, stop=stop)
+        rows = deepen(api, report, rows, catalogue, told=told, stop=stop)
     _check(stop)
     return reporting.expand_rows(report, rows)
 
 
-def _holder(report: reporting.Report) -> str:
-    """Which object in a row is the assessment a detail would be read for."""
-    if report.spine == 'assessments':
+#: The records with a detail to read, and how: the client's call, the
+#: parser, and what the progress line says.
+DETAILS = {
+    'assessments': ('get_assessment', Assessment.from_merit,
+                    'Reading assessment details'),
+    'bolts': ('get_bolt_asset', BoltInsert.from_merit,
+              'Reading bolt and insert details'),
+}
+
+
+def _holder(report: reporting.Report, source: str = 'assessments') -> str:
+    """Which object in a row is the `source` record a detail is read for."""
+    if report.spine == source:
         return 'spine'
-    link = report.link('assessments')
+    link = report.link(source)
     if link is not None and link.keeps_record:
-        return 'link.assessments'
+        return f'link.{source}'
     return ''
 
 
+def _wants_detail(report: reporting.Report, source: str,
+                  catalogue: Dict[str, reporting.Field]) -> bool:
+    if any(key in catalogue and catalogue[key].costly
+           and catalogue[key].source == source for key in report.columns):
+        return True
+    return bool(source == 'assessments' and report.expand
+                and report.expand.over in reporting.DETAIL_LISTS)
+
+
 def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
+           catalogue: Optional[Dict[str, reporting.Field]] = None,
            told: Told = None, stop: Stop = None) -> List[reporting.Row]:
     """
-    The rows with their assessments read whole.
+    The rows with their records read whole, where the report needs it.
 
     Done after the rows are picked, so the calls are made for the records
     that survived narrowing rather than for the whole rig -- a report of
@@ -184,10 +330,19 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
     frozen, and the first version of this set attributes on it, which
     raised on the first joint of every remaining-life report.
     """
-    holder = _holder(report)
-    if not holder:
-        return list(rows)
+    if catalogue is None:
+        from domain.report_fields import FIELDS as catalogue
+    out = list(rows)
+    for source, (call, parse, what) in DETAILS.items():
+        holder = _holder(report, source)
+        if not holder or not _wants_detail(report, source, catalogue):
+            continue
+        out = _deepened(api, out, holder, source, call, parse, what,
+                        told, stop)
+    return out
 
+
+def _deepened(api, rows, holder, source, call, parse, what, told, stop):
     wanted: List = []
     seen = set()
     for row in rows:
@@ -198,12 +353,10 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
         seen.add(mark)
         wanted.append(record)
 
-    whole: Dict[str, object] = {}
-    for position, record in enumerate(wanted, start=1):
-        _check(stop)
-        if told:
-            told('Reading assessment details', position, len(wanted))
-        whole[record.id] = _read_whole(api, record)
+    read_whole = _each(api, wanted,
+                       lambda record: _read_whole(api, record, call, parse),
+                       told=told, what=what, stop=stop)
+    whole = {record.id: made for record, made in zip(wanted, read_whole)}
 
     out = []
     for row in rows:
@@ -211,38 +364,38 @@ def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
         mark = getattr(record, 'id', None)
         if mark not in whole:
             out.append(row)
-            continue
-        if holder == 'spine':
+        elif holder == 'spine':
             out.append(dataclasses.replace(row, spine=whole[mark]))
         else:
             out.append(dataclasses.replace(
-                row, linked={**row.linked, 'assessments': whole[mark]}))
+                row, linked={**row.linked, source: whole[mark]}))
     return out
 
 
-def _read_whole(api, record):
+def _read_whole(api, record, call: str = 'get_assessment',
+                parse: Callable = Assessment.from_merit):
     """
-    One assessment read whole and merged over the search row in hand.
+    One record read whole and merged over the search row in hand.
 
     Merged rather than swapped, because the search row carries things the
-    detail does not -- the type of inspection it came from, the riser's
-    rig -- and swapping would empty columns that were already filled.
-    Where both say something, the detail is the fuller answer and wins.
-    A detail that cannot be read leaves the search row as it was.
+    detail does not -- the type of inspection an assessment came from, a
+    bolt's state -- and swapping would empty columns that were already
+    filled. Where both say something, the detail is the fuller answer and
+    wins. A detail that cannot be read leaves the search row as it was.
     """
     try:
-        body = api.get_assessment(record.id)
+        body = getattr(api, call)(record.id)
     except Exception as exc:
-        logger.warning(f'could not read assessment {record.id}: {exc}')
+        logger.warning(f'could not read {record.id}: {exc}')
         return record
     if not body:
         return record
     try:
-        whole = Assessment.from_merit(body)
+        whole = parse(body)
     except Exception as exc:
-        logger.warning(f'could not parse assessment {record.id}: {exc}')
+        logger.warning(f'could not parse {record.id}: {exc}')
         return record
-    return merged(record, whole)
+    return merged(record, whole) if whole is not None else record
 
 
 def _empty(value) -> bool:
@@ -273,6 +426,8 @@ def slow_parts(report: reporting.Report,
     if report.expand and report.expand.over in reporting.DETAIL_LISTS:
         out.append('the welds' if report.expand.over == 'welds'
                    else 'the lines')
+    if report.link('certificates'):
+        out.append("each riser's certificate")
     return out
 
 
@@ -286,13 +441,13 @@ def estimate(report: reporting.Report, catalogue: Dict[str, reporting.Field],
     and a busy one, and a number of seconds that turns out to be wrong is
     worse than no number at all.
     """
-    flat = rigs * (1 + len(report.links))
-    slow = slow_parts(report, catalogue) \
-        if reporting.needs_detail(report, catalogue) else []
+    per_rig = [link for link in report.links if link.source not in PER_RECORD]
+    flat = rigs * (1 + len(per_rig))
+    slow = slow_parts(report, catalogue)
     if not slow:
         return f'{flat} read{"" if flat == 1 else "s"} from Merit'
     if joints is None:
-        return (f'{flat} reads, then one per assessment kept, for '
+        return (f'{flat} reads, then one per record for '
                 f'{", ".join(slow)}')
     return (f'{flat} reads, then up to {joints} more for '
             f'{", ".join(slow)}: {flat + joints} in all')

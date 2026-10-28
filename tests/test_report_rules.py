@@ -32,9 +32,9 @@ def enabled(options):
 
 # -- what hangs off a row -------------------------------------------------
 
-def test_a_riser_can_carry_its_assessments_or_its_inspections():
+def test_a_riser_can_carry_each_kind_of_record_about_it():
     assert enabled(rules.link_options(riser_report())) == \
-        {'assessments', 'inspections'}
+        {'assessments', 'inspections', 'certificates', 'operations'}
 
 
 @pytest.mark.parametrize('spine', ['assessments', 'inspections'])

@@ -30,12 +30,18 @@ ONE_ROW = {
     'assessments': 'assessment',
     'inspections': 'inspection',
     'operations': 'well',
+    'library': 'library document',
+    'bolts': 'bolt or insert',
+    'bolt_inspections': 'bolt or insert inspection',
 }
 
-#: What a collection is called when something is hung off the spine.
+#: What a collection is called when something is linked to the rows.
 ATTACHED = {
     'assessments': 'assessment',
     'inspections': 'inspection',
+    'certificates': 'certificate',
+    'operations': 'well',
+    'bolt_inspections': 'inspection',
     'daily_reports': 'daily reading',
 }
 
@@ -220,15 +226,41 @@ def part_source(report: Report) -> str:
     return PART_SOURCE.get(report.expand.over, '') if report.expand else ''
 
 
+def plural(word: str) -> str:
+    """
+    More than one of a row word: "bolts or inserts", not "bolt or inserts".
+
+    Every noun in these names is regular. Two nouns either side of "or"
+    both take it; otherwise only the last word does, because the ones before
+    it describe it -- "bolt or insert inspections".
+    """
+    parts = word.split(' ')
+    if len(parts) >= 3 and parts[-2] == 'or':
+        parts[-3] += 's'
+    parts[-1] += 's'
+    return ' '.join(parts)
+
+
+def counted(many: int, word: str) -> str:
+    """'1 riser', '4 bolts or inserts'."""
+    return f'{many:,} {word if many == 1 else plural(word)}'
+
+
 def a_link(link, row: str) -> str:
     """One linked collection, as the clause the sentence reads it in."""
     what = ATTACHED.get(link.source, link.source)
     how = REDUCED.get(link.reduce, link.reduce)
+    if link.reduce in ('exists', 'count'):
+        # "how many inspections"; "whether there is any inspection" stays.
+        what = plural(what) if link.reduce == 'count' else what
+    if link.source == 'certificates' and link.reduce == 'latest':
+        # Merit holds one: "the latest certificate" suggests a choice.
+        how = 'the current'
     said = f'{how} {what}'
     if link.where:
         said += f' where {rules(link.where, link.source)}'
     if link.required:
-        said += f' (leaving out {row}s with none)'
+        said += f' (leaving out {plural(row)} with none)'
     return said
 
 

@@ -71,6 +71,14 @@ SPINES: Tuple[Option, ...] = (
            hint='Every inspection recorded: when, what type, by whom'),
     Option('operations', 'well',
            hint='Every well the rigs drilled, latched to unlatched'),
+    Option('library', 'library document',
+           hint='Every certificate, data book and disposition in the '
+                'library, by rig'),
+    Option('bolts', 'bolt or insert',
+           hint='Every bolt and insert on the rigs: state, condition, next '
+                'inspection'),
+    Option('bolt_inspections', 'bolt or insert inspection',
+           hint='Every inspection of a bolt or an insert'),
 )
 
 #: For the start screen: what each kind of row is good for.
@@ -79,10 +87,15 @@ EXAMPLES = {
     'assessments': 'Every major assessment in 2026, with its assessor',
     'inspections': 'Every pending inspection, oldest first',
     'operations': 'Days on each well, and the water depth',
+    'library': 'Every certificate that expires in the next 90 days',
+    'bolts': 'Inserts due a major inspection, and when they were last seen',
+    'bolt_inspections': 'Every bolt inspection still pending',
 }
 
 ROW_WORD = {'risers': 'riser', 'assessments': 'assessment',
-            'inspections': 'inspection', 'operations': 'well'}
+            'inspections': 'inspection', 'operations': 'well',
+            'library': 'document', 'bolts': 'bolt or insert',
+            'bolt_inspections': 'bolt inspection'}
 
 
 def spine_options() -> List[Option]:
@@ -96,12 +109,31 @@ _LINKS = (
            hint='What was decided about the joint, and when'),
     Option('inspections', 'inspection',
            hint='The record of a visit: when, what type, by whom'),
+    Option('certificates', 'certificate',
+           hint='The document Merit holds against the joint as current, '
+                'from its library. One read per riser'),
+    Option('operations', 'well',
+           hint="The wells drilled by the riser's rig"),
+    Option('bolt_inspections', 'inspection',
+           hint='Its inspections: when, what type, by whom'),
     Option('daily_reports', 'daily reading',
            hint='Weather, currents and riser angle, a row a day'),
 )
 
 THING = {'assessments': 'assessment', 'inspections': 'inspection',
-         'daily_reports': 'daily reading'}
+         'daily_reports': 'daily reading', 'certificates': 'certificate',
+         'operations': 'well', 'bolt_inspections': 'inspection'}
+
+#: What each kind of row can have linked to it. A riser is what the other
+#: records are about; a bolt carries its own inspections; a well its days.
+LINKABLE = {
+    'risers': ('assessments', 'inspections', 'certificates', 'operations'),
+    'bolts': ('bolt_inspections',),
+    'operations': ('daily_reports',),
+}
+
+#: Linked records Merit holds no more than one of for a row.
+ONLY_ONE = ('certificates',)
 
 
 def on_link(source: str) -> str:
@@ -109,34 +141,47 @@ def on_link(source: str) -> str:
     return f'link.{source}'
 
 
+def _not_here(report: Report) -> str:
+    """Why nothing can be linked to these rows."""
+    row = ROW_WORD.get(report.spine, report.spine)
+    if report.spine in ('assessments', 'inspections'):
+        return (f"Each {row} is already about one riser, and its riser's "
+                f"columns can be added directly.")
+    if report.spine == 'library':
+        return ("Merit's library search does not say which joint a "
+                "document is for. Start from risers and link the "
+                "certificate.")
+    if report.spine == 'bolt_inspections':
+        return ('Each inspection is already about one bolt or insert, and '
+                'its serial number and kind can be added directly.')
+    return f'Nothing is linked to a {row}.'
+
+
 def link_options(report: Report, current: str = '') -> List[Option]:
     """
     What can be linked to this report's rows -- as a new link, or in place
     of `current`.
 
-    A riser can carry its assessments and its inspections, one link of
-    each. An assessment or an inspection is already about one riser -- that
-    riser's columns are offered directly -- so nothing hangs off it. A
-    well's daily readings exist in Merit but are read one well at a time,
-    and nothing here reads them for a whole rig yet.
+    A riser can carry its assessments, its inspections, its certificate and
+    its rig's wells, one link of each. A bolt or insert carries its
+    inspections. An assessment or an inspection is already about one riser
+    -- that riser's columns are offered directly -- so nothing hangs off
+    it. A well's daily readings exist in Merit but are read one well at a
+    time, and nothing here reads them for a whole rig yet.
     """
+    allowed = LINKABLE.get(report.spine)
+    if not allowed:
+        why = _not_here(report)
+        return [_off(option, why) for option in _LINKS
+                if option.value in ('assessments', 'inspections')]
     out = []
     for option in _LINKS:
+        if option.value not in allowed:
+            continue
         if option.value == 'daily_reports':
-            if report.spine != 'operations':
-                continue
             out.append(_off(option, 'Daily readings are read one well at a '
                                     'time in Merit, and are not connected '
                                     'here yet.'))
-            continue
-        if report.spine == 'operations':
-            out.append(_off(option, 'A well is not about one joint. Start a '
-                                    'riser report to see assessments.'))
-        elif report.spine != 'risers':
-            row = ROW_WORD.get(report.spine, report.spine)
-            out.append(_off(option, f'Each {row} is already about one riser, '
-                                    f'and its riser\'s columns can be added '
-                                    f'directly.'))
         elif option.value != current and report.link(option.value):
             out.append(_off(option, f'Already linked. A row carries one '
                                     f'{THING[option.value]}, or a count of '
@@ -152,14 +197,16 @@ def can_link_more(report: Report) -> bool:
 
 def link_problem(report: Report, link) -> str:
     """Why a link no longer fits, or '' when it does."""
-    if report.spine != 'risers':
-        row = ROW_WORD.get(report.spine, report.spine)
-        return f'Each {row} is already about one riser, so nothing is ' \
-               f'linked to it.'
-    if link.source not in ('assessments', 'inspections'):
-        return 'Nothing reads these yet.'
-    why = _multiplied_by(report, link.source) if link.multiplies else ''
-    return why
+    allowed = LINKABLE.get(report.spine, ())
+    if link.source not in allowed:
+        return _not_here(report) if not allowed else \
+            f'A {ROW_WORD.get(report.spine, "row")} has no ' \
+            f'{THING.get(link.source, link.source)}s to link.'
+    if link.source == 'daily_reports':
+        return 'Daily readings are not connected here yet.'
+    if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
+        return 'Merit holds one current certificate against a joint.'
+    return _multiplied_by(report, link.source) if link.multiplies else ''
 
 
 # ------------------------------------------------------------ which of them
@@ -204,30 +251,48 @@ def wording_split(over: str) -> str:
             'welds': 'welds', 'daily_reports': 'days'}.get(over, over)
 
 
+#: What each linked collection is newest by, as the menus say it.
+BY = {'assessments': 'assessed date', 'inspections': 'inspection date',
+      'certificates': 'issue date', 'operations': 'latch date',
+      'bolt_inspections': 'inspection date'}
+
+
 def reduce_options(report: Report, source: str = 'assessments'
                    ) -> List[Option]:
     """How many of a linked collection a row keeps, and what that gives."""
     thing = THING.get(source, 'record')
     row = ROW_WORD.get(report.spine, report.spine)
-    by = {'assessments': 'assessed date', 'inspections': 'inspection date'}\
-        .get(source, 'date')
+    by = BY.get(source, 'date')
+    latest = Option('latest', 'the latest',
+                    hint=f'The newest {thing} by {by}. One row a {row}.')
+    first = Option('first', 'the first',
+                   hint=f'The oldest {thing} by {by}. One row a {row}.')
     every = Option('all', 'every',
                    hint=f'A row for each {thing}: a {row} with three gives '
                         f'three rows.')
-    why = _multiplied_by(report, source)
-    return [
-        Option('latest', 'the latest',
-               hint=f'The newest {thing} by {by}. One row a {row}.'),
-        Option('first', 'the first',
-               hint=f'The oldest {thing} by {by}. One row a {row}.'),
-        _off(every, why) if why else every,
+    if source in ONLY_ONE:
+        latest = Option('latest', 'the current',
+                        hint=f'The {thing} Merit holds against the {row}.')
+        why = f'Merit holds one current {thing} against a {row}.'
+        first, every = _off(first, why), _off(every, why)
+    else:
+        why = _multiplied_by(report, source)
+        if why:
+            every = _off(every, why)
+    found = [o for o in FIELDS.values() if o.source == source and o.counts]
+    named = {o.counts: o.title for o in found}
+    options = [
+        latest, first, every,
         Option('exists', 'whether there is any',
-               hint=f'Yes or no, in an Any {thing.title()} column. Keeps no '
-                    f'{thing} to show or split.'),
-        Option('count', 'how many',
-               hint=f'A number, in a column of its own. Keeps no {thing} to '
-                    f'show or split.'),
+               hint=f'Yes or no, in a {named.get("exists", "Found")} column. '
+                    f'Keeps no {thing} to show or split.'),
     ]
+    if 'count' in named:
+        options.append(Option(
+            'count', 'how many',
+            hint=f'A number, in a {named["count"]} column. Keeps no {thing} '
+                 f'to show or split.'))
+    return options
 
 
 # --------------------------------------------------------- how a row splits
@@ -277,7 +342,10 @@ def split_options(report: Report) -> List[Option]:
                 out.append(_off(option, 'Daily readings are not connected '
                                         'here yet.'))
             continue
-        if report.spine == 'operations':
+        # Lines and welds are a riser's. Offered greyed on records about a
+        # riser, so somebody can find out how to reach them; not offered
+        # at all on documents and bolts, where there is no way to.
+        if report.spine not in ('risers', 'assessments', 'inspections'):
             continue
         why = _why_no_lines(report)
         out.append(_off(option, why) if why else option)
@@ -315,22 +383,25 @@ def _unreached(report: Report, source: str) -> str:
         said = {'exists': 'whether there is any', 'count': 'how many'}.get(
             link.reduce, link.reduce)
         return f'"{said}" keeps no {what} to read this from.'
-    if source == 'operations':
-        return 'Wells are rows of their own. Start a report on wells.'
+    if source in LINKABLE.get(report.spine, ()):
+        thing = THING.get(source, what)
+        return f'Link {"an" if thing[0] in "aeiou" else "a"} {thing} first.'
     if report.spine == 'operations':
         return f'A well is not about one {what}.'
-    if source in ('assessments', 'inspections') and report.spine == 'risers':
-        return f'Link {"an" if what[0] in "aeiou" else "a"} {what} first.'
     return f'Each {row} is not about one {what}.'
 
 
 #: Which sources each kind of report shows in the column chooser, in order.
 #: The ones that cannot be reached are still shown, greyed, with the reason.
 _SHOWN = {
-    'risers': ('risers', 'assessments', 'inspections', 'lines', 'welds'),
+    'risers': ('risers', 'assessments', 'inspections', 'certificates',
+               'operations', 'lines', 'welds'),
     'assessments': ('assessments', 'risers', 'lines', 'welds'),
     'inspections': ('inspections', 'risers'),
     'operations': ('operations', 'days'),
+    'library': ('library',),
+    'bolts': ('bolts', 'bolt_inspections'),
+    'bolt_inspections': ('bolt_inspections',),
 }
 
 

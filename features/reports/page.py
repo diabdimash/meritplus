@@ -81,6 +81,16 @@ STARTING_COLUMNS = {
     'operations': ('operations.rig_name', 'operations.well_name',
                    'operations.latched', 'operations.unlatched',
                    'operations.days'),
+    'library': ('library.rig', 'library.title', 'library.type_name',
+                'library.number', 'library.issued', 'library.expires'),
+    'bolts': ('bolts.rig', 'bolts.serial_number', 'bolts.kind',
+              'bolts.state', 'bolts.condition', 'bolts.next_inspection',
+              'bolts.next_inspection_type'),
+    'bolt_inspections': ('bolt_inspections.rig',
+                         'bolt_inspections.serial_number',
+                         'bolt_inspections.kind', 'bolt_inspections.date',
+                         'bolt_inspections.type',
+                         'bolt_inspections.status'),
 }
 
 #: The columns that come with linking something, so a link shows up in the
@@ -88,6 +98,9 @@ STARTING_COLUMNS = {
 LINKED_COLUMNS = {
     'assessments': ('assessments.assessed_date', 'assessments.status_name'),
     'inspections': ('inspections.date', 'inspections.type'),
+    'certificates': ('certificates.number', 'certificates.expires'),
+    'operations': ('operations.well_name', 'operations.latched'),
+    'bolt_inspections': ('bolt_inspections.date', 'bolt_inspections.type'),
 }
 
 SPLIT_COLUMNS = {
@@ -245,6 +258,7 @@ def _add_columns(columns: Sequence[str], extra: Sequence[str]) -> tuple:
 
 def _new_link(source: str, reduce: str = 'latest') -> Attach:
     return Attach(source, on=gather.JOINS.get(source, 'riser_id'),
+                  to=gather.LINK_TO.get(source, 'id'),
                   by=gather.NEWEST_BY.get(source, ''), reduce=reduce)
 
 
@@ -937,9 +951,11 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
     locked = _locked(state)
     problem = rules.link_problem(report, link)
     what, end = _clause('with' if first else 'and', bad=bool(problem))
+    reduces = rules.reduce_options(report, link.source)
     with what:
-        _token(wording.REDUCED.get(link.reduce, link.reduce),
-               rules.reduce_options(report, link.source), link.reduce,
+        _token(next((o.label for o in reduces if o.value == link.reduce),
+                    wording.REDUCED.get(link.reduce, link.reduce)),
+               reduces, link.reduce,
                lambda v: _change(state, reduced(report, link.source, v)),
                'Which of them', locked)
         _token(wording.ATTACHED.get(link.source, link.source),
@@ -948,9 +964,14 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
                'Linked record', locked, bad=bool(problem))
         if problem:
             _why(problem)
+        elif link.source == 'certificates':
+            _hint('one read per riser')
+        elif link.source == 'operations':
+            _hint("on the riser's rig"
+                  + (', by latch date' if link.keeps_record
+                     and not link.multiplies else ''))
         elif link.reduce in ('latest', 'first'):
-            _hint({'assessments': 'by assessed date',
-                   'inspections': 'by inspection date'}.get(link.source, ''))
+            _hint(f'by {rules.BY.get(link.source, "date")}')
     if not locked:
         with end:
             _remove_button(f'Remove the linked '
@@ -966,7 +987,7 @@ def _clause_required(state: Dict, report: Report, link: Attach):
     row = wording.ONE_ROW.get(report.spine, report.spine)
     thing = wording.ATTACHED.get(link.source, 'record')
     with what:
-        ui.checkbox(f'leave out {row}s with no {thing}'
+        ui.checkbox(f'leave out {wording.plural(row)} with no {thing}'
                     + (' that matches' if link.where else ''),
                     value=link.required,
                     on_change=lambda e: _change(state, required(
@@ -1052,10 +1073,11 @@ def _clause_conditions(state: Dict, report: Report, place: str):
         if not items:
             row = wording.ONE_ROW.get(report.spine, report.spine)
             source = rules.linked_source(place)
-            _hint({ON_ROWS: f'optional — only the {row}s that match',
+            _hint({ON_ROWS: f'optional — only the {wording.plural(row)} that match',
                    ON_PARTS: 'optional — which of them get a row'}.get(
                 place, f'optional — which '
-                       f'{wording.ATTACHED.get(source, "record")}s count'))
+                       f'{wording.plural(wording.ATTACHED.get(source, "record"))}'
+                       f' count'))
 
 
 def _condition_chip(state: Dict, report: Report, place: str, at: int,
@@ -1215,11 +1237,13 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
         held['op'] = rules.operator_options(first.field)[0].value
 
     source = rules.linked_source(place)
-    where = {ON_ROWS: f'Only {wording.ONE_ROW.get(report.spine, "row")}s '
-                      f'where',
+    where = {ON_ROWS: f'Only '
+                      f'{wording.plural(wording.ONE_ROW.get(report.spine, "row"))}'
+                      f' where',
              ON_PARTS: 'Only lines where' if _part_source(report) == 'lines'
              else 'Only parts where'}.get(
-        place, f'Only {wording.ATTACHED.get(source, "record")}s where')
+        place, f'Only '
+               f'{wording.plural(wording.ATTACHED.get(source, "record"))} where')
 
     with ui.dialog() as dialog, ui.card().classes('rp-dlg'):
         ui.html(f'<div class="rp-dlg-title">{escape(where)}</div>')
@@ -1528,7 +1552,7 @@ def _status_done(state: Dict, made: Dict):
             continue
         thing = wording.ATTACHED.get(source, 'record')
         which = ' matching' if link.where else ''
-        bits.append(f'{gaps} {row}{"" if gaps == 1 else "s"} with no'
+        bits.append(f'{wording.counted(gaps, row)} with no'
                     f'{which} {thing}')
     if not made['rows']:
         conditions = [wording.rules(report.where, report.spine)] \

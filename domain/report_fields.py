@@ -187,6 +187,82 @@ DAY = (
     _field('days', 'abnormalities', 'Abnormalities'),
 )
 
+# -------------------------------------------------------------- the library
+
+#: A document in the library, as searchLibrary gives it: one row per
+#: document per rig. Which joint it is for is not on the row.
+LIBRARY = (
+    _field('library', 'title', 'Title'),
+    _field('library', 'type_name', 'Document Type', CHOICE,
+           catalog='DocumentTypes'),
+    _field('library', 'number', 'Document Number'),
+    _field('library', 'issued_by', 'Issued By'),
+    _field('library', 'issued', 'Issue Date', DATE),
+    _field('library', 'expires', 'Expiry Date', DATE),
+    _field('library', 'in_date', 'In Date', FLAG),
+    _field('library', 'created', 'Added', DATE),
+    _field('library', 'revision', 'Revision'),
+    _field('library', 'filename', 'File Name'),
+    _field('library', 'rig', 'Rig'),
+)
+
+#: The one document Merit holds against a riser as current -- its
+#: certificate -- read off the riser itself, one read a joint.
+CERTIFICATE = (
+    _field('certificates', 'number', 'Certificate Number'),
+    _field('certificates', 'type_name', 'Certificate Type', CHOICE,
+           catalog='DocumentTypes'),
+    _field('certificates', 'issued_by', 'Certificate Issued By'),
+    _field('certificates', 'issued', 'Certificate Issued', DATE),
+    _field('certificates', 'expires', 'Certificate Expiry', DATE),
+    _field('certificates', 'in_date', 'Certificate In Date', FLAG),
+    _field('certificates', 'title', 'Certificate Title'),
+    _field('certificates', 'filename', 'Certificate File'),
+)
+
+# ------------------------------------------------------- bolts and inserts
+
+BOLT = (
+    _field('bolts', 'serial_number', 'Bolt Serial Number'),
+    _field('bolts', 'tag', 'Tag'),
+    _field('bolts', 'kind', 'Bolt or Insert', CHOICE, catalog='AssetTypes'),
+    _field('bolts', 'rig', 'Rig'),
+    _field('bolts', 'state', 'State', CHOICE, catalog='RiserStates'),
+    _field('bolts', 'condition', 'Condition', CHOICE,
+           catalog='RiserStatuses'),
+    _field('bolts', 'riser_model', 'Riser Model'),
+    _field('bolts', 'next_inspection', 'Next Inspection', DATE),
+    _field('bolts', 'next_inspection_type', 'Next Inspection Type', CHOICE,
+           catalog='InspectionTypes'),
+    _field('bolts', 'certificate_issued', 'Certificate Issued', DATE),
+    _field('bolts', 'certificate_expires', 'Certificate Expiry', DATE),
+    # The detail's, one read each.
+    _field('bolts', 'material', 'Material', costly=True),
+    _field('bolts', 'part_number', 'Part Number', costly=True),
+    _field('bolts', 'nominal_diameter', 'Nominal Diameter', NUMBER,
+           costly=True),
+    _field('bolts', 'nominal_length', 'Nominal Length', NUMBER, costly=True),
+    _field('bolts', 'riser_serial', 'Fitted To Riser', costly=True),
+    _field('bolts', 'flange_position', 'Flange Position', costly=True),
+    _field('bolts', 'manufacturer', 'Manufacturer', costly=True),
+)
+
+BOLT_INSPECTION = (
+    _field('bolt_inspections', 'date', 'Inspection Date', DATE),
+    _field('bolt_inspections', 'type', 'Inspection Type', CHOICE,
+           catalog='InspectionTypes'),
+    _field('bolt_inspections', 'status', 'Inspection Status', CHOICE,
+           catalog='InspectionStatuses'),
+    _field('bolt_inspections', 'created_by', 'Inspected By'),
+    _field('bolt_inspections', 'confirmed_by', 'Confirmed By'),
+    # What an inspection row says about the part, for a report whose rows
+    # are the inspections themselves.
+    _field('bolt_inspections', 'serial_number', 'Serial Number'),
+    _field('bolt_inspections', 'kind', 'Bolt or Insert', CHOICE,
+           catalog='AssetTypes'),
+    _field('bolt_inspections', 'rig', 'Inspected On Rig'),
+)
+
 # ------------------------------------------------------- about the matching
 
 #: Not read off any record: answered by how many of a link matched. "Was
@@ -203,6 +279,16 @@ MATCHING = (
           kind=FLAG, counts='exists'),
     Field('inspections.count', 'Inspections', source='inspections',
           kind=NUMBER, counts='count'),
+    Field('operations.found', 'Any Well', source='operations',
+          kind=FLAG, counts='exists'),
+    Field('operations.count', 'Wells', source='operations',
+          kind=NUMBER, counts='count'),
+    Field('certificates.found', 'Has A Certificate', source='certificates',
+          kind=FLAG, counts='exists'),
+    Field('bolt_inspections.found', 'Any Inspection',
+          source='bolt_inspections', kind=FLAG, counts='exists'),
+    Field('bolt_inspections.count', 'Inspections',
+          source='bolt_inspections', kind=NUMBER, counts='count'),
 )
 
 
@@ -217,7 +303,8 @@ def _catalogue(*groups) -> Dict[str, Field]:
 
 #: Every field, by key. A report names keys; this says what they mean.
 FIELDS: Dict[str, Field] = _catalogue(
-    RISER, ASSESSMENT, INSPECTION, OPERATION, LINE, WELD, DAY, MATCHING,
+    RISER, ASSESSMENT, INSPECTION, OPERATION, LINE, WELD, DAY, LIBRARY,
+    CERTIFICATE, BOLT, BOLT_INSPECTION, MATCHING,
 )
 
 #: What each source is called where a person reads it.
@@ -229,14 +316,10 @@ SOURCE_TITLES = {
     'lines': 'Line',
     'welds': 'Weld',
     'days': 'Day',
-}
-
-#: What can be the spine of a report, and what it may attach.
-SPINES = {
-    'risers': ('assessments', 'inspections'),
-    'assessments': (),
-    'inspections': (),
-    'operations': ('daily_reports',),
+    'library': 'Document',
+    'certificates': 'Certificate',
+    'bolts': 'Bolt / insert',
+    'bolt_inspections': 'Bolt inspection',
 }
 
 

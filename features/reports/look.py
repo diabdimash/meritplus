@@ -28,6 +28,10 @@ SOURCE_COLOURS = {
     'lines': '#2f7d5b',
     'welds': '#2c6a7a',
     'days': '#4b6584',
+    'library': '#3f5f2a',
+    'certificates': '#3f5f2a',
+    'bolts': '#5a4a3a',
+    'bolt_inspections': '#8a5212',
 }
 
 CSS = """
