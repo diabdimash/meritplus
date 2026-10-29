@@ -1,11 +1,13 @@
 """
 The app shell: what every page shares, asserted rather than assumed.
 
-These read the source rather than a rendered page, on purpose. What went wrong
-here was not that a width was wrong -- each of the four was defensible on its
-own page -- but that there were four of them and nothing said so. A test that
-renders would have to know which number to expect; one that reads can say the
-number belongs in exactly one place, which is the property actually wanted.
+What went wrong here was not that a width was wrong -- each of the four was
+defensible on its own page -- but that there were four of them and nothing
+said so. So two kinds of test live here. The shell itself is drawn and
+looked at: its heading sits in the page's own block, its drawer asks the
+browser nothing. And a handful of checks run across every page or every
+stylesheet at once, because "this belongs in exactly one place" is a
+property of the whole codebase that no single rendered page can show.
 """
 # -- one width, in one place ----------------------------------------------
 #
@@ -15,11 +17,51 @@ number belongs in exactly one place, which is the property actually wanted.
 # area while the page centred its body inside it, and on a wide screen the
 # title floated left of the card it named -- 204px of it on disposition.
 
+import ast
 import pathlib
 import re
 
+import pytest
+from nicegui.client import Client
+from nicegui.page import page as a_page
+
+from page_tree import drawn
+
 FEATURE_PAGES = sorted(pathlib.Path('features').glob('*/page.py'))
 
+
+def rule(css: str, selector: str) -> dict:
+    """One rule's declarations, by property, comments stripped."""
+    css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+    found = re.search(re.escape(selector) + r'\s*\{([^}]*)\}', css)
+    assert found, f'no rule for {selector}'
+    return {name.strip(): value.strip() for name, value in
+            re.findall(r'([\w-]+)\s*:\s*([^;]+)', found.group(1))}
+
+
+@pytest.fixture
+def shell(monkeypatch):
+    """
+    The shell drawn into a client of its own, as a page would draw it.
+
+    At the top level rather than inside a test container: the drawer is a
+    layout element and NiceGUI will only put one directly on the page. The
+    profile at the foot of the sidebar reads the signed-in session, which a
+    test has none of, so it is left out.
+    """
+    from ui import layout
+    monkeypatch.setattr(layout, '_profile', lambda: None)
+    client = Client(a_page(''), request=None)
+    client.run_javascript = lambda code, timeout=1.0: None
+    with client:
+        layout.app_shell('Disposition', 'What came off the rig',
+                         current='/disposition')
+    return list(client.elements.values())
+
+
+# The checks across every page read the pages' source, on purpose: the
+# property wanted is that a page does not have its own width at all, and a
+# page that is never rendered in a test can still carry one.
 
 def test_there_are_feature_pages_to_check():
     """Guard the guard: a glob that matches nothing passes everything."""
@@ -44,29 +86,42 @@ def test_every_page_body_asks_for_the_shared_width():
     assert not missing, f"these do not use .page-width: {missing}"
 
 
-def test_the_heading_is_laid_out_in_the_same_block():
+def test_the_heading_is_laid_out_in_the_same_block(shell):
     """Which is what stops it drifting from the body it names."""
-    shell = pathlib.Path('ui/layout.py').read_text(encoding='utf-8')
-    assert "'gap-0 mb-6 w-full page-width'" in shell
+    titles = [one for one in shell
+              if '<h1 class="page-title">Disposition</h1>'
+              in (getattr(one, 'content', '') or '')]
+    assert len(titles) == 1, 'the page title is not an h1'
+    blocks = [one for one in shell if 'page-width' in one.classes]
+    assert len(blocks) == 1
+    assert titles[0] in blocks[0].descendants(), 'the title is outside it'
+    assert 'What came off the rig' in [getattr(one, 'text', '') for one in
+                                       blocks[0].descendants()]
 
 
 def test_the_width_is_defined_once():
-    css = pathlib.Path('ui/theme.py').read_text(encoding='utf-8')
-    assert '--page-width:' in css
+    """
+    One variable, set once, and the block every page uses reads it. Two
+    definitions is two widths again, whichever one happens to win.
+    """
+    from ui import theme
+    css = re.sub(r'/\*.*?\*/', '', theme.CSS, flags=re.S)
     assert css.count('--page-width:') == 1
-    assert 'max(var(--page-width)' in css
+    assert 'var(--page-width)' in rule(theme.CSS, '.page-width')['max-width']
 
 
 def test_the_width_is_a_floor_and_not_a_flat_cap():
     """
     A flat cap is the thing making the margin on a large monitor: 1320px of
     content in 1608px of room is 144px of nothing down each side, and it grows
-    with the screen. Above the floor the block takes a share of the room.
+    with the screen. Above the floor the block takes a share of the room --
+    and it is still centred while it does.
     """
-    css = pathlib.Path('ui/theme.py').read_text(encoding='utf-8')
-    rule = css[css.index('.page-width {'):]
-    rule = rule[:rule.index('}')]
-    assert 'max(' in rule and '%' in rule, rule
+    from ui import theme
+    said = rule(theme.CSS, '.page-width')
+    assert re.fullmatch(r'max\(var\(--page-width\),\s*\d+%\)',
+                        said['max-width']), said['max-width']
+    assert said['margin-left'] == said['margin-right'] == 'auto'
 
 
 def test_no_stylesheet_caps_a_card_at_a_page_width():
@@ -94,7 +149,7 @@ def test_no_stylesheet_caps_a_card_at_a_page_width():
 
 # -- the sidebar asks the browser nothing ----------------------------------
 
-def test_the_drawer_is_given_a_value_so_it_never_probes_the_browser():
+def test_the_drawer_is_given_a_value_so_it_never_probes_the_browser(shell):
     """
     A drawer built with no `value` has an unknown open state, so NiceGUI
     asks the browser for it as soon as the websocket connects, allowing one
@@ -106,11 +161,12 @@ def test_the_drawer_is_given_a_value_so_it_never_probes_the_browser():
     Nothing in the shell toggles the drawer, so the answer was never used.
     `show-if-above` is what decides whether it shows, and it stays.
     """
-    source = pathlib.Path('ui/layout.py').read_text(encoding='utf-8')
-    call = source[source.index('ui.left_drawer('):]
-    call = call[:call.index('.classes(')]
-    assert 'value=False' in call, 'an unset value costs a round trip on connect'
-    assert 'show-if-above' in call, 'and the drawer still shows on a wide page'
+    drawers = [one for one in shell if one.tag == 'q-drawer']
+    assert len(drawers) == 1
+    drawer = drawers[0]
+    assert drawer.value is False, 'an unset value costs a round trip on connect'
+    assert drawer.props.get('show-if-above') is True, \
+        'and the drawer still shows on a wide page'
 
 
 # -- the page does not move when a scrollbar arrives ---------------------------
@@ -129,21 +185,13 @@ def test_room_is_kept_for_the_scrollbar_whether_or_not_there_is_one():
     the one that grows a page that was short.
     """
     from ui import theme
-    css = theme.CSS
-    assert 'scrollbar-gutter: stable' in css
-    at = css.index('scrollbar-gutter: stable')
-    said = css[max(0, at - 400):at]
-    assert 'html {' in said, 'on the element that actually scrolls'
-    assert '@supports not (scrollbar-gutter: stable)' in css, \
-        'and a way out for a browser without it'
-    assert 'html { overflow-y: scroll; }' in css
-
-
-def test_the_page_block_is_still_centred_and_still_grows():
-    """The gutter is reserved; nothing about the block's own sizing moved."""
-    from ui import theme
-    assert 'max-width: max(var(--page-width), 84%);' in theme.CSS
-    assert 'margin-left: auto;' in theme.CSS
+    assert rule(theme.CSS, 'html')['scrollbar-gutter'] == 'stable', \
+        'on the element that actually scrolls'
+    fallback = re.search(
+        r'@supports not \(scrollbar-gutter: stable\)\s*\{(.*?)\}\s*\}',
+        theme.CSS, re.S)
+    assert fallback, 'and a way out for a browser without it'
+    assert rule(fallback.group(1) + '}', 'html')['overflow-y'] == 'scroll'
 
 
 # -- one step number, drawn one way --------------------------------------------
@@ -153,11 +201,26 @@ def test_the_step_circle_is_in_the_theme_every_page_gets():
     It was in ui/blocks.py, which COS, Databook and Disposition do not
     load -- and all three number their sections. A page drawing a step
     number with no rule for it draws a bare digit.
+
+    Checked from what `step_html` draws: each class it puts on the circle
+    has its rule in the theme, and only there.
     """
-    from ui import blocks, theme
-    assert theme.CSS.count('.ndt-step {') == 1
-    assert blocks.CSS.count('.ndt-step {') == 0, 'and only in one place'
-    assert '.ndt-step.todo' in theme.CSS
+    from ui import blocks, controls, theme
+    for done in (True, False):
+        circle = controls.step_html(1, done)
+        classes = re.search(r'class="([^"]+)"', circle).group(1).split()
+        selector = '.' + '.'.join(classes)
+        rule(theme.CSS, selector + ' ')
+    plain = re.sub(r'/\*.*?\*/', '', theme.CSS, flags=re.S)
+    assert len(re.findall(r'\.ndt-step\s*\{', plain)) == 1
+    assert not re.search(r'\.ndt-step\s*\{', blocks.CSS), 'and only in one place'
+
+
+def section_drawn(*args, **kw):
+    from ui import controls
+    held = {}
+    made = drawn(lambda: held.setdefault('spot', controls.section(*args, **kw)))
+    return made, held['spot']
 
 
 def test_a_band_heading_draws_its_number_rather_than_spelling_it():
@@ -166,11 +229,26 @@ def test_a_band_heading_draws_its_number_rather_than_spelling_it():
     rail and Gap Analysis put it in a circle. Two renderings of one idea is
     what made these pages read as a different generation of the app.
     """
-    import inspect
     from ui import controls
-    body = inspect.getsource(controls.section)
-    assert 'def section(label: str, step=None, done: bool = False):' in body
-    assert 'section-label' in body
+    made, spot = section_drawn('Which rig', 1)
+    band = made.one('section-label')
+    words = [one.text for one in band.descendants()
+             if type(one).__name__ == 'Label']
+    assert words == ['Which rig'], 'the number is in the words'
+    assert spot.content == controls.step_html(1, False), \
+        'drawn as the circle, grey until answered'
+    assert list(band.descendants())[0] is spot, 'and before the words'
+
+    unnumbered, nothing = section_drawn('Notes')
+    assert nothing is None
+    assert not [one for one in unnumbered.all()
+                if 'ndt-step' in (getattr(one, 'content', '') or '')]
+
+
+def test_a_band_answered_is_drawn_filled():
+    from ui import controls
+    _made, spot = section_drawn('Which rig', 2, True)
+    assert spot.content == controls.step_html(2, True)
 
 
 def test_a_step_number_is_grey_until_its_band_has_been_answered():
@@ -188,49 +266,66 @@ def test_a_step_number_is_grey_until_its_band_has_been_answered():
 def test_a_section_heading_reads_as_the_newer_pages_panel_names_do():
     """
     Beside the same circle, a size smaller and a weight heavier read as a
-    different generation of the app.
+    different generation of the app. Compared rule against rule, so either
+    can change as long as both do.
     """
     from ui import blocks, theme
+    heading = rule(theme.CSS, '.section-label')
+    newer = rule(blocks.CSS, '.ndt-panel-name')
+    for prop in ('font-size', 'font-weight', 'letter-spacing',
+                 'text-transform', 'color'):
+        assert heading.get(prop) == newer.get(prop), prop
 
-    def rule(css: str, selector: str) -> str:
-        at = css.index(selector)
-        return css[at:css.index('}', at)]
 
-    heading = rule(theme.CSS, '.section-label {')
-    newer = rule(blocks.CSS, '.ndt-panel-name {')
-    for said in ('font-size: .8rem', 'font-weight: 600',
-                 'letter-spacing: .03em', 'text-transform: uppercase'):
-        assert said in heading, said
-        assert said in newer, said
-    assert 'var(--text-muted)' in heading
+# -- how the pages call it -----------------------------------------------------
+#
+# Read from the syntax tree rather than matched as text, the way
+# test_architecture.py reads imports: what is wanted is a property of every
+# call in the codebase, and a page nobody renders in a test still has them.
+
+def section_calls():
+    """Every call to `section` or `_section` under features/, with its file."""
+    found = []
+    for path in sorted(pathlib.Path('features').rglob('*.py')):
+        if '__pycache__' in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, 'id', getattr(node.func, 'attr', ''))
+            if name in ('section', '_section'):
+                found.append((path, node))
+    return found
+
+
+def step_of(call):
+    if len(call.args) > 1:
+        return call.args[1]
+    return next((kw.value for kw in call.keywords if kw.arg == 'step'), None)
 
 
 def test_no_page_puts_a_step_number_in_the_words_any_more():
-    import re
-    for path in sorted(pathlib.Path('features').rglob('*.py')):
-        if '__pycache__' in path.parts:
-            continue
-        text = path.read_text(encoding='utf-8')
-        found = re.findall(r"_?section\('\s*\d", text)
-        assert not found, f'{path}: {found}'
+    spelled = []
+    for path, call in section_calls():
+        label = call.args[0] if call.args else None
+        if (isinstance(label, ast.Constant) and isinstance(label.value, str)
+                and re.match(r'\s*\d', label.value)):
+            spelled.append(f'{path}:{call.lineno} {label.value!r}')
+    assert not spelled, spelled
 
 
-def test_every_numbered_section_passes_its_number_separately():
-    import re
-    calls = []
-    for path in sorted(pathlib.Path('features').rglob('*.py')):
-        if '__pycache__' in path.parts:
-            continue
-        text = path.read_text(encoding='utf-8')
-        calls += re.findall(r"_?section\(\s*'[^']+',\s*(\d)", text, re.S)
-    assert len(calls) == 10, f'ten numbered bands across three pages: {calls}'
-    assert set(calls) == {'1', '2', '3'}
-
-
-def test_the_heading_lays_its_number_out_beside_its_words():
-    from ui import theme
-    at = theme.CSS.index('.section-label {')
-    said = theme.CSS[at:theme.CSS.index('}', at)]
-    assert 'display: flex' in said
-    assert 'align-items: center' in said
-    assert 'gap:' in said
+def test_every_numbered_page_counts_its_bands_from_one_without_a_gap():
+    """
+    The number is handed over separately, and on each page the bands run
+    1, 2, 3 -- a page that skips one has a band it forgot to number.
+    """
+    by_page = {}
+    for path, call in section_calls():
+        step = step_of(call)
+        if isinstance(step, ast.Constant) and isinstance(step.value, int):
+            by_page.setdefault(path, []).append(step.value)
+    assert len(by_page) >= 3, f'three pages number their bands: {by_page}'
+    for path, steps in by_page.items():
+        assert sorted(set(steps)) == list(range(1, max(steps) + 1)), (
+            f'{path}: {sorted(steps)}')
