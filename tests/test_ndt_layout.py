@@ -548,12 +548,22 @@ def test_nonsense_from_the_browser_does_not_raise():
 
 # -- the rail, and one section for everything that did not count -----------
 
-def test_the_rail_says_what_each_step_has_been_told():
+def test_the_rail_says_what_each_step_has_been_told(tmp_path, monkeypatch):
     """
     The rail is built once and the page redraws around it, so the notes are
     their own elements. Written into the heading they would say "none chosen"
     for the rest of the session.
     """
+    # A roster of its own, so the count of rigs does not depend on whatever
+    # sites.json this checkout happens to have, or on there being one.
+    import json
+    from config.settings import settings
+    roster_file = tmp_path / 'sites.json'
+    roster_file.write_text(json.dumps([
+        {'id': 's-1', 'name': 'Deepwater Corcovado', 'account': 'Transocean'},
+        {'id': 's-2', 'name': 'Noble Viking', 'account': 'Noble'}]))
+    monkeypatch.setattr(settings, 'SITES_FILE', roster_file)
+    assert rail.rig_note(Page.of(sites=[])) == '0 of 2'
     # How many of how many, because the number that matters while choosing is
     # how much is left to choose from.
     # A number either way, so an untouched step still says what it is

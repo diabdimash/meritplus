@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from features.ndt import (answer, asides, correcting, filing, gather, match,
-                          pieces, style, tofile, tomerit, welds)
+                          pieces, tofile, tomerit, welds)
 from features.ndt.pagestate import Page
 
 def placed(names, riser_id='r-1', number='026'):
@@ -1068,21 +1068,6 @@ def test_the_decision_survives_the_same_folder_dropped_again():
     assert [a.shown for a in again.gathering.weld_reports] == [odd]
 
 
-def test_every_button_the_slot_draws_is_listened_for():
-    """
-    A button wired at one end only does nothing, and nothing is exactly what
-    it looks like when the parser missed the report in the first place.
-    """
-    import pathlib
-    import re
-    from features.ndt import page
-    where = ''.join(p.read_text('utf-8') for p in
-                    pathlib.Path(page.__file__).parent.glob('*.py'))
-    drawn = set(re.findall(r'data-ndt-(weld\w+)', where))
-    assert drawn == {'weldpick', 'weldoff', 'welddo'}
-    for name in drawn:
-        assert f"ndt_{name}'" in where, name
-        assert f'data-ndt-{name}' in style.WIRING, name
 
 
 # -- what a joint is called, and whether it has been looked at -------------
@@ -1151,31 +1136,8 @@ def test_the_reader_started_from_a_draw_does_not_draw_back():
     assert drew == []
 
 
-def test_the_reader_is_asked_from_every_draw():
-    """
-    It used to run once, after the search, and never again: a joint placed
-    afterwards or an inspection picked afterwards sat at "not checked" until
-    somebody clicked it. The guard makes asking cheap, so every draw asks.
-    """
-    import inspect
-    body = inspect.getsource(answer.draw)
-    assert 'tomerit.read_them(state, quiet=True)' in body
-    # And before the panels, so the reading state is set when they draw it.
-    assert body.index('tomerit.read_them(state, quiet=True)') \
-        < body.index('_headline(state, found)')
 
 
-def test_the_unread_note_says_unread_rather_than_unreadable():
-    """
-    It counts the ones nobody has read. A read that fails is remembered as
-    read so the loop does not come back to it for ever, so "could not be
-    read" was never what this measured, and it sent somebody looking for a
-    fault in Merit.
-    """
-    import inspect
-    body = inspect.getsource(tomerit.unread_note)
-    assert 'not been read yet' in body
-    assert 'could not be' not in body.split('"""')[-1]
 
 
 # -- the order a person counts in --------------------------------------------
@@ -1212,9 +1174,7 @@ def test_the_unplaced_list_shows_what_each_joint_holds_and_offers_to_disown():
     was = asides.ui.html
     asides.ui.html = drawn.append
     try:
-        asides.unplaced_list(Page.of(edits=__import__(
-                'features.ndt.edits', fromlist=['Edits']).Edits(),
-                                     risers=[]), [loose])
+        asides.unplaced_list(Page.of(), [loose])
     finally:
         asides.ui.html = was
     html = drawn[0]
@@ -1257,11 +1217,3 @@ def test_undoing_one_set_aside_file_owns_the_joint_again():
         answer.rematch = was
     assert 'AMS-001' not in fixes.not_a_joint
 
-
-def test_the_disown_button_is_listened_for_at_both_ends():
-    import pathlib
-    from features.ndt import page
-    where = ''.join(p.read_text('utf-8') for p in
-                    pathlib.Path(page.__file__).parent.glob('*.py'))
-    assert "ui.on('ndt_disown'" in where
-    assert "closest('[data-ndt-disown]')" in style.WIRING

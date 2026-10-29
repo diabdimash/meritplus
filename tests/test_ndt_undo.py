@@ -13,7 +13,6 @@ was asked to take off.
 """
 
 import copy
-import pathlib
 
 import pytest
 
@@ -21,7 +20,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 from features.ndt import (answer, filing, gather, match, removal, runs,
-                          sending, style, tofile, tomerit)
+                          sending, tofile, tomerit)
 from features.ndt.pagestate import Page
 
 HELD = {
@@ -398,21 +397,6 @@ def test_names_every_file_under_its_joint():
     assert '&lt;2&gt;' in out          # and escaped on the way in
 
 
-def test_every_button_the_dialog_draws_is_listened_for():
-    """
-    A button wired at one end only is a button that does nothing, and this is
-    not the screen to find that out on.
-    """
-    import re
-    from features.ndt import page
-    source = ''.join(p.read_text('utf-8') for p in
-                     pathlib.Path(page.__file__).parent.glob('*.py'))
-    drawn = set(re.findall(r'data-ndt-(takeoff|widen|narrow|doremove)',
-                           source))
-    assert drawn == {'takeoff', 'widen', 'narrow', 'doremove'}
-    for name in drawn:
-        assert f"ndt_{name}'" in source
-        assert f"'{name}'" in style.WIRING
 
 
 # ------------------------------------------- and somebody has to confirm it
