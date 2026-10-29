@@ -10,8 +10,6 @@ The bands are checked through each page's own `_draw_steps`, against a
 state made of stand-ins, because what is being tested is which question
 each band asks rather than how it draws the answer.
 """
-import inspect
-
 import pytest
 
 from features.cos import page as cos_page
@@ -48,10 +46,18 @@ def test_the_circle_is_grey_until_the_band_has_been_answered():
 
 def test_a_band_hands_back_the_element_its_number_lives_in():
     """So a page can fill the circle in later without redrawing the band."""
-    signature = inspect.signature(controls.section)
-    assert signature.parameters['step'].default is None
-    assert signature.parameters['done'].default is False
-    assert 'return spot' in inspect.getsource(controls.section)
+    from page_tree import drawn
+    held = {}
+    made = drawn(lambda: held.update(
+        numbered=controls.section('Which rig', step=2),
+        plain=controls.section('Notes')))
+    spot = held['numbered']
+    assert spot.content == controls.step_html(2, False), 'grey to begin with'
+    assert spot in made.all(), 'and it is the circle on the page'
+    spot.content = controls.step_html(2, True)
+    assert 'todo' not in made.markup()
+    assert held['plain'] is None, 'no number, nothing to hand back'
+    assert 'Which rig' in made.words() and 'Notes' in made.words()
 
 
 # -- Databook ------------------------------------------------------------

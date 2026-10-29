@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from core import api_client
 from core.api_client import PAGE_CAP, MeritAPIClient, Reading
 
 
@@ -275,13 +274,14 @@ def test_the_real_searches_all_page():
     Every list endpoint, not just the one that was easy. A read is only as
     complete as its least complete part.
     """
-    import inspect
-    src = inspect.getsource(api_client)
-    for method in ('search_assessments', 'inspection_rows', 'search_library',
-                   'search_risers'):
-        body = src[src.index(f'def {method}('):]
-        body = body[:body.index('\n    def ', 10)]
-        assert '_pages(' in body, f'{method} still takes one page'
+    for method, holds in (('search_assessments', 'assessments'),
+                          ('inspection_rows', 'inspections'),
+                          ('search_library', 'libraryDocuments'),
+                          ('search_risers', 'risers')):
+        api = client([rows(0, 3), rows(3, 2)], holds=holds, total=5)
+        got = getattr(api, method)(['s-1'], count=3)
+        assert len(got) == 5, f'{method} still takes one page'
+        assert [one['page'] for one in api.asked] == [1, 2], method
 
 
 def test_a_short_read_outlives_the_call_that_made_it():

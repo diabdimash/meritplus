@@ -14,6 +14,7 @@ import subprocess
 
 import pytest
 
+from page_tree import drawn
 from ui import sitepicker
 
 NODE = shutil.which('node')
@@ -94,7 +95,12 @@ def test_a_page_can_say_rig_and_joints_in_its_own_words():
     assert '0 chosen of 3 rigs' in html
     plain, _ = picker()
     assert 'No site matches that.' in plain._list_html(), 'others unchanged'
-    assert "picker.dataset.spNoun || 'site'" in sitepicker.JS, \
+    made = drawn(p.draw)
+    assert [box.props['data-sp-noun'] for box in
+            made.with_prop('data-sp-picker')] == ['rig']
+    # The count the browser keeps as ticks move reads its word off that
+    # attribute: the contract between this markup and `sitepicker.JS`.
+    assert 'dataset.spNoun' in sitepicker.JS, \
         'the count the browser keeps uses the same word'
 
 
@@ -147,26 +153,81 @@ def test_set_from_the_server_does_not_tell_the_page():
 
 # -- its browser code --------------------------------------------------------
 
-def test_the_browser_code_answers_only_its_own_attributes():
+def everything_a_picker_draws(monkeypatch):
+    """Every way the picker can be drawn, and what it listens for."""
+    listened = {}
+    monkeypatch.setattr(sitepicker.ui, 'on', lambda name, handler, *a, **k:
+                        listened.setdefault(name, []).append(handler))
+    pickers = [sitepicker.Picker(ROSTER, ['r-1', 'r-2', 'r-3'],
+                                 lambda _: None, most=2),
+               sitepicker.Picker(ROSTER, [], lambda _: None,
+                                 add_label='Add rig', compact=True),
+               sitepicker.Picker(ROSTER, ['r-1'], lambda _: None,
+                                 counts={'r-1': 3})]
+    made = drawn(lambda: [one.draw() for one in pickers])
+    return made, pickers, listened
+
+
+def test_the_browser_code_answers_only_its_own_attributes(monkeypatch):
     """
-    A page keeps its own handlers for its own `data-ndt-*` buttons. Two
-    handlers on one document that both answered the same click would tick a
-    site twice.
+    Every attribute the picker draws is one its browser code listens for,
+    and every event that code sends is answered by the picker in Python --
+    the contract between the three ends, read off the script only for the
+    names it uses.
+
+    And only its own: a page keeps its own handlers for its own `data-ndt-*`
+    buttons, and two handlers on one document that both answered the same
+    click would tick a site twice.
     """
+    made, pickers, listened = everything_a_picker_draws(monkeypatch)
+    markup = made.markup() + ''.join(one.chips_html() for one in pickers)
+    worn = set(re.findall(r'data-sp-([a-z]+)', markup))
+    worn |= {key[len('data-sp-'):] for one in made.all()
+             for key in one.props if key.startswith('data-sp-')}
+    assert {'opt', 'unpick', 'shut', 'filter', 'count', 'picker', 'open',
+            'noun'} <= worn
+    heard = set(re.findall(r'\[data-sp-([a-z]+)', sitepicker.JS))
+    heard |= {one.lower() for one in
+              re.findall(r'dataset\.sp([A-Z][a-z]*)', sitepicker.JS)}
+    assert worn <= heard, f'drawn and never listened for: {worn - heard}'
+
+    sent = set(re.findall(r"'(sp_[a-z]+)'", sitepicker.JS))
+    assert sent == {'sp_pick', 'sp_unpick'}
+    assert set(listened) == sent
+    assert all(len(handlers) == len(pickers)
+               for handlers in listened.values()), 'every picker answers'
+
     assert 'data-ndt-' not in sitepicker.JS
     assert 'ndt_rig' not in sitepicker.JS
-    for name in ('data-sp-opt', 'data-sp-unpick', 'data-sp-shut',
-                 'data-sp-filter', 'data-sp-count', 'data-sp-picker',
-                 'data-sp-open'):
-        assert name in sitepicker.JS, name
-    for event in ('sp_pick', 'sp_unpick'):
-        assert f"'{event}'" in sitepicker.JS, event
 
 
-def test_the_stylesheet_is_the_ndt_pickers_names():
-    for cls in ('.ndt-rig ', '.ndt-rig-in', '.ndt-rig-list', '.ndt-rig-opt',
-                '.ndt-tick', '.ndt-rig-foot', '.ndt-rig-empty'):
-        assert cls in sitepicker.CSS, cls
+def test_every_class_the_picker_draws_is_in_its_own_stylesheet(monkeypatch):
+    """
+    The stylesheet is what makes the markup a picker, and a page loading
+    the picker loads only this one for it. Bare, too: pages wrap it in their
+    own `<style>` beside the house blocks.
+
+    The plain picker, as every page but Reports draws it. The compact one
+    and the "+N more" chip are Reports' own, and dressed by
+    features/reports/look.py.
+    """
+    plain = sitepicker.Picker(ROSTER, ['r-1'], lambda _: None,
+                              counts={'r-1': 3})
+    empty = sitepicker.Picker(ROSTER, [], lambda _: None)
+    monkeypatch.setattr(sitepicker.ui, 'on', lambda *a, **k: None)
+    pickers = [plain, empty]
+    made = drawn(lambda: [one.draw() for one in pickers])
+    markup = made.markup() + ''.join(one.chips_html() for one in pickers)
+    worn = set()
+    for group in re.findall(r'class="([^"]+)"', markup):
+        worn.update(group.split())
+    for one in made.all():
+        worn.update(one.classes)
+    ours = {name for name in worn if name.startswith('ndt-')}
+    assert {'ndt-rigs', 'ndt-rig-list', 'ndt-rig-opt', 'ndt-tick'} <= ours
+    unstyled = sorted(name for name in ours if not re.search(
+        rf'\.{re.escape(name)}(?![\w-])', sitepicker.CSS))
+    assert not unstyled, unstyled
     assert '<style' not in sitepicker.CSS
 
 
@@ -182,22 +243,17 @@ def test_the_browser_code_parses(tmp_path):
 
 # -- one picker, not two ------------------------------------------------------
 
-def test_the_list_shuts_on_a_click_outside_it_and_on_done():
-    """
-    The NDT page used to carry its own copy of this picker, and the copy had
-    no outside-click close: the same-looking control stayed open on one page
-    and closed by itself on the others. It draws this one now.
-    """
-    assert 'A click outside the picker shuts its list.' in sitepicker.JS
-    assert '!p.contains(t)' in sitepicker.JS
-    assert 'data-sp-shut' in sitepicker.JS
-
-
 def test_no_page_keeps_a_copy_of_the_picker():
     """
     The markup, the stylesheet and the handlers live here and only here. A
     page may still dress the picker for where it sits (`.rp-runbar .ndt-rig`)
     but not define it again.
+
+    The NDT page used to carry its own copy, and the copy had no
+    outside-click close: the same-looking control stayed open on one page
+    and closed by itself on the others. A rule over the whole of features/,
+    like the import rules in test_architecture.py, rather than a reading of
+    any one function: it holds however the picker itself is written.
     """
     import pathlib
     root = pathlib.Path(sitepicker.__file__).resolve().parent.parent

@@ -339,28 +339,30 @@ def test_notes_survive_the_translation():
 
 # --- guarding the known gap -----------------------------------------------
 
-def test_sub_component_gap_is_still_recorded():
+def test_a_sub_component_keeps_the_detailed_condition_fields():
     """
-    features/disposition/hmh.py reads sub-component fields the model drops, so
-    migrating the report onto SubComponent would silently lose workbook columns.
-    See domain/GAPS.md.
+    features/disposition/hmh.py reads sub-component fields the model once
+    dropped, so moving the report onto SubComponent would have lost workbook
+    columns. domain/GAPS.md says `recorded` now keeps every key Merit sent
+    bar the four it names; this is that promise, checked on a part.
 
-    This fails when SubComponent grows those fields -- at which point delete it
-    and update GAPS.md, because the migration has become safe.
+    (It was a check that the class's source did not mention the fields --
+    which went on passing after `recorded` had closed the gap.)
     """
-    import inspect as pyinspect
     from domain.model import SubComponent
 
-    source = pyinspect.getsource(SubComponent)
-    still_missing = [
-        f for f in ('preRepair', 'preRepairSurfaceFinish',
-                    'postRepairSurfaceFinish', 'liftingToolProfile')
-        if f"'{f}'" not in source
-    ]
-    assert still_missing, (
-        "SubComponent now carries the detailed-condition fields; the report "
-        "migration is unblocked. Update domain/GAPS.md and remove this test."
-    )
+    sent = {'name': 'Choke Line', 'notes': 'n', 'attachments': [],
+            'condition': {'id': '2'},
+            'preRepair': {'wall': {'id': '3'}},
+            'preRepairSurfaceFinish': {'pitting': {'A': {'id': '2'}}},
+            'postRepairSurfaceFinish': {'pitting': {'A': {'id': '1'}}},
+            'liftingToolProfile': {'id': '1'}}
+    part = SubComponent.from_merit('Box-End', 'chokeLine', sent)
+    for key in ('preRepair', 'preRepairSurfaceFinish',
+                'postRepairSurfaceFinish', 'liftingToolProfile'):
+        assert part.recorded[key] == sent[key], key
+    for named in ('name', 'notes', 'attachments', 'condition'):
+        assert named not in part.recorded, named
 
 
 def test_gaps_are_written_down():

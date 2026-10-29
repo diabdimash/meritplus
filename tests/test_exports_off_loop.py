@@ -8,7 +8,6 @@ coroutine so NiceGUI awaits it in the page's slot and the download still
 reaches the browser that asked.
 """
 import asyncio
-import inspect
 import threading
 from datetime import datetime
 from types import SimpleNamespace
@@ -68,16 +67,78 @@ def test_the_analytics_workbook_is_built_in_a_worker(monkeypatch, tmp_path):
     assert state['note'].text.startswith('Exported')
 
 
-def test_the_ndt_and_bolt_workbooks_are_built_in_a_worker():
-    from features.bolts import assets
+def _on_which_thread(coroutine):
+    """Run a handler as NiceGUI would, and say which thread was the loop."""
+    async def run():
+        await coroutine
+        return threading.current_thread()
+    return asyncio.run(run())
+
+
+def test_the_ndt_workbook_is_written_in_a_worker(monkeypatch):
     from features.ndt import page as ndt
-    for fn, call in ((ndt._to_excel, 'sheet.write'),
-                     (ndt._from_excel, 'sheet.read'),
-                     (assets._download, 'sheet.write')):
-        assert inspect.iscoroutinefunction(fn), fn.__name__
-        body = inspect.getsource(fn)
-        assert 'asyncio.to_thread(' in body, fn.__name__
-        assert call in body.split('asyncio.to_thread(', 1)[1][:80], fn.__name__
+    built, handed = [], []
+
+    def write(rows, **_k):
+        built.append(threading.current_thread())
+        return b'xlsx'
+
+    monkeypatch.setattr(ndt.sheet, 'write', write)
+    monkeypatch.setattr(ndt, '_shown', lambda state: [])
+    monkeypatch.setattr(ndt, '_say', lambda *a, **k: None)
+    monkeypatch.setattr(ndt, 'ui', SimpleNamespace(
+        download=lambda blob, name: handed.append(threading.current_thread())))
+    loop = _on_which_thread(ndt._to_excel({}))
+    assert built and built[0] is not loop
+    assert handed == [loop], 'and handed to the browser from the loop'
+
+
+def test_the_ndt_workbook_is_read_in_a_worker(monkeypatch):
+    import base64
+    from features.ndt import page as ndt
+    opened, said = [], []
+
+    def read(blob):
+        opened.append((blob, threading.current_thread()))
+        return SimpleNamespace(ok=False, trouble='No Path column.')
+
+    monkeypatch.setattr(ndt.sheet, 'read', read)
+    monkeypatch.setattr(ndt, '_say', lambda state, words, **k: said.append(
+        (words, threading.current_thread())))
+    sent = {'name': 'x.xlsx',
+            'data': 'base64,' + base64.b64encode(b'PK-bytes').decode()}
+    loop = _on_which_thread(ndt._from_excel({}, sent))
+    assert opened and opened[0][0] == b'PK-bytes'
+    assert opened[0][1] is not loop
+    assert said == [('No Path column.', loop)]
+
+
+def test_the_bolt_assets_workbook_is_built_in_a_worker(monkeypatch):
+    from features.bolts import assets
+    built, handed = [], []
+
+    def write(rows, names):
+        built.append((list(rows), threading.current_thread()))
+        return b'xlsx'
+
+    monkeypatch.setattr(assets.sheet, 'write', write)
+    monkeypatch.setattr(assets.sites, 'options', lambda: {'s': 'Rig'})
+    monkeypatch.setattr(assets, '_draw_sheet_box', lambda state: None)
+    monkeypatch.setattr(assets, 'ui', SimpleNamespace(
+        download=lambda blob, name: handed.append(
+            (name, threading.current_thread()))))
+    state = {'assets': dict(assets.fresh(), rows=[{'id': 'a1'}])}
+    loop = _on_which_thread(assets._download(state, filled=True))
+    assert built == [([{'id': 'a1'}], built[0][1])] and built[0][1] is not loop
+    assert handed and handed[0][1] is loop
+    assert handed[0][0].startswith('bolt-insert-assets-')
+    assert state['assets']['took_sheet'] is True
+
+    built.clear()
+    handed.clear()
+    _on_which_thread(assets._download(state, filled=False))
+    assert built[0][0] == [], 'a blank sheet carries no rows'
+    assert handed[0][0] == 'bolt-insert-assets-template.xlsx'
 
 
 def test_the_bolt_inspections_workbook_is_built_in_a_worker(monkeypatch):
@@ -107,16 +168,45 @@ def test_the_bolt_inspections_workbook_is_built_in_a_worker(monkeypatch):
     assert handed and handed[0][0][:2] == b'PK' and handed[0][1] is loop
 
 
-def test_the_bolt_search_reading_is_taken_in_the_worker():
+def test_the_bolt_search_reading_is_taken_in_the_worker(monkeypatch):
     """
     The client's last reading is per thread. Asked on the loop after the
     worker had searched, it was the loop's -- whatever the client did last
     anywhere -- rather than this search's.
     """
     from features.bolts import page
-    body = inspect.getsource(page._find)
-    worker = body.split('asyncio.to_thread(', 1)[1][:160]
-    assert 'search_bolt_inspections' in worker and 'last_reading' in worker
+    asked = {}
+
+    class Api:
+        def __init__(self, _auth):
+            pass
+
+        def search_bolt_inspections(self, sites):
+            asked['search'] = threading.current_thread()
+            return []
+
+        @property
+        def last_reading(self):
+            asked['reading'] = threading.current_thread()
+            return SimpleNamespace(complete=True, trouble='')
+
+    monkeypatch.setattr(page, 'MeritAPIClient', Api)
+    monkeypatch.setattr(page.session, 'get_auth', lambda: None)
+    for drawer in ('_draw_find', '_draw_right', '_draw_reset', '_draw_facets',
+                   '_draw_date_note'):
+        monkeypatch.setattr(page, drawer, lambda state: None)
+    state = page._fresh()
+    state['sites'] = ['s-1']
+
+    async def run():
+        page._find(state)
+        await asyncio.gather(*(asyncio.all_tasks() - {asyncio.current_task()}))
+        return threading.current_thread()
+
+    loop = asyncio.run(run())
+    assert asked['search'] is not loop
+    assert asked['reading'] is asked['search'], 'read on the searching thread'
+    assert state['found'] and state['whole']
 
 
 def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):

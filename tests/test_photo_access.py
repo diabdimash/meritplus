@@ -84,12 +84,26 @@ def test_a_photograph_is_served_only_to_the_session_that_fetched_it(monkeypatch)
     assert answered.body == b'photograph bytes'
 
 
-def test_the_route_is_registered_as_a_coroutine():
+def test_the_route_is_registered_as_a_coroutine(monkeypatch):
     """On the loop, where the request's session is to hand."""
     import inspect
-    source = inspect.getsource(photos.photo_route)
-    assert 'async def _serve' in source
-    assert '_serve_photo(token)' in source
+    routes = {}
+
+    def get(path):
+        def keep(fn):
+            routes[path] = fn
+            return fn
+        return keep
+
+    monkeypatch.setattr(photos.photo_route, 'done', False, raising=False)
+    monkeypatch.setattr(photos.nicegui_app, 'get', get)
+    monkeypatch.setattr(photos, '_serve_photo', lambda tok: ('served', tok))
+    photos.photo_route()
+    serve = routes['/riser-photo/{token}']
+    assert inspect.iscoroutinefunction(serve)
+    assert asyncio.run(serve('t-1')) == ('served', 't-1')
+    photos.photo_route()
+    assert len(routes) == 1, 'and only once'
 
 
 # -- the cache ------------------------------------------------------------
