@@ -291,9 +291,11 @@ def _read(state: Dict):
     async def go():
         try:
             api = MeritAPIClient(session.get_auth())
-            rows = await asyncio.to_thread(
-                lambda: api.search_bolt_assets(asked_for))
-            reading = api.last_reading
+            # The reading taken on the thread that searched, beside its rows:
+            # that thread's last reading is this search's whatever else the
+            # client is doing.
+            rows, reading = await asyncio.to_thread(
+                lambda: (api.search_bolt_assets(asked_for), api.last_reading))
             if a['sites'] != asked_for:
                 logger.info('Bolt asset read dropped: the sites changed '
                             'while it was running.')
@@ -333,11 +335,16 @@ def _read(state: Dict):
     asyncio.create_task(go())
 
 
-def _download(state: Dict, filled: bool):
+async def _download(state: Dict, filled: bool):
     a = state['assets']
     names = sites.options()
     rows = a['rows'] if filled else []
-    blob = sheet.write(rows, names)
+    # Built in a worker. Twelve hundred assets is a workbook openpyxl takes a
+    # noticeable while over, and on the event loop that while is every other
+    # browser on the server standing still. The handler is a coroutine so
+    # NiceGUI keeps it in the page's slot, and the download goes to the right
+    # browser after the wait.
+    blob = await asyncio.to_thread(sheet.write, rows, names)
     stamp = datetime.now().strftime('%Y%m%d-%H%M')
     ui.download(blob, f'bolt-insert-assets-{stamp}.xlsx' if filled
                 else 'bolt-insert-assets-template.xlsx')

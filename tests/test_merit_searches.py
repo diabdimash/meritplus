@@ -53,7 +53,7 @@ def test_the_total_is_kept_even_when_a_page_is_shorter():
     """129 assessments, three in the page. The dashboard wants the 129."""
     api, _ = client(load('search_assessments'))
     api.search_assessments(['site-1'])
-    assert api._last_total == 129
+    assert api.last_total == 129
 
 
 def test_it_asks_the_right_endpoint_for_the_right_site():
