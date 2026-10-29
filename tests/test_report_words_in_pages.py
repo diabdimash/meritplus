@@ -8,6 +8,7 @@ it stopped the list of reports drawing for everybody. And the headers of a
 report must be its own: twenty-odd titles are shared between records, and
 two columns under one title were one value written twice.
 """
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -21,7 +22,7 @@ from domain.model import Inspection, Riser
 from domain.recorded import as_number
 from domain.report_fields import FIELDS
 from domain.reporting import Narrow, Report
-from features.reports import page, saved
+from features.reports import page, saved, wording
 
 AWKWARD = ['Rigs \\N and more', 'Ends in a backslash \\', 'Quote " here',
            "Apostrophe ' here", 'Brace {x} and \\x41']
@@ -47,25 +48,16 @@ def test_the_list_draws_a_report_whatever_it_is_called(name):
     state = {'chosen': None, 'view': 'edit'}
     made = drawn(lambda: page._library_item(state, report))
     assert f'Actions for {name}' in labels(made), 'the name exactly'
-    assert any(e.props.get('title') == reporting_sentence(report)
+    assert any(e.props.get('title') == wording.sentence(report)
                for e in made)
 
 
-def reporting_sentence(report):
-    from features.reports import wording
-    return wording.sentence(report)
-
-
 @pytest.mark.parametrize('name', AWKWARD)
-def test_a_template_copy_button_says_its_name_exactly(name):
+def test_a_template_copy_button_says_its_name_exactly(name, monkeypatch):
     report = Report(name, 'risers', ('risers.joint_number',))
     state = {'chosen': None, 'view': 'edit'}
-    original = saved.is_built_in
-    saved.is_built_in = lambda _: True
-    try:
-        made = drawn(lambda: page._library_item(state, report))
-    finally:
-        saved.is_built_in = original
+    monkeypatch.setattr(saved, 'is_built_in', lambda _: True)
+    made = drawn(lambda: page._library_item(state, report))
     assert f'Copy {name} to make it yours' in labels(made)
 
 
@@ -96,7 +88,6 @@ def test_two_records_with_one_field_title_keep_their_own_values():
     assessment = Assessment.from_merit({
         'id': 'a1', 'riserId': 'r1', 'assessedDate': 1780000000,
         'status': {'id': 3, 'name': 'CONFIRMED'}})
-    from dataclasses import replace
     assessment = replace(assessment, inspection_type='MAJOR')
     inspection = Inspection(id='i1', riser=riser, type='annual',
                             date=datetime(2026, 5, 1))
