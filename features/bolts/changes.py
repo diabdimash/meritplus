@@ -17,6 +17,7 @@ run on the first asset, which is exactly where somebody wants to find out.
 from dataclasses import dataclass, field as dfield
 from typing import Any, Dict, List, Optional, Sequence, Set
 
+from domain.bolts import BoltInsert
 from features.bolts import fields
 from features.bolts.sheet import Row
 
@@ -106,10 +107,22 @@ def index(assets: Sequence[Dict]) -> Dict[str, List[Dict]]:
     """
     by: Dict[str, List[Dict]] = {}
     for row in assets:
-        key = normalise(row.get('serialNumber'))
+        key = normalise(_asset(row).serial_number)
         if key:
             by.setdefault(key, []).append(row)
     return by
+
+
+def _asset(row: Dict) -> BoltInsert:
+    """
+    A search row as the domain reads it, or an empty asset where it is not one.
+
+    The rows themselves are kept and passed on, because the save is built
+    from the record and not from this; what is read off them here -- the
+    serial, the id, the site -- is read the way domain.bolts reads it, so the
+    spelling Merit used on this endpoint is not this module's to know.
+    """
+    return BoltInsert.from_merit(row) or BoltInsert(id='')
 
 
 def why_doubtful(serial: str, found: Sequence[Dict]) -> str:
@@ -125,8 +138,7 @@ def why_doubtful(serial: str, found: Sequence[Dict]) -> str:
     n = len(found)
     where = []
     for row in found:
-        rig = row.get('rig') if isinstance(row.get('rig'), dict) else {}
-        name = str(rig.get('name') or 'an unnamed site')
+        name = _asset(row).rig or 'an unnamed site'
         if name not in where:
             where.append(name)
     if len(where) == 1:
@@ -150,12 +162,11 @@ def match(rows: Sequence[Row], assets: Sequence[Dict]) -> Plan:
             plan.ambiguous.append(
                 Doubtful(row, why_doubtful(row.serial, found)))
             continue
-        one = found[0]
-        rig = one.get('rig') if isinstance(one.get('rig'), dict) else {}
+        one = _asset(found[0])
         plan.matched.append(Planned(
-            serial=str(one.get('serialNumber') or row.serial),
-            asset_id=str(one.get('id') or ''),
-            site=str(rig.get('name') or ''),
+            serial=one.serial_number or row.serial,
+            asset_id=one.id,
+            site=one.rig,
             line=row.line, asked=dict(row.values)))
     return plan
 
