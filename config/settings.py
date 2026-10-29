@@ -99,8 +99,18 @@ class Settings:
     TEMPLATE_FILE = BASE_DIR /"templates/CVD Riser Joint Disposition Auto Version DA.xlsx"
     HMH_TEMPLATE_FILE = BASE_DIR / 'templates' / 'HMHtemplate.xlsx'
 
-    COS_TEMPLATES_DIR = BASE_DIR / 'cos_templates'
-    COS_OUTPUTS_DIR = OUTPUTS_DIR / 'cos_exports'
+    # Derived when asked rather than fixed at import, so they follow BASE_DIR
+    # and OUTPUTS_DIR wherever those are pointed -- a test's tmp_path among
+    # them -- instead of each caller spelling the folder out again.
+    @property
+    def COS_TEMPLATES_DIR(self) -> Path:
+        """The certificate templates that ship with the application."""
+        return self.BASE_DIR / 'cos_templates'
+
+    @property
+    def COS_OUTPUTS_DIR(self) -> Path:
+        """Generated certificates, filled sheets and their zips."""
+        return self.OUTPUTS_DIR / 'cos_exports'
 
     # Job Settings
     MAX_CONCURRENT_JOBS = 3
@@ -139,17 +149,9 @@ class Settings:
     # and twice the fourteen-day life of the session cookie that reaches this.
     USER_STORAGE_RETENTION_HOURS = _env_hours('USER_STORAGE_RETENTION_HOURS',
                                               30 * 24)
-    POLL_INTERVAL = 1.0  # seconds
-    
-    # Disposition Module Defaults
-    DEFAULT_CONDITION_FILTER = 4
-    DEFAULT_RISER_CONDITION_FILTER = 4
-    DEFAULT_TARGET_YEAR = 2025
-    
+
     # Image Settings
     IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif'}
-    IMAGE_DISPLAY_WIDTH = 100
-    IMAGE_DISPLAY_HEIGHT = 100
 
     # Megabytes of inspection photographs held in memory to serve to the
     # browser (ui/photos.py). A full photograph is about six megabytes, so a

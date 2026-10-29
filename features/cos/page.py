@@ -1045,7 +1045,7 @@ def _change_template(state: dict, body: dict, action, name: str):
 def _download_one_template(state: dict, name: str):
     """A copy of a template, to edit and bring back."""
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
+        folder = settings.COS_OUTPUTS_DIR
         out = files.reserve_unique_path(folder, name)
         templates.copy_out(name, out)
         ui.download.file(out, name)
@@ -1063,7 +1063,7 @@ def _download_template(state: dict):
     sensible that day, and this reads by letter.
     """
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
+        folder = settings.COS_OUTPUTS_DIR
         folder.mkdir(parents=True, exist_ok=True)
         out = files.reserve_unique_path(folder, 'Joint_list_template.xlsx')
         sheet.write_new([sheet.blank_row() for _ in range(20)], out)
@@ -1078,7 +1078,7 @@ def _download_sheet(state: dict):
     if not state['rows']:
         return
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
+        folder = settings.COS_OUTPUTS_DIR
         folder.mkdir(parents=True, exist_ok=True)
         loaded = state.get('sheet')
         if loaded:
@@ -2123,7 +2123,7 @@ def _download_all(documents: List[Path], job):
         _download_one(live[0])
         return
 
-    folder = settings.OUTPUTS_DIR / 'cos_exports'
+    folder = settings.COS_OUTPUTS_DIR
     archive = None
     try:
         folder.mkdir(parents=True, exist_ok=True)
