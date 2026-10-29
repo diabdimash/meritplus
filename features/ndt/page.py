@@ -30,6 +30,7 @@ NiceGUI. This module draws the answer and takes the instructions.
 
 import asyncio
 from collections import Counter
+from collections.abc import MutableMapping
 import json
 import time
 from datetime import datetime
@@ -37,6 +38,7 @@ from types import SimpleNamespace
 from typing import Dict, List
 
 from nicegui import ui
+from nicegui.element import Element
 
 from core import session, sites
 from core.api_client import MeritAPIClient
@@ -64,9 +66,9 @@ def create_ndt_page():
     # rebuilt from scratch, and eight hundred filenames and an afternoon of
     # corrections are not something to lose to one dropped connection.
     mine = session.current()
-    state = mine.notes.get('ndt')
-    if state is None:
-        state = mine.notes['ndt'] = {
+    kept = mine.notes.get('ndt')
+    if kept is None:
+        kept = mine.notes['ndt'] = {
             'filenames': [],  # every path dropped in, in the order it arrived
             'sites': [],      # every rig chosen
             'risers': [],     # their joints, from Merit
@@ -84,6 +86,10 @@ def create_ndt_page():
             'hide_done': False,
             'owner': mine.id,
         }
+    # The session keeps the work; this page keeps its own elements. See
+    # `_OnePage`: everything set below that is a piece of this page lands on
+    # it, and the rest goes through to the session's dict.
+    state = _OnePage(kept)
     # Never carried across: these are rebuilt from the filenames every draw,
     # and holding them would keep a page's worth of objects alive for nothing.
     # A session saved before rigs could be chosen in the plural has no
@@ -126,6 +132,76 @@ def create_ndt_page():
 
     # Whatever was read before the reload is still here; put it back on screen.
     _rematch(state) if state['filenames'] else _draw(state)
+
+
+class _OnePage(MutableMapping):
+    """
+    One page's view of the session's NDT work: the work passes through to
+    the session, the page's own pieces stay with the page.
+
+    The work is held on the session so a reconnect finds it -- but the dict
+    it was held in also held the page: the rail, the answer column, dialogs,
+    every label a redraw writes to. NiceGUI 2.22 does not clear a deleted
+    element's children, so each of those kept its whole subtree alive, and
+    the session keeps notes for up to twelve hours. Every reload left
+    another page's worth of elements behind it.
+
+    So a value that is an element is kept here, on this page, and dies with
+    it; so is anything worked out from the filenames on every draw. The rest
+    -- filenames, sites, corrections, what Merit said -- is written straight
+    through to the session's dict, which is what the next page is built
+    from. The page's code reads and writes one mapping as it always did.
+    """
+
+    #: Worked out again on every draw, so never worth keeping between pages.
+    #: They hold the parsed campaign -- objects per file -- and kept in the
+    #: session they outlived the page that made them.
+    PAGE_ONLY = frozenset({'gathering', 'survey', 'shape', 'tree', 'matches',
+                           'asides', 'shown', '_suggest', '_suggest_at'})
+
+    def __init__(self, kept: dict):
+        self.kept = kept
+        self.here: dict = {}
+        # A session saved before this held its pages in the same dict. Those
+        # are let go now, rather than carried for the rest of its twelve
+        # hours.
+        for key in [k for k, v in kept.items()
+                    if k in self.PAGE_ONLY or _of_a_page(v)]:
+            del kept[key]
+
+    def __getitem__(self, key):
+        if key in self.here:
+            return self.here[key]
+        return self.kept[key]
+
+    def __setitem__(self, key, value):
+        if key in self.here or key in self.PAGE_ONLY or _of_a_page(value):
+            self.here[key] = value
+            self.kept.pop(key, None)
+        else:
+            self.kept[key] = value
+
+    def __delitem__(self, key):
+        found = self.here.pop(key, _MISSING) is not _MISSING
+        found = (self.kept.pop(key, _MISSING) is not _MISSING) or found
+        if not found:
+            raise KeyError(key)
+
+    def __iter__(self):
+        yield from self.here
+        yield from (key for key in self.kept if key not in self.here)
+
+    def __len__(self):
+        return len(self.here) + sum(1 for key in self.kept
+                                    if key not in self.here)
+
+
+_MISSING = object()
+
+
+def _of_a_page(value) -> bool:
+    """Whether a value is a piece of one page rather than of the work."""
+    return isinstance(value, Element)
 
 
 def _card(state: dict, step: str, name: str, key: str, done: bool = False):

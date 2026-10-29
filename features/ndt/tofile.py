@@ -406,15 +406,49 @@ async def read_some(state: dict, ids: List[str]) -> str:
     forget_suggestions(state)
     short = 0
     for ident, body in zip(wanted, got):
+        # Taken out and put back, so the newest read is last in the dict and
+        # the oldest is what `_let_go` reaches first.
+        before = held.pop(ident, None)
         if body:
             held[ident] = body
         else:
             short += 1
             # Remembered as read-and-unreadable, so the loop does not come
             # back to it for ever.
-            held[ident] = held.get(ident) or {}
+            held[ident] = before or {}
+    _let_go(state, held, keep=wanted)
     return (f'{short} inspection{"" if short == 1 else "s"} could not be read.'
             if short else '')
+
+
+#: Inspections kept beyond the ones this campaign is headed for. Each is a
+#: whole getInspection body -- every reading and attachment record of every
+#: component -- held in the session for as long as it lives, and nothing
+#: let any go: change rigs a few times in an afternoon and every inspection
+#: of every rig looked at was still there.
+KEEP_OTHERS = 16
+
+
+def _let_go(state: dict, held: dict, keep=()) -> None:
+    """
+    Forget the bodies nothing on screen is headed for, oldest first, past a
+    few.
+
+    What a joint here is headed for is never let go: the reading loop would
+    only read it again, and the row it belongs to would sit at "not checked"
+    meanwhile. Nor is what was just read, which somebody may be about to
+    look inside. Everything else is a cache of a rig somebody has moved on
+    from, and a few of those are kept in case they move back.
+    """
+    try:
+        needed = set(headed_for(state)) | set(keep)
+    except Exception as exc:                                  # noqa: BLE001
+        # Tidying a cache must never be the reason a read fails.
+        logger.warning(f'Could not tidy the inspections read: {exc}')
+        return
+    others = [ident for ident in held if ident not in needed]
+    for ident in others[:max(0, len(others) - KEEP_OTHERS)]:
+        held.pop(ident, None)
 
 
 def _reader(api, ident: str):
