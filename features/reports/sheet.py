@@ -30,6 +30,9 @@ from typing import Any, Dict, List, Optional, Sequence
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.merge import MergedCellRange
+
+from core import cells
 
 HEADER_FILL = PatternFill('solid', fgColor='4A4A8A')
 HEADER_FONT = Font(color='FFFFFF', bold=True, size=10)
@@ -55,6 +58,10 @@ LIMIT = 31
 #: reads as nothing recorded, which is what it is, and sorts together.
 EMPTY = ''
 
+#: The sheet, and the summary line, for rows with no rig. The page's
+#: preview names its tab the same, so the two can be compared.
+NO_RIG = 'Unknown rig'
+
 
 def tab_name(wanted: str, taken: Sequence[str] = ()) -> str:
     """
@@ -64,15 +71,21 @@ def tab_name(wanted: str, taken: Sequence[str] = ()) -> str:
     truncate to the same thing, and openpyxl answers that by quietly
     renaming the second, so a sheet somebody went looking for is not where
     they looked. Numbered here instead, where it can at least be seen.
+
+    Compared whatever their capitals, as Excel compares them: a rig called
+    "summary" beside the Summary sheet is the same name to it, and openpyxl
+    made it "summary1".
     """
-    clean = BANNED.sub('-', str(wanted or 'Sheet')).strip() or 'Sheet'
+    clean = BANNED.sub('-', cells.safe(str(wanted or 'Sheet'))).strip() \
+        or 'Sheet'
     clean = clean[:LIMIT]
-    if clean not in taken:
+    used = {str(one).casefold() for one in taken}
+    if clean.casefold() not in used:
         return clean
     for number in range(2, 100):
         suffix = f' ({number})'
         shorter = f'{clean[:LIMIT - len(suffix)]}{suffix}'
-        if shorter not in taken:
+        if shorter.casefold() not in used:
             return shorter
     return clean[:LIMIT]
 
@@ -88,9 +101,18 @@ def _said(value: Any) -> Any:
     return str(value)
 
 
+def _put(page, row: int, column: int, value: Any):
+    """
+    One cell, written through core.cells: a note from Merit can hold a
+    character the file format refuses, or begin with "=" and be taken for
+    a formula by whoever opens the workbook.
+    """
+    return cells.write(page.cell(row=row, column=column), value)
+
+
 def _dress_head(page, titles: Sequence[str], row: int) -> None:
     for column, title in enumerate(titles, start=1):
-        cell = page.cell(row=row, column=column, value=title)
+        cell = _put(page, row, column, title)
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = Alignment(vertical='center', wrap_text=True)
@@ -161,22 +183,42 @@ def _merge_blocks(page, titles: Sequence[str], rows: Sequence[Dict],
     if not repeated or len(rows) < 2:
         return
     lead = repeated[0]
+    columns = [list(titles).index(title) + 1 for title in repeated
+               if title in titles]
     for start, last in _blocks(rows, lead):
-        for title in repeated:
-            if title not in titles:
-                continue
-            column = list(titles).index(title) + 1
-            page.merge_cells(start_row=first_row + start, start_column=column,
-                             end_row=first_row + last, end_column=column)
+        for column in columns:
+            _merge(page, first_row + start, first_row + last, column)
             page.cell(row=first_row + start, column=column).alignment = \
                 Alignment(vertical='center', wrap_text=True)
 
 
+def _merge(page, top: int, bottom: int, column: int) -> None:
+    """
+    One column of one block merged, added to the sheet directly.
+
+    openpyxl's merge_cells first checks the new range against every merge
+    the sheet already has -- a scan each time, so the sheet's merges cost
+    the square of their number, and twenty thousand rows of joints split by
+    line took a minute and a half to write. These are each one column of
+    one block and cannot overlap, so the check could only ever pass. The
+    rest is merge_cells's own second step: every cell under the first made
+    a MergedCell, the borders carried across.
+    """
+    letter = get_column_letter(column)
+    merged = MergedCellRange(page, f'{letter}{top}:{letter}{bottom}')
+    page.merged_cells.ranges.add(merged)
+    page._clean_merge_range(merged)
+
+
 def _flag_repeats(page, titles: Sequence[str], rows: Sequence[Dict],
-                  first_row: int, on: str) -> List[str]:
+                  first_row: int, on: str, within: str = '') -> List[str]:
     """
     Tint the identifying cell wherever its value appears in more than one
     block, and return those values for the summary.
+
+    `within` names a column the value is only unique inside -- the rig, on
+    the All Rigs sheet, because joint 12 on one rig and joint 12 on another
+    are two joints, and tinting both said each had been assessed twice.
     """
     if on not in titles:
         return []
@@ -186,32 +228,39 @@ def _flag_repeats(page, titles: Sequence[str], rows: Sequence[Dict],
     starts |= {i for i in range(len(rows))
                if not any(a <= i <= b for a, b in blocks)}
 
+    def key(index):
+        value = rows[index].get(on)
+        if value in (None, ''):
+            return None
+        return (rows[index].get(within), value) if within else value
+
     counted: Dict[Any, int] = {}
     for index in sorted(starts):
-        value = rows[index].get(on)
-        if value not in (None, ''):
-            counted[value] = counted.get(value, 0) + 1
+        found = key(index)
+        if found is not None:
+            counted[found] = counted.get(found, 0) + 1
 
-    twice = {value for value, many in counted.items() if many > 1}
+    twice = {found for found, many in counted.items() if many > 1}
     for index in sorted(starts):
-        if rows[index].get(on) in twice:
+        if key(index) in twice:
             page.cell(row=first_row + index, column=column).fill = FLAG_FILL
-    return sorted(str(one) for one in twice)
+    return sorted(str(found[1] if within else found) for found in twice)
 
 
 def _write(page, titles: Sequence[str], rows: Sequence[Dict], heading: str,
-           repeated: Sequence[str] = (), flag_on: str = '') -> List[str]:
-    page.cell(row=1, column=1, value=heading).font = TITLE_FONT
+           repeated: Sequence[str] = (), flag_on: str = '',
+           within: str = '') -> List[str]:
+    _put(page, 1, 1, heading).font = TITLE_FONT
     _dress_head(page, titles, 3)
     for offset, row in enumerate(rows):
         for column, title in enumerate(titles, start=1):
-            cell = page.cell(row=4 + offset, column=column,
-                             value=_said(row.get(title)))
+            cell = _put(page, 4 + offset, column, _said(row.get(title)))
             if isinstance(cell.value, (datetime, date)):
                 cell.number_format = DATE_FORMAT
     _widths(page, titles, rows)
     _merge_blocks(page, titles, rows, 4, repeated)
-    return _flag_repeats(page, titles, rows, 4, flag_on) if flag_on else []
+    return _flag_repeats(page, titles, rows, 4, flag_on, within) \
+        if flag_on else []
 
 
 def write(name: str, titles: Sequence[str], rows: Sequence[Dict],
@@ -238,14 +287,15 @@ def write(name: str, titles: Sequence[str], rows: Sequence[Dict],
     flagged: Dict[str, List[str]] = {}
     if several:
         for rig, theirs in by_rig.items():
-            tab = tab_name(rig or 'Unknown rig', taken)
+            tab = tab_name(rig or NO_RIG, taken)
             taken.append(tab)
             flagged[rig] = _write(book.create_sheet(tab), titles, theirs,
-                                  f'{name} - {rig}', repeated, flag_on)
+                                  f'{name} - {rig or NO_RIG}', repeated,
+                                  flag_on)
         combined = tab_name('All Rigs', taken)
         taken.append(combined)
         _write(book.create_sheet(combined), titles, list(rows),
-               f'{name} - all rigs', repeated, flag_on)
+               f'{name} - all rigs', repeated, flag_on, within=rig_column)
     else:
         only = next(iter(by_rig), '')
         tab = tab_name(only or name, taken)
@@ -269,28 +319,26 @@ def _summarise(page, name: str, titles: Sequence[str],
     A workbook that opens on a wall of rows says nothing about where it
     came from, and one sent on to somebody else says even less.
     """
-    page.cell(row=1, column=1, value=name).font = TITLE_FONT
-    page.cell(row=2, column=1,
-              value=f'Generated {datetime.now():%d %b %Y at %H:%M}') \
+    _put(page, 1, 1, name).font = TITLE_FONT
+    _put(page, 2, 1, f'Generated {datetime.now():%d %b %Y at %H:%M}') \
         .font = QUIET_FONT
 
     _dress_head(page, ['Rig', 'Rows'] + ([f'{flag_on} more than once']
                                          if flag_on else []), 4)
     at = 5
     for rig, theirs in sorted(by_rig.items()):
-        page.cell(row=at, column=1, value=rig or 'Unknown rig')
-        page.cell(row=at, column=2, value=len(theirs))
+        _put(page, at, 1, rig or NO_RIG)
+        _put(page, at, 2, len(theirs))
         if flag_on:
             repeats = flagged.get(rig) or []
-            page.cell(row=at, column=3,
-                      value=', '.join(repeats[:20]) if repeats else EMPTY)
+            _put(page, at, 3, ', '.join(repeats[:20]) if repeats else EMPTY)
         at += 1
 
-    page.cell(row=at + 1, column=1, value='Total').font = Font(bold=True)
-    page.cell(row=at + 1, column=2,
-              value=sum(len(t) for t in by_rig.values())).font = Font(bold=True)
-    page.cell(row=at + 3, column=1, value='Columns').font = QUIET_FONT
-    page.cell(row=at + 3, column=2, value=', '.join(titles)).font = QUIET_FONT
+    _put(page, at + 1, 1, 'Total').font = Font(bold=True)
+    _put(page, at + 1, 2, sum(len(t) for t in by_rig.values())) \
+        .font = Font(bold=True)
+    _put(page, at + 3, 1, 'Columns').font = QUIET_FONT
+    _put(page, at + 3, 2, ', '.join(titles)).font = QUIET_FONT
 
     page.column_dimensions['A'].width = 28
     page.column_dimensions['B'].width = 12
