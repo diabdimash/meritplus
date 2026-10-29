@@ -2,7 +2,6 @@
 
 from features.ndt import dropzone, report
 
-
 def test_sizes_arrive_beside_the_paths():
     got = dropzone._pairs([{'p': 'a/b.scn', 's': 1234}])
     assert got == [('a/b.scn', 1234)]
@@ -23,9 +22,9 @@ def test_an_item_with_no_path_is_dropped():
 
 
 def test_sizes_are_written_the_way_a_person_reads_them():
-    assert report._size({'x': 512}, 'x') == '512 B'
-    assert report._size({'x': 2048}, 'x') == '2.0 KB'
-    assert report._size({'x': 5 * 1024 * 1024}, 'x') == '5.0 MB'
+    assert report.file_size({'x': 512}, 'x') == '512 B'
+    assert report.file_size({'x': 2048}, 'x') == '2.0 KB'
+    assert report.file_size({'x': 5 * 1024 * 1024}, 'x') == '5.0 MB'
 
 
 def test_no_size_and_no_bytes_are_different_answers():
@@ -34,6 +33,6 @@ def test_no_size_and_no_bytes_are_different_answers():
     the second is the one worth chasing: an empty scan is a scanner that was
     not recording.
     """
-    assert report._size({'x': 0}, 'x') == 'empty'
-    assert report._size({}, 'x') == ''
-    assert report._size(None, 'x') == ''
+    assert report.file_size({'x': 0}, 'x') == 'empty'
+    assert report.file_size({}, 'x') == ''
+    assert report.file_size(None, 'x') == ''

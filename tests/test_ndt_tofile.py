@@ -9,8 +9,8 @@ offered against them, and what a row says once a run is over.
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from features.ndt import filing, gather, match, tofile
-
+from features.ndt import (answer, asides, correcting, filing, gather, match,
+                          pieces, style, tofile, tomerit, welds)
 
 def placed(names, riser_id='r-1', number='026'):
     joint = gather.gather(names).joints[0]
@@ -496,17 +496,15 @@ def test_the_joint_picker_is_a_column_not_a_wall_of_chips():
     no edge to run the eye down: the one being looked for is found by reading
     rather than by scanning.
     """
-    from features.ndt import page
-    wall = page._picks({'a': 'AMS-001'}, '', 'joint')
-    column = page._picks({'a': 'AMS-001'}, '', 'joint', rows=True)
+    wall = pieces.picks({'a': 'AMS-001'}, '', 'joint')
+    column = pieces.picks({'a': 'AMS-001'}, '', 'joint', rows=True)
     assert 'ndt-picks rows' in column
     assert 'ndt-picks rows' not in wall
 
 
 def test_the_short_fixed_sets_stay_as_chips():
     """Five lines read better side by side than as five rows."""
-    from features.ndt import page
-    html = page._picks(page._type_choices(), '', 'line', word=True)
+    html = pieces.picks(correcting.type_choices(), '', 'line', word=True)
     assert 'ndt-picks rows' not in html
 
 
@@ -835,8 +833,7 @@ def test_a_confirmed_row_says_confirmed_rather_than_waiting():
 # -- and where somebody can see it -----------------------------------------
 
 def slot_note(reports, welded, joints):
-    from features.ndt import page
-    return page._weld_note([gather.Aside(r, 'girth weld report')
+    return welds.weld_note([gather.Aside(r, 'girth weld report')
                             for r in reports], welded, joints)
 
 
@@ -871,10 +868,9 @@ def test_the_slot_says_which_folder_each_came_out_of():
     Two reports from two yards are often the same filename. The folder is the
     only thing that tells them apart.
     """
-    from features.ndt import page
-    assert page._weld_where(gather.Aside(
+    assert welds.weld_where(gather.Aside(
         'YARD B/reports/Girth Weld Report.xls', '')) == 'YARD B/reports'
-    assert page._weld_where(
+    assert welds.weld_where(
         gather.Aside('Girth Weld Report.xls', '')) == 'the top of the drop'
 
 
@@ -884,9 +880,8 @@ def test_only_the_unreadable_files_may_be_named_as_the_report():
     reported unfinished, which is worse than the mistake this fixes. And a
     report named like a scan would have been read as one.
     """
-    from features.ndt import page
     found = gather.gather(WHOLE + ['Weld Summary REV2.xls', 'snaps.jpg'])
-    offered = page._weld_choices({'gathering': found})
+    offered = welds.weld_choices({'gathering': found})
     assert sorted(offered.values()) == ['Weld Summary REV2.xls', 'snaps.jpg']
     assert not any(one.endswith('.scn') for one in offered)
 
@@ -952,31 +947,29 @@ def test_two_reports_named_the_same_are_told_apart_in_the_chooser():
     Two yards send two reports and they are usually the same filename. Two
     identical choices is a choice nobody can make.
     """
-    from features.ndt import page
     found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls',
                                    'YARD B/Girth Weld Report.xls'])
-    shown = sorted(page._weld_choices({'gathering': found}).values())
+    shown = sorted(welds.weld_choices({'gathering': found}).values())
     assert shown == ['YARD A/Girth Weld Report.xls',
                      'YARD B/Girth Weld Report.xls']
 
 
 def test_a_name_that_stands_alone_keeps_its_short_form():
-    from features.ndt import page
     found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls'])
-    assert list(page._weld_choices(
+    assert list(welds.weld_choices(
         {'gathering': found}).values()) == ['Girth Weld Report.xls']
 
 
 def a_page(names, fixes=None):
     """Enough page state to work the slot's buttons, without drawing."""
-    from features.ndt import edits as fixes_mod, page
+    from features.ndt import edits as fixes_mod
     state = {'filenames': list(names), 'edits': fixes or fixes_mod.Edits(),
              'plan': None, 'risers': [], 'picking': {}}
-    was, page._draw = page._draw, lambda st: None
+    was, answer.draw = answer.draw, lambda st: None
     try:
-        page._rematch(state)
+        answer.rematch(state)
     finally:
-        page._draw = was
+        answer.draw = was
     return state
 
 
@@ -985,17 +978,16 @@ def test_choosing_a_file_puts_it_in_the_slot_and_sends_it():
     The whole point: a report the parser could not name still goes onto every
     welded joint.
     """
-    from features.ndt import page
     odd = 'Weld Summary REV2.xls'
     state = a_page(WHOLE + ['AMS-001-BOX-GW.scn', odd])
     assert state['gathering'].weld_reports == [], 'nothing found by name'
 
     state['picking'] = {'weld': odd}
-    was, page._draw = page._draw, lambda st: None
+    was, answer.draw = answer.draw, lambda st: None
     try:
-        page._weld_done(state, 'use')
+        welds.weld_done(state, 'use')
     finally:
-        page._draw = was
+        answer.draw = was
     assert [a.shown for a in state['gathering'].weld_reports] == [odd]
     assert tofile.weld_reports(state) == [odd]
 
@@ -1006,39 +998,36 @@ def test_choosing_a_second_replaces_the_first():
     welded joint. The one being replaced goes back to the set-aside pile
     rather than being dropped.
     """
-    from features.ndt import page
     first, second = 'Girth Weld Report.xls', 'Weld Summary REV2.xls'
     state = a_page(WHOLE + [first, second])
     assert [a.shown for a in state['gathering'].weld_reports] == [first]
 
     state['picking'] = {'weld': second}
-    was, page._draw = page._draw, lambda st: None
+    was, answer.draw = answer.draw, lambda st: None
     try:
-        page._weld_done(state, 'use')
+        welds.weld_done(state, 'use')
     finally:
-        page._draw = was
+        answer.draw = was
     assert [a.shown for a in state['gathering'].weld_reports] == [second]
     assert first in [a.shown for a in state['gathering'].review]
 
 
 def test_not_it_gives_the_file_back():
-    from features.ndt import page
     report_file = 'Girth Weld Report.xls'
     state = a_page(WHOLE + [report_file])
-    was, page._draw = page._draw, lambda st: None
+    was, answer.draw = answer.draw, lambda st: None
     try:
-        page._weld_off(state, report_file)
+        welds.weld_off(state, report_file)
     finally:
-        page._draw = was
+        answer.draw = was
     assert state['gathering'].weld_reports == []
     assert report_file in [a.shown for a in state['gathering'].review]
 
 
 def test_cancelling_changes_nothing():
-    from features.ndt import page
     state = a_page(WHOLE + ['Girth Weld Report.xls'])
     state['picking'] = {'weld': 'Girth Weld Report.xls'}
-    page._weld_done(state, 'cancel')
+    welds.weld_done(state, 'cancel')
     assert state['edits'].weld_report == {}
 
 
@@ -1062,13 +1051,14 @@ def test_every_button_the_slot_draws_is_listened_for():
     """
     import pathlib
     import re
-    from features.ndt import page, report as look
-    where = pathlib.Path(page.__file__).read_text('utf-8')
+    from features.ndt import page
+    where = ''.join(p.read_text('utf-8') for p in
+                    pathlib.Path(page.__file__).parent.glob('*.py'))
     drawn = set(re.findall(r'data-ndt-(weld\w+)', where))
     assert drawn == {'weldpick', 'weldoff', 'welddo'}
     for name in drawn:
         assert f"ndt_{name}'" in where, name
-        assert f'data-ndt-{name}' in look.WIRING, name
+        assert f'data-ndt-{name}' in style.WIRING, name
 
 
 # -- what a joint is called, and whether it has been looked at -------------
@@ -1110,10 +1100,9 @@ def test_the_reader_does_not_start_while_a_run_is_writing():
     old shape after the run has dropped it, and the row would be wrong in
     exactly the way it was wrong before.
     """
-    from features.ndt import page
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
              'busy': 'send'}
-    page._read_them(state)
+    tomerit.read_them(state)
     assert not state.get('reading')
 
 
@@ -1123,16 +1112,15 @@ def test_the_reader_started_from_a_draw_does_not_draw_back():
     re-enters it. Quiet, it sets the reading state and leaves the draw under
     way to render it.
     """
-    from features.ndt import page
     state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
     drew = []
-    was_draw, was_task = page._draw_filing, page.asyncio.create_task
-    page._draw_filing = lambda st: drew.append(1)
-    page.asyncio.create_task = lambda coro: coro.close()
+    was_draw, was_task = tomerit.draw_filing, tomerit.asyncio.create_task
+    tomerit.draw_filing = lambda st: drew.append(1)
+    tomerit.asyncio.create_task = lambda coro: coro.close()
     try:
-        page._read_them(state, quiet=True)
+        tomerit.read_them(state, quiet=True)
     finally:
-        page._draw_filing, page.asyncio.create_task = was_draw, was_task
+        tomerit.draw_filing, tomerit.asyncio.create_task = was_draw, was_task
     assert state.get('reading') is True
     assert drew == []
 
@@ -1144,11 +1132,10 @@ def test_the_reader_is_asked_from_every_draw():
     somebody clicked it. The guard makes asking cheap, so every draw asks.
     """
     import inspect
-    from features.ndt import page
-    body = inspect.getsource(page._draw)
-    assert '_read_them(state, quiet=True)' in body
+    body = inspect.getsource(answer.draw)
+    assert 'tomerit.read_them(state, quiet=True)' in body
     # And before the panels, so the reading state is set when they draw it.
-    assert body.index('_read_them(state, quiet=True)') \
+    assert body.index('tomerit.read_them(state, quiet=True)') \
         < body.index('_headline(state, found)')
 
 
@@ -1160,8 +1147,7 @@ def test_the_unread_note_says_unread_rather_than_unreadable():
     fault in Merit.
     """
     import inspect
-    from features.ndt import page
-    body = inspect.getsource(page._unread_note)
+    body = inspect.getsource(tomerit.unread_note)
     assert 'not been read yet' in body
     assert 'could not be' not in body.split('"""')[-1]
 
@@ -1181,10 +1167,9 @@ def test_the_filing_rows_count_the_way_a_person_does():
 
 
 def test_the_riser_chips_count_the_way_a_person_does():
-    from features.ndt import page
     state = {'risers': [{'id': f'r{n}', 'jointNumber': str(n),
                          'serialNumber': 's'} for n in (100, 11, 2, 1, 10)]}
-    assert list(page._riser_choices(state).values()) == [
+    assert list(correcting.riser_choices(state).values()) == [
         '1 - s', '2 - s', '10 - s', '11 - s', '100 - s']
 
 
@@ -1195,18 +1180,17 @@ def test_the_unplaced_list_shows_what_each_joint_holds_and_offers_to_disown():
     Whether NOB-VAK-DDS2-083 is Merit's 083 or a typo for 038 is answered by
     what its files are called, and the row gave a count.
     """
-    from features.ndt import page
     loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
                             placed=False, riser=None, how='no such joint')
     drawn = []
-    was = page.ui.html
-    page.ui.html = drawn.append
+    was = asides.ui.html
+    asides.ui.html = drawn.append
     try:
-        page._unplaced_list({'edits': __import__(
+        asides.unplaced_list({'edits': __import__(
             'features.ndt.edits', fromlist=['Edits']).Edits(),
             'risers': []}, [loose])
     finally:
-        page.ui.html = was
+        asides.ui.html = was
     html = drawn[0]
     assert 'data-ndt-disown="AMS-001"' in html
     assert 'Not a joint' in html
@@ -1234,23 +1218,24 @@ def test_undoing_one_set_aside_file_owns_the_joint_again():
     The decision was about the joint. Undoing it for one file while the joint
     stayed disowned would be no undo at all.
     """
-    from features.ndt import edits as fixes_mod, page
+    from features.ndt import edits as fixes_mod
     fixes = fixes_mod.Edits()
     fixes.not_a_joint.add('AMS-001')
     found = gather.gather(WHOLE, fixes)
     state = {'edits': fixes, 'asides': list(found.review)}
-    was = page._rematch
-    page._rematch = lambda st: None
+    was = answer.rematch
+    answer.rematch = lambda st: None
     try:
-        page._undo_one(state, 0)
+        asides.undo_one(state, 0)
     finally:
-        page._rematch = was
+        answer.rematch = was
     assert 'AMS-001' not in fixes.not_a_joint
 
 
 def test_the_disown_button_is_listened_for_at_both_ends():
     import pathlib
-    from features.ndt import page, report as look
-    where = pathlib.Path(page.__file__).read_text('utf-8')
+    from features.ndt import page
+    where = ''.join(p.read_text('utf-8') for p in
+                    pathlib.Path(page.__file__).parent.glob('*.py'))
     assert "ui.on('ndt_disown'" in where
-    assert "closest('[data-ndt-disown]')" in look.WIRING
+    assert "closest('[data-ndt-disown]')" in style.WIRING

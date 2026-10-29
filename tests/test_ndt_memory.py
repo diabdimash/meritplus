@@ -14,8 +14,7 @@ import pytest
 from nicegui import Client, ui
 from nicegui.page import page as nicegui_page
 
-from features.ndt import page, tofile
-
+from features.ndt import pagestate, tofile
 
 @pytest.fixture
 def client():
@@ -28,7 +27,7 @@ def client():
 
 def test_elements_stay_with_the_page_and_the_work_goes_to_the_session(client):
     kept = {'filenames': ['a.scn']}
-    state = page._OnePage(kept)
+    state = pagestate.OnePage(kept)
     with client:
         state['answer'] = ui.element('div')
         state['note_rigs'] = ui.label('')
@@ -38,14 +37,14 @@ def test_elements_stay_with_the_page_and_the_work_goes_to_the_session(client):
     assert state['answer'] is not None and state['filenames'] == ['a.scn']
 
     # The next page is built from the session alone.
-    again = page._OnePage(kept)
+    again = pagestate.OnePage(kept)
     assert again.get('answer') is None and again.get('gathering') is None
     assert again['sites'] == ['s1']
 
 
 def test_a_key_that_held_an_element_stays_on_the_page_when_cleared(client):
     kept = {}
-    state = page._OnePage(kept)
+    state = pagestate.OnePage(kept)
     with client:
         state['weld_dialog'] = ui.element('div')
     state['weld_dialog'] = None
@@ -58,13 +57,13 @@ def test_a_session_saved_with_elements_in_it_lets_them_go(client):
         stale = ui.element('div')
     kept = {'filenames': [], 'setup': stale, 'survey': object(),
             '_suggest': {}, 'owner': 'me'}
-    page._OnePage(kept)
+    pagestate.OnePage(kept)
     assert set(kept) == {'filenames', 'owner'}
 
 
 def test_the_mapping_behaves_like_the_dict_it_replaced():
     kept = {'detail': {'i-1': {}}}
-    state = page._OnePage(kept)
+    state = pagestate.OnePage(kept)
     assert state.setdefault('detail', {}) is kept['detail']
     assert state.setdefault('ticked', set()) == set() and 'ticked' in kept
     state.pop('_suggest', None)

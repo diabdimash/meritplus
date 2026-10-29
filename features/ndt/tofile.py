@@ -32,8 +32,8 @@ from typing import Dict, List, Optional
 from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import (carry, filing, gather, naming, report,
-                          sending)
+from features.ndt import (carry, filing, gather, markup, naming,
+                          report, sending)
 
 def note(state: dict) -> str:
     """What the step says on its own heading, without being opened."""
@@ -75,7 +75,7 @@ def joints_here(state: dict) -> List:
     # In the order a person counts, by the name the row shows. The matches
     # arrive in the order the gathered ids sort as text, and the rows show
     # Merit's numbers, so the list read 1, 10, 100, 101, 102, 11.
-    return sorted(here, key=lambda m: report._natural(shown_as(m)))
+    return sorted(here, key=lambda m: report.natural(shown_as(m)))
 
 
 def forget_suggestions(state: dict) -> None:
@@ -806,16 +806,16 @@ def rows_html(state: dict) -> str:
         owed = _owed(joint)
         out.append(
             f'<div class="ndt-file-row{" done" if done else ""}" '
-            f'data-ndt-frow="{report._esc(joint.id)}">'
+            f'data-ndt-frow="{markup.escape(joint.id)}">'
             f'<label class="ndt-file-tick">'
-            f'<input type="checkbox" data-ndt-tick="{report._esc(joint.id)}"'
+            f'<input type="checkbox" data-ndt-tick="{markup.escape(joint.id)}"'
             f'{" checked" if joint.id in ticked else ""}'
             f'{" disabled" if done or where is None else ""}>'
             f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
             f'</span>'
-            f'<span class="ndt-file-id">{report._esc(shown)}</span></label>'
+            f'<span class="ndt-file-id">{markup.escape(shown)}</span></label>'
             + _files_cell(state, placed)
-            + f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
+            + f'<span class="ndt-file-owed">{markup.escape(owed)}</span>'
             + _where(state, where, joint.id, on_rig)
             + _said(done)
             + '</div>')
@@ -842,9 +842,9 @@ def _files_cell(state: dict, placed) -> str:
     there = (f'{len(plan.skipped)} already on the inspection, left alone: '
              + ', '.join(plan.skipped))
     if not plan.files:
-        return (f'<span class="ndt-file-n on" title="{report._esc(there)}">'
+        return (f'<span class="ndt-file-n on" title="{markup.escape(there)}">'
                 f'all on it</span>')
-    return (f'<span class="ndt-file-n" title="{report._esc(there)}">'
+    return (f'<span class="ndt-file-n" title="{markup.escape(there)}">'
             f'{len(plan.files)} to send</span>')
 
 
@@ -867,10 +867,10 @@ def _where(state: dict, where: Optional[filing.Candidate],
     if tone == 'empty' and where.already:
         said += f' · {where.already} elsewhere on it'
     return (f'<button type="button" class="ndt-file-where {tone}" '
-            f'data-ndt-where="{report._esc(joint_id)}" '
+            f'data-ndt-where="{markup.escape(joint_id)}" '
             f'title="Click to see what is on this inspection">'
-            f'{report._esc(where.kind_name)} · {when}'
-            f'{report._esc(said)}</button>')
+            f'{markup.escape(where.kind_name)} · {when}'
+            f'{markup.escape(said)}</button>')
 
 
 def _holds(where: filing.Candidate) -> str:
@@ -929,4 +929,4 @@ def _said(done: Optional[filing.Outcome]) -> str:
     # would look, so the screen said "submitted for confirming" and stopped.
     said = (bad.said if bad else '') or (bad.what if bad else 'failed')
     return (f'<span class="ndt-file-said bad" '
-            f'title="{report._esc(said)}">{report._esc(said)}</span>')
+            f'title="{markup.escape(said)}">{markup.escape(said)}</span>')

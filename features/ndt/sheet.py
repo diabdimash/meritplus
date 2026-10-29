@@ -436,7 +436,8 @@ def read(blob: bytes) -> Read:
             if told:
                 joint_now = told
             line_said = str(_at(line, at_line) or '').strip()
-            if line_said and as_line(line_said) is None                     and line_said not in out.odd_lines:
+            if line_said and as_line(line_said) is None \
+                    and line_said not in out.odd_lines:
                 out.odd_lines.append(line_said)
             if joint_now or line_said:
                 out.said[path] = {'joint': joint_now, 'line': line_said}
