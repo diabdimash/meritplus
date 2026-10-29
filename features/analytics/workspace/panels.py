@@ -15,7 +15,6 @@ from typing import Dict, List, Optional, Sequence
 
 from nicegui import background_tasks, ui
 
-from core.logger import logger
 from features.analytics import (
     merit, questions, reconcile, stages, todo, workflow)
 from ui import palette
@@ -40,8 +39,6 @@ def _disclosures(state: dict, placed):
         with ui.element('div').classes('ws-disc-row'):
             _disc(state, 'ws_inventory', 'Inventory by condition')
             _numbers_disc(state)
-            if SHOW_PAPERWORK and state.get('draw_paperwork'):
-                _disc(state, 'ws_papers', 'Paperwork')
             _disc(state, 'ws_key', 'What the joints show')
             if SHOW_TIMING and state.get('timing') is not None:
                 _disc(state, 'ws_timing', 'Where the time went')
@@ -50,9 +47,6 @@ def _disclosures(state: dict, placed):
             _numbers(state)
         if state.get('ws_inventory'):
             _matrix(state, placed)
-        if (SHOW_PAPERWORK and state.get('ws_papers')
-                and state.get('draw_paperwork')):
-            _paperwork_panel(state)
         if state.get('ws_key'):
             _key(state)
         if SHOW_TIMING and state.get('ws_timing'):
@@ -100,32 +94,6 @@ def _save_timing(state: dict):
         ui.notify(f'Written to {where.resolve()}', type='positive')
     except OSError as exc:
         ui.notify(f'Could not write it: {exc}', type='negative')
-
-
-def _paperwork_panel(state: dict):
-    """
-    Which joints are missing a certificate, a databook or a disposition.
-
-    Drawn by the page rather than here: it is the one part of the old
-    analytics page this one does not replace, and it reads the document
-    library through `gaps.py`. Kept reachable rather than deleted with the
-    rest of that page -- a working report is not something to lose because
-    the frame around it changed.
-
-    It carries its own furniture and will not match the card until somebody
-    redraws it. That is a job, not a reason to drop it.
-    """
-    draw = state.get('draw_paperwork')
-    if draw is None:
-        return
-    with ui.element('div').classes('ws-guest'):
-        try:
-            draw()
-        except Exception as exc:                     # noqa: BLE001
-            logger.error(f'Could not draw the paperwork report: {exc}')
-            ui.label('The paperwork report could not be drawn. '
-                     'The rest of the page is unaffected.').classes(
-                'ws-trouble-said')
 
 
 def _numbers_disc(state: dict):
@@ -513,9 +481,6 @@ def _key_glyph():
           f'<text x="{KEY_CX}" y="{KEY_CY + 7:.0f}" text-anchor="middle" '
           f'font-size="21" font-weight="700" fill="{palette.MUTED}">3</text>'
           f'{marks}</svg>')
-
-
-SHOW_PAPERWORK = False
 
 
 SHOW_TIMING = False

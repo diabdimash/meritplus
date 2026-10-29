@@ -20,7 +20,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Dict, List
 
-from nicegui import ui
+from nicegui import Client, ui
 
 from config.settings import settings
 from core import session, sites
@@ -28,11 +28,10 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
 from features.analytics import (
-    documents, export, joint_icon, merit, questions, record_view, riser_facts, workflow, workspace)
+    export, joint_icon, merit, questions, record_view, riser_facts, workflow, workspace)
 from ui import inspection_form
 from ui import palette
 from ui import photos
-from ui.controls import Segmented, group, hint
 from ui.layout import app_shell, require_sign_in
 
 #: This tool's accent, matching its card and sidebar entry.
@@ -51,27 +50,12 @@ ACCENT = '#8a4a5f'
 #: across three of them so that seeing all of it meant adding up by hand.
 TODO = 'Everything to do'
 CONDITION = 'Where everything stands'
-PAPERWORK = 'Paperwork'
-
-#: How many joints the attention list shows before it stops. Long enough to be
-#: a work list, short enough to still be readable.
-LISTED = 60
 
 #: Column tracks for the lists. Header and rows share one track list so they
 #: cannot drift apart: written twice, they line up until somebody changes one
 #: of them, and then they are wrong in a way nobody notices for a while.
 DUE_COLS = ('4px minmax(0, 1.6fr) 108px minmax(0, 1.3fr) 104px 92px 92px 60px')
 STUCK_COLS = ('4px 80px 92px minmax(0, 1.5fr) 100px 90px minmax(0, 1fr) 74px')
-PAPER_COLS = ('4px minmax(0, 1.4fr) minmax(0, 2fr) minmax(0, 1.3fr) 56px '
-              '82px 70px')
-
-
-def _headings(columns: str, names, padding: str = '8px 18px'):
-    """One header row on the same grid as the rows beneath it."""
-    with ui.element('div').classes('sheet-head').style(
-            f'--sheet-cols: {columns}; padding: {padding};'):
-        for name in names:
-            ui.label(name)
 
 
 def create_analytics_page():
@@ -85,7 +69,6 @@ def create_analytics_page():
     state = {
         'rigs': [],        # questions.RigStanding, once read
         'records': [],     # workflow.Record, inspections and assessments
-        'papers': [],      # documents.Document, the library
         'filters': {},     # customer / state / condition, applied everywhere
         'merit': {},       # merit.Tally, Merit's own six figures
         'merit_filters': merit.default_filters(),
@@ -112,11 +95,10 @@ def create_analytics_page():
         state['do_merit_rows'] = lambda key: _open_figure(state, key)
         state['do_warm_merit'] = lambda: _warm_figures(state)
         state['do_refresh_merit'] = lambda: _refresh_figures(state)
-        # The two things the old page did that the workspace does not: the
-        # paperwork gaps report and the workbook export. Handed over the same
-        # way, so the card can offer them without knowing how either works.
+        # The one thing the old page did that the workspace does not: the
+        # workbook export. Handed over the same way, so the card can offer it
+        # without knowing how it works.
         state['do_export'] = lambda: _export(state)
-        state['draw_paperwork'] = lambda: _paperwork(state)
 
         # Each module's own rules, gathered here. Composed by the page
         # rather than by one module importing another's stylesheet, which is
@@ -293,7 +275,7 @@ def _cost(state: dict):
         state['cost'].text = 'Nothing picked yet'
         return
     count = (questions.requests_for(picked) + workflow.requests_for(picked)
-             + documents.requests_for(picked) + merit.requests_for())
+             + merit.requests_for())
     rigs = 'rig' if len(picked) == 1 else 'rigs'
     state['cost'].text = f'{len(picked)} {rigs} · {count} requests to Merit'
 
@@ -528,10 +510,14 @@ async def _run(state: dict, picked: List[Dict]):
 async def _fetch(state: dict, picked: List[Dict], auth, api):
     try:
         # The reads at once. Nothing among them needs anything from another:
-        # joints, records and documents come off three different endpoints,
-        # and Merit's figures off a fourth. Waited on one after another they
-        # were 9.7 seconds of a 10.6 second read while the longest of them
-        # was 4.1 -- so the queue, not the work, was most of the wait.
+        # joints and records come off different endpoints, and Merit's
+        # figures off a third. Waited on one after another they were most of
+        # the read while the longest of them was a fraction of it -- so the
+        # queue, not the work, was most of the wait.
+        #
+        # The document library is not read. It fed only the paperwork view,
+        # which is put away, and it was a searchLibrary per rig -- fifty-two
+        # of them on a full fleet -- on every read, for nothing on screen.
         #
         # `apply_inspections` below does need both joints and records, which
         # is why it stays where it is rather than joining them.
@@ -541,10 +527,9 @@ async def _fetch(state: dict, picked: List[Dict], auth, api):
 
         state['note'].text = (f'Reading {len(picked)} '
                               f'rig{"" if len(picked) == 1 else "s"}...')
-        state['rigs'], state['records'], state['papers'] = await asyncio.gather(
+        state['rigs'], state['records'] = await asyncio.gather(
             phase('Joints', questions.read_rigs),
-            phase('Records', workflow.read),
-            phase('Documents', documents.read))
+            phase('Records', workflow.read))
 
         # Merit's own six figures. Not awaited: measured on a real fleet they
         # were 4.8 seconds of a 5.7 second read -- 84 per cent of it -- and
@@ -582,7 +567,8 @@ async def _fetch(state: dict, picked: List[Dict], auth, api):
         if previous is not None and not previous.done():
             previous.cancel()
         state['shape_learner'] = asyncio.create_task(
-            riser_facts.keep_learning(state, auth, lambda: _draw(state)))
+            riser_facts.keep_learning(state, auth, lambda: _draw(state),
+                                      alive=lambda: _still_open(state)))
 
         broken = [rig for rig in state['rigs'] if rig.error]
         joints = sum(rig.total for rig in state['rigs'])
@@ -728,13 +714,20 @@ def _records_shown(state: dict):
     return [one for one in records if one.account in chosen['customers']]
 
 
-def _export(state: dict):
+async def _export(state: dict):
     """
     Write what is on screen to a workbook and hand it over.
 
     What is on screen, not everything read: an export that quietly holds more
     than the page did is worse than none, because the numbers stop agreeing
     with what somebody was just looking at.
+
+    What is on screen is taken here, on the event loop, and the workbook is
+    built in a worker. A fleet is thousands of joints across four sheets,
+    and openpyxl over that on the loop was every browser on the server
+    standing still while one person's spreadsheet was made. The card hands
+    the coroutine to NiceGUI, which awaits it in the page's slot, so the
+    download still reaches this browser.
     """
     rigs = _rigs_shown(state)
     if not rigs:
@@ -744,8 +737,8 @@ def _export(state: dict):
         folder = settings.OUTPUTS_DIR / 'analytics'
         stamp = datetime.now().strftime('%Y%m%d_%H%M')
         out = files.reserve_unique_path(folder, f'Merit analytics {stamp}.xlsx')
-        export.write(out, rigs, _records_shown(state), state.get('papers') or [],
-                     state.get('filters') or {})
+        await asyncio.to_thread(export.write, out, rigs, _records_shown(state),
+                                dict(state.get('filters') or {}))
         ui.download.file(out, out.name)
         state['note'].text = f'Exported {out.name}'
     except Exception as exc:
@@ -754,6 +747,24 @@ def _export(state: dict):
 
 
 # ------------------------------------------------------------- drawing
+
+def _still_open(state: dict) -> bool:
+    """
+    Whether the browser this page was built for still has it.
+
+    A browser away for good has its client deleted some seconds later, and
+    nothing tells the work it started. Asked by that work between steps, so
+    it stops rather than reading on for nobody and then failing to draw.
+    """
+    body = state.get('body')
+    if body is None or body.is_deleted:
+        return False
+    try:
+        client = body.client
+    except Exception:                                         # noqa: BLE001
+        return False
+    return Client.instances.get(client.id) is client
+
 
 def _draw(state: dict):
     """
@@ -765,7 +776,9 @@ def _draw(state: dict):
     to read anything at all.
     """
     body = state.get('body')
-    if body is None:
+    # Nothing to draw on once the browser has gone: work finishing after the
+    # page was deleted would otherwise raise drawing into it.
+    if body is None or body.is_deleted:
         return
     body.clear()
     with body:
@@ -778,149 +791,6 @@ def _draw(state: dict):
 
 #: The work list's columns. Header and rows share one track list.
 TODO_COLS = ('4px 150px minmax(0, 1.5fr) 108px minmax(0, 1.2fr) 92px 104px 58px')
-
-
-# ------------------------------------------------------------ paperwork
-
-def _paperwork(state: dict):
-    """
-    Dispositions, data books and certificates: what is on file.
-
-    Merit shows three counts and no way through to them. Every group here opens
-    into the documents behind it, newest first, which is the order somebody
-    looks for one in.
-    """
-    now = datetime.now()
-    papers = state.get('papers') or []
-
-    if not papers:
-        with ui.element('div').classes('panel w-full'):
-            with ui.row().classes('w-full items-center gap-2 no-wrap').style(
-                    'padding: 18px;'):
-                ui.icon('folder_off').classes('text-base').style(
-                    'color: var(--text-faint);')
-                ui.label('No documents on these rigs.').style(
-                    'font-size: 0.85rem; color: var(--text-muted);')
-        return
-
-    groups = documents.by_group(papers)
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-stretch no-wrap'):
-            for group in (documents.DISPOSITIONS, documents.DATA_BOOKS,
-                          documents.CERTIFICATES, documents.OTHER):
-                with ui.column().classes('gap-0').style(
-                        'flex: 1; padding: 14px 18px;'
-                        'border-right: 1px solid var(--border);'):
-                    ui.label(str(groups[group])).style(
-                        f'font-size: 1.5rem; font-weight: 650;'
-                        f'color: {documents.GROUP_COLOURS[group]};')
-                    ui.label(documents.GROUP_WORDS[group]).style(
-                        'font-size: 0.75rem; color: var(--text-muted);')
-                    ui.label('documents').style(
-                        'font-size: 0.68rem; color: var(--text-faint);')
-            with ui.column().classes('gap-0').style('flex: 1; padding: 14px 18px;'):
-                ui.label(str(documents.current_certificates(papers, now))).style(
-                    'font-size: 1.5rem; font-weight: 650; color: var(--positive);')
-                ui.label('Certificates in date').style(
-                    'font-size: 0.75rem; color: var(--text-muted);')
-                ui.label('documents, not risers').style(
-                    'font-size: 0.68rem; color: var(--text-faint);')
-
-    _paper_kinds(papers)
-    _paper_list(state, papers)
-
-
-def _paper_kinds(papers):
-    """Each kind by its own name, which is where a mis-typed file shows up."""
-    kinds = documents.by_type(papers)
-    with ui.element('div').classes('panel w-full'):
-        ui.label('By kind').classes('panel-header')
-        with ui.element('div').classes('panel-body'):
-            ui.echart({
-                'tooltip': {'trigger': 'axis',
-                            'axisPointer': {'type': 'shadow'}},
-                'grid': {'left': 210, 'right': 24, 'top': 10, 'bottom': 32},
-                'xAxis': {'type': 'value', 'name': 'documents',
-                          'nameTextStyle': {'fontSize': 11}},
-                'yAxis': {'type': 'category',
-                          'data': list(reversed(list(kinds))),
-                          'axisLabel': {'fontSize': 10, 'width': 200,
-                                        'overflow': 'truncate'}},
-                'series': [{'type': 'bar',
-                            'data': list(reversed(list(kinds.values()))),
-                            'itemStyle': {'color': ACCENT}}],
-            }).style(f'height: {max(200, 34 * len(kinds))}px;')
-            if 'Re-Manufacture Data Book' in kinds:
-                hint(f'{kinds["Re-Manufacture Data Book"]} filed as '
-                     f'Re-Manufacture. Until recently this app filed every data '
-                     f'book that way; the upload page now asks which kind.')
-
-
-def _paper_list(state: dict, papers):
-    group = state.get('paper_group')
-    picker = Segmented(
-        {'': 'Everything',
-         documents.DISPOSITIONS: 'Dispositions',
-         documents.DATA_BOOKS: 'Data books',
-         documents.CERTIFICATES: 'Certificates'},
-        value=group or '')
-
-    def switch(_chosen=None):
-        state['paper_group'] = picker.value or None
-        _draw(state)
-
-    picker.on_change(switch)
-
-    listed = documents.recent(papers, group=group or None)
-    with ui.element('div').classes('panel w-full'):
-        with ui.row().classes('w-full items-center justify-between no-wrap').style(
-                'padding: 11px 18px; border-bottom: 1px solid var(--border);'):
-            ui.label('On file').classes('panel-header').style(
-                'padding: 0; border: none;')
-            ui.label(f'{len(listed)} documents · '
-                     f'{_size_of_bytes(documents.total_size(papers, group or None))}'
-                     ).style('font-size: 0.76rem; color: var(--text-muted);')
-
-        with ui.column().classes('w-full gap-0').style(
-                'max-height: 420px; overflow-y: auto;'):
-            _headings(PAPER_COLS, ('', 'Kind', 'Title', 'Rig', 'Rev', 'Created',
-                                  'Size'))
-            for one in listed[:LISTED]:
-                _paper_row(one)
-
-        if len(listed) > LISTED:
-            hint(f'{len(listed) - LISTED} more not shown.')
-
-
-def _paper_row(one):
-    with ui.element('div').classes('sheet-row').style(
-            f'--sheet-cols: {PAPER_COLS}; padding: 7px 18px;'):
-        ui.element('div').style(
-            f'align-self: stretch; border-radius: 2px;'
-            f'background: {documents.GROUP_COLOURS[one.group]};')
-        ui.label(one.type_name).classes('sheet-text').style(
-            'font-size: 0.74rem; color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.label).classes('sheet-text').style(
-            'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.rig).classes('sheet-text').style(
-            'font-size: 0.74rem; color: var(--text-muted); overflow: hidden;'
-            'text-overflow: ellipsis; white-space: nowrap;')
-        ui.label(one.revision or '').classes('sheet-text').style(
-            'font-size: 0.72rem; color: var(--text-faint);')
-        ui.label(one.created.strftime('%d-%b-%y') if one.created else '—') \
-            .classes('sheet-text')
-        ui.label(_size_of_bytes(one.size)).classes('sheet-text').style(
-            'font-size: 0.72rem; color: var(--text-faint);')
-
-
-def _size_of_bytes(count: int) -> str:
-    step = float(count)
-    for unit in ('B', 'KB', 'MB', 'GB'):
-        if step < 1024 or unit == 'GB':
-            return f'{step:.0f} {unit}' if unit == 'B' else f'{step:.1f} {unit}'
-        step /= 1024
-    return f'{count} B'
 
 
 # ------------------------------------------------------------- workflow

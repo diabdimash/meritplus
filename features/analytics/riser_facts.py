@@ -19,6 +19,8 @@ import html
 import io
 import json
 import re
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Dict, Optional
@@ -66,12 +68,31 @@ def _shapes() -> dict:
         return {}
 
 
+#: One writer at a time. The file is the whole process's -- every user's
+#: sweep keeps to it -- and the writes now happen in worker threads, where a
+#: sweep cancelled mid-write and the next one starting could otherwise
+#: interleave two copies into one file.
+_SHAPES_WRITE = threading.Lock()
+
+
 def _keep_shapes(known: dict):
     try:
-        SHAPES_FILE.parent.mkdir(parents=True, exist_ok=True)
-        SHAPES_FILE.write_text(json.dumps(known, indent=1), encoding='utf-8')
+        with _SHAPES_WRITE:
+            SHAPES_FILE.parent.mkdir(parents=True, exist_ok=True)
+            SHAPES_FILE.write_text(json.dumps(known, indent=1), encoding='utf-8')
     except Exception as exc:
         logger.error(f"Could not keep riser shapes: {exc}")
+
+
+async def _keep_shapes_soon(known: dict):
+    """
+    Keep the shapes from a worker, from a copy taken now.
+
+    A fleet's shapes are a few hundred kilobytes of JSON, and the sweep wrote
+    them on the event loop after every batch. The copy is taken here, on the
+    loop, so the worker serialises a dict nothing else is adding to.
+    """
+    await asyncio.to_thread(_keep_shapes, dict(known))
 
 
 def timed(api, name: str):
@@ -134,7 +155,21 @@ def _shape_from(raw) -> dict:
             'waterDepth': body.get('waterDepth')}
 
 
-async def keep_learning(state: dict, auth, redraw=None, batch: int = 12):
+#: Seconds between redraws while the sweep runs. A redraw of a 4,000-joint
+#: fleet is ~0.4 s of the event loop, and redrawing after every batch of
+#: twelve was some three hundred and thirty of them: two minutes of every
+#: browser on the server waiting, to move a few pup marks at a time. Every
+#: few seconds the marks still visibly arrive.
+REDRAW_EVERY = 4.0
+
+#: Seconds between keeping the shapes on disk while the sweep runs. The
+#: cache is for the next visit; losing the last few seconds of it to a
+#: crash costs a few requests, not an answer.
+KEEP_EVERY = 15.0
+
+
+async def keep_learning(state: dict, auth, redraw=None, batch: int = 12,
+                        alive=None):
     """
     Learn the rest of the fleet's shapes in the background, a few at a time.
 
@@ -143,40 +178,69 @@ async def keep_learning(state: dict, auth, redraw=None, batch: int = 12):
     the page was already useful and was being held back to tell it something
     it could perfectly well say later.
 
-    So it drips. A batch lands, the fleet redraws with those joints now marked
-    correctly, and the next batch starts. Cancelling is a matter of the page
-    going away; the cache keeps whatever was learned before that, so a second
-    attempt resumes rather than restarting.
+    So it drips. Batches land, the fleet redraws every few seconds with those
+    joints now marked correctly, and the sweep goes on. The cache keeps
+    whatever was learned, so a second attempt resumes rather than restarting.
+
+    `alive` says whether the page is still there. Nothing cancels this when a
+    browser goes away for good, so it used to read the whole fleet for a page
+    nobody had, then die about thirty seconds later redrawing into a deleted
+    client -- an unhandled exception in a task. It is asked between requests,
+    and the sweep stops quietly, keeping what it learned, once it says no.
     """
     # `auth` is handed in rather than read here: this runs as a background
     # task, and a background task has no request context to take the browser's
     # session from -- exactly the fault that twice made a fetch report that
     # Merit would not answer when Merit had never been asked.
     known = state.setdefault('proto_shapes', _shapes())
+    still = alive or (lambda: True)
     api = None
-    while True:
-        wanted = [joint.riser_id
-                  for rig in (state.get('rigs') or ())
-                  for joint in rig.joints
-                  if joint.riser_id and joint.riser_id not in known]
-        if not wanted:
-            break
-        if api is None:
-            api = MeritAPIClient(auth)
-        for riser_id in wanted[:batch]:
-            try:
-                raw = await asyncio.to_thread(api.get_riser_info, riser_id)
-            except Exception as exc:
-                logger.error(f"Stopped learning riser shapes: {exc}")
-                _keep_shapes(known)
-                return
-            known[riser_id] = _shape_from(raw)
-        _keep_shapes(known)
-        if redraw:
+    clock = time.monotonic
+    drawn = kept = clock()
+    unseen = unkept = False        # learned since the last redraw / keep
+    try:
+        while still():
+            wanted = [joint.riser_id
+                      for rig in (state.get('rigs') or ())
+                      for joint in rig.joints
+                      if joint.riser_id and joint.riser_id not in known]
+            if not wanted:
+                break
+            if api is None:
+                api = MeritAPIClient(auth)
+            for riser_id in wanted[:batch]:
+                if not still():
+                    break
+                try:
+                    raw = await asyncio.to_thread(api.get_riser_info, riser_id)
+                except Exception as exc:
+                    logger.error(f"Stopped learning riser shapes: {exc}")
+                    return
+                known[riser_id] = _shape_from(raw)
+                unseen = unkept = True
+            if not still():
+                break
+            if unkept and clock() - kept >= KEEP_EVERY:
+                await _keep_shapes_soon(known)
+                kept, unkept = clock(), False
+            if redraw and unseen and clock() - drawn >= REDRAW_EVERY:
+                redraw()
+                drawn, unseen = clock(), False
+            # Let the page breathe between batches: this is enrichment and
+            # must never compete with somebody clicking something.
+            await asyncio.sleep(0.15)
+        # The last of it, drawn once, while there is still a page to draw on.
+        if redraw and unseen and still():
             redraw()
-        # Let the page breathe between batches: this is enrichment and must
-        # never compete with somebody clicking something.
-        await asyncio.sleep(0.15)
+    finally:
+        if unkept:
+            # Kept even when the page has gone or the sweep was cancelled:
+            # what was learned is true of the joints, not of the page.
+            # Shielded from a second cancellation so the write is not torn.
+            try:
+                await asyncio.shield(_keep_shapes_soon(known))
+            except asyncio.CancelledError:
+                pass
 
 
 def shape_of(state: dict, joint) -> dict:

@@ -541,9 +541,6 @@ CSS = '''
   font-size: .73rem; color: var(--ink);
 }
 .ws-numbers-stale + .ws-numbers { opacity: .62; }
-/* A panel the page draws rather than this file. It brings its own
-   furniture, so it is given a plain box and left alone. */
-.ws-guest { padding: 6px 0 2px; }
 .ws-numbers-none { padding-top: 16px; font-size: .78rem; color: var(--faint); }
 
 /* A value on its way, drawn as the space it will take. Sized to the text

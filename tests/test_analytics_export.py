@@ -14,7 +14,6 @@ import pytest
 from openpyxl import load_workbook
 
 from features.analytics import export, questions, workflow
-from features.analytics.documents import Document
 from features.analytics.questions import Joint, RigStanding
 from features.analytics.workflow import Record
 
@@ -46,19 +45,12 @@ def record(state='PENDING', days_ago=40):
                   raised_by='Devin Kline', finished_by='')
 
 
-def document(type_code=6):
-    return Document(document_id='d-1', title='CVD Disposition July 2026',
-                    filename='cvd.xlsx', type_code=type_code,
-                    rig='Deepwater Aquila', created=NOW - timedelta(days=5),
-                    size=61385)
-
-
 @pytest.fixture
 def book(tmp_path):
-    def write(rigs=None, records=(), found=(), chosen=None):
+    def write(rigs=None, records=(), chosen=None):
         out = export.write(tmp_path / 'out.xlsx',
                            rigs if rigs is not None else [rig()],
-                           records, found, chosen, now=NOW)
+                           records, chosen, now=NOW)
         return load_workbook(out)
     return write
 
@@ -137,17 +129,15 @@ def test_finished_work_is_not_in_the_stuck_sheet(book):
 
 def test_the_library_is_not_written_at_all(book):
     """
-    The library is read for the paperwork view. While that view is put away,
-    a list of every file on the fleet is not something anybody asked this
+    A list of every file on the fleet is not something anybody asked this
     workbook for -- it is the one sheet whose rows say nothing about the
     joints the other three are about.
     """
-    assert 'Documents' not in book(found=[document()]).sheetnames
     assert 'Documents' not in book().sheetnames
 
 
 def test_the_sheets_that_are_written_are_about_joints(book):
-    made = book(found=[document()]).sheetnames
+    made = book().sheetnames
     assert 'Joints' in made and 'Everything to do' in made
 
 

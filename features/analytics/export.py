@@ -21,7 +21,6 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from domain import catalog
-from features.analytics import documents as papers
 from features.analytics import questions, todo, workflow
 
 HEADER_FILL = PatternFill('solid', fgColor='8A4A5F')
@@ -160,25 +159,8 @@ def _workflow_sheet(book: Workbook, records, now: datetime):
     return page
 
 
-def _documents_sheet(book: Workbook, found):
-    page = _sheet(book, 'Documents',
-                  ['Group', 'Kind', 'Title', 'Rig', 'Revision', 'Created',
-                   'Issued', 'Expires', 'Size (KB)', 'File'],
-                  [18, 28, 42, 26, 10, 13, 13, 13, 11, 34])
-    row = 1
-    for one in papers.recent(found):
-        row += 1
-        page.append([
-            papers.GROUP_WORDS[one.group], one.type_name, one.title, one.rig,
-            one.revision, one.created, one.issued, one.expires,
-            round(one.size / 1024, 1) if one.size else None, one.filename,
-        ])
-        _dated(page, row, (6, 7, 8))
-    return page
-
-
 def write(destination, rigs: Sequence, records: Sequence = (),
-          found: Sequence = (), chosen: Optional[Dict] = None,
+          chosen: Optional[Dict] = None,
           now: Optional[datetime] = None) -> Path:
     """
     Write the workbook. Returns where it went.
@@ -187,10 +169,10 @@ def write(destination, rigs: Sequence, records: Sequence = (),
     empty workflow sheet, because an empty sheet reads as "nothing on file"
     rather than "not asked for".
 
-    No documents sheet. The library is read for the paperwork view, and while
-    that view is put away a list of every file on the fleet is not something
-    anybody asked this workbook for -- it is the one sheet whose rows say
-    nothing about the joints the other three are about.
+    No documents sheet. A list of every file on the fleet is not something
+    anybody asked this workbook for -- it is the one sheet whose rows would
+    say nothing about the joints the other three are about -- and the page
+    no longer reads the library at all.
     """
     now = now or datetime.now()
     destination = Path(destination)

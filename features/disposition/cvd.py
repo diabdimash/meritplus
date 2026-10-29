@@ -201,7 +201,6 @@ class DispositionModule:
             logger.info(f"Fetching detailed data for {len(filtered_inspections)} inspections")
             
             inspection_details = []
-            total_inspections = len(filtered_inspections)
 
             def fetched(done, total):
                 job.progress.update(
