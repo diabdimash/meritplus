@@ -9,6 +9,8 @@ the model twice. The catalogue endpoint names all of them.
 import json
 import pathlib
 
+import pytest
+
 from domain import Assessment, Inspection, Riser, catalog
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
@@ -167,3 +169,59 @@ def test_not_every_certificate_is_a_merton_one():
     assert catalog.document_type_name(oem['documentType']) == 'Riser OEM Certificate'
     assert oem['certificateIssuedBy'] == 'HMH'
     assert oem['certificateNumber'] is None
+
+
+# --- a grade in words -------------------------------------------------------
+
+@pytest.mark.parametrize('grade, words', [
+    (0, 'Access not permitted'), (1, 'No damage'), (2, 'Slight'),
+    (3, 'Moderate'), (4, 'Significant'), (5, 'Severe'),
+    ('0', 'Access not permitted'), ('3', 'Moderate'),
+    (None, ''), ('', ''), (9, ''),
+])
+def test_a_grade_is_said_in_words(grade, words):
+    assert catalog.condition_words(grade) == words
+
+
+def test_grade_nought_is_not_unknown():
+    """
+    The record page read the riser status catalogue for a part's grade, so a
+    part nobody could reach was shown as "Unknown" -- and the fallback that
+    would have said "Access not permitted" never ran, because "Unknown" is not
+    blank.
+    """
+    assert catalog.condition_words(0) != 'Unknown'
+    assert catalog.riser_status_words(0) == 'Unknown'
+
+
+@pytest.mark.parametrize('code', [1, 2, 3, 4, 5])
+def test_a_riser_status_and_a_grade_are_said_the_same_way(code):
+    """
+    Two catalogues that name the same severities. Checked against both, so
+    a refreshed catalogs.json that moved one would fail here rather than
+    describe a riser at 3 differently from a part at 3.
+    """
+    assert catalog.riser_status_words(code) == catalog.condition_words(code)
+    said = catalog.riser_status_name(code).title()
+    assert catalog.riser_status_words(code) == (
+        'No damage' if said == 'None' else said)
+
+
+def test_the_record_page_says_access_not_permitted_for_a_grade_nought_part():
+    from ui import inspection_form
+    held = Inspection.from_merit({'id': 'i', 'components': {'mainTube': {
+        'name': 'Main-Tube', 'subComponents': {
+            'zndt': {'name': 'NDT', 'condition': {'id': '0'}},
+            'kill': {'name': 'Kill Line', 'condition': {'id': '1'}},
+            'choke': {'name': 'Choke Line'}}}}})
+    words = {part.name: inspection_form.part_words(part)
+             for part in held.sub_components}
+    assert words == {'NDT': 'Access not permitted', 'Kill Line': 'No damage',
+                     'Choke Line': ''}
+
+
+def test_the_dashboard_and_the_record_page_use_the_domain_s_words():
+    from features.analytics import questions
+    from ui import inspection_form
+    assert questions.condition_words is catalog.riser_status_words
+    assert inspection_form.condition_words is catalog.condition_words

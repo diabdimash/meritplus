@@ -22,7 +22,6 @@ Nothing here knows which tool it is drawing for.
 import html
 import re
 from dataclasses import dataclass
-from typing import Dict, Optional
 
 from nicegui import ui
 
@@ -59,25 +58,16 @@ def photo_api():
         return None
 
 
-def condition_words(code: Optional[int]) -> str:
-    """
-    Damage severity, in words somebody can read.
+#: A part's grade in words, from the domain. This form draws sub-component
+#: grades, on the Condition scale, where 0 is Access Not Permitted; the copy
+#: that was here read the riser status scale, where 0 is Unknown, and so said
+#: "Unknown" on the record of a part nobody could reach.
+condition_words = catalog.condition_words
 
-    Merit calls the best grade NONE, meaning no damage found. Title-cased
-    that becomes "None", which on a page of dates and numbers reads as a
-    missing value -- so the one grade that is good news looked like absent
-    data. It is spelled out instead.
 
-    Reads the RiserStatus catalogue rather than the Condition one, which is
-    deliberate and was so before this moved: the two scales run in parallel
-    and it is RiserStatus that carries the single words.
-    """
-    if code is None:
-        return ''
-    if code == 1:
-        return 'No damage'
-    name = catalog.riser_status_name(code)
-    return name.title() if name else ''
+def part_words(part) -> str:
+    """The words beside a part's grade on its card; blank where none was recorded."""
+    return condition_words(part.grade) if part.was_graded else ''
 
 
 #: Grades loud enough to be filled rather than underlined. ui/theme.py
@@ -557,8 +547,7 @@ def _component_card(part, api, major: bool = False, index=None,
         # its own, and a block-level div between the flex row and the
         # heading took a line to itself, dropping the condition word onto
         # the next one.
-        word = (condition_words(part.grade) or 'Access not permitted'
-                if part.was_graded else '')
+        word = part_words(part)
         ui.html(
             f'<div class="rec-part-head">'
             f'{grade_chip_html(part.grade if part.was_graded else None, big=True)}'

@@ -137,21 +137,11 @@ CONDITION_COLOURS = {grade: palette.condition(grade)
                      for grade in (1, 2, 3, 4, 5)}
 
 
-def condition_words(code: Optional[int]) -> str:
-    """
-    Damage severity, in words somebody can read.
-
-    Merit calls the best grade NONE, meaning no damage found. Title-cased that
-    becomes "None", which on a page of dates and numbers reads as a missing
-    value -- so the one grade that is good news looked like absent data. It is
-    spelled out instead.
-    """
-    if code is None:
-        return ''
-    if code == 1:
-        return 'No damage'
-    name = catalog.riser_status_name(code)
-    return name.title() if name else ''
+#: Damage severity in words. What this page calls a joint's condition is the
+#: riser row's status, so it is the domain's wording for a riser status:
+#: the same words as a part's grade for 1 to 5, and "Unknown" for 0, which
+#: on a riser is not the same thing as a part nobody could reach.
+condition_words = catalog.riser_status_words
 
 
 def _standing(due: Optional[datetime], now: datetime, soon=None) -> str:
