@@ -137,6 +137,21 @@ def test_each_block_is_merged_down_its_rows_and_only_those():
     assert page.cell(row=4, column=3).value == 'L0', 'lines are not merged'
 
 
+def test_a_merge_does_not_search_the_merges_already_made(monkeypatch):
+    """
+    openpyxl's merge_cells looks through every merge on the sheet before
+    adding one, which is what made a big sheet take the square of its size.
+    """
+    from openpyxl.worksheet.cell_range import MultiCellRange
+    looked = []
+    real = MultiCellRange.__contains__
+    monkeypatch.setattr(MultiCellRange, '__contains__',
+                        lambda self, coord: looked.append(coord)
+                        or real(self, coord))
+    sheet.write('R', TITLES, joints(50), repeated=['Rig', 'Joint Number'])
+    assert looked == []
+
+
 def test_a_fleet_of_joints_split_by_line_writes_in_seconds():
     rows = joints(1250)                      # 5,000 rows, 1,250 blocks
     began = time.perf_counter()

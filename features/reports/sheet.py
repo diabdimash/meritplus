@@ -40,6 +40,8 @@ TITLE_FONT = Font(bold=True, size=12)
 QUIET_FONT = Font(color='8A8F96', size=10)
 #: A row worth a second look -- a joint that appears more than once.
 FLAG_FILL = PatternFill('solid', fgColor='FDF3D0')
+#: A merged cell's text, in the middle of the rows it covers.
+MIDDLE = Alignment(vertical='center', wrap_text=True)
 
 #: How a date reads, the same as every other workbook this app writes.
 #:
@@ -189,7 +191,7 @@ def _merge_blocks(page, titles: Sequence[str], rows: Sequence[Dict],
         for column in columns:
             _merge(page, first_row + start, first_row + last, column)
             page.cell(row=first_row + start, column=column).alignment = \
-                Alignment(vertical='center', wrap_text=True)
+                MIDDLE
 
 
 def _merge(page, top: int, bottom: int, column: int) -> None:
@@ -224,9 +226,11 @@ def _flag_repeats(page, titles: Sequence[str], rows: Sequence[Dict],
         return []
     column = list(titles).index(on) + 1
     blocks = _blocks(rows, on) or [(i, i) for i in range(len(rows))]
-    starts = {start for start, _ in blocks}
-    starts |= {i for i in range(len(rows))
-               if not any(a <= i <= b for a, b in blocks)}
+    # A row starts an entry if it starts a block or is in none. Said with a
+    # set of the rows inside blocks: asked of every block for every row, it
+    # was the square of the sheet, and the slowest part of writing one.
+    inside = {i for a, b in blocks for i in range(a + 1, b + 1)}
+    starts = {i for i in range(len(rows)) if i not in inside}
 
     def key(index):
         value = rows[index].get(on)
