@@ -1354,19 +1354,18 @@ def test_the_two_kinds_of_short_read_are_drawn_apart():
     assert '_troubles(state)' in src and '_underserved(state)' in src
 
 
-def test_the_paperwork_panel_is_put_away_not_deleted():
+def test_a_read_does_not_fetch_the_document_library():
     """
-    It carries the old page's furniture and does not match the card around
-    it, and the gaps report that gave it its point -- which joints nothing on
-    file names -- has to be rebuilt. One flag brings it back.
+    The library fed only the paperwork view, which was put away and then
+    removed; reading it was a searchLibrary per rig on every read, for
+    nothing on screen. The workbook does not take it either.
     """
     import inspect
-    assert ws_panels.SHOW_PAPERWORK is False
-    src = package_source()
-    assert 'def _paperwork_panel' in src, 'the panel was deleted'
-    assert 'SHOW_PAPERWORK and state.get' in src
-    from features.analytics import page
-    assert 'draw_paperwork' in inspect.getsource(page)
+    from features.analytics import export, page
+    assert 'documents.read' not in inspect.getsource(page._fetch)
+    assert 'documents' not in inspect.getsource(page._cost)
+    assert 'found' not in inspect.signature(export.write).parameters
+    assert 'paperwork' not in package_source().lower()
 
 
 def test_export_sits_with_read_rather_than_in_the_filter_bar():

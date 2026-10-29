@@ -251,4 +251,4 @@ def test_a_total_that_shrinks_mid_walk_does_not_clear_a_short_read():
     import inspect
     from core import api_client
     body = inspect.getsource(api_client.MeritAPIClient._walk)
-    assert 'max(total, self._last_total)' in body
+    assert 'max(total, said)' in body

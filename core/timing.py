@@ -40,6 +40,13 @@ _CURRENT: ContextVar = ContextVar('timing_span', default=None)
 #: diagnosed any better with ten thousand rows of evidence than with this.
 KEEP = 2000
 
+#: Spans kept. A read opens a dozen; what grows is the client analytics keeps
+#: for the life of the page, which opens one per joint somebody looks at and
+#: kept every one of them -- the calls were capped and the spans were not.
+#: The oldest go first, because what is being looked at now is the question;
+#: the span around the whole read is never dropped, the report is built on it.
+KEEP_SPANS = 500
+
 
 @dataclass
 class Call:
@@ -122,6 +129,8 @@ class Ledger:
         self.spans: List[Span] = []
         self._open: List[Span] = []
         self.dropped = 0
+        #: Spans let go past `KEEP_SPANS`, oldest first.
+        self.dropped_spans = 0
         #: This thread's most recent call, so rows land on the right one.
         self._local = threading.local()
         #: Calls are recorded from the pool as well as the main thread, and
@@ -152,6 +161,16 @@ class Ledger:
             one.ms = (one.ended - one.started) * 1000.0
             with self._lock:
                 self.spans.append(one)
+                if len(self.spans) > KEEP_SPANS:
+                    self._let_go_of_a_span()
+
+    def _let_go_of_a_span(self) -> None:
+        """The oldest span that is not the whole read. Called under the lock."""
+        for at, held in enumerate(self.spans):
+            if not held.root:
+                del self.spans[at]
+                self.dropped_spans += 1
+                return
 
     def record(self, call: Call) -> None:
         """One finished request, against every span it happened inside."""
@@ -367,6 +386,8 @@ class Ledger:
 
         if self.dropped:
             lines.append(f'({self.dropped} further calls not kept)')
+        if self.dropped_spans:
+            lines.append(f'({self.dropped_spans} older stretches not kept)')
         return '\n'.join(lines)
 
     def verdict(self) -> str:

@@ -14,8 +14,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
+
+from requests.adapters import HTTPAdapter
 from core.logger import logger
 from core.auth import AuthManager
 from core.timing import Ledger
@@ -213,6 +216,36 @@ PAGE = 500
 AT_ONCE = 6
 
 
+#: Threads the whole process may lend to fan-outs, between every user.
+#:
+#: One pool, made once and kept. A pool per call was a new set of threads per
+#: call, and because every thread got its own HTTP session that was a new
+#: TCP and TLS handshake for three requests in four: four hundred detail
+#: reads opened three hundred sessions. Kept threads keep nothing of anyone's
+#: -- what a request carries is passed to it -- so sharing them between users
+#: shares only the waiting.
+#:
+#: Bounded for the whole process rather than per caller. `workers` still
+#: caps how much of it any one call takes, so one person's fleet read cannot
+#: occupy every thread, and the caller always works alongside its helpers,
+#: so a full pool slows a read rather than stopping it.
+POOL_SIZE = 32
+
+_POOL: Optional[ThreadPoolExecutor] = None
+_POOL_MADE = threading.Lock()
+
+
+def _pool() -> ThreadPoolExecutor:
+    """The process's one fan-out pool, made on first use."""
+    global _POOL
+    if _POOL is None:
+        with _POOL_MADE:
+            if _POOL is None:
+                _POOL = ThreadPoolExecutor(max_workers=POOL_SIZE,
+                                           thread_name_prefix='merit-read')
+    return _POOL
+
+
 def all_at_once(jobs, workers: int = AT_ONCE) -> List:
     """
     Run several independent waits at once, answers in the order asked.
@@ -225,6 +258,15 @@ def all_at_once(jobs, workers: int = AT_ONCE) -> List:
 
     A single job is run here rather than in a pool, so nothing pays for a
     thread it does not need and a one-rig read behaves exactly as before.
+
+    The jobs are a queue that the caller and up to `workers - 1` helpers from
+    the shared pool take from, rather than one task each in the pool. That is
+    what lets the pool be shared and bounded without deadlocking: the
+    analytics read runs three reads at once and one of those fans fifty-two
+    library calls out again, so with every pool thread busy waiting on its
+    own inner jobs, inner jobs queued behind them would never start. Here a
+    caller only ever waits on jobs somebody has already started -- whatever
+    nobody has picked up, it runs itself.
     """
     jobs = list(jobs)
     if len(jobs) < 2:
@@ -234,10 +276,97 @@ def all_at_once(jobs, workers: int = AT_ONCE) -> List:
     # span a request happened inside is held in a context variable, so
     # without this every pooled call came back belonging to nothing.
     # A copy each, because one Context cannot be entered twice at once.
-    with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as pool:
-        sent = [pool.submit(contextvars.copy_context().run, job)
-                for job in jobs]
-        return [one.result() for one in sent]
+    contexts = [contextvars.copy_context() for _ in jobs]
+    answers: List[Any] = [None] * len(jobs)
+    failed: List[Optional[BaseException]] = [None] * len(jobs)
+    lock = threading.Lock()
+    queue = {'next': 0, 'left': len(jobs)}
+    finished = threading.Event()
+
+    def take() -> Optional[int]:
+        with lock:
+            at = queue['next']
+            if at >= len(jobs):
+                return None
+            queue['next'] = at + 1
+            return at
+
+    def run_queue() -> None:
+        while True:
+            at = take()
+            if at is None:
+                return
+            try:
+                answers[at] = contexts[at].run(jobs[at])
+            except BaseException as exc:                      # noqa: BLE001
+                # Kept and raised in the caller, in the order asked, as a
+                # future's result() would have.
+                failed[at] = exc
+            finally:
+                with lock:
+                    queue['left'] -= 1
+                    if not queue['left']:
+                        finished.set()
+
+    pool = _pool()
+    for _ in range(min(workers, len(jobs)) - 1):
+        pool.submit(run_queue)
+    run_queue()
+    finished.wait()
+    for exc in failed:
+        if exc is not None:
+            raise exc
+    return answers
+
+
+class _SharedAdapter(HTTPAdapter):
+    """
+    The process's connection pool to Merit, which no one session may close.
+
+    Mounted on every client's session, so it is not any one of theirs to
+    shut: `Session.close()` closes what is mounted on it, and one client
+    closing would drop every other user's open connections mid-read.
+    """
+
+    def close(self):  # noqa: D401 - deliberately nothing
+        pass
+
+
+#: Kept connections to Merit, shared by every client in the process.
+#:
+#: A connection is a socket and a TLS session, nothing of a user's: cookies
+#: and headers go on each request, not on the connection. So the pool is
+#: shared by everybody, and only the cookie jar -- the one part of a
+#: `requests.Session` that is about a person -- stays per client. Sized for
+#: the fan-out pool plus the threads callers read from, so a full fan-out
+#: does not open and throw away connections past the cap.
+_ADAPTER = _SharedAdapter(pool_connections=4, pool_maxsize=POOL_SIZE + 8)
+
+
+def _client_session() -> requests.Session:
+    """
+    One client's HTTP session: the shared connections, and a jar that keeps
+    nothing.
+
+    The jar refuses every cookie a response sets. Every request already
+    carries its user's cookies explicitly, so the jar was never what signed
+    a request in; and a jar that is never written is one that many threads
+    can read at once. `requests` iterates the jar without its lock when it
+    merges cookies, so a Set-Cookie arriving on one thread while another
+    request was being prepared was a "dictionary changed size" waiting to
+    happen. Empty, it is shared safely.
+    """
+    held = requests.Session()
+    held.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    held.mount('https://', _ADAPTER)
+    held.mount('http://', _ADAPTER)
+    return held
+
+
+#: Guards making a client's session once, when its first two requests race.
+_SESSION_MADE = threading.Lock()
+#: Guards the shortfall lists, which threads append to after checking.
+_HELD = threading.Lock()
 
 
 #: Rigs per status-dashboard request. Merit charges roughly 184ms a rig
@@ -310,27 +439,35 @@ class MeritAPIClient:
         self.base_url = settings.BASE_URL
         #: One site's risers, read once per client. See `risers_on_site`.
         self._rosters: Dict[str, List[Dict]] = {}
-        #: The total Merit reported beside the last search, where it reports one.
-        self._last_total: Optional[int] = None
-        #: The last paged read, and whether it was provably whole. Kept so a
-        #: caller can ask "was that everything?" after the fact, which a bare
-        #: list of rows can never answer.
-        self._last_reading: Optional[Reading] = None
-        #: Why the last search failed outright, if it did. A search that is
-        #: refused and one that finds nothing both come back as no rows, and
-        #: only this tells them apart.
-        self._last_failure: str = ''
-        #: One HTTP session per thread. `requests.Session` is not promised
-        #: to be thread-safe, and reads now fan out across a pool. Nothing is
-        #: lost by giving each thread its own: every request already carries
-        #: its headers and cookies explicitly, so the session is only a
-        #: connection pool and a cookie jar this code never reads.
+        #: Per thread: what is being asked, the total beside this thread's
+        #: last search, and its last paged read.
+        #:
+        #: None of it is on the client itself any more. One client is shared
+        #: by reads running at once -- analytics runs three, and one of them
+        #: fans fifty-two library searches out -- and a total held on the
+        #: client was whichever search had answered last. A 1,200-row walk
+        #: picked up a five-row site's total, stopped at its first page and
+        #: was stamped complete with 500 rows. The walk now carries its own
+        #: total and failure from call to call; only the public "what did
+        #: my last search say" is kept, and kept per thread, so it answers
+        #: for the search the asking thread made.
+        #:
+        #: What is being asked lives here too. Held on the client it leaked
+        #: between threads the moment reads fanned out: six dashboard chunks
+        #: and fifty-two library calls all came back labelled
+        #: searchStatusDashboard, so the one instrument that says where the
+        #: time goes was pointing at the wrong endpoint.
         self._local = threading.local()
-        #: What is being asked right now lives on `_local`, one per thread.
-        #: Held on the client it leaked between threads the moment reads
-        #: fanned out: six dashboard chunks and fifty-two library calls all
-        #: came back labelled searchStatusDashboard, so the one instrument
-        #: that says where the time goes was pointing at the wrong endpoint.
+        #: This client's HTTP session, made on first use off the main thread.
+        #: One per client rather than one per thread: its connections are the
+        #: process's shared pool, so a new thread no longer means a new
+        #: handshake, and its jar is this client's and keeps nothing. See
+        #: `_client_session`.
+        self._http: Optional[requests.Session] = None
+        #: The latest reading and total on any thread, for a thread that has
+        #: not searched itself. See `last_reading`.
+        self._latest_reading: Optional[Reading] = None
+        self._latest_total: Optional[int] = None
         #: Where this client's time went. Always on: it costs a clock read
         #: per request, and a measurement nobody has to remember to switch on
         #: is the only kind that is there when something is slow.
@@ -795,7 +932,7 @@ class MeritAPIClient:
         # looking at the screen with "no response" and nothing to act on.
         keep_errors = kwargs.pop('keep_errors', False)
 
-        what = (getattr(self._local, 'asking', None)
+        what = (getattr(self._here(), 'asking', None)
                 or url.rsplit('/', 1)[-1].split('?')[0] or url)
         page = int(((kwargs.get('json') or {}).get('data') or {}).get('page')
                    or 1) if isinstance(kwargs.get('json'), dict) else 1
@@ -860,21 +997,58 @@ class MeritAPIClient:
         logger.error(f"Failed after {tries} attempts: {url}")
         return None
     
+    def _here(self):
+        """
+        This thread's slot on this client: what it is asking, and what its
+        last search said.
+
+        Made here when missing, because tests build clients without
+        `__init__` and a read must not fail for want of somewhere to note
+        its own total.
+        """
+        held = self.__dict__.get('_local')
+        if held is None:
+            held = self._local = threading.local()
+        return held
+
     @property
     def last_reading(self) -> Optional[Reading]:
-        """The last paged search, with its own account of completeness."""
-        return self._last_reading
+        """
+        The last paged search made on this thread, with its own account of
+        completeness.
+
+        Per thread because the client is shared by reads running at once:
+        asked from the thread that searched, it is that search's reading and
+        not whichever other one finished last.
+
+        A thread that has made no search here gets the client's latest
+        instead. Pages search in a worker and ask on the event loop -- one
+        client, one search, two threads -- and for them "the last search" has
+        only ever had one answer. Code reading several searches at once on
+        one client asks from the thread that searched.
+        """
+        here = self._here()
+        if hasattr(here, 'reading'):
+            return here.reading
+        return self.__dict__.get('_latest_reading')
 
     @property
     def last_total(self) -> Optional[int]:
         """
-        What Merit said the last search matched, or None if it did not say.
+        What Merit said this thread's last search matched, or None if it did
+        not say.
 
         None rather than the number of rows returned: those are different
         facts, and a caller counting rows when Merit sent a total would report
         a page as if it were the whole thing.
+
+        Falls back to the client's latest on a thread that has not searched,
+        as `last_reading` does and for the same reason.
         """
-        return self._last_total
+        here = self._here()
+        if hasattr(here, 'total'):
+            return here.total
+        return self.__dict__.get('_latest_total')
 
     #: Every lifecycle state Merit has, including the two its own default
     #: leaves out. A caller wanting the whole roster rather than the working
@@ -1000,9 +1174,9 @@ class MeritAPIClient:
                             "siteids": list(site_ids), "assettype": None},
             }
         }
-        self._search('searchBoltsAndInsertsInspections', payload,
-                     'inspections', len(site_ids))
-        return self._last_total
+        _, total, _ = self._search('searchBoltsAndInsertsInspections',
+                                   payload, 'inspections', len(site_ids))
+        return total
 
     def search_bolt_assets(self, site_ids: List[str],
                            count: int = 500) -> List[Dict]:
@@ -1113,8 +1287,10 @@ class MeritAPIClient:
         the first time and is still one question rather than one per joint.
         """
         self.search_risers(site_ids, count=1, **filters)
-        if self._last_total is not None:
-            return self._last_total
+        # This thread's total: the search just made, whatever else is
+        # reading on this client at the same time.
+        if self.last_total is not None:
+            return self.last_total
         return len(self.search_risers(site_ids, count=2000, **filters))
 
     # ------------------------------------------------- library documents
@@ -1486,15 +1662,32 @@ class MeritAPIClient:
                                       len(site_ids), count))
 
     def _session(self) -> requests.Session:
-        """This thread's HTTP session, made on first use."""
-        held = getattr(self._local, 'session', None)
+        """
+        The HTTP session for this request.
+
+        Off the main thread, this client's one session, shared by every
+        thread its reads run on: the connections underneath are the
+        process's shared pool, which urllib3 hands out under its own lock,
+        and the jar never changes (see `_client_session`), so nothing in it
+        is written while another thread reads. Per thread, as it was, every
+        new pool thread opened its own connection to Merit and threw it
+        away with the thread.
+
+        Per client rather than per process because the jar is the one part
+        of a session that belongs to somebody. It keeps nothing today; kept
+        per client, a change that let it keep something would still not
+        hand one user's cookies to another.
+        """
+        # The main thread keeps the auth's own session, so a read that never
+        # leaves it behaves exactly as it did.
+        if threading.current_thread() is threading.main_thread():
+            return self.auth.session
+        held = self.__dict__.get('_http')
         if held is None:
-            # The main thread keeps the auth's own session, so a read that
-            # never fans out behaves exactly as it did.
-            held = (self.auth.session
-                    if threading.current_thread() is threading.main_thread()
-                    else requests.Session())
-            self._local.session = held
+            with _SESSION_MADE:
+                held = self.__dict__.get('_http')
+                if held is None:
+                    held = self._http = _client_session()
         return held
 
     def spread(self, jobs, workers: int = AT_ONCE) -> List:
@@ -1509,12 +1702,13 @@ class MeritAPIClient:
         Restores rather than clears: an ask inside an ask should not leave
         the outer one anonymous.
         """
-        before = getattr(self._local, 'asking', None)
-        self._local.asking = what
+        here = self._here()
+        before = getattr(here, 'asking', None)
+        here.asking = what
         try:
             yield
         finally:
-            self._local.asking = before
+            here.asking = before
 
     def _kept(self, reading: Reading) -> List[Dict]:
         """
@@ -1524,12 +1718,16 @@ class MeritAPIClient:
         fleet. The list still comes back, because every caller wants rows --
         but the fact that it might be short now outlives the call.
         """
-        self._last_reading = reading
+        self._here().reading = reading
+        self._latest_reading = reading
         if not reading.complete and reading.trouble:
             logger.warning(reading.trouble)
             held = self.underserved if reading.served_all else self.shortfalls
-            if reading.trouble not in held:
-                held.append(reading.trouble)
+            # Checked and appended under one lock: two sites short in the
+            # same way, at the same moment, are one line on the page.
+            with _HELD:
+                if reading.trouble not in held:
+                    held.append(reading.trouble)
         return reading.rows
 
     def status_dashboard(self, site_ids: List[str]) -> Dict:
@@ -1614,7 +1812,7 @@ class MeritAPIClient:
         than assumed. Where Merit sends no total there is nothing to check
         against and the reading says so rather than claiming to be whole.
         """
-        rows, total, seen, twice, stopped = self._walk(
+        rows, total, seen, twice, stopped, failure = self._walk(
             endpoint, payload, holds, sites, count)
 
         if total is not None and len(rows) >= total:
@@ -1625,7 +1823,7 @@ class MeritAPIClient:
             # same from here -- no rows, no total -- and is a different
             # thing to tell somebody, so its reason is carried instead.
             return Reading(rows, None, False,
-                           self._last_failure or
+                           failure or
                            f'{endpoint} sent no total, so this cannot be '
                            f'checked for completeness')
 
@@ -1649,8 +1847,9 @@ class MeritAPIClient:
             logger.warning(
                 f'{endpoint} gave {len(rows)} of {total}; asking for all '
                 f'{total} in one page to see which of the two it is.')
-            whole = self._search(endpoint, _with_page(payload, 1, total),
-                                 holds, sites)
+            whole, _, _ = self._search(endpoint,
+                                       _with_page(payload, 1, total),
+                                       holds, sites)
             if len(whole) >= total:
                 return Reading(list(whole), total, True)
             if len(whole) > len(rows):
@@ -1683,25 +1882,30 @@ class MeritAPIClient:
 
         Returns what was gathered and why it stopped, so the caller can say
         which of several different things went wrong rather than reporting
-        every one of them as "stopped at the page cap".
+        every one of them as "stopped at the page cap" -- and why the last
+        page failed outright, if it did.
+
+        Each page's total and failure come back from `_search` itself and
+        stay in this call. Read off the client, they were whatever search
+        on any thread had answered last.
         """
         rows: List[Dict] = []
         total: Optional[int] = None
+        failure = ''
         seen: set = set()
         twice = 0
         page = 1
 
         while page <= PAGE_CAP:
-            found = self._search(endpoint, _with_page(payload, page, count),
-                                 holds, sites)
+            found, said, failure = self._search(
+                endpoint, _with_page(payload, page, count), holds, sites)
             # The largest total any page reported, not the last. A total
             # that shrinks part-way -- somebody else deleting, or this tool
             # on a second pass -- would otherwise let a short read clear the
             # smaller late figure and be stamped complete, which is the one
             # flag a deletion is gated on.
-            if self._last_total is not None:
-                total = (self._last_total if total is None
-                         else max(total, self._last_total))
+            if said is not None:
+                total = said if total is None else max(total, said)
 
             fresh = []
             for row in found:
@@ -1715,28 +1919,39 @@ class MeritAPIClient:
             rows.extend(fresh)
 
             if not found:
-                return rows, total, seen, twice, 'Merit ran out of rows first'
+                return (rows, total, seen, twice,
+                        'Merit ran out of rows first', failure)
             if total is None or len(rows) >= total:
-                return rows, total, seen, twice, ''
+                return rows, total, seen, twice, '', failure
             if not fresh:
                 # Every row on this page had been seen. Asking again gets the
                 # same page, however many times it is asked.
                 return (rows, total, seen, twice,
-                        'a page repeated in full, so there is no way past it')
+                        'a page repeated in full, so there is no way past it',
+                        failure)
             page += 1
 
-        return rows, total, seen, twice, f'it reached the {PAGE_CAP} page limit'
+        return (rows, total, seen, twice,
+                f'it reached the {PAGE_CAP} page limit', failure)
 
     def _search(self, endpoint: str, payload: Dict, holds: str,
-                sites: int) -> List[Dict]:
+                sites: int) -> Tuple[List[Dict], Optional[int], str]:
         """
-        One search, unwrapped.
+        One search, unwrapped: its rows, the total beside them, and why it
+        failed outright if it did.
 
         Every search endpoint answers the same shape: a list under its own name
         beside a total. Written once so a new one is a name and a key rather
         than another copy of the error handling.
+
+        The total and the failure are given back rather than left on the
+        client. A search that is refused and one that finds nothing both come
+        back as no rows, and only the failure tells them apart; left on a
+        client shared between threads, either could be another search's.
+        The total is also noted for this thread, for `last_total`.
         """
-        self._last_failure = ''
+        here = self._here()
+        here.total = self._latest_total = None
         try:
             response = self._make_request(
                 'POST', f"{self.base_url}/{endpoint}", json=payload)
@@ -1750,9 +1965,7 @@ class MeritAPIClient:
                        'the log' if response is None
                        else f'Merit answered {response.status_code}')
                 logger.error(f"{endpoint} failed: {why}")
-                self._last_total = None
-                self._last_failure = f'{endpoint} failed: {why}.'
-                return []
+                return [], None, f'{endpoint} failed: {why}.'
 
             body = response.json() or {}
             # Merit does not answer these the same way twice. searchAssessments
@@ -1768,19 +1981,18 @@ class MeritAPIClient:
             # each spelling is looked for rather than one being assumed. A
             # total that is not found is None, never len(found): those are
             # different facts, and confusing them reports a page as a fleet.
-            self._last_total = next(
+            total = next(
                 (body[key] for key in ('total', 'totalCount', 'recordsTotal')
                  if isinstance(body.get(key), int)), None)
+            here.total = self._latest_total = total
             self.timing.note_rows(len(found))
             logger.info(f"{endpoint}: {len(found)} of "
-                        f"{self._last_total if self._last_total is not None else len(found)}"
+                        f"{total if total is not None else len(found)}"
                         f" on {sites} site(s)")
-            return found
+            return found, total, ''
         except Exception as exc:
             logger.error(f"Error in {endpoint}: {exc}")
-            self._last_total = None
-            self._last_failure = f'{endpoint} failed: {exc}'
-            return []
+            return [], None, f'{endpoint} failed: {exc}'
 
     def get_sites(self) -> List[Dict]:
         """

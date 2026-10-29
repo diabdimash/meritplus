@@ -9,6 +9,7 @@ from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.auth import AuthManager
 from core.job_manager import Job, JobProgress
+from features.disposition import reading
 from features.disposition.filters import apply_filters
 from features.disposition.processing import DataProcessor
 from features.disposition.excel import ExcelGenerator
@@ -200,19 +201,17 @@ class DispositionModule:
             logger.info(f"Fetching detailed data for {len(filtered_inspections)} inspections")
             
             inspection_details = []
-            total_inspections = len(filtered_inspections)
-            
-            for idx, inspection in enumerate(filtered_inspections):
-                inspection_id = inspection.get('id')
-                
-                # Update progress
-                progress = 30 + int((idx / total_inspections) * 40)
+
+            def fetched(done, total):
                 job.progress.update(
-                    progress, 100,
-                    f"Fetching inspection {idx + 1}/{total_inspections}..."
-                )
-                
-                detail = self.api.get_inspection_detail(inspection_id)
+                    30 + int((done / total) * 40), 100,
+                    f"Fetched {done}/{total} inspections...")
+
+            # Several at once, answers in the order asked: the list the
+            # workbook is built from is the same list it always was.
+            ids = [inspection.get('id') for inspection in filtered_inspections]
+            for inspection_id, detail in zip(
+                    ids, reading.details(self.api, ids, fetched)):
                 if detail:
                     inspection_details.append(detail)
                     stats.add_components(components_of(detail))
@@ -228,17 +227,19 @@ class DispositionModule:
             job.progress.update(70, 100, "Fetching buoyancy information...")
             logger.info("Fetching buoyancy information")
             
+            # Each riser once. This asked again for every inspection of the
+            # same joint, and an overview of a rig is mostly joints inspected
+            # more than once.
             buoyancy_data = {}
-            for inspection in all_valid_inspections:
-                riser_id = inspection.get('riser', {}).get('id')
-                if riser_id:
-                    riser_info = self.api.get_riser_info(riser_id)
-                    if riser_info:
-                        buoyancy_data[riser_id] = {
-                            'has_buoyancy': riser_info.get('buoyancy') == 1,
-                            'water_depth': riser_info.get('waterDepth'),
-                            'joint_number': riser_info.get('jointNumber')
-                        }
+            named = (inspection.get('riser', {}).get('id')
+                     for inspection in all_valid_inspections)
+            for riser_id, riser_info in reading.risers(self.api, named).items():
+                if riser_info:
+                    buoyancy_data[riser_id] = {
+                        'has_buoyancy': riser_info.get('buoyancy') == 1,
+                        'water_depth': riser_info.get('waterDepth'),
+                        'joint_number': riser_info.get('jointNumber')
+                    }
             
 
             if include_images:

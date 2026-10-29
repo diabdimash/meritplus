@@ -14,6 +14,8 @@ fixing it in one page leaves the other two exposed.
 import json
 from typing import Dict, List, Optional
 
+from nicegui import run
+
 from config.settings import settings
 from core import session
 from core.logger import logger
@@ -79,9 +81,21 @@ def refresh(auth) -> List[Dict]:
         return _read_cache()
 
 
-def refresh_into(select, auth) -> List[Dict]:
-    """Refresh from Merit and repopulate a select element in place."""
-    found = refresh(auth)
+async def refresh_into(select, auth) -> List[Dict]:
+    """
+    Refresh from Merit and repopulate a select element in place.
+
+    The fetch runs in a worker and only the select is touched on the event
+    loop. Called straight from a click handler, `refresh` held the loop for
+    as long as Merit took: thirty seconds a try, three tries and the sleeps
+    between them is the best part of a minute and a half, and a loop held
+    past thirty seconds drops every browser on the server, not only the one
+    that clicked.
+
+    The auth is resolved by the caller, on the loop, because a worker has no
+    request to resolve it from.
+    """
+    found = await run.io_bound(refresh, auth)
     if found and select is not None:
         select.options = {s.id: s.label for s in (Site.from_merit(x) for x in found)}
         select.update()
