@@ -1,7 +1,8 @@
 """
 The rules that keep the app in layers, checked rather than remembered.
 
-They were written down in CONTEXT.md and held to by hand. Held by hand,
+They are written down in README.md ("The layers") and were held to by
+hand. Held by hand,
 the first import that breaks one is the one nobody notices: it works, the
 tests pass, and the next person has a reason to add a second. So they are
 checked here, once, and a breach names the file and the line.

@@ -57,6 +57,10 @@ tmp/
 # NiceGUI
 .nicegui/
 
+# Claude Code: agent worktrees live under .claude/worktrees, each a whole
+# checkout, and they are nobody's source.
+.claude/
+
 # Cached client/site roster - regenerated from the Merit API after login
 # (fetch_and_save_sites). Kept out of the repo so the client list is not
 # stored in version control.

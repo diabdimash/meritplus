@@ -37,16 +37,18 @@ converted to PDF, and there is no Word in a container.
 
 ## The layers
 
-Four, each knowing only the ones beneath it. These are not aspirations —
+Four, each knowing only the ones beneath it, over `config/`, which the
+three above `domain/` read their settings from. These are not aspirations —
 they are checked by `tests/test_architecture.py`, and a breach names the
 file and the line.
 
 | | holds | may import |
 |---|---|---|
+| `config/` | `settings.py`: what is read from the environment — port, secret, folders, retention | nothing but Python |
 | `domain/` | the business: risers, assessments, conditions, comparison | nothing but Python |
 | `core/` | Merit's API, sessions, jobs, logging, housekeeping | `domain`, `config` |
-| `ui/` | what any page might draw: theme, controls, pickers, the inspection form | `core`, `domain` |
-| `features/` | one tool each | `ui`, `core`, `domain` |
+| `ui/` | what any page might draw: theme, controls, pickers, the inspection form | `core`, `domain`, `config` |
+| `features/` | one tool each | `ui`, `core`, `domain`, `config` |
 
 Two rules carry most of the weight:
 
@@ -64,7 +66,7 @@ not exist.
 
 | | |
 |---|---|
-| Disposition Report | riser disposition workbooks, CVD and HMH |
+| Disposition Report | riser disposition workbooks, Transocean and HMH formats |
 | COS Generator | certificates of service, from a joint list or from documents |
 | Databook Uploader | data books filed against the joints they belong to |
 | NDT File Loader | scans sorted onto their joints, and filed |

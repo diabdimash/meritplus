@@ -6,15 +6,17 @@ eleven described the same thing: which inspections to include. Spread across a
 long signature, those were easy to pass in the wrong order and impossible to
 test without also constructing a Job and an API client.
 
-Gathering them here also settles a naming split. The CVD path called the
-sub-component threshold `sub_component_condition` while the HMH path called the
-same value `min_notes_condition`, and the page passed one into the other. There
-is one concept, so there is one name.
+Gathering them here also settles a naming split. The Transocean path
+(cvd.py) called the sub-component threshold `sub_component_condition` while the
+HMH path called the same value `min_notes_condition`, and the page passed one
+into the other. There is one concept -- the Sub-Component Condition, in
+CONTEXT.md's words -- so there is one field. It kept the HMH path's name, which
+is a code name only; the page calls it the sub-component condition.
 
 Not every field applies to every report -- `min_joint_condition` and
-`include_images` are CVD-only, `latest_only` is HMH-only -- which is noted per
-field rather than split into two types, since callers choose a report at
-runtime from one set of controls.
+`include_images` are Transocean-only, `latest_only` is HMH-only -- which is
+noted per field rather than split into two types, since callers choose a
+report at runtime from one set of controls.
 """
 
 from dataclasses import dataclass, field, replace
@@ -33,12 +35,12 @@ class ReportRequest:
     start_date: datetime
     end_date: datetime
 
-    #: Sub-component / notes condition threshold. Applies to both report types.
+    #: The Sub-Component Condition threshold. Applies to both report types.
     #: On HMH this only affects which notes are shown; all joints are listed.
     min_notes_condition: int = 4
 
-    #: Riser joint condition threshold. CVD only -- None means no joint filter,
-    #: which is how HMH always runs.
+    #: The Joint Condition threshold. Transocean (cvd.py) only -- None means
+    #: no joint filter, which is how HMH always runs.
     min_joint_condition: Optional[int] = None
 
     #: Inspection types to include.
@@ -52,7 +54,7 @@ class ReportRequest:
     #: Keep only the most recent inspection per joint. HMH only.
     latest_only: bool = False
 
-    #: Download and embed inspection photos. CVD only.
+    #: Download and embed inspection photos. Transocean (cvd.py) only.
     include_images: bool = True
 
     def __post_init__(self):

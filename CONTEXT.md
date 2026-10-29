@@ -54,11 +54,13 @@ sub-components. Filtering by it selects which risers appear in a report.
 _Avoid_: min_condition, riser_condition, min_riser_condition, condition_filter
 
 **Sub-Component Condition**:
-The grade threshold applied to sub-components. On a CVD report it selects which
-sub-components appear; on an HMH report every riser is listed regardless, and it
-only controls which notes are shown.
-_Avoid_: sub_component_condition, min_notes_condition, subcomp_condition,
-notes filter
+The grade threshold applied to sub-components. On a Transocean report it
+selects which sub-components appear; on an HMH report every riser is listed
+regardless, and it only controls which notes are shown.
+_Avoid_: sub_component_condition, subcomp_condition, notes filter
+(`min_notes_condition` is the one field that holds it, on
+`features/disposition/request.py`'s ReportRequest -- a name kept in code, not a
+word for the page)
 
 **Inspection**:
 One recorded examination of a riser on a date, of a type (ad hoc, annual or
@@ -89,13 +91,19 @@ and angles -- used as evidence for an assessment.
 
 ### Where work happens
 
-**Site**:
-A rig, as Merit knows it. Sometimes split into onshore and offshore entries for
-the same rig, e.g. `Deepwater Luanda (DSL) - Onshore`.
-_Avoid_: Rig (the same thing; `Site` matches Merit and the UI)
+**Rig**:
+Where the risers are, and the word the pages use for it: "Which rigs", "Add a
+rig", "No rig chosen". Merit calls the same record a **site**, sometimes split
+into onshore and offshore entries for one rig, e.g.
+`Deepwater Luanda (DSL) - Onshore`.
+_Avoid_: Site on screen. It is Merit's word, and the code keeps it wherever it
+talks to Merit or holds Merit's ids -- `site_ids`, `core/sites.py`,
+`sitepicker` -- so "site" in code and "rig" on the page are one thing. A few
+labels still say site (the Bolts & Inserts and Gap Analysis pickers, and the
+shared picker's defaults); they are the ones out of step.
 
 **Account**:
-The customer that owns a site, e.g. Transocean or Shell Oil.
+The customer that owns a rig, e.g. Transocean or Shell Oil.
 _Avoid_: Client, customer, company
 
 ### What gets produced
@@ -104,10 +112,14 @@ _Avoid_: Client, customer, company
 A workbook listing risers with their inspection findings and conditions, used to
 decide which risers are fit to run. Produced in two formats.
 
-**CVD Format**:
+**Transocean Format**:
 A disposition format that filters risers by joint condition and embeds
-inspection photographs. Named for the format, not for any customer.
-_Avoid_: Transocean report, Transocean format
+inspection photographs. Named on the page for the customer whose layout it is.
+The code calls it CVD -- `features/disposition/cvd.py`, `DispositionModule` --
+after the rig it was first built for, Deepwater Corcovado. That is a rig code
+rather than a format name, which is why the page does not use it
+(`features/disposition/page.py` says the same beside the format names).
+_Avoid_: CVD format, CVD report on screen (CVD is fine as the module's name)
 
 **HMH Format**:
 A disposition format that lists every riser regardless of condition, where the
