@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 
 from core.api_client import MeritAPIClient
-from domain.operations import DailyReport, Operation, OperationDetail
+from domain.operations import DailyReport, Operation
 
 
 class FakeAuth:
@@ -100,39 +100,6 @@ def test_a_caller_can_narrow_on_merits_own_filters(client, auth):
 def test_a_refused_search_is_no_rows_rather_than_a_crash(client, auth):
     auth.answer(status=500, body={'error': 'nope'})
     assert client.search_operations(['rig-1']) == []
-
-
-# -- one well, whole ------------------------------------------------------
-
-DETAIL = {'success': True, 'data': {'operation': {
-    **AN_OPERATION,
-    'wellApiNumber': '608174019900',      # the detail spells it differently
-    'rig': {'id': 'rig-1', 'name': 'Tidal Action'},
-    'bopHeight': '18.3', 'slipJointLength': '55.1', 'slipJointStroke': '15',
-    'rkbToWellhead': '1925.2', 'rkbToFlexball': '1900',
-    'flexballToTelescope': '12.5', 'fieldName': 'Whale',
-    'latitude': '27.1', 'longitude': '-90.4',
-}, 'canEditOperation': True}}
-
-
-def test_the_detail_carries_the_rig_geometry(client, auth):
-    auth.answer(body=DETAIL)
-    got = OperationDetail.from_merit(client.get_operation('op-1'))
-    assert got.bop_height == 18.3
-    assert got.slip_joint_stroke == 15.0
-    assert got.rkb_to_wellhead == 1925.2
-    assert got.field_name == 'Whale'
-    assert got.operation.well_name == 'Whale 4'
-
-
-def test_asking_for_no_operation_makes_no_request(client, auth):
-    assert client.get_operation('') is None
-    auth.session.request.assert_not_called()
-
-
-def test_a_detail_merit_will_not_give_is_none(client, auth):
-    auth.answer(status=404, body={})
-    assert client.get_operation('op-1') is None
 
 
 # -- the daily rows -------------------------------------------------------
@@ -278,21 +245,3 @@ def test_dates_are_read_the_way_the_rest_of_this_app_reads_them():
     expected = datetime.fromtimestamp(1761912000)
     assert Operation.from_merit(AN_OPERATION).latched == expected
     assert DailyReport.from_merit(A_DAY).day == expected
-
-
-# -- what an operator is called -------------------------------------------
-
-def test_the_operator_catalogue_is_not_here_yet_and_says_nothing():
-    """
-    Merit sends `operator` as a bare id and the names live in the Operators
-    catalogue, which /getAllCatalogs returns beside the twenty-three
-    already in domain/catalogs.json. That file was captured before anything
-    here read operations, so this is blank until it is refreshed -- blank
-    rather than the number, because a column headed Operator showing 7
-    reads as data and a blank reads as something missing.
-    """
-    from domain import catalog
-    assert catalog.operator_name(7) == ''
-    assert catalog.operator_name(None) == ''
-    assert 'Operators' not in catalog.catalogs(), \
-        'refresh catalogs.json and this test should be rewritten'

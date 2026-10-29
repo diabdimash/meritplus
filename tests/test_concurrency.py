@@ -81,7 +81,6 @@ def test_listing_jobs_while_the_sweep_removes_them_does_not_raise(manager):
         while time.monotonic() < stop:
             try:
                 manager.get_jobs_for('session-a')
-                manager.get_active_jobs()
                 manager.get_all_jobs()
             except RuntimeError as exc:
                 failures.append(exc)

@@ -420,13 +420,6 @@ class Reading:
     def __iter__(self):
         return iter(self.rows)
 
-    @property
-    def short_by(self) -> int:
-        """How many rows Merit counted and did not hand over."""
-        if self.total is None:
-            return 0
-        return max(0, self.total - len(self.rows))
-
 
 class MeritAPIClient:
     """Client for interacting with Merit API"""
@@ -1241,21 +1234,6 @@ class MeritAPIClient:
             json=record, retries=1, keep_errors=True)
         return self._said_yes(response, 'save the asset')
 
-    def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:
-        """One bolt or insert inspection, whole."""
-        response = self._make_request(
-            'GET', f"{self.base_url}/getBoltsAndInsertsInspection",
-            params={'id': inspection_id})
-        if response is None or response.status_code != 200:
-            return None
-        try:
-            body = response.json() or {}
-        except ValueError:
-            return None
-        data = body.get('data') if isinstance(body.get('data'), dict) else body
-        held = data.get('inspection')
-        return held if isinstance(held, dict) else None
-
     def delete_bolt_inspection(self, inspection_id: str) -> Tuple[bool, str]:
         """
         Delete one bolt or insert inspection. There is no undo.
@@ -1518,29 +1496,6 @@ class MeritAPIClient:
                                         "latchedWells": [], **filters}}}
         return self._kept(self._pages('searchOperations', payload,
                                       'operations', len(site_ids), count))
-
-    def get_operation(self, operation_id: str) -> Optional[Dict]:
-        """
-        One operation whole, including the rig geometry the search omits.
-
-        Returns Merit's `operation` object, or None. The caller reads it
-        with domain.operations.OperationDetail.
-        """
-        if not operation_id:
-            return None
-        try:
-            url = (f"{self.base_url}/getOperation?id={operation_id}"
-                   f"&_={int(time.time() * 1000)}")
-            response = self._make_request('GET', url)
-            if response and response.status_code == 200:
-                body = response.json()
-                if body.get('success') and body.get('data'):
-                    return body['data']
-            logger.error(f"Failed to get operation {operation_id}")
-            return None
-        except Exception as exc:
-            logger.error(f"Error getting operation {operation_id}: {exc}")
-            return None
 
     def get_daily_reports(self, operation_id: str,
                           days: int = 365) -> List[Dict]:

@@ -246,18 +246,6 @@ class SubComponent:
             if self.repaired else ''
 
     @property
-    def inspected_by(self) -> str:
-        held = self.recorded.get('inspector')
-        return str(held.get('inspectedBy') or '').strip() \
-            if isinstance(held, dict) else ''
-
-    @property
-    def qualifications(self) -> str:
-        held = self.recorded.get('inspector')
-        return str(held.get('qualifications') or '').strip() \
-            if isinstance(held, dict) else ''
-
-    @property
     def photo_count(self) -> int:
         return len(self.photographs)
 
@@ -625,10 +613,6 @@ class Inspection:
         return found
 
     @property
-    def is_confirmed(self) -> bool:
-        return self.status == 'CONFIRMED'
-
-    @property
     def parts(self) -> List[SubComponent]:
         """
         Its parts, box end first, then the main tube, then the pin end --
@@ -737,9 +721,6 @@ class Inspection:
             return None
         return sum(1 for s in self.sub_components
                    if s.recorded.get('repairPerformed') is True)
-
-    def sub_components_at_least(self, threshold: int) -> List[SubComponent]:
-        return [s for s in self.sub_components if s.grade >= threshold]
 
 
 @dataclass(frozen=True)

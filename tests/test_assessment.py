@@ -155,7 +155,7 @@ def test_the_riser_comes_from_the_response_not_the_inspections(assessment):
 def test_embedded_inspections_parse(assessment):
     """The riser's history: an Annual and an Ad Hoc, both confirmed."""
     assert len(assessment.inspections) == 2
-    assert all(i.is_confirmed for i in assessment.inspections)
+    assert all(i.status == 'CONFIRMED' for i in assessment.inspections)
     assert {i.type for i in assessment.inspections} == {'annual', 'adhoc'}
     assert assessment.inspections[0].sub_components[0].name == 'Riser Hardware'
 

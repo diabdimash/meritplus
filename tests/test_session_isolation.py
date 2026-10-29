@@ -102,7 +102,7 @@ def test_logout_is_scoped_to_one_browser(alice, bob):
 
     with as_browser(bob):
         assert session.get_auth().get_user_email() == 'bob@example.com'
-    assert session.active_count() == 1
+    assert len(session._sessions) == 1
 
 
 def test_report_modules_are_held_per_session(alice, bob):
@@ -155,7 +155,7 @@ def test_prune_drops_idle_sessions_only(alice, bob):
     removed = session.prune(idle_timeout=timedelta(hours=12))
 
     assert removed == 1
-    assert session.active_count() == 1
+    assert len(session._sessions) == 1
     with as_browser(bob):
         assert session.current() is not None
 
@@ -191,7 +191,7 @@ def test_signing_out_ends_only_the_calling_session(alice, bob):
 
     with as_browser(bob):
         assert session.get_auth().get_user_email() == 'bob@example.com'
-    assert session.active_count() == 1
+    assert len(session._sessions) == 1
     assert callable(layout._sign_out)
 
 

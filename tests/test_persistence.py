@@ -109,8 +109,9 @@ def test_the_new_place_wins_once_it_has_one(data_dir, tmp_path):
     (data_dir / 'cos_codes.json').write_text(json.dumps(
         {'customers': {'New': '1111'}, 'rigs': {}}), encoding='utf-8')
     codes.reload()
-    assert codes.known_customer('New')
-    assert not codes.known_customer('Old')
+    assert codes.customer_code('New') == '1111'
+    with pytest.raises(codes.UnknownCode):
+        codes.customer_code('Old')
 
 
 def test_saving_writes_to_the_new_place_not_the_old(data_dir, tmp_path):

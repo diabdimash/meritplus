@@ -271,22 +271,6 @@ def _label(table: Dict[str, Code], name: str) -> str:
     return str(name or '').strip()
 
 
-def known_customer(name: str) -> bool:
-    try:
-        customer_code(name)
-        return True
-    except UnknownCode:
-        return False
-
-
-def known_rig(name: str) -> bool:
-    try:
-        rig_code(name)
-        return True
-    except UnknownCode:
-        return False
-
-
 def save(customers_table: Dict, rigs_table: Dict):
     """
     Replace both dictionaries.

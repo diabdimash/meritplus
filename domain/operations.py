@@ -142,47 +142,6 @@ class Operation:
         )
 
 
-@dataclass
-class OperationDetail:
-    """
-    One well with the geometry Merit only sends on the detail call.
-
-    These are properties of the rig rather than of the well and are the
-    same across its operations, which is why Merit's own editor copies
-    them forward from the last one.
-    """
-
-    operation: Operation
-    bop_height: Optional[float] = None
-    slip_joint_length: Optional[float] = None
-    slip_joint_stroke: Optional[float] = None
-    rkb_to_wellhead: Optional[float] = None
-    rkb_to_flexball: Optional[float] = None
-    flexball_to_telescope: Optional[float] = None
-    field_name: str = ''
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-
-    @classmethod
-    def from_merit(cls, source: Dict[str, Any]) -> 'OperationDetail':
-        if isinstance(source.get('data'), dict):
-            source = source['data']
-        body = (source.get('operation')
-                if isinstance(source.get('operation'), dict) else source)
-        return cls(
-            operation=Operation.from_merit(body),
-            bop_height=_number(body.get('bopHeight')),
-            slip_joint_length=_number(body.get('slipJointLength')),
-            slip_joint_stroke=_number(body.get('slipJointStroke')),
-            rkb_to_wellhead=_number(body.get('rkbToWellhead')),
-            rkb_to_flexball=_number(body.get('rkbToFlexball')),
-            flexball_to_telescope=_number(body.get('flexballToTelescope')),
-            field_name=_text(body.get('fieldName')),
-            latitude=_number(body.get('latitude')),
-            longitude=_number(body.get('longitude')),
-        )
-
-
 #: What a day of a well records. Named here because a report picking
 #: columns needs the list, and because the split matters: the first group
 #: is the sea and the second is what the rig did in it.

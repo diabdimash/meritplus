@@ -243,7 +243,7 @@ def test_each_kind_is_counted():
         RENEW: 2, ANNUAL: 1, MAJOR: 0, INSPECT: 0, ASSESS: 0, FINISH: 0}
 
 
-def test_urgency_is_counted():
+def test_urgency_is_banded():
     """
     Ahead is a narrow band on purpose: nothing becomes work until it is inside
     sixty days, so "ahead" means between a month and two out.
@@ -251,8 +251,8 @@ def test_urgency_is_counted():
     rigs = [rig(joints=[joint(cert_days=-1, number='a'),
                         joint(cert_days=10, number='b'),
                         joint(cert_days=45, number='c')])]
-    assert todo.by_urgency(todo.gather(rigs, now=NOW)) == {
-        todo.LATE: 1, todo.SOON: 1, todo.AHEAD: 1}
+    found = sorted(item.urgency for item in todo.gather(rigs, now=NOW))
+    assert found == sorted([todo.LATE, todo.SOON, todo.AHEAD])
 
 
 def test_work_is_counted_per_rig():

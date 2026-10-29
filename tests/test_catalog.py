@@ -115,7 +115,7 @@ def test_anomalies_use_their_own_scale():
     a = Assessment.from_merit(load('get_assessment.json'))
     assert a.worst_anomaly.part == 'Mud Boost'
     assert a.worst_anomaly.severity == 'Fail'
-    assert a.worst_anomaly.has_failed is True
+    assert a.worst_anomaly.worst == 4
 
 
 def test_a_reviewed_assessment_is_not_a_rejected_one():

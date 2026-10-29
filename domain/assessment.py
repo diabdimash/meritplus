@@ -92,10 +92,6 @@ class Anomaly:
         return catalog.anomaly_name(self.pin)
 
     @property
-    def has_failed(self) -> bool:
-        return catalog.anomaly_name(self.worst) == 'Fail'
-
-    @property
     def is_recorded(self) -> bool:
         return self.worst is not None
 
@@ -356,12 +352,6 @@ class Assessment:
     def present_riser_status_name(self) -> str:
         """NONE..SEVERE -- the riser's condition as this assessment judged it."""
         return catalog.riser_status_name(self.present_riser_status)
-
-    @property
-    def scanned_wall(self) -> bool:
-        """Whether this assessment carries a wall thickness at all."""
-        return (self.thickness_condition is not None
-                or self.thickness_life is not None)
 
     @property
     def group_statuses(self):
