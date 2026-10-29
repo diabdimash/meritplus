@@ -3,24 +3,27 @@ The site picker: chips for what is chosen, a box to add another, a list.
 
 Born on the NDT File Loader, where it replaced a select: a select puts what
 is chosen behind a control that has to be opened to be read, and the sites a
-job covers are the first thing somebody checks. It is here because a second
-page was asked for the same picker, and features must not import each other.
+job covers are the first thing somebody checks. It is here because other
+pages were asked for the same picker, and features must not import each
+other. Every page that picks rigs -- NDT, Bolts, Gap, Reports -- draws this
+one; there is no second copy of the markup, the rules or the browser code.
 
 The split is the whole point. The box and the list are drawn once and never
 redrawn: redrawing the box to open the list destroyed the input somebody had
 just clicked into, so the list opened, the focus went, and typing did
 nothing. Only the chips come from the server; opening, filtering and ticking
-are the browser's business, and it tells the server after.
+are the browser's business, and it tells the server after. A number learned
+after the list was drawn is put into it in place (`show_counts`) rather than
+by drawing the list again, for the same reason.
 
-The stylesheet is the NDT one, names kept, so the two pickers are dressed by
-one set of rules. The browser code is this module's own, under its own
-attribute names (`data-sp-*`) and events (`sp_pick`, `sp_unpick`), so it
-never answers a click meant for the NDT page's handler or the other way
-round. The NDT page still carries its own copy of the behaviour; moving it
-onto this is the next step, not this one.
+The class names are the NDT page's, kept when the picker was lifted out of
+it (`ndt-rig*`). The browser code answers only its own attributes
+(`data-sp-*`) and events (`sp_pick`, `sp_unpick`), so it never takes a
+click meant for a page's own handlers.
 """
 
 import html
+import json
 from typing import Callable, Dict, List, Optional
 
 from nicegui import ui
@@ -46,6 +49,9 @@ CSS = """
   font-size: .9rem; line-height: 1; cursor: pointer; font-family: inherit;
 }
 .ndt-rig-empty { font-size: .78rem; color: var(--text-faint); }
+.ndt-rig-none {
+  padding: 16px 11px; font-size: .78rem; color: var(--text-faint);
+}
 .ndt-rig-in {
   width: 100%; box-sizing: border-box; height: 32px; margin-top: 10px;
   padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
@@ -116,7 +122,9 @@ JS = """<script>
     if (!said) { return; }
     var on = picker.querySelectorAll('.ndt-rig-opt.on').length;
     var all = picker.querySelectorAll('.ndt-rig-opt').length;
-    said.textContent = on + ' chosen of ' + all + (all === 1 ? ' site' : ' sites');
+    var noun = picker.dataset.spNoun || 'site';
+    said.textContent = on + ' chosen of ' + all + ' ' + noun
+                       + (all === 1 ? '' : 's');
   }
   window.spCount = function () {
     document.querySelectorAll('[data-sp-picker]').forEach(count);
@@ -212,9 +220,11 @@ class Picker:
     One site picker on one page.
 
     `roster` is id to name; `chosen` the ids picked so far, in order;
-    `counts` an optional id to number, said beside the name where known.
-    `on_change` is told the new chosen list after every pick or unpick, and
-    is expected to keep it.
+    `counts` an optional id to number, said beside the name where known,
+    followed by `unit` (' joints') when there is one. `noun` is what one of
+    the roster is called in the picker's own words: "No rig matches that",
+    "2 chosen of 52 rigs". `on_change` is told the new chosen list after
+    every pick or unpick, and is expected to keep it.
     """
 
     #: Every picker made in this process, so each gets a name of its own.
@@ -225,7 +235,8 @@ class Picker:
                  counts: Optional[Dict[str, int]] = None,
                  add_label: str = 'Add a site',
                  empty_words: str = 'No site chosen. Nothing can be found.',
-                 most: Optional[int] = None, compact: bool = False):
+                 most: Optional[int] = None, compact: bool = False,
+                 noun: str = 'site', unit: str = ''):
         Picker._made += 1
         #: This picker's name, sent with every pick.
         #:
@@ -247,12 +258,15 @@ class Picker:
         #: A button that opens the list, with the box to type in inside it,
         #: rather than the box itself standing in the page.
         self.compact = compact
+        self.noun = noun
+        self.unit = unit
         self.chips = None
 
     def draw(self):
         """The chips, the box and the list. Call once, inside a container."""
         with ui.element('div').classes('ndt-rigs') \
-                .props(f'data-sp-picker={self.name}'):
+                .props(f'data-sp-picker={self.name} '
+                       f'data-sp-noun={self.noun}'):
             self.chips = ui.element('div').classes('ndt-chips')
             self._draw_chips()
             ui.html(self._list_html())
@@ -265,6 +279,40 @@ class Picker:
         if not isinstance(said, dict) or said.get('picker') != self.name:
             return
         self._picked(said.get('site'), on)
+
+    def show_counts(self, counts: Dict[str, int]):
+        """
+        Numbers learned after the list was drawn, put into it in place.
+
+        The list is not drawn again for them: that would take the caret out
+        of the box somebody may be typing in, which is the one thing this
+        picker exists not to do.
+        """
+        self.counts.update({k: v for k, v in counts.items() if v})
+        if not self.counts:
+            return
+        said = {rid: self._count_words(rid) for rid in self.counts
+                if rid in self.roster}
+        try:
+            ui.run_javascript(
+                '(function (said, name) {'
+                '  var box = document.querySelector('
+                '    "[data-sp-picker=" + JSON.stringify(name) + "]");'
+                '  if (!box) { return; }'
+                '  box.querySelectorAll(".ndt-rig-opt").forEach(function (opt) {'
+                '    var n = opt.querySelector(".ndt-rig-n");'
+                '    if (n && Object.prototype.hasOwnProperty.call('
+                '        said, opt.dataset.spOpt)) {'
+                '      n.textContent = said[opt.dataset.spOpt];'
+                '    }'
+                '  });'
+                '})(' + json.dumps(said) + ', ' + json.dumps(self.name) + ');')
+        except Exception:                                     # noqa: BLE001
+            pass                    # no page to write into: nothing to show
+
+    def _count_words(self, rid: str) -> str:
+        n = self.counts.get(rid)
+        return f'{n:,}{self.unit}' if n else ''
 
     def set(self, chosen: List[str]):
         """Change what is chosen from the server side; redraws the chips."""
@@ -323,11 +371,12 @@ class Picker:
             f'data-name="{html.escape(str(name).lower())}">'
             f'<span class="ndt-tick"></span>'
             f'<span>{html.escape(str(name))}</span>'
-            f'<span class="ndt-rig-n">'
-            + (f'{self.counts[rid]:,}' if self.counts.get(rid) else '')
-            + '</span></button>'
+            f'<span class="ndt-rig-n">{html.escape(self._count_words(rid))}'
+            f'</span></button>'
             for rid, name in self.roster.items())
         n = len(self.roster)
+        noun = html.escape(self.noun)
+        plural = '' if n == 1 else 's'
         box = (f'<input class="ndt-rig-in" type="text" '
                f'placeholder="{html.escape(self.add_label)}" '
                f'aria-label="{html.escape(self.add_label)}" data-sp-filter>')
@@ -341,18 +390,18 @@ class Picker:
                 f'{opener}<div class="ndt-rig-list" hidden>'
                 f'<div class="ndt-rig-search">{box}</div>'
                 f'<div class="ndt-rig-scroll">'
-                f'{options}<div class="ndt-rig-none" hidden>No site matches '
+                f'{options}<div class="ndt-rig-none" hidden>No {noun} matches '
                 f'that.</div></div><div class="ndt-rig-foot">'
-                f'<span data-sp-count>{len(chosen)} chosen of {n} site'
-                f'{"" if n == 1 else "s"}</span>'
+                f'<span data-sp-count>{len(chosen)} chosen of {n} {noun}'
+                f'{plural}</span>'
                 f'<button type="button" data-sp-shut>Done</button>'
                 f'</div></div>')
         return (
             f'{box}'
             f'<div class="ndt-rig-list" hidden><div class="ndt-rig-scroll">'
-            f'{options}<div class="ndt-rig-none" hidden>No site matches that.'
-            f'</div></div><div class="ndt-rig-foot">'
-            f'<span data-sp-count>{len(chosen)} chosen of {n} site'
-            f'{"" if n == 1 else "s"}</span>'
+            f'{options}<div class="ndt-rig-none" hidden>No {noun} matches '
+            f'that.</div></div><div class="ndt-rig-foot">'
+            f'<span data-sp-count>{len(chosen)} chosen of {n} {noun}'
+            f'{plural}</span>'
             f'<button type="button" data-sp-shut>Done</button>'
             f'</div></div>')

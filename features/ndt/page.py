@@ -49,6 +49,7 @@ from features.ndt import edits as corrections
 from features.ndt import route as file_route
 from features.ndt import sheet
 from features.ndt import tofile
+from ui import sitepicker
 from ui.controls import hint, row
 from ui.layout import app_shell, require_sign_in
 
@@ -82,7 +83,6 @@ def create_ndt_page():
             'open': {},       # which sections are unfolded
             'opened': set(),  # which joints are expanded
             'tab': None,      # which did-not-count list is showing
-            'rig_list': False,  # whether the rig list is open
             'hide_done': False,
             'owner': mine.id,
         }
@@ -103,7 +103,6 @@ def create_ndt_page():
     state.setdefault('look', '')
     state.setdefault('opened', set())
     state.setdefault('tab', None)
-    state.setdefault('rig_list', False)
     state['gathering'] = None
     state['survey'] = None
     state['shape'] = None
@@ -112,6 +111,8 @@ def create_ndt_page():
     state['asides'] = []
 
     ui.add_head_html(report.CSS)
+    ui.add_head_html('<style>' + sitepicker.CSS + '</style>')
+    ui.add_body_html(sitepicker.JS)
     dropzone.wire(lambda names: _take(state, names))
     _fix_wiring(state)
 
@@ -155,9 +156,11 @@ class _OnePage(MutableMapping):
 
     #: Worked out again on every draw, so never worth keeping between pages.
     #: They hold the parsed campaign -- objects per file -- and kept in the
-    #: session they outlived the page that made them.
+    #: session they outlived the page that made them. The rig picker is made
+    #: again with every page, and holds that page's chips.
     PAGE_ONLY = frozenset({'gathering', 'survey', 'shape', 'tree', 'matches',
-                           'asides', 'shown', '_suggest', '_suggest_at'})
+                           'asides', 'shown', '_suggest', '_suggest_at',
+                           'picker'})
 
     def __init__(self, kept: dict):
         self.kept = kept
@@ -338,79 +341,29 @@ def _rig_fields(state: dict):
     """
     Which rigs the files belong to: what is chosen, and a box to add another.
 
-    Chips and a plain input rather than a select. A select puts what is chosen
-    behind a control that has to be opened to be read, and the rigs a campaign
-    covers are the first thing somebody checks against the folder in front of
-    them.
-
-    The input and the list are drawn once and never redrawn. That is the whole
-    reason this is split in two: redrawing the box to open the list destroyed
-    the input somebody had just clicked into, so the list opened, the focus
-    went, and typing did nothing at all. Only the chips come from the server
-    now; opening, filtering and ticking are the browser's business.
+    The shared picker (ui/sitepicker.py), which was lifted out of this page:
+    chips and a plain input rather than a select, because a select puts what
+    is chosen behind a control that has to be opened to be read, and the rigs
+    a campaign covers are the first thing somebody checks against the folder
+    in front of them. Only the chips are redrawn; the box and the list are
+    drawn once, so typing in the box never loses the caret.
     """
-    state['rig_box'] = ui.element('div').classes('ndt-rigs')
-    with state['rig_box']:
-        state['rig_chips'] = ui.element('div').classes('ndt-chips')
-        _draw_chips(state)
-        _draw_rig_list(state)
+    state['picker'] = _rig_picker(state)
+    state['picker'].draw()
     ui.html('<p class="ndt-hint">Files are matched against the joints on '
             'these rigs, which is what settles a joint number somebody '
             'mistyped.</p>')
     state['site_note'] = ui.label('').classes('ndt-hint')
 
 
-def _draw_chips(state: dict):
-    """The rigs chosen so far. The only part of the picker the server draws."""
-    spot = state.get('rig_chips')
-    if spot is None:
-        return
-    spot.clear()
-    roster = _roster(state)
-    with spot:
-        if not state['sites']:
-            ui.html('<span class="ndt-rig-empty">No rig chosen. '
-                    'Nothing can be matched.</span>')
-            return
-        ui.html(''.join(
-            f'<span class="ndt-rig">'
-            f'<span>{report._esc(roster.get(one, one))}</span>'
-            f'<button type="button" aria-label="Remove rig" '
-            f'data-ndt-unrig="{report._esc(one)}">&times;</button></span>'
-            for one in state['sites']))
-
-
-def _draw_rig_list(state: dict):
-    """
-    Every rig, once, with a tick beside the chosen ones.
-
-    Drawn whole rather than filtered here: the whole roster is a few dozen
-    names, and asking the server on every keystroke is what took the caret
-    out of the analytics rig menu.
-    """
-    roster = _roster(state)
-    known = _joint_counts(state)
-    chosen = set(state['sites'])
-    options = ''.join(
-        f'<button type="button" class="ndt-rig-opt'
-        f'{" on" if rid in chosen else ""}" data-ndt-rig="{report._esc(rid)}" '
-        f'data-name="{report._esc(str(name).lower())}">'
-        f'<span class="ndt-tick"></span>'
-        f'<span>{report._esc(name)}</span>'
-        f'<span class="ndt-rig-n">'
-        f'{f"{known[rid]} joints" if known.get(rid) else ""}</span></button>'
-        for rid, name in roster.items())
-    ui.html(
-        f'<input class="ndt-rig-in" type="text" placeholder="Add a rig" '
-        f'aria-label="Add a rig" data-ndt-rigfilter>'
-        f'<div class="ndt-rig-list" hidden><div class="ndt-rig-scroll">'
-        f'{options}<div class="ndt-rig-none" hidden>No rig matches that.</div>'
-        f'</div><div class="ndt-rig-foot">'
-        f'<span data-ndt-rigcount>0 chosen of {len(roster)} rig'
-        f'{"" if len(roster) == 1 else "s"}</span>'
-        f'<button type="button" data-ndt-riglist="shut">Done</button>'
-        f'</div></div>')
-    _push_counts(state)
+def _rig_picker(state: dict) -> sitepicker.Picker:
+    """Every rig, the ones chosen, and how many joints each is known to have."""
+    return sitepicker.Picker(
+        _roster(state), list(state['sites']),
+        lambda chosen: _sites_chosen(state, chosen),
+        counts=_joint_counts(state), unit=' joints', noun='rig',
+        add_label='Add a rig',
+        empty_words='No rig chosen. Nothing can be matched.')
 
 
 def _roster(state: dict) -> dict:
@@ -444,11 +397,12 @@ def _joint_counts(state: dict) -> dict:
 
 def _learn_counts(state: dict) -> None:
     """
-    Remember what the roster just read came to, per rig.
+    Remember what the roster just read came to, per rig, and show it.
 
     Counted by the rig each joint names rather than by which rigs were asked
     for, so reading four at once teaches four numbers rather than one total
-    divided four ways.
+    divided four ways. The picker puts them into its list in place rather
+    than drawing it again.
     """
     kept = _joint_counts(state)
     by_name: Dict[str, int] = {}
@@ -460,42 +414,9 @@ def _learn_counts(state: dict) -> None:
     for rid, name in _roster(state).items():
         if name in by_name:
             kept[rid] = by_name[name]
-    _push_counts(state)
-
-
-def _push_counts(state: dict) -> None:
-    """
-    Write the counts into a list the server does not redraw.
-
-    The list is drawn once on purpose: rebuilding it takes the caret out of
-    the box somebody is typing in. So a count learned later is put in place
-    rather than rendered, which is the price of the box staying put.
-    """
-    known = {k: v for k, v in _joint_counts(state).items() if v}
-    if not known:
-        return
-    try:
-        ui.run_javascript(
-            'Object.entries(' + json.dumps(known) + ').forEach(function (p) {'
-            '  var s = document.querySelector('
-            '    `.ndt-rig-opt[data-ndt-rig="${p[0]}"] .ndt-rig-n`);'
-            '  if (s) { s.textContent = p[1] + " joints"; }'
-            '});')
-    except Exception:                                         # noqa: BLE001
-        pass
-
-
-def _rig_added(state: dict, site_id):
-    one = str(site_id or '')
-    if one and one not in state['sites']:
-        _sites_chosen(state, list(state['sites']) + [one])
-    _draw_chips(state)
-
-
-def _rig_removed(state: dict, site_id):
-    one = str(site_id or '')
-    _sites_chosen(state, [s for s in state['sites'] if s != one])
-    _draw_chips(state)
+    picker = state.get('picker')
+    if picker is not None:
+        picker.show_counts(kept)
 
 
 def _roster_note(state: dict):
@@ -2993,10 +2914,6 @@ def _fix_wiring(state: dict):
           lambda event: _opened(state, getattr(event, 'args', None)))
     ui.on('ndt_tab',
           lambda event: _tab_chosen(state, getattr(event, 'args', None)))
-    ui.on('ndt_rig',
-          lambda event: _rig_added(state, getattr(event, 'args', None)))
-    ui.on('ndt_unrig',
-          lambda event: _rig_removed(state, getattr(event, 'args', None)))
     ui.on('ndt_forget', lambda _event: _forget(state))
     ui.on('ndt_shape',
           lambda event: _use_shape(state, getattr(event, 'args', None)))

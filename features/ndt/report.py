@@ -40,9 +40,8 @@ CSS = '<style>' + blocks.CSS + """
    Quasar's own dialogs collapsed to nothing, because an app this size has
    parts that rely on outranking the browser's default themselves. */
 .ndt-jrow[hidden], .ndt-jopen[hidden], .ndt-pick[hidden],
-.ndt-rig-opt[hidden], .ndt-file-row[hidden], .ndt-run[hidden],
-.ndt-nohit[hidden], .ndt-picks-none[hidden], .ndt-rig-none[hidden],
-.ndt-rig-list[hidden] { display: none !important; }
+.ndt-file-row[hidden], .ndt-run[hidden], .ndt-nohit[hidden],
+.ndt-picks-none[hidden] { display: none !important; }
 .ndt-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
 .ndt-table th {
   text-align: left; font-weight: 600; font-size: .68rem; letter-spacing: .05em;
@@ -427,86 +426,9 @@ button.ndt-jid:hover {
   font-size: .75rem; color: var(--text-muted); line-height: 1.5;
   margin: 10px 0 0;
 }
-/* ------------------------------------------------------- the rig picker
-   Chips and a plain input, not a select. A select puts what is chosen
-   behind a control that has to be opened to be read; the rigs a campaign
-   covers are the first thing somebody checks, so they are on the card.
-   The list is filtered in the browser: typing is not worth a round trip,
-   and the analytics page already learned that filtering in Python redraws
-   the menu and takes the caret with it. */
-.ndt-rigs { position: relative; }
-.ndt-rig {
-  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
-  padding: 4px 8px 4px 10px; border-radius: 6px;
-  background: var(--accent-soft); border: 1px solid #c7d5e5;
-  font-size: .78rem; color: var(--accent);
-}
-.ndt-rig span {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ndt-rig button {
-  flex: 0 0 auto; border: 0; background: none; padding: 0; color: var(--accent);
-  font-size: .9rem; line-height: 1; cursor: pointer; font-family: inherit;
-}
-.ndt-rig-in {
-  width: 100%; box-sizing: border-box; height: 32px; margin-top: 10px;
-  padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 6px;
-  background: var(--surface); font-family: inherit; font-size: .79rem;
-  color: var(--text); outline: none;
-}
-.ndt-rig-in:focus { border-color: var(--accent); }
-/* The list sits in the card rather than floating over it. A rig is chosen
-   once and checked against the folder for the rest of the session, so it is
-   worth the room; a dropdown that covers the card is for a choice somebody
-   makes and forgets. */
-.ndt-rig-list {
-  margin-top: 8px; border: 1px solid var(--border); border-radius: 6px;
-  overflow: hidden;
-}
-.ndt-rig-scroll { max-height: 210px; overflow-y: auto; }
-.ndt-rig-opt {
-  display: flex; align-items: center; gap: 9px; width: 100%;
-  text-align: left; font: inherit; font-size: .79rem; padding: 7px 11px;
-  border: 0; background: none; cursor: pointer; color: var(--text);
-}
-.ndt-rig-opt:hover { background: var(--surface-sunken); }
-.ndt-rig-opt.on { background: var(--accent-soft); }
-.ndt-rig-opt > span:nth-child(2) {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ndt-rig-n {
-  margin-left: auto; flex: none; font-size: .71rem; color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
-}
-.ndt-tick {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 15px; height: 15px; flex: none; border-radius: 3px;
-  font-size: .6rem; color: #fff; border: 1px solid #cfd4da;
-  background: var(--surface);
-}
-.ndt-rig-opt.on .ndt-tick {
-  border-color: var(--accent); background: var(--accent);
-}
-/* Drawn rather than written, so ticking a row in the browser needs only a
-   class and never has to put a character into the box. */
-.ndt-rig-opt.on .ndt-tick::after {
-  content: ''; width: 4px; height: 7px; margin-top: -2px;
-  border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
-}
-.ndt-rig-foot {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; padding: 7px 11px; border-top: 1px solid var(--border);
-  background: var(--surface-sunken);
-}
-.ndt-rig-foot span { font-size: .72rem; color: var(--text-muted); }
-.ndt-rig-foot button {
-  border: 0; background: none; padding: 0; font-family: inherit;
-  font-size: .74rem; color: var(--accent); cursor: pointer;
-}
-.ndt-rig-none {
-  padding: 16px 11px; font-size: .78rem; color: var(--text-faint);
-}
-.ndt-rig-empty { font-size: .78rem; color: var(--text-faint); }
+/* The rig picker is ui/sitepicker.py's, dressed by its own stylesheet,
+   which the page loads beside this one. */
+
 /* The drop target, as the design has it: a dashed well with two real
    buttons rather than two underlined words. */
 .ndt-well {
@@ -1008,24 +930,6 @@ WIRING = """
     var tab = e.target.closest && e.target.closest('[data-ndt-tab]');
     if (tab) { emitEvent('ndt_tab', tab.dataset.ndtTab); return; }
 
-    var add = e.target.closest && e.target.closest('[data-ndt-rig]');
-    if (add) {
-      /* Tick it here rather than waiting for the redraw. The server is about
-         to send new chips, but the row somebody clicked should answer at
-         once, and the list must not be rebuilt or the box they typed in
-         would go with it. */
-      var now = add.classList.toggle('on');
-      ndtRigCount();
-      /* Both directions, because the row is a toggle. Sending 'added' for a
-         row being unticked left the chip standing for a rig no longer in the
-         list, and the two disagreed until something else redrew the page. */
-      emitEvent(now ? 'ndt_rig' : 'ndt_unrig', add.dataset.ndtRig);
-      return;
-    }
-
-    var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
-    if (off) { emitEvent('ndt_unrig', off.dataset.ndtUnrig); return; }
-
     if (e.target.closest && e.target.closest('[data-ndt-forget]')) {
       emitEvent('ndt_forget', 1);
       return;
@@ -1186,22 +1090,6 @@ WIRING = """
       return;
     }
 
-    var shut = e.target.closest && e.target.closest('[data-ndt-riglist]');
-    if (shut) {
-      var box = document.querySelector('.ndt-rig-list');
-      if (box) { box.hidden = true; }
-      return;
-    }
-
-    /* Clicking the box opens the list, as well as focusing it. Focus alone
-       would do for a person, but a click is the thing that can be checked,
-       and behaviour nobody can check is behaviour nobody knows about. */
-    if (e.target.closest && e.target.closest('[data-ndt-rigfilter]')) {
-      var open3 = document.querySelector('.ndt-rig-list');
-      if (open3) { open3.hidden = false; }
-      return;
-    }
-
     var hit = e.target.closest && e.target.closest('[data-ndt-fix]');
     if (hit) { emitEvent('ndt_fix', hit.dataset.ndtFix); return; }
 
@@ -1216,42 +1104,6 @@ WIRING = """
     }
 
   });
-
-  /* Filtering the rig list, in the browser. Typing is not worth a round trip,
-     and doing it on the server redraws the list and takes the caret with it,
-     which the analytics page found out the hard way. */
-  document.addEventListener('input', function (e) {
-    var box = e.target.closest && e.target.closest('[data-ndt-rigfilter]');
-    if (!box) { return; }
-    var list = document.querySelector('.ndt-rig-list');
-    if (!list) { return; }
-    var want = box.value.trim().toLowerCase(), shown = 0;
-    list.querySelectorAll('[data-name]').forEach(function (opt) {
-      var hit = !want || opt.dataset.name.indexOf(want) >= 0;
-      opt.style.display = hit ? '' : 'none';
-      if (hit) { shown++; }
-    });
-    var none = list.querySelector('.ndt-rig-none');
-    if (none) { none.hidden = shown > 0; }
-  });
-
-  document.addEventListener('focusin', function (e) {
-    if (e.target.closest && e.target.closest('[data-ndt-rigfilter]')) {
-      var list = document.querySelector('.ndt-rig-list');
-      if (list) { list.hidden = false; }
-    }
-  });
-
-  /* What the footer says, kept right without a redraw. */
-  function ndtRigCount() {
-    var said = document.querySelector('[data-ndt-rigcount]');
-    if (!said) { return; }
-    var on = document.querySelectorAll('.ndt-rig-opt.on').length;
-    var all = document.querySelectorAll('.ndt-rig-opt').length;
-    said.textContent = on + ' chosen of ' + all + ' rig'
-                       + (all === 1 ? '' : 's');
-  }
-  window.ndtRigCount = ndtRigCount;
 
   /* ---------------------------------------------------------- the table
 
@@ -1288,8 +1140,8 @@ WIRING = """
   }
   window.ndtFilter = ndtFilter;
 
-  /* Filtering the chips in a form. The same shape as the rig list: the box
-     is never redrawn, so the caret stays in it. */
+  /* Filtering the chips in a form. The same shape as the rig picker: the
+     box is never redrawn, so the caret stays in it. */
   document.addEventListener('input', function (e) {
     if (!e.target.matches || !e.target.matches('[data-ndt-pickfind]')) {
       return;
@@ -1667,32 +1519,6 @@ WIRING = """
     }
   });
 
-  /* An × on a chip is the same choice as unticking the row, so the row has
-     to follow it or the two would disagree until the next redraw. */
-  document.addEventListener('click', function (e) {
-    var off = e.target.closest && e.target.closest('[data-ndt-unrig]');
-    if (!off) { return; }
-    var row = document.querySelector('.ndt-rig-opt[data-ndt-rig="'
-                                     + off.dataset.ndtUnrig + '"]');
-    if (row) { row.classList.remove('on'); }
-    ndtRigCount();
-  });
-
-  /* A click outside the picker shuts its list, which is what the shared
-     one in ui/sitepicker.py does and what this copy did not -- so here the
-     list stayed open until somebody found the Done button, and on the
-     other pages it closed by itself. Two pickers that look identical and
-     behave differently is worse than either behaviour.
-
-     Its own listener rather than a branch in the handler above: that one
-     is a run of `return`s, so a click on anything it already knows about
-     would never reach a close put at the end of it. */
-  document.addEventListener('click', function (e) {
-    var box = document.querySelector('.ndt-rigs');
-    var list = document.querySelector('.ndt-rig-list');
-    if (!box || !list || list.hidden) { return; }
-    if (!box.contains(e.target)) { list.hidden = true; }
-  });
 })();
 </script>
 """
