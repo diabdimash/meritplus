@@ -46,11 +46,19 @@ DETAIL = ' On the full record: one more read from Merit per record.'
 
 def _field(source: str, path: str, title: str, kind: str = TEXT, *,
            catalog: str = '', choices: Tuple[str, ...] = (),
-           costly: bool = False, about: str = '') -> Field:
+           costly: bool = False, about: str = '', group: str = '',
+           spread: bool = False) -> Field:
     return Field(key=f'{source}.{path}', title=title, read=_get(path),
                  source=source, kind=kind, catalog=catalog, choices=choices,
-                 costly=costly, path=path,
-                 about=about + (DETAIL if costly else ''))
+                 costly=costly, path='' if spread else path,
+                 about=about + (DETAIL if costly else ''), group=group,
+                 spread=spread)
+
+
+def _grouped(group: str, *fields: Field) -> Tuple[Field, ...]:
+    """Fields under one heading in the column chooser."""
+    from dataclasses import replace
+    return tuple(replace(one, group=group) for one in fields)
 
 
 # -------------------------------------------------------------- the risers
@@ -257,6 +265,127 @@ INSPECTION = (
     _field('inspections', 'preserved', 'Inspected In Preservation', FLAG,
            costly=True, about='Whether the joint was preserved when '
                               'inspected.'),
+    _field('inspections', 'every_part', 'Every part, every field',
+           costly=True, spread=True, group='Everything recorded',
+           about='A column for each part and each thing recorded on it -- '
+                 '"Box end › Choke Line › Grade", "… › Inner seal depth", '
+                 'zone by zone -- as many as the run finds. One row per '
+                 'inspection, very wide; to read parts as rows, split the '
+                 'rows into each part instead.'),
+)
+
+# ------------------------------------------------- inside an inspection
+
+def _reading(key: str, title: str, kind: str = NUMBER, about: str = '',
+             catalog: str = '') -> Field:
+    return _field('parts', f'readings.{key}', title, kind, catalog=catalog,
+                  about=about or f'{title}, as the inspector recorded it on '
+                                  f'this part.')
+
+
+#: One part of an inspection -- a row each once the rows are split into
+#: parts. What a part carries depends on the part: a choke line's seal
+#: depths, a kill line's thread condition, the riser hardware's grade and
+#: note. A field a part does not have is blank on its row. "Everything
+#: recorded" is the rest, zone by zone, whatever Merit sent.
+PART = _grouped(
+    'The part',
+    _field('parts', 'end', 'End', CHOICE,
+           choices=('Box end', 'Main tube', 'Pin end'),
+           about='Which end of the joint: box end, main tube or pin end.'),
+    _field('parts', 'name', 'Part',
+           about='The part inspected: Riser Hardware, Choke Line, Kill '
+                 'Line, Buoyancy Module, NDT and so on.'),
+    _field('parts', 'label', 'End › Part',
+           about='The part with its end, in one column: "Box end › Choke '
+                 'Line".'),
+    _field('parts', 'grade_number', 'Grade', NUMBER,
+           about='The condition grade given, 1 (no damage) to 5; 0 is '
+                 'access not permitted; blank where nothing was recorded.'),
+    _field('parts', 'condition_name', 'Condition', CHOICE,
+           catalog='Conditions', about='The grade given, in words.'),
+    _field('parts', 'access_not_permitted', 'Access Not Permitted', FLAG,
+           about='Whether the part was recorded as unreachable.'),
+    _field('parts', 'notes', 'Part Notes',
+           about='What the inspector wrote about the part.'),
+    _field('parts', 'inspected_by', 'Part Inspected By',
+           about='Who inspected the part, where Merit records it per part.'),
+    _field('parts', 'qualifications', 'Qualifications',
+           about='The inspector\'s qualifications, as recorded.'),
+    _field('parts', 'photo_count', 'Photographs', NUMBER,
+           about='How many photographs are attached to the part.'),
+) + _grouped(
+    'Repair',
+    _field('parts', 'repaired', 'Repair Performed', FLAG,
+           about='Whether the part was repaired during the inspection.'),
+    _field('parts', 'post_repair_grade', 'Grade After Repair', NUMBER,
+           about='The grade after the repair; blank where none was done.'),
+    _field('parts', 'repair_notes', 'Repair Notes',
+           about='What was done; blank where nothing was repaired.'),
+) + _grouped(
+    'Thread, latch and seal conditions',
+    _reading('preRepairThreadCondition', 'Thread Condition', NUMBER),
+    _reading('preRepairBallCamCondition', 'Ball Cam Condition', NUMBER),
+    _reading('preRepairCamRing', 'Cam Ring', NUMBER),
+    _reading('preRepairLockingDogProfile', 'Locking Dog Profile', NUMBER),
+    _reading('preRepairMudSealCondition', 'Mud Seal Condition', NUMBER),
+    _reading('preRepairSecondaryLatch', 'Secondary Latch', NUMBER),
+    _reading('preRepairAlignmentKey', 'Alignment Key', NUMBER),
+) + _grouped(
+    'Seal dimensions',
+    _reading('innerSealDepth', 'Inner Seal Depth'),
+    _reading('innerSealWidth', 'Inner Seal Width'),
+    _reading('innerThirdSeal1', 'Inner Third Seal 1'),
+    _reading('innerThirdSeal2', 'Inner Third Seal 2'),
+    _reading('outerSealDepth', 'Outer Seal Depth'),
+    _reading('outerSealWidth', 'Outer Seal Width'),
+    _reading('outerThirdSeal1', 'Outer Third Seal 1'),
+    _reading('outerThirdSeal2', 'Outer Third Seal 2'),
+    _reading('sealGrooveDepth', 'Seal Groove Depth'),
+) + _grouped(
+    'Wall and bores',
+    _reading('wallThickness', 'Part Wall Thickness'),
+    _reading('throughBoreId', 'Through Bore'),
+    _reading('liftingToolId', 'Lifting Tool Bore'),
+    _reading('liftingToolProfile', 'Lifting Tool Profile', TEXT),
+) + _grouped(
+    'Seal change',
+    _reading('sealChanged', 'Seal Changed', FLAG),
+    _reading('sealChangedDate', 'Seal Changed On', TEXT),
+    _reading('sealPartNumber', 'Seal Part Number', TEXT),
+    _reading('sealSubRemoved', 'Seal Sub Removed', FLAG),
+) + _grouped(
+    'NDT and tests',
+    _reading('lP', 'Manual NDT (LP)', FLAG,
+             about='The manual NDT (LP) test: passed or failed.'),
+    _reading('ndtInspectionResult', 'NDT Result'),
+    _reading('technique', 'NDT Technique'),
+    _reading('visualInspection', 'Visual Inspection'),
+    _reading('threadGoNoGoInspection', 'Thread Go / No-Go'),
+    _reading('measuredHardness', 'Measured Hardness'),
+    _reading('actualLength', 'Actual Length'),
+)
+
+#: The recorded keys a part field above already names -- its readings, and
+#: the repair and inspector it is said with -- which "everything else" so
+#: leaves out: with every named field chosen as well, each value is in the
+#: sheet once.
+NAMED_ON_PART = frozenset(
+    {one.path.partition('.')[2] for one in PART
+     if one.path.startswith('readings.')}
+    | {'repairPerformed', 'postRepairCondition', 'repairNotes', 'inspector'})
+
+PART += (
+    Field('parts.everything', 'Everything else recorded on the part',
+          read=lambda part: part.everything_but(NAMED_ON_PART)
+          if part is not None else None,
+          source='parts', spread=True, group='Everything recorded',
+          about='A column for each other thing recorded on any part in the '
+                'run, named as the inspection viewer names it -- wall '
+                'conditions zone by zone, surface finish by pitting and '
+                'scoring, dimensions at 0 and 90 degrees -- whatever Merit '
+                'sent beyond the fields above, including any no list here '
+                'names yet.'),
 )
 
 # ---------------------------------------------------------------- the wells
@@ -306,20 +435,44 @@ WELD = (
            about='The weld\'s remaining life, in years.'),
 )
 
-#: A day of a well. Declared so the builder can show the split and say why
-#: it cannot be chosen yet: nothing reads daily reports for a whole rig.
-DAY = (
-    _field('days', 'day', 'Date'),
-    _field('days', 'max_wave_height', 'Max Wave Height', NUMBER),
-    _field('days', 'wave_period', 'Wave Period', NUMBER),
-    _field('days', 'max_surface_current', 'Max Surface Current', NUMBER),
-    _field('days', 'max_seabed_current', 'Max Seabed Current', NUMBER),
-    _field('days', 'max_riser_angle', 'Max Riser Angle', NUMBER),
-    _field('days', 'max_overpull', 'Max Overpull', NUMBER),
-    _field('days', 'min_overpull', 'Min Overpull', NUMBER),
-    _field('days', 'mud_weight', 'Mud Weight', NUMBER),
-    _field('days', 'vessel_offset', 'Vessel Offset', NUMBER),
-    _field('days', 'abnormalities', 'Abnormalities'),
+#: A day of a well, from getDailyReports: one read a well. Linked to a well,
+#: "every daily reading" is a row a day.
+DAY = _grouped(
+    'The day',
+    _field('daily_reports', 'day', 'Date', DATE,
+           about='The day the readings are for.'),
+    _field('daily_reports', 'abnormalities', 'Abnormalities',
+           about='Anything out of the ordinary, as written on the rig.'),
+) + _grouped(
+    'Sea',
+    _field('daily_reports', 'max_wave_height', 'Max Wave Height', NUMBER,
+           about='The highest wave height that day.'),
+    _field('daily_reports', 'wave_period', 'Wave Period', NUMBER,
+           about='The wave period.'),
+    _field('daily_reports', 'max_surface_current', 'Max Surface Current',
+           NUMBER, about='The strongest surface current that day.'),
+    _field('daily_reports', 'max_seabed_current', 'Max Seabed Current',
+           NUMBER, about='The strongest current at the seabed that day.'),
+    _field('daily_reports', 'current_duration', 'Current Duration', NUMBER,
+           about='How long the current ran high, as Merit records it.'),
+) + _grouped(
+    'Rig',
+    _field('daily_reports', 'max_riser_angle', 'Max Riser Angle', NUMBER,
+           about='The largest riser angle that day.'),
+    _field('daily_reports', 'max_overpull', 'Max Overpull', NUMBER,
+           about='The highest overpull that day.'),
+    _field('daily_reports', 'min_overpull', 'Min Overpull', NUMBER,
+           about='The lowest overpull that day.'),
+    _field('daily_reports', 'mud_weight', 'Mud Weight', NUMBER,
+           about='The mud weight that day.'),
+    _field('daily_reports', 'vessel_offset', 'Vessel Offset', NUMBER,
+           about='How far the vessel was off the well.'),
+) + (
+    _field('daily_reports', 'everything', 'Everything else recorded',
+           spread=True, group='Everything recorded',
+           about='A column for each other value Merit sends for a day, by '
+                 'its own name -- whatever it holds, including readings no '
+                 'list here names yet.'),
 )
 
 # -------------------------------------------------------------- the library
@@ -477,6 +630,12 @@ MATCHING = (
     Field('bolt_inspections.count', 'Inspections',
           source='bolt_inspections', kind=NUMBER, counts='count',
           about='How many of its inspections match.'),
+    Field('daily_reports.found', 'Any Daily Reading', source='daily_reports',
+          kind=FLAG, counts='exists',
+          about='Whether the well has a daily reading that matches.'),
+    Field('daily_reports.count', 'Days Reported', source='daily_reports',
+          kind=NUMBER, counts='count',
+          about='How many of its days match.'),
 )
 
 
@@ -492,8 +651,80 @@ def _catalogue(*groups) -> Dict[str, Field]:
 #: Every field, by key. A report names keys; this says what they mean.
 FIELDS: Dict[str, Field] = _catalogue(
     RISER, ASSESSMENT, INSPECTION, OPERATION, LINE, WELD, DAY, LIBRARY,
-    CERTIFICATE, BOLT, BOLT_INSPECTION, MATCHING,
+    CERTIFICATE, BOLT, BOLT_INSPECTION, PART, MATCHING,
 )
+
+#: The headings the longer lists are read under in the column chooser, by
+#: field key. Fields declared with a group of their own keep it.
+GROUPS = {
+    'Identity': ('risers.joint_number', 'risers.serial_number',
+                 'risers.site_name', 'risers.account', 'risers.tag1',
+                 'risers.tag2', 'risers.rfid1', 'risers.rfid2',
+                 'risers.date_assigned', 'risers.in_transit'),
+    'Condition and state': ('risers.status', 'risers.state'),
+    'Build': ('risers.has_buoyancy', 'risers.nominal_diameter',
+              'risers.material', 'risers.manufacturer', 'risers.model',
+              'risers.exterior_coating', 'risers.interior_coating',
+              'risers.length', 'risers.wall_thickness', 'risers.flange_od',
+              'risers.dry_weight', 'risers.buoyancy_modules',
+              'risers.buoyancy_manufacturer', 'risers.monitoring_system'),
+    'Service': ('risers.wet_days', 'risers.preservation_days'),
+    'The decision': ('assessments.assessed_date', 'assessments.assessor',
+                     'assessments.approver', 'assessments.status_name',
+                     'assessments.inspection_type',
+                     'assessments.riser_state_name',
+                     'assessments.present_riser_status_name',
+                     'assessments.notes'),
+    'Conditions found': ('assessments.wall_status_name',
+                         'assessments.welds_status_name',
+                         'assessments.aux_lines_status_name',
+                         'assessments.thickness_condition_name',
+                         'assessments.thickness_life',
+                         'assessments.worst_anomaly.part',
+                         'assessments.worst_anomaly.severity',
+                         'assessments.zone_assessed_against_name'),
+    'Due dates': ('assessments.next_inspection_type_name',
+                  'assessments.next_inspection',
+                  'assessments.next_major_inspection',
+                  'assessments.next_standard_inspection',
+                  'assessments.next_ck_inspection',
+                  'assessments.non_deferred_major_inspection',
+                  'assessments.current_expiry', 'assessments.new_expiry'),
+    'Last inspections': ('assessments.last_major_inspection',
+                         'assessments.last_annual_inspection',
+                         'assessments.last_ck_inspection'),
+    'Service history': ('assessments.asset_summary.days_wet',
+                        'assessments.asset_summary.avg_mud_weight',
+                        'assessments.asset_summary.max_mud_weight',
+                        'assessments.asset_summary.max_max_wave_height',
+                        'assessments.asset_summary.max_max_riser_angle',
+                        'assessments.asset_summary.'
+                        'minimum_life_remaining_fatigue',
+                        'assessments.asset_summary.'
+                        'minimum_life_remaining_gml'),
+    'Rejection': ('assessments.rejected_by',
+                  'assessments.rejection_reason_name',
+                  'assessments.rejection_notes'),
+    'The inspection': ('inspections.date', 'inspections.type',
+                       'inspections.status', 'inspections.created_by',
+                       'inspections.confirmed_by', 'inspections.preserved'),
+    'What was found': ('inspections.worst_condition',
+                       'inspections.worst_grade', 'inspections.parts_graded',
+                       'inspections.parts_moderate_or_worse',
+                       'inspections.parts_not_reachable',
+                       'inspections.repairs'),
+}
+
+
+def _headed(fields: Dict[str, Field]) -> Dict[str, Field]:
+    from dataclasses import replace
+    group_of = {key: group for group, keys in GROUPS.items() for key in keys}
+    return {key: (one if one.group or key not in group_of
+                  else replace(one, group=group_of[key]))
+            for key, one in fields.items()}
+
+
+FIELDS = _headed(FIELDS)
 
 #: What each source is called where a person reads it.
 SOURCE_TITLES = {
@@ -503,7 +734,8 @@ SOURCE_TITLES = {
     'operations': 'Well',
     'lines': 'Line',
     'welds': 'Weld',
-    'days': 'Day',
+    'daily_reports': 'Daily reading',
+    'parts': 'Inspection part',
     'library': 'Document',
     'certificates': 'Certificate',
     'bolts': 'Bolt / insert',
@@ -520,22 +752,28 @@ def of_source(source: str, counted: bool = False):
 #: Conditions about an assessment's lines and welds, not columns. Whether
 #: one is about any of them or about the row's own is the link's to say --
 #: Attach.per_part -- not the condition's.
-def _parts(head: str, group) -> Tuple[Field, ...]:
-    noun = {'anomalies': 'Line', 'welds': 'Weld'}[head]
+def _parts(head: str, group, source: str = 'assessments'
+           ) -> Tuple[Field, ...]:
+    noun = {'anomalies': 'Line', 'welds': 'Weld', 'parts': 'Part'}[head]
     return tuple(
-        Field(key=f'assessments.{head}.{one.path}',
+        Field(key=f'{source}.{head}.{one.path}',
               title=f"{noun}'s {one.title.replace(' (yrs)', '').lower()}",
-              source='assessments', kind=one.kind, catalog=one.catalog,
+              source=source, kind=one.kind, catalog=one.catalog,
               choices=one.choices, costly=True, path=f'{head}.{one.path}',
               about=one.about)
-        for one in group if one.path not in ('part', 'name'))
+        for one in group
+        if one.path and one.path not in ('part', 'name', 'label'))
 
 
 ANY_LINE = _parts('anomalies', LINE)
 ANY_WELD = _parts('welds', WELD)
+#: "A part's grade is at least 4": an inspection that found anything that bad.
+ANY_PART = _parts('parts', [one for one in PART if one.group in (
+    'The part', 'Repair', 'Thread, latch and seal conditions', 'NDT and tests')
+    and one.path], source='inspections')
 
 CONDITION_ONLY: Dict[str, Field] = {one.key: one
-                                    for one in ANY_LINE + ANY_WELD}
+                                    for one in ANY_LINE + ANY_WELD + ANY_PART}
 
 
 def by_path(source: str, path: str) -> Optional[Field]:
@@ -552,7 +790,8 @@ def is_detail(source: str, path: str) -> bool:
     found = by_path(source, path)
     if found is not None and found.costly:
         return True
-    return path.split('.')[0] in ('anomalies', 'recorded_anomalies', 'welds')
+    return path.split('.')[0] in ('anomalies', 'recorded_anomalies', 'welds',
+                                  'parts')
 
 
 # ------------------------------------------------- reports saved before this

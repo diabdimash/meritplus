@@ -255,6 +255,14 @@ CSS = """
                  border-top: 1px solid var(--border); }
 .rp-sheet thead th { position: sticky; top: 0; z-index: 2; }
 .rp-sheet thead th.rp-th-add { z-index: 3; }
+/* Two heading rows -- a spread column over the columns it became -- stick
+   as one, so the second is not scrolled under the first. */
+.rp-sheet thead:has(.rp-th-spread) { position: sticky; top: 0; z-index: 2; }
+.rp-sheet thead:has(.rp-th-spread) th { position: static; }
+.rp-sheet thead:has(.rp-th-spread) th.rp-th-add { position: sticky; }
+.rp-sheet th.rp-th-spread { padding: 4px 8px; font-size: 11.5px;
+                            font-weight: 500; color: var(--text-muted);
+                            white-space: nowrap; }
 .rp-sheet { border-collapse: separate; border-spacing: 0; width: 100%;
             min-width: 680px; font-size: 12.5px; }
 .rp-sheet th { text-align: left; font-weight: 600; padding: 0;
@@ -323,6 +331,12 @@ CSS = """
                  gap: 6px; font-size: 11px; font-weight: 600;
                  letter-spacing: .05em; text-transform: uppercase;
                  color: var(--text-muted); }
+.rp-pick-sub { padding: 6px 12px 0 25px; display: flex; align-items: center;
+               gap: 6px; font-size: 11.5px; font-weight: 600;
+               color: var(--text-muted); }
+.rp-pick-all { margin-left: auto; min-height: 20px; padding: 0 6px;
+               font-size: 11px; font-weight: 500; letter-spacing: 0;
+               text-transform: none; color: var(--accent); }
 .rp-pick-item { min-height: 30px; padding: 4px 12px 4px 25px;
                 font-size: 13px; }
 .rp-pick-item.disabled { opacity: 1 !important; color: var(--text-faint); }

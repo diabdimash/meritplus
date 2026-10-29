@@ -99,12 +99,16 @@ LINKED_COLUMNS = {
     'certificates': ('certificates.number', 'certificates.expires'),
     'operations': ('operations.well_name', 'operations.latched'),
     'bolt_inspections': ('bolt_inspections.date', 'bolt_inspections.type'),
+    'daily_reports': ('daily_reports.day', 'daily_reports.max_wave_height',
+                      'daily_reports.max_riser_angle'),
 }
 
 SPLIT_COLUMNS = {
     'anomalies': ('lines.part', 'lines.remaining_life'),
     'recorded_anomalies': ('lines.part', 'lines.severity'),
     'welds': ('welds.name', 'welds.life'),
+    'parts': ('parts.end', 'parts.name', 'parts.grade_number',
+              'parts.notes'),
 }
 
 #: Column dragging. Native drag and drop, sent to the server as one move;
@@ -448,6 +452,9 @@ def ghost(report: Report) -> List[Dict]:
             else ('Main Tube', 'Kill Line')
     elif part == 'welds':
         parts = ('A', 'B', 'C')
+    elif part == 'parts':
+        parts = ('Box end › Riser Hardware', 'Main tube › Main Tube',
+                 'Pin end › Kill Line')
     elif many is not None:
         parts = (None, None)
     else:
@@ -459,13 +466,22 @@ def ghost(report: Report) -> List[Dict]:
         found = FIELDS.get(key)
         if found is None or key in bad:
             return None
+        if found.spread:
+            # Its columns are the fields the run finds, so before a run it
+            # can only say what will be there.
+            return 'a column per field found' if matched else None
         if found.counts:
             if matched:
                 return 'Yes' if found.counts == 'exists' else '2'
             return 'No' if found.counts == 'exists' else '0'
         if not matched and found.source in linked_sources | {part}:
             return None
-        if part and found.source == part and found.path in ('part', 'name'):
+        if part == 'parts' and found.source == part and part_name:
+            end, _, name = part_name.partition(' › ')
+            said = {'label': part_name, 'end': end, 'name': name}
+            if found.path in said:
+                return said[found.path]
+        elif part and found.source == part and found.path in ('part', 'name'):
             return part_name
         return ''
 
@@ -1140,7 +1156,9 @@ def _clause_split(state: Dict, report: Report):
             if not enabled:
                 _why(options[0].why, quiet=True)
             else:
-                _hint('optional — a row per line or weld')
+                said = [o.label.removeprefix('each ') for o in enabled
+                        if o.value != 'recorded_anomalies']
+                _hint('optional — a row per ' + ' or '.join(said))
     if report.expand and not locked:
         with end:
             _remove_button('Stop splitting rows',
@@ -1816,13 +1834,27 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
     locked = _locked(state)
     with ui.element('div').classes('rp-sheet-wrap'):
         with ui.element('table').classes('rp-sheet'):
-            with ui.element('thead'), ui.element('tr'):
-                for key in report.columns:
-                    _header(state, report, key, problems.get(key, ''),
-                            locked)
-                with ui.element('th').classes('rp-th-add') \
-                        .props('scope=col'):
-                    _column_chooser(state, report, locked)
+            # After a run, a column that spreads is a heading over the
+            # columns it became, with theirs in a second row beneath.
+            spread = {key: labels for key, labels in
+                      ((made or {}).get('spread') or {}).items()
+                      if key in report.columns and labels}
+            tall = 'rowspan=2' if spread else ''
+            with ui.element('thead'):
+                with ui.element('tr'):
+                    for key in report.columns:
+                        _header(state, report, key, problems.get(key, ''),
+                                locked, wide=len(spread.get(key, ())),
+                                tall=tall if key not in spread else '')
+                    with ui.element('th').classes('rp-th-add') \
+                            .props(f'scope=col {tall}'):
+                        _column_chooser(state, report, locked)
+                if spread:
+                    ui.html(''.join(
+                        f'<th scope="col" class="rp-th-spread">'
+                        f'{escape(label)}</th>'
+                        for key in report.columns
+                        for label in spread.get(key, ())), tag='tr')
             if made is not None and made['rows'] and report.columns:
                 # Every row, as one piece of HTML: a cell element each
                 # would be tens of thousands of them on a big fleet.
@@ -1841,14 +1873,16 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
 
 
 def _header(state: Dict, report: Report, key: str, problem: str,
-            locked: bool):
+            locked: bool, wide: int = 0, tall: str = ''):
     found = FIELDS.get(key)
     title = found.title if found else key
     source = found.source if found else ''
     colour = look.SOURCE_COLOURS.get(source, '#5f6b7a')
     th = ui.element('th').classes(f'rp-col{" bad" if problem else ""}') \
         .props(f'scope=col data-rp-col="{escape(key)}"'
-               + ('' if locked else ' draggable=true'))
+               + ('' if locked else ' draggable=true')
+               + (f' colspan={wide}' if wide > 1 else '')
+               + (f' {tall}' if tall else ''))
     if found is not None and found.about:
         # The browser's own hover text: nothing in the way of dragging.
         th.props(f'title="{found.about.replace(chr(34), chr(39))}"')
@@ -1944,6 +1978,30 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
                        'aria-label="Find a column"').classes('w-full')
         listing = ui.element('div')
 
+    def add_all(options):
+        _change(state, replace(report, columns=_add_columns(
+            report.columns, [o.value for o in options])))
+
+    def heading(classes: str, text: str, colour: str, options):
+        # "Add all" takes every named field under the heading that can be
+        # filled now. Counts and "everything recorded" stay single picks:
+        # a count beside the fields it counts, or every reading twice --
+        # once named, once spread -- is not what "all" means.
+        wanted_all = [o for o in options if o.enabled
+                      and o.value not in report.columns
+                      and not FIELDS[o.value].counts
+                      and not FIELDS[o.value].spread]
+        with ui.element('div').classes(classes):
+            if colour:
+                ui.html(f'<span class="rp-dot" style="background:{colour}">'
+                        f'</span>', tag='span')
+            ui.html(escape(text), tag='span')
+            if len(wanted_all) > 1:
+                ui.button(f'Add all {len(wanted_all)}',
+                          on_click=lambda w=wanted_all: add_all(w)) \
+                    .props('flat dense no-caps size=sm') \
+                    .classes('rp-pick-all')
+
     def draw(wanted: str = ''):
         listing.clear()
         wanted = (wanted or '').strip().casefold()
@@ -1951,40 +2009,54 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
             for group in rules.column_groups(report):
                 colour = look.SOURCE_COLOURS.get(group.source, '#5f6b7a')
                 fields = [o for o in group.fields
-                          if not wanted or wanted in o.label.casefold()]
+                          if not wanted or wanted in o.label.casefold()
+                          or wanted in FIELDS[o.value].group.casefold()]
                 if not fields:
                     continue
-                ui.html(f'<div class="rp-pick-group"><span class="rp-dot" '
-                        f'style="background:{colour}"></span>'
-                        f'{escape(group.title)}</div>')
                 if not group.enabled:
+                    heading('rp-pick-group', group.title, colour, ())
                     ui.html(f'<div class="rp-menu-note">{escape(group.why)}'
                             f'</div>')
                     continue
+                heading('rp-pick-group', group.title, colour, fields)
+                # Within a source, the fields fall under the headings the
+                # record itself has -- an inspection part's thread, seal and
+                # wall readings, a day's sea and rig -- in the order they
+                # first come.
+                under: Dict[str, list] = {}
                 for option in fields:
-                    taken = option.value in report.columns
-                    item = ui.menu_item(
-                        on_click=lambda o=option: _change(state, replace(
-                            report, columns=report.columns + (o.value,)))) \
-                        .classes('rp-pick-item')
-                    if taken or not option.enabled:
-                        item.props('disable')
-                    with item, ui.element('div').classes('rp-opt-row'):
-                        ui.html(escape(option.label), tag='span')
-                        if taken:
-                            ui.icon('check').classes('rp-tick')
-                        elif FIELDS[option.value].costly:
-                            ui.html('<span class="rp-slow">slower</span>',
-                                    tag='span')
-                        elif not option.enabled:
-                            ui.icon('block').classes('rp-tick') \
-                                .tooltip(option.why)
-                    about = FIELDS[option.value].about
-                    if about:
-                        with item:
-                            ui.tooltip(about).props(
-                                'max-width=320px anchor="center left" '
-                                'self="center right" :offset="[8, 0]"')
+                    under.setdefault(FIELDS[option.value].group, []) \
+                        .append(option)
+                for sub, options in under.items():
+                    if sub and len(under) > 1:
+                        heading('rp-pick-sub', sub, '', options)
+                    for option in options:
+                        draw_item(option)
+
+    def draw_item(option):
+        taken = option.value in report.columns
+        item = ui.menu_item(
+            on_click=lambda o=option: _change(state, replace(
+                report, columns=report.columns + (o.value,)))) \
+            .classes('rp-pick-item')
+        if taken or not option.enabled:
+            item.props('disable')
+        with item, ui.element('div').classes('rp-opt-row'):
+            ui.html(escape(option.label), tag='span')
+            if taken:
+                ui.icon('check').classes('rp-tick')
+            elif FIELDS[option.value].costly:
+                ui.html('<span class="rp-slow">slower</span>',
+                        tag='span')
+            elif not option.enabled:
+                ui.icon('block').classes('rp-tick') \
+                    .tooltip(option.why)
+        about = FIELDS[option.value].about
+        if about:
+            with item:
+                ui.tooltip(about).props(
+                    'max-width=320px anchor="center left" '
+                    'self="center right" :offset="[8, 0]"')
 
     find.on_value_change(lambda e: draw(e.value))
     draw()
@@ -2192,7 +2264,7 @@ def _run(state: Dict):
                           stop=stop)
         told('Writing the spreadsheet', 1, 1)
         made = reporting.cells(running, rows, FIELDS)
-        heads = reporting.titles(running, FIELDS)
+        heads = reporting.titles(running, FIELDS, rows)
         merge = merged_titles(running)
         rig_title = 'Rig' if 'Rig' in heads else ''
         per_rig: Dict[str, int] = {}
@@ -2210,6 +2282,7 @@ def _run(state: Dict):
         return {
             'name': sheet.filename(running.name), 'blob': blob,
             'rows': len(made), 'heads': heads, 'merge': merge,
+            'spread': reporting.spread_labels(running, rows, FIELDS),
             'first': [{'block': numbers[at], 'cells': cells}
                       for at, cells in enumerate(made)],
             'per_rig': per_rig, 'rig_title': rig_title,

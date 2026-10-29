@@ -35,7 +35,7 @@ from domain.assessment import Assessment
 from domain.bolts import BoltInsert, BoltInspection
 from domain.library import LibraryDocument
 from domain.model import Inspection, Riser
-from domain.operations import Operation
+from domain.operations import DailyReport, Operation
 from domain.report_fields import is_detail
 
 #: Told how far along a read is: (what, position, total). The page draws it.
@@ -163,8 +163,32 @@ def _certificates(api, spine: Sequence, told: Told = None,
 
 
 #: Linked collections read per record of the rows rather than per rig.
+def _daily_reports(api, spine: Sequence, told: Told = None,
+                   stop: Stop = None) -> List:
+    """
+    Each well's daily readings: one read a well, a year of days each.
+
+    Per well because that is how Merit answers -- getDailyReports takes an
+    operation -- which puts this between the searches, a read a rig, and a
+    record's detail, a read a record.
+    """
+    def one(well):
+        try:
+            rows = api.get_daily_reports(well.id) or []
+        except Exception as exc:
+            logger.warning(f'could not read days of well {well.id}: {exc}')
+            return []
+        return [DailyReport.from_merit(row, well.id) for row in rows]
+
+    found = _each(api, [w for w in spine if getattr(w, 'id', '')], one,
+                  told=told, what='Reading each well\'s daily readings',
+                  stop=stop)
+    return [day for lot in found for day in lot]
+
+
 PER_RECORD: Dict[str, Callable] = {
     'certificates': _certificates,
+    'daily_reports': _daily_reports,
 }
 
 #: What a linked record joins on -- its side, then the row's side. The
@@ -202,6 +226,7 @@ SAID = {
     'library': 'the library',
     'bolts': 'bolts and inserts',
     'bolt_inspections': 'bolt and insert inspections',
+    'daily_reports': 'daily readings',
 }
 
 #: How many reads go at once where the client can run them together.
@@ -341,6 +366,10 @@ def _wanted_lines(report: reporting.Report) -> set:
         return set()
     if expand.over == 'welds':
         return {name.casefold() for name in expand.order}
+    if expand.over == 'parts':
+        # No fixed list of an inspection's parts to wait for: read on to
+        # the cap, and each part takes the newest it was found in.
+        return None
     named = expand.order_on or 'part'
     by_name = [rule for rule in expand.where if rule.field == named]
     names = [name for name in LINE_ORDER
@@ -406,7 +435,7 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
                                 in reporting._get(expand.over)(whole) or []
                                 if expand.keeps(part)
                                 and reporting.line_holds(part, link)}
-                    if wanted <= covered:
+                    if wanted is not None and wanted <= covered:
                         break
                 return kept
             if link.reduce in ('latest', 'first'):
@@ -454,8 +483,11 @@ def _wants_detail(report: reporting.Report, source: str,
     if any(key in catalogue and catalogue[key].costly
            and catalogue[key].source == source for key in report.columns):
         return True
-    return bool(source == 'assessments' and report.expand
-                and report.expand.over in reporting.DETAIL_LISTS)
+    # A split over lists only the detail has -- an assessment's lines, an
+    # inspection's parts -- needs the record that carries them read whole.
+    return bool(report.expand
+                and report.expand.over in reporting.DETAIL_LISTS
+                and reporting.SPLITS_FROM.get(report.expand.over) == source)
 
 
 def deepen(api, report: reporting.Report, rows: Sequence[reporting.Row],
@@ -595,10 +627,12 @@ def slow_parts(report: reporting.Report,
                           'oldest first' if link.reduce == 'first' else
                           '(every one)'))
     if report.expand and report.expand.over in reporting.DETAIL_LISTS:
-        out.append('the welds' if report.expand.over == 'welds'
-                   else 'the lines')
+        out.append({'welds': 'the welds', 'parts': 'the parts'}.get(
+            report.expand.over, 'the lines'))
     if report.link('certificates'):
         out.append("each riser's certificate")
+    if report.link('daily_reports'):
+        out.append("each well's daily readings")
     return out
 
 
@@ -618,7 +652,9 @@ def estimate(report: reporting.Report, catalogue: Dict[str, reporting.Field],
     if not slow:
         return f'{flat} read{"" if flat == 1 else "s"} from Merit'
     if joints is None:
-        return (f'{flat} reads, then one per record for '
+        return (f'{flat} read{"" if flat == 1 else "s"}, then one per '
+                f'record for '
                 f'{", ".join(slow)}')
-    return (f'{flat} reads, then up to {joints} more for '
+    return (f'{flat} read{"" if flat == 1 else "s"}, then up to {joints} '
+            f'more for '
             f'{", ".join(slow)}: {flat + joints} in all')

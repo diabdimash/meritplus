@@ -81,6 +81,14 @@ class Field:
     counts: str = ''
     #: What it is, in a sentence, for whoever hovers over it.
     about: str = ''
+    #: The heading it sits under in the column chooser: "Seal dimensions".
+    group: str = ''
+    #: One column that becomes as many as the run finds. `read` gives a
+    #: {label: value} for a record, and every label met across the rows is
+    #: a column of its own -- "everything recorded on a part", which is no
+    #: fixed list: a choke line carries seal depths and zones a riser's
+    #: hardware has never heard of.
+    spread: bool = False
 
 
 def _get(name: str) -> Callable[[Any], Any]:
@@ -211,7 +219,7 @@ KEEPS_RECORD = ('latest', 'first', 'all')
 
 #: The lists inside a record a row can be split over, and a condition can
 #: reach into: "a line's remaining life", "a weld's life".
-PART_LISTS = ('anomalies', 'recorded_anomalies', 'welds')
+PART_LISTS = ('anomalies', 'recorded_anomalies', 'welds', 'parts')
 
 
 # ------------------------------------------------------------- the narrowing
@@ -402,14 +410,15 @@ class Attach:
 
 #: The lists only an assessment's detail carries. A split over one of these
 #: needs the record read whole before it can split anything.
-DETAIL_LISTS = ('anomalies', 'recorded_anomalies', 'welds')
+DETAIL_LISTS = ('anomalies', 'recorded_anomalies', 'welds', 'parts')
 
 #: Which collection carries the lists a row can be split over.
 SPLITS_FROM = {
     'anomalies': 'assessments',
     'recorded_anomalies': 'assessments',
     'welds': 'assessments',
-    'daily_reports': 'operations',
+    # An inspection's parts -- Box end > Choke Line -- on its detail.
+    'parts': 'inspections',
 }
 
 
@@ -718,7 +727,7 @@ PART_SOURCE = {
     'anomalies': 'lines',
     'recorded_anomalies': 'lines',
     'welds': 'welds',
-    'daily_reports': 'days',
+    'parts': 'parts',
 }
 
 #: Records that carry the riser they are about, so a report over them can
@@ -783,6 +792,27 @@ def _key(value) -> str:
 
 # --------------------------------------------------------------- the columns
 
+def spread_labels(report: Report, rows: Sequence[Row],
+                  catalogue: Dict[str, Field]) -> Dict[str, List[str]]:
+    """
+    For each spreading column, every label its records carry across these
+    rows, in the order they are first met -- the columns it becomes.
+    """
+    out: Dict[str, List[str]] = {}
+    for key in report.columns:
+        found = catalogue.get(key)
+        if found is None or not found.spread:
+            continue
+        where = found.of or reach(report, found.source)
+        seen: Dict[str, None] = {}
+        for row in rows:
+            values = found.read(row.of(where)) if where else None
+            for label in values or {}:
+                seen.setdefault(label, None)
+        out[key] = list(seen)
+    return out
+
+
 def cells(report: Report, rows: Sequence[Row],
           catalogue: Dict[str, Field]) -> List[Dict[str, Any]]:
     """
@@ -790,8 +820,11 @@ def cells(report: Report, rows: Sequence[Row],
 
     A column naming a field this report cannot reach -- a linked record
     where nothing is linked -- comes out empty rather than raising. A
-    report is run by somebody who wants the rows they can have.
+    report is run by somebody who wants the rows they can have. A spreading
+    column is a column per label its records carry; a row whose record
+    lacks one is blank in it.
     """
+    spread = spread_labels(report, rows, catalogue)
     out = []
     for row in rows:
         made: Dict[str, Any] = {}
@@ -799,6 +832,12 @@ def cells(report: Report, rows: Sequence[Row],
             found = catalogue.get(key)
             if found is None:
                 made[key] = None
+                continue
+            if found.spread:
+                where = found.of or reach(report, found.source)
+                values = (found.read(row.of(where)) if where else None) or {}
+                for label in spread.get(key, []):
+                    made[label] = values.get(label)
                 continue
             if found.counts:
                 if report.link(found.source) is None:
@@ -817,9 +856,22 @@ def cells(report: Report, rows: Sequence[Row],
     return out
 
 
-def titles(report: Report, catalogue: Dict[str, Field]) -> List[str]:
-    return [catalogue[key].title if key in catalogue else key
-            for key in report.columns]
+def titles(report: Report, catalogue: Dict[str, Field],
+           rows: Optional[Sequence[Row]] = None) -> List[str]:
+    """
+    The columns' titles, in order. Given the rows, a spreading column is
+    the titles it becomes; without them, its own title.
+    """
+    spread = spread_labels(report, rows, catalogue) if rows is not None \
+        else {}
+    out: List[str] = []
+    for key in report.columns:
+        found = catalogue.get(key)
+        if found is not None and found.spread and rows is not None:
+            out += spread.get(key, [])
+        else:
+            out.append(found.title if found else key)
+    return out
 
 
 def costs(report: Report, catalogue: Dict[str, Field]) -> List[str]:

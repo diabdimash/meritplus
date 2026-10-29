@@ -229,6 +229,26 @@ class DailyReport:
 
     #: Free text, written by whoever was on the rig.
     abnormalities: str = ''
+    #: Everything Merit sent for the day, as sent, so a reading this does
+    #: not name yet still reaches a report -- see `everything`.
+    sent: Dict[str, Any] = field(default_factory=dict)
+
+    #: The keys read into fields above, or that are not readings.
+    NAMED = ('id', 'operationId', 'date', 'maxSurfaceCurrent',
+             'maxSeabedCurrent', 'currentDuration', 'maxWaveHeight',
+             'wavePeriod', 'maxRiserAngle', 'maxOverpull', 'minOverpull',
+             'mudWeight', 'vesselOffset', 'abnormalities')
+
+    @property
+    def everything(self) -> Dict[str, Any]:
+        """
+        Every value Merit sent for the day that is not already a field of
+        its own, by its key spelled out -- the column that becomes as many
+        columns as the run finds.
+        """
+        from domain.recorded import flat
+        return flat({key: value for key, value in self.sent.items()
+                     if key not in self.NAMED})
 
     @property
     def recorded(self) -> bool:
@@ -254,4 +274,5 @@ class DailyReport:
             mud_weight=_number(body.get('mudWeight')),
             vessel_offset=_number(body.get('vesselOffset')),
             abnormalities=_text(body.get('abnormalities')),
+            sent=dict(body),
         )

@@ -29,7 +29,7 @@ from nicegui import ui
 from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from domain import catalog
+from domain import catalog, recorded
 from domain.comparison import is_skipped, plain
 from domain.model import Inspection, InspectionType
 from ui import palette
@@ -158,59 +158,14 @@ END_TABS = (
     ('Pin end', ('Pin-End', 'Pin')),
 )
 
-FIELD_WORDS = {
-    'preRepair': 'Wall conditions, before repair',
-    'preRepairSurfaceFinish': 'Surface finish, before repair',
-    'postRepairSurfaceFinish': 'Surface finish, after repair',
-    'preRepairReading': 'Dimensions, before repair',
-    'postRepairReading': 'Dimensions, after repair',
-    'postRemovedReading': 'Dimensions, seal sub removed',
-    'preRepairThreadCondition': 'Thread condition',
-    'preRepairBallCamCondition': 'Ball cam condition',
-    'preRepairCamRing': 'Cam ring',
-    'preRepairLockingDogProfile': 'Locking dog profile',
-    'preRepairMudSealCondition': 'Mud seal condition',
-    'preRepairSecondaryLatch': 'Secondary latch',
-    'preRepairAlignmentKey': 'Alignment key',
-    'postRepairCondition': 'Condition after repair',
-    'liftingToolProfile': 'Lifting tool profile',
-    'liftingToolId': 'Lifting tool bore',
-    'throughBoreId': 'Through bore',
-    'sealGrooveDepth': 'Seal groove depth',
-    'innerSealDepth': 'Inner seal depth',
-    'innerSealWidth': 'Inner seal width',
-    'innerThirdSeal1': 'Inner third seal 1',
-    'innerThirdSeal2': 'Inner third seal 2',
-    'outerSealDepth': 'Outer seal depth',
-    'outerSealWidth': 'Outer seal width',
-    'outerThirdSeal1': 'Outer third seal 1',
-    'outerThirdSeal2': 'Outer third seal 2',
-    'wallThickness': 'Wall thickness',
-    'repairPerformed': 'Repair performed',
-    'repairNotes': 'Repair notes',
-    'sealChanged': 'Seal changed',
-    'sealChangedDate': 'Seal changed on',
-    'sealPartNumber': 'Seal part number',
-    'sealSubRemoved': 'Seal sub removed',
-    # A manual NDT test that either passes or fails. The code is kept
-    # beside the words because LP is what it is called on the rig and in
-    # Merit, and dropping it would make this row hard to tie back.
-    'lP': 'Manual NDT (LP)',
-    # Merit's own row keys inside a reading, which read as code otherwise.
-    'degree0': 'At 0 deg',
-    'degree90': 'At 90 deg',
-    'pitting': 'Pitting',
-    'scoring': 'Scoring',
-    'nosePinOD': 'Nose pin OD',
-    'surface': 'Surface',
-}
+#: The vocabulary for what Merit records on a part lives in domain/recorded.py,
+#: shared with the report builder so a field is called the same thing on
+#: screen and in a spreadsheet.
+FIELD_WORDS = recorded.FIELD_WORDS
 
 
 def _words_for(key: str) -> str:
-    if key in FIELD_WORDS:
-        return FIELD_WORDS[key]
-    spaced = re.sub(r'(?<!^)(?=[A-Z])', ' ', key).replace('_', ' ')
-    return spaced[:1].upper() + spaced[1:].lower()
+    return recorded.words_for(key)
 
 
 def inspection_page(held, api, side: str = '', plan=None, twins=None,

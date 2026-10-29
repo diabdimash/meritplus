@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from domain import catalog
+from domain import catalog, recorded as recorded_values
 
 
 def _number(value) -> Optional[float]:
@@ -182,6 +182,95 @@ class SubComponent:
     def access_not_permitted(self) -> bool:
         """Graded, but graded as unreachable."""
         return self.condition is not None and self.condition.access_not_permitted
+
+    # -- for a report, a row of which is one part ------------------------
+
+    @property
+    def end(self) -> str:
+        """Which end of the joint: Box end, Main tube, Pin end."""
+        said = ''.join(c for c in self.component.lower() if c.isalnum())
+        return {'boxend': 'Box end', 'box': 'Box end',
+                'maintube': 'Main tube', 'pinend': 'Pin end',
+                'pin': 'Pin end'}.get(said, self.component)
+
+    @property
+    def label(self) -> str:
+        """The part where it is: "Box end › Choke Line"."""
+        return f'{self.end}{recorded_values.STEP}{self.name}'
+
+    @property
+    def grade_number(self) -> Optional[int]:
+        """The grade, or None where none was recorded -- never a made-up 0."""
+        return self.condition.grade if self.condition else None
+
+    @property
+    def condition_name(self) -> str:
+        return catalog.condition_name(self.condition.grade) \
+            if self.condition else ''
+
+    @property
+    def repaired(self) -> Optional[bool]:
+        held = self.recorded.get('repairPerformed')
+        return held if isinstance(held, bool) else None
+
+    @property
+    def post_repair_grade(self) -> Optional[int]:
+        if not self.repaired:
+            return None
+        held = recorded_values.grade_of(self.recorded.get('postRepairCondition'))
+        return held if isinstance(held, int) else None
+
+    @property
+    def repair_notes(self) -> str:
+        return str(self.recorded.get('repairNotes') or '').strip() \
+            if self.repaired else ''
+
+    @property
+    def inspected_by(self) -> str:
+        held = self.recorded.get('inspector')
+        return str(held.get('inspectedBy') or '').strip() \
+            if isinstance(held, dict) else ''
+
+    @property
+    def qualifications(self) -> str:
+        held = self.recorded.get('inspector')
+        return str(held.get('qualifications') or '').strip() \
+            if isinstance(held, dict) else ''
+
+    @property
+    def photo_count(self) -> int:
+        return len(self.photographs)
+
+    @property
+    def readings(self) -> 'recorded_values.Readings':
+        """Its top-level recorded values by Merit's key, for a column."""
+        return recorded_values.Readings(self.recorded)
+
+    @property
+    def everything(self) -> Dict[str, Any]:
+        """
+        Every value recorded on it, one path a value -- the column that
+        becomes as many columns as the run finds. Grade and notes first,
+        since every part has them and they are what is looked for.
+        """
+        out: Dict[str, Any] = {}
+        if self.condition is not None:
+            out['Condition'] = self.condition.grade
+        if self.notes:
+            out['Notes'] = self.notes
+        out.update(recorded_values.flat(self.recorded, bool(self.repaired)))
+        return out
+
+    def everything_but(self, named) -> Dict[str, Any]:
+        """
+        What `everything` holds beyond the grade, the notes and the recorded
+        keys in `named` -- the rest, for a report that already has columns
+        of their own for those, so that no value is in it twice.
+        """
+        named = set(named)
+        return recorded_values.flat(
+            {key: value for key, value in self.recorded.items()
+             if key not in named}, bool(self.repaired))
 
     @property
     def photographs(self) -> List[Dict]:
@@ -414,6 +503,35 @@ class Inspection:
     @property
     def is_confirmed(self) -> bool:
         return self.status == 'CONFIRMED'
+
+    @property
+    def parts(self) -> List[SubComponent]:
+        """
+        Its parts, box end first, then the main tube, then the pin end --
+        the order an inspector walks a joint and the viewer shows it --
+        and in Merit's own order within each.
+        """
+        order = {'boxend': 0, 'box': 0, 'maintube': 1, 'pinend': 2, 'pin': 2}
+
+        def rank(pair):
+            at, part = pair
+            said = ''.join(c for c in part.component.lower() if c.isalnum())
+            return (order.get(said, 3), at)
+        return [part for _, part in sorted(enumerate(self.sub_components),
+                                           key=rank)]
+
+    @property
+    def every_part(self) -> Dict[str, Any]:
+        """
+        Every value on every part, "Box end › Choke Line › Condition" --
+        the column that becomes a column per part per field the run finds,
+        for a report of one row per inspection.
+        """
+        out: Dict[str, Any] = {}
+        for part in self.parts:
+            for label, value in part.everything.items():
+                out[f'{part.label}{recorded_values.STEP}{label}'] = value
+        return out
 
     @property
     def graded(self) -> List[SubComponent]:

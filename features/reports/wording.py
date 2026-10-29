@@ -61,8 +61,7 @@ SPLIT = {
     'anomalies': 'line',
     'recorded_anomalies': 'line with an anomaly',
     'welds': 'weld',
-    'sub_components': 'part',
-    'daily_reports': 'day',
+    'parts': 'part',
 }
 
 #: Field names as a sentence says them, where the field's own title is not
@@ -254,7 +253,7 @@ def a_part_rule(rule: Narrow, which: str) -> str:
     "that line has a remaining life".
     """
     head, _, path = rule.field.partition('.')
-    noun = 'weld' if head == 'welds' else 'line'
+    noun = {'welds': 'weld', 'parts': 'part'}.get(head, 'line')
     inner = Narrow(**{**vars(rule), 'field': path})
     clause = a_rule(inner, 'welds' if noun == 'weld' else 'lines')
     if clause.startswith('it has'):
@@ -328,8 +327,8 @@ def sentence(report: Report) -> str:
         per_line = first and link.per_part
         joint = ', with ' if at == 0 else ', and '
         if per_line:
-            each = 'each weld' if report.expand.over == 'welds' \
-                else 'each line'
+            each = {'welds': 'each weld', 'parts': 'each part'}.get(
+                report.expand.over, 'each line')
             joint = f', {each} with ' if at == 0 else f', and {each} with '
         said += joint + a_link(link, row)
 

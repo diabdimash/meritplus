@@ -35,8 +35,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog, reporting
-from domain.report_fields import (ANY_LINE, ANY_WELD, FIELDS, SOURCE_TITLES,
-                                  by_path, of_source)
+from domain.report_fields import (ANY_LINE, ANY_PART, ANY_WELD, FIELDS,
+                                  SOURCE_TITLES, by_path, of_source)
 from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
                               Field, Narrow, Report)
 from features.reports import gather
@@ -179,11 +179,7 @@ def link_options(report: Report, current: str = '') -> List[Option]:
     for option in _LINKS:
         if option.value not in allowed:
             continue
-        if option.value == 'daily_reports':
-            out.append(_off(option, 'Daily readings are read one well at a '
-                                    'time in Merit, and are not connected '
-                                    'here yet.'))
-        elif option.value != current and report.link(option.value):
+        if option.value != current and report.link(option.value):
             out.append(_off(option, f'Already linked. A row carries one '
                                     f'{THING[option.value]}, or a count of '
                                     f'them.'))
@@ -199,7 +195,8 @@ def can_link_more(report: Report) -> bool:
 def part_words(report: Report) -> Tuple[str, str]:
     """What the rows are split into, one and many: line/lines, weld/welds."""
     over = report.expand.over if report.expand else 'anomalies'
-    return ('weld', 'welds') if over == 'welds' else ('line', 'lines')
+    return {'welds': ('weld', 'welds'),
+            'parts': ('part', 'parts')}.get(over, ('line', 'lines'))
 
 
 def _why_not_per_part(report: Report, link) -> str:
@@ -213,15 +210,16 @@ def _why_not_per_part(report: Report, link) -> str:
     over = report.expand.over if report.expand else ''
     thing = THING.get(link.source, 'record')
     if over not in reporting.PART_LISTS:
+        into = 'each part' if link.source == 'inspections' else 'lines'
         return (f'The rows are not split into parts of the {thing}: split '
-                f'them into lines first.')
+                f'them into {into} first.')
     if report.expand.carried_by(report) != f'link.{link.source}':
         return f'The rows are not split from the {thing}\'s parts.'
     if link.reduce not in ('latest', 'first'):
         return (f'Each part from its own {thing} picks one {thing} per '
                 f'part: choose the latest or the first, not every or a '
                 f'count.')
-    split = 'welds' if over == 'welds' else 'anomalies'
+    split = over if over in ('welds', 'parts') else 'anomalies'
     for rule in link.where:
         head = rule.field.split('.')[0]
         head = 'anomalies' if head == 'recorded_anomalies' else head
@@ -263,8 +261,6 @@ def link_problem(report: Report, link) -> str:
         return _not_here(report) if not allowed else \
             f'A {ROW_WORD.get(report.spine, "row")} has no ' \
             f'{THING.get(link.source, link.source)}s to link.'
-    if link.source == 'daily_reports':
-        return 'Daily readings are not connected here yet.'
     if link.source in ONLY_ONE and link.reduce in ('first', 'all'):
         return 'Merit holds one current certificate against a joint.'
     if link.per_part:
@@ -318,6 +314,7 @@ def wording_split(over: str) -> str:
 
 #: What each linked collection is newest by, as the menus say it.
 BY = {'assessments': 'assessed date', 'inspections': 'inspection date',
+      'daily_reports': 'date',
       'certificates': 'issue date', 'operations': 'latch date',
       'bolt_inspections': 'inspection date'}
 
@@ -372,9 +369,15 @@ _SPLITS = (
            hint='Only the lines something was found on'),
     Option('welds', 'each weld',
            hint='Three rows a joint: welds A, B and C'),
-    Option('daily_reports', 'each day',
-           hint='A row for every day on the well'),
+    Option('parts', 'each part',
+           hint='A row for every part the inspection recorded — Box end › '
+                'Riser Hardware, Box end › Choke Line, Pin end › Kill Line '
+                '… — with its grade, notes, repair and every reading on it'),
 )
+
+#: Which splits come from which record.
+SPLIT_FROM = {'anomalies': 'assessments', 'recorded_anomalies': 'assessments',
+              'welds': 'assessments', 'parts': 'inspections'}
 
 
 def _why_no_lines(report: Report) -> str:
@@ -400,20 +403,42 @@ def _why_no_lines(report: Report) -> str:
     return ''
 
 
+def _why_no_parts(report: Report) -> str:
+    """Why this report holds no inspection to split into its parts, or ''."""
+    if not gather._holder(report, 'inspections'):
+        if report.spine == 'assessments':
+            return 'Parts are recorded on an inspection, not an ' \
+                   'assessment. Start from inspections instead.'
+        if report.spine != 'risers':
+            return 'Parts are on an inspection.'
+        link = report.link('inspections')
+        if link is None:
+            return 'Parts are on an inspection. Link one first.'
+        said = {'exists': 'whether there is any', 'count': 'how many'}.get(
+            link.reduce, link.reduce)
+        return (f'"{said}" keeps no inspection to split. Choose the latest, '
+                f'the first or every.')
+    other = _multiplier(report, 'inspections')
+    if other:
+        return (f'Rows already repeat for every {THING.get(other, other)}. '
+                f'Splitting into parts as well would pair each part with '
+                f'each {THING.get(other, other)}.')
+    return ''
+
+
 def split_options(report: Report) -> List[Option]:
+    """
+    How the rows can split, each greyed with the reason where the report
+    holds nothing to split it from. Lines, welds and parts are a riser's,
+    so they are not offered at all on documents, bolts and wells, where
+    there is no way to reach them.
+    """
+    if report.spine not in ('risers', 'assessments', 'inspections'):
+        return []
     out = []
     for option in _SPLITS:
-        if option.value == 'daily_reports':
-            if report.spine == 'operations':
-                out.append(_off(option, 'Daily readings are not connected '
-                                        'here yet.'))
-            continue
-        # Lines and welds are a riser's. Offered greyed on records about a
-        # riser, so somebody can find out how to reach them; not offered
-        # at all on documents and bolts, where there is no way to.
-        if report.spine not in ('risers', 'assessments', 'inspections'):
-            continue
-        why = _why_no_lines(report)
+        why = _why_no_parts(report) if option.value == 'parts' \
+            else _why_no_lines(report)
         out.append(_off(option, why) if why else option)
     return out
 
@@ -438,8 +463,10 @@ def _unreached(report: Report, source: str) -> str:
     """Why fields read off `source` cannot fill a column of this report."""
     what = SOURCE_TITLES.get(source, source).lower()
     row = ROW_WORD.get(report.spine, report.spine)
-    if source == 'days':
-        return 'Daily readings are not connected here yet.'
+    if source == 'parts':
+        return _why_no_parts(report) or \
+            'Split the rows into each part of the inspection first: a ' \
+            'column per part needs a row per part.'
     if source in ('lines', 'welds'):
         return _why_no_lines(report) or \
             f'Split into each {what} first: a column per {what} needs a ' \
@@ -461,10 +488,10 @@ def _unreached(report: Report, source: str) -> str:
 #: The ones that cannot be reached are still shown, greyed, with the reason.
 _SHOWN = {
     'risers': ('risers', 'assessments', 'inspections', 'certificates',
-               'operations', 'lines', 'welds'),
+               'operations', 'lines', 'welds', 'parts'),
     'assessments': ('assessments', 'risers', 'lines', 'welds'),
-    'inspections': ('inspections', 'risers'),
-    'operations': ('operations', 'days'),
+    'inspections': ('inspections', 'parts', 'risers'),
+    'operations': ('operations', 'daily_reports'),
     'library': ('library',),
     'bolts': ('bolts', 'bolt_inspections'),
     'bolt_inspections': ('bolt_inspections',),
@@ -602,6 +629,9 @@ def condition_fields(report: Report, place: str) -> List[Choosable]:
             add(field, field.path, False)
         if source == 'assessments':
             for field in ANY_LINE + ANY_WELD:
+                add(field, field.path, False)
+        if source == 'inspections':
+            for field in ANY_PART:
                 add(field, field.path, False)
     elif place == ON_PARTS and report.expand:
         part = reporting.PART_SOURCE.get(report.expand.over, '')

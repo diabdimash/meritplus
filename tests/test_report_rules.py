@@ -44,10 +44,10 @@ def test_a_record_already_about_one_riser_carries_nothing(spine):
     assert all('already about one riser' in o.why for o in options)
 
 
-def test_a_wells_daily_readings_are_shown_but_not_offered_yet():
+def test_a_well_can_carry_its_daily_readings():
     options = rules.link_options(riser_report(spine='operations'))
     daily = next(o for o in options if o.value == 'daily_reports')
-    assert not daily.enabled and 'not connected' in daily.why
+    assert daily.enabled
 
 
 # -- how a row splits -----------------------------------------------------
@@ -62,13 +62,13 @@ def test_an_inspection_alone_gives_no_lines_to_split():
     """Linked inspections leave the assessment still to be linked."""
     report = riser_report(links=(Attach('inspections', on='riser.id'),))
     options = rules.split_options(report)
-    assert not enabled(options)
+    assert enabled(options) == {'parts'}, 'an inspection splits into parts'
     assert 'Link one first' in options[0].why
 
 
 def test_an_inspection_report_is_told_lines_are_not_on_an_inspection():
     options = rules.split_options(riser_report(spine='inspections'))
-    assert not enabled(options)
+    assert enabled(options) == {'parts'}
     assert 'not an inspection' in options[0].why
 
 
@@ -84,7 +84,8 @@ def test_rows_repeat_for_one_thing_at_most():
     """Every inspection and every line at once would pair each with each."""
     report = riser_report(links=(
         ASSESSED, Attach('inspections', on='riser.id', reduce='all')))
-    assert not enabled(rules.split_options(report))
+    assert enabled(rules.split_options(report)) == {'parts'}, \
+        'every inspection, each split into its parts, is one thing repeating'
     assert 'repeat for every inspection' in rules.split_options(report)[0].why
     split = riser_report(links=(ASSESSED, Attach('inspections',
                                                  on='riser.id')),
@@ -190,7 +191,7 @@ def test_the_chooser_shows_unreachable_groups_greyed_with_one_reason():
 def test_wells_are_offered_their_own_columns_and_not_a_risers():
     groups = {g.source for g in rules.column_groups(
         riser_report(spine='operations'))}
-    assert groups == {'operations', 'days'}
+    assert groups == {'operations', 'daily_reports'}
 
 
 # -- conditions -----------------------------------------------------------
