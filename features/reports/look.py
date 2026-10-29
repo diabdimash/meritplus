@@ -35,7 +35,7 @@ SOURCE_COLOURS = {
 }
 
 CSS = """
-.rp-shell { display: grid; grid-template-columns: 260px minmax(0, 1fr);
+.rp-shell { display: grid; grid-template-columns: 288px minmax(0, 1fr);
             gap: 16px; align-items: start; width: 100%; font-size: 13px;
             line-height: 1.45; color: var(--text); }
 @media (max-width: 960px) { .rp-shell { grid-template-columns: 1fr; } }
@@ -82,7 +82,7 @@ CSS = """
 @media (min-width: 961px) {
   .rp-lib-card { position: sticky; top: 12px;
                  max-height: calc(100vh - 24px); overflow-y: auto;
-                 overflow-x: hidden; }
+                 overflow-x: hidden; scrollbar-width: thin; }
 }
 /* Every level of the list may be narrower than its longest line, or that
    line widens the panel past its card. */
@@ -91,6 +91,11 @@ CSS = """
 .rp-shelf + .rp-shelf { padding-top: 8px; border-top: 1px solid var(--border); }
 .rp-shelf-hint { font-size: 11.5px; color: var(--text-muted);
                  padding: 0 6px 4px; line-height: 1.35; }
+.rp-shelf-list { display: flex; flex-direction: column; gap: 1px;
+                 min-width: 0; }
+/* Twenty of your own reports at once; past that the list scrolls. */
+.rp-shelf-list.own { max-height: calc(20 * 30px + 19px); overflow-y: auto;
+                     overflow-x: hidden; scrollbar-width: thin; }
 .rp-shelf-head { display: flex; justify-content: space-between;
                  padding: 2px 6px 4px; }
 .rp-shelf-name { font-size: 11px; font-weight: 600; letter-spacing: .05em;
@@ -99,10 +104,11 @@ CSS = """
 .rp-item { display: flex; align-items: center; border-radius: 6px;
            min-width: 0; }
 .rp-item:hover { background: var(--surface-sunken); }
-.rp-item.on { background: var(--accent-soft);
-              box-shadow: inset 2px 0 0 var(--accent); }
+/* Open, it looks like the page that is open in the app's own menu. */
+.rp-item.on { background: var(--accent-soft); }
 .rp-item-pick { flex: 1 1 auto; min-width: 0; text-align: left; border: 0;
-                background: transparent; padding: 6px 2px 6px 9px;
+                background: transparent; padding: 0 2px 0 9px;
+                min-height: 30px; align-items: center;
                 font: inherit; color: inherit; cursor: pointer;
                 display: flex; overflow: hidden; }
 .rp-item-pick > span { flex: 1 1 auto; min-width: 0; }
@@ -112,9 +118,6 @@ CSS = """
 .rp-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis;
                 white-space: nowrap; }
 .rp-item.on .rp-item-name { color: var(--accent); font-weight: 600; }
-.rp-item-says { font-size: 11.5px; color: var(--text-muted); padding-left: 15px;
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                line-height: 1.4; }
 .rp-item-act.q-btn { flex: none; margin-right: 3px; opacity: 0;
                      color: var(--text-muted) !important; }
 .rp-item-act.q-btn .q-icon { font-size: 16px; }
@@ -126,28 +129,24 @@ CSS = """
 /* -------------------------------------------------------------- the head */
 
 .rp-head { display: flex; justify-content: space-between;
-           align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.rp-crumb { display: flex; gap: 5px; font-size: 12px;
-            color: var(--text-muted); }
+           align-items: center; gap: 12px; flex-wrap: wrap;
+           padding: 12px 16px; }
+.rp-head-text { flex: 1 1 360px; min-width: 0; display: flex;
+                flex-direction: column; gap: 2px; }
+.rp-head-says { margin: 0; display: flex; align-items: center; gap: 7px;
+                font-size: 12.5px; color: var(--text-muted); min-width: 0; }
+.rp-head-says .rp-dot { flex: none; }
 .rp-title-row { display: flex; align-items: center; gap: 10px;
                 flex-wrap: wrap; }
-.rp-title-text { margin: 0; font-size: 19px; font-weight: 650; }
-/* The name is as wide as it is, so its state sits right after it rather
-   than wherever a fixed-width box happened to end. */
-.rp-title { width: auto; max-width: 100%; }
-.rp-title .q-field__control-container { flex: 0 0 auto; }
-.rp-title input { field-sizing: content; min-width: 6ch;
-                  max-width: min(60vw, 760px); }
-.rp-title .q-field__append { padding-left: 4px; opacity: 0;
-                             transition: opacity .12s; }
-.rp-title:hover .q-field__append,
-.rp-title.q-field--focused .q-field__append { opacity: 1; }
-.rp-title-pen { font-size: 15px; color: var(--text-muted); }
+.rp-title-text { margin: 0; font-size: 16px; font-weight: 600;
+                 line-height: 30px; overflow-wrap: anywhere; }
+.rp-title-pen.q-btn { margin-left: -6px; color: var(--text-muted) !important; }
+.rp-title-pen.q-btn .q-icon { font-size: 15px; }
+.rp-title { width: min(440px, 100%); margin-left: -9px; }
 .rp-title .q-field__control { height: 32px; min-height: 32px;
-                              padding: 0 6px; margin-left: -7px;
-                              border-radius: 6px; }
-.rp-title .q-field__control:hover { background: var(--surface-sunken); }
-.rp-title input { font-size: 19px !important; font-weight: 650 !important;
+                              padding: 0 8px; }
+.rp-title-keys { font-size: 12px; color: var(--text-muted); }
+.rp-title input { font-size: 16px !important; font-weight: 600 !important;
                   color: var(--text) !important; }
 .rp-state { display: inline-flex; align-items: center; gap: 4px;
             font-size: 11.5px; font-weight: 500; color: var(--positive);
@@ -158,12 +157,6 @@ CSS = """
 .rp-state.quiet { color: var(--text-muted);
                   background: var(--surface-sunken); }
 .rp-state.bad { color: var(--critical); }
-
-.rp-lock { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-           padding: 8px 12px; border-radius: 8px; margin-bottom: 12px;
-           background: var(--accent-soft); border: 1px solid #d4deea;
-           font-size: 13px; }
-.rp-lock .q-icon { color: var(--accent); font-size: 16px; }
 
 /* ---------------------------------------------------- what the report is */
 
