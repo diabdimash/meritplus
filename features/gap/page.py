@@ -32,7 +32,7 @@ import html
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from nicegui import ui
+from nicegui import Client, context, ui
 
 from core import session, sites
 from core.api_client import MeritAPIClient
@@ -388,6 +388,11 @@ def _read(state: Dict):
     _draw_find(state)
     _draw_right(state)
     api = MeritAPIClient(session.get_auth())
+    # The browser this read is for, taken at the click. A browser gone for
+    # good has its client deleted and nothing tells the loop below, which
+    # went on reading every pair on the site -- two requests a joint -- for
+    # a page nobody had.
+    client = _this_client()
 
     async def go():
         try:
@@ -407,9 +412,12 @@ def _read(state: Dict):
             for start in range(0, len(pairing.pairs), AT_A_TIME):
                 if stopper['stop']:
                     break
+                if _gone(client):
+                    logger.info('Gap read stopped: the browser has gone')
+                    return
                 group = pairing.pairs[start:start + AT_A_TIME]
                 gaps.extend(await asyncio.to_thread(_details, api, group))
-                if state.get('sites') != asked_for:
+                if state.get('sites') != asked_for or _gone(client):
                     return
                 state['gaps'] = sorted(gaps, key=lambda g: g.rank,
                                        reverse=True)
@@ -427,10 +435,32 @@ def _read(state: Dict):
             state['trouble'] = f'The read failed: {exc}'
         finally:
             state['busy'] = ''
+        if _gone(client):
+            return
         _draw_find(state)
         _draw_right(state)
 
     asyncio.create_task(go())
+
+
+def _this_client():
+    """The browser the current handler is for, or None outside one."""
+    try:
+        return context.client
+    except Exception:                                         # noqa: BLE001
+        return None
+
+
+def _gone(client) -> bool:
+    """
+    Whether that browser is gone for good.
+
+    Its client deleted, not merely disconnected: a browser may be away for
+    thirty seconds and come back to the same page, and a read stopped for
+    that would be one it then had to start again. None -- no handler to ask
+    -- never counts as gone.
+    """
+    return client is not None and Client.instances.get(client.id) is not client
 
 
 def _stop(state: Dict):
@@ -889,18 +919,27 @@ def _draw_bar(state: Dict):
 
 # ------------------------------------------------------------------- the file
 
-def _export(state: Dict):
+async def _export(state: Dict):
+    """
+    The ticked joints as a workbook, built in a worker.
+
+    What goes in is decided here, on the event loop, where the ticks live;
+    building it is openpyxl's, and on the loop that was every browser on the
+    server waiting for one sheet. A coroutine, so NiceGUI awaits it in the
+    page's slot and the download reaches this browser.
+    """
     kept = _wanted(state)
     if not kept:
         return
     pairing = state.get('pairing')
+    lone = list(pairing.lone) if pairing else []
     roster = sites.options()
     site = ', '.join(roster.get(one, one) for one in state.get('sites') or [])
+    confirmed_only = bool(state.get('confirmed_only'))
     now = datetime.now()
-    blob = export.write(site, kept,
-                        list(pairing.lone) if pairing else [],
-                        confirmed_only=bool(state.get('confirmed_only')),
-                        now=now)
+    blob = await asyncio.to_thread(
+        lambda: export.write(site, kept, lone,
+                             confirmed_only=confirmed_only, now=now))
     ui.download(blob, export.filename(site, now))
     logger.info(f'Gap analysis exported: {len(kept)} joints on {site}')
 

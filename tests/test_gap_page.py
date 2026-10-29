@@ -231,7 +231,8 @@ def test_nothing_ticked_writes_no_file():
     page.ui = type('U', (), {'download': staticmethod(
         lambda *a, **k: wrote.append(a))})
     try:
-        page._export(state)
+        import asyncio
+        asyncio.run(page._export(state))
     finally:
         page.ui = was
     assert wrote == []
