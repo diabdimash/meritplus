@@ -11,6 +11,7 @@ between raised inside a click handler, which NiceGUI logs and the page does
 not mention: the button appears to do nothing, and a partly built zip is
 left in outputs/ for housekeeping to find later.
 """
+import asyncio
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,11 @@ from pathlib import Path
 import pytest
 
 from features.cos import page
+
+
+def run(coroutine):
+    """The zip is built in a worker; the download is handed over after."""
+    return asyncio.run(coroutine)
 
 
 class Job:
@@ -59,7 +65,7 @@ def certificates(folder: Path, how_many: int):
 
 def test_a_whole_run_is_zipped(outputs, told, sent):
     documents = certificates(outputs, 3)
-    page._download_all(documents, Job())
+    run(page._download_all(documents, Job()))
     assert len(sent) == 1
     with zipfile.ZipFile(sent[0]) as bundle:
         assert sorted(bundle.namelist()) == ['COS Letter_0.pdf',
@@ -84,7 +90,7 @@ def test_one_taken_mid_zip_is_named_and_the_rest_still_arrive(outputs, told,
 
     zipfile.ZipFile.write = write
     try:
-        page._download_all(documents, Job())
+        run(page._download_all(documents, Job()))
     finally:
         zipfile.ZipFile.write = real_write
 
@@ -106,7 +112,7 @@ def test_all_of_them_gone_says_so_and_leaves_no_zip(outputs, told, sent):
 
     zipfile.ZipFile.write = write
     try:
-        page._download_all(documents, Job())
+        run(page._download_all(documents, Job()))
     finally:
         zipfile.ZipFile.write = real_write
 
@@ -117,7 +123,7 @@ def test_all_of_them_gone_says_so_and_leaves_no_zip(outputs, told, sent):
 
 def test_nothing_on_disk_at_all_is_said_before_any_zip_is_started(outputs,
                                                                   told, sent):
-    page._download_all([outputs / 'gone.pdf'], Job())
+    run(page._download_all([outputs / 'gone.pdf'], Job()))
     assert sent == []
     assert told == [('negative', 'Those certificates are no longer on disk')]
     assert not (outputs / 'cos_exports').exists()
@@ -129,6 +135,6 @@ def test_a_single_certificate_is_handed_over_on_its_own(outputs, told, sent,
     one = certificates(outputs, 1)[0]
     handed = []
     monkeypatch.setattr(page, '_download_one', handed.append)
-    page._download_all([one], Job())
+    run(page._download_all([one], Job()))
     assert handed == [one]
     assert sent == []
