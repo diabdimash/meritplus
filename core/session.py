@@ -114,6 +114,39 @@ def current() -> UserSession:
         return session
 
 
+def rotate(signed_in: Optional[AuthManager] = None) -> UserSession:
+    """
+    Move the calling browser's session to a fresh id. Call it at sign in.
+
+    The id a browser holds before it signs in is one it was handed by a page
+    anybody can open, and it went on being the id of the signed-in session
+    after. Whoever learned it before -- from a shared machine's storage, a
+    log, a screen -- held the key to the session that was about to be signed
+    in. A new id at the moment the session becomes worth something closes
+    that: the old one points at nothing.
+
+    The session object itself moves, so what it holds -- the Merit login just
+    made, notes, jobs keyed to it -- carries across. `signed_in` is the
+    AuthManager the login was made on; if the session under the old id is
+    gone by the time this runs (swept, or ended in another tab), it is the one
+    the new session keeps, rather than a fresh one that is not signed in.
+    """
+    old = current_id()
+    new = uuid.uuid4().hex
+    with _lock:
+        moved = _sessions.pop(old, None)
+        if moved is None:
+            moved = UserSession(new)
+            if signed_in is not None:
+                moved.auth = signed_in
+        moved.id = new
+        moved.last_seen = datetime.now()
+        _sessions[new] = moved
+    app.storage.user['sid'] = new
+    logger.info(f"Session {old[:8]} is now {new[:8]}")
+    return moved
+
+
 def get_auth() -> AuthManager:
     """The calling browser's AuthManager. Safe to hand to a worker thread."""
     return current().auth

@@ -8,7 +8,7 @@ import time
 import requests
 from typing import Optional, Dict, List
 from pathlib import Path
-from core.logger import logger
+from core.logger import logger, who
 from config.settings import settings
 
 
@@ -52,7 +52,7 @@ class AuthManager:
             True if login successful, False otherwise
         """
         try:
-            logger.info(f"Attempting login for user: {email}")
+            logger.info(f"Attempting login for user: {who(email)}")
             
             # Get login page first (to establish session)
             login_page = self.session.get(
@@ -87,57 +87,40 @@ class AuthManager:
                 timeout=settings.REQUEST_TIMEOUT
             )
             
-            if response.status_code == 200:
-                # Store cookies for API requests
-                self.cookies = dict(self.session.cookies)
-                
-                try:
-                    result = response.json()
-                    
-                    if result.get('success') or result.get('status') == 'success':
-                        logger.info("Login successful")
-                        self._is_authenticated = True
-                        self._user_email = email
-                        
-                        # Nothing is persisted here. The caller decides
-                        # whether to remember the address for its own browser
-                        # (core.session.remember_email); passwords are never
-                        # written to disk.
-                        
-                        return True
-                    elif 'error' in result:
-                        logger.error(f"Login failed - API error: {result.get('error')}")
-                        return False
-                    else:
-                        logger.info("Login appears successful (unclear JSON response)")
-                        self._is_authenticated = True
-                        self._user_email = email
-                        
-                        # Nothing is persisted here. The caller decides
-                        # whether to remember the address for its own browser
-                        # (core.session.remember_email); passwords are never
-                        # written to disk.
-                        
-                        return True
-                        
-                except ValueError:
-                    if 'login' not in response.text.lower():
-                        logger.info("Login successful (non-JSON response)")
-                        self._is_authenticated = True
-                        self._user_email = email
-                        
-                        # Nothing is persisted here. The caller decides
-                        # whether to remember the address for its own browser
-                        # (core.session.remember_email); passwords are never
-                        # written to disk.
-                        
-                        return True
-                    else:
-                        logger.error("Login failed - login form still present")
-                        return False
-            else:
+            if response.status_code != 200:
                 logger.error(f"Login failed with status: {response.status_code}")
                 return False
+
+            # Store cookies for API requests
+            self.cookies = dict(self.session.cookies)
+
+            said = self._reply_says(response)
+            if said is None:
+                # Merit said neither yes nor no. This used to be taken as yes,
+                # so a reply nobody had looked at -- a maintenance page, a
+                # proxy's, a changed login form -- signed a person in with a
+                # session that could do nothing, or that was not theirs to
+                # have. Requiring an explicit success flag instead would lock
+                # everyone out the day Merit's real reply turns out not to
+                # carry one. So it is asked: one cheap call that only a
+                # signed-in session can make, with the cookies just set.
+                said = self._session_works()
+                logger.info("Login reply was unclear; the session "
+                            + ("works" if said else "does not work")
+                            + " when tried")
+
+            if not said:
+                self.cookies = {}
+                return False
+
+            logger.info("Login successful")
+            self._is_authenticated = True
+            self._user_email = email
+            # Nothing is persisted here. The caller decides whether to
+            # remember the address for its own browser
+            # (core.session.remember_email); passwords are never written to
+            # disk.
+            return True
                 
         except requests.exceptions.Timeout:
             logger.error("Login request timed out")
@@ -148,7 +131,70 @@ class AuthManager:
         except Exception as e:
             logger.error(f"Unexpected login error: {str(e)}")
             return False
-    
+
+    #: Words a failed sign in is explained with, when Merit explains it in a
+    #: message rather than a flag.
+    _REFUSALS = ('invalid', 'incorrect', 'wrong', 'not match', 'denied',
+                 'unauthori', 'locked', 'disabled', 'failed')
+
+    @classmethod
+    def _reply_says(cls, response) -> Optional[bool]:
+        """
+        What Merit's answer to the login post says: True, False, or None.
+
+        None is a reply that says neither, and is the one case decided by
+        trying the session (`_session_works`) rather than by reading.
+
+        A flag is believed either way. Without one, an error, a failure status
+        or a message that reads as a refusal is a no, and a page that still
+        holds the login form is a no. Anything else is not taken as a yes.
+        """
+        try:
+            result = response.json()
+        except ValueError:
+            # Not JSON. The login form coming back is a refusal; any other
+            # page is somebody else's answer, not Merit saying yes.
+            return False if 'login' in (response.text or '').lower() else None
+
+        if not isinstance(result, dict):
+            return None
+        if result.get('success') is True or result.get('status') == 'success':
+            return True
+        if result.get('success') is False or result.get('error'):
+            return False
+        if str(result.get('status', '')).lower() in ('fail', 'failure', 'failed',
+                                                     'error', 'denied'):
+            return False
+        message = str(result.get('message') or result.get('msg') or '').lower()
+        if any(word in message for word in cls._REFUSALS):
+            return False
+        return None
+
+    def _session_works(self) -> bool:
+        """
+        Whether the session the login just set can do what a signed-in one can.
+
+        The cheapest such call Merit has: the site search, asking for one. It
+        answers success only to a session it recognises, which is what was
+        not known.
+        """
+        try:
+            response = self.session.post(
+                f"{self.base_url}/searchSites",
+                json={"data": {"term": "", "count": 1, "page": 1,
+                               "sortDir": "asc", "sortCol": "name",
+                               "filters": {"status": [], "state": ["1", "2", "3"],
+                                           "now": int(time.time())}}},
+                headers=self.get_session_headers(),
+                timeout=settings.REQUEST_TIMEOUT)
+            if response.status_code != 200:
+                return False
+            data = response.json()
+            return isinstance(data, dict) and data.get('success') is True
+        except Exception as exc:
+            logger.warning(f"Could not confirm the login session: {exc}")
+            return False
+
     def logout(self):
         """Clear session and authentication state"""
         self.session.close()

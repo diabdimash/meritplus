@@ -15,7 +15,7 @@ from typing import Optional
 from nicegui import ui
 
 from core import session, sites
-from core.logger import logger
+from core.logger import logger, who
 from ui import theme
 
 
@@ -104,9 +104,15 @@ async def _sign_in(email: str, password: str, remember: bool,
         _say(message, 'That email and password were not accepted', 'critical')
         return
 
+    # A new session id now that it is worth something: the one held until
+    # this moment was handed out before anybody had signed in.
+    session.rotate(auth)
+
     if remember:
         session.remember_email(email)
-    logger.info(f"User signed in: {email}")
+    # Not the address itself: the log is a file anybody looking into a
+    # problem reads, not a register of who signed in.
+    logger.info(f"User signed in: {who(email)}")
 
     # Warm the roster while the request context still exists, so the first tool
     # opened already has its sites.
