@@ -25,6 +25,7 @@ each other: ui/inspection_form.py draws a part, and the report builder
 puts it in columns.
 """
 
+import math
 import re
 from typing import Any, Dict
 
@@ -198,12 +199,20 @@ def worth_having(value) -> bool:
 
 
 def as_number(value):
-    """A measurement Merit sent as text, "6.500", as the number it is."""
+    """
+    A measurement Merit sent as text, "6.500", as the number it is.
+
+    Text that is not a number stays the text it is -- and that includes
+    "NaN" and "inf", which Python reads as floats. As floats they compared
+    false with everything, so a reading of "NaN" passed every bound put on
+    it, and Excel calls a sheet holding one damaged.
+    """
     if isinstance(value, str):
         try:
-            return float(value.strip())
+            number = float(value.strip())
         except ValueError:
             return value
+        return number if math.isfinite(number) else value
     return value
 
 

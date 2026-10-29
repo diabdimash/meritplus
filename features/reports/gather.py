@@ -56,14 +56,26 @@ def _check(stop: Stop):
 
 
 def _risers(api, site_ids: Sequence[str], report=None) -> List:
+    """
+    Every riser on the rigs: one search a rig, several at once.
+
+    A rig at a time rather than one search for them all. Merit sorts a
+    riser search by joint number, which every rig repeats, and a sort with
+    ties is the one its paging has been seen to come up short on; a rig is
+    a few hundred joints, one page. One after another, fifty-two rigs were
+    fifty-two waits end to end, so they go together where the client can,
+    and come back rig by rig in the order asked.
+    """
     whole = bool(report and report.whole_fleet)
-    out = []
-    for site_id in site_ids:
-        for row in api.risers_on_site(site_id, every_state=whole):
-            made = Riser.from_merit(row)
-            if made is not None:
-                out.append(made)
-    return out
+
+    def one(site_id):
+        return [made for made in (Riser.from_merit(row) for row
+                                  in api.risers_on_site(site_id,
+                                                        every_state=whole))
+                if made is not None]
+
+    return [riser for lot in _each(api, list(site_ids), one)
+            for riser in lot]
 
 
 def _assessments(api, site_ids: Sequence[str], report=None) -> List:
