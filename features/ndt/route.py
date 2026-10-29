@@ -57,7 +57,8 @@ async def receive(request: Request):
     # Signed in, first. This route reaches Merit with the server's session,
     # so it must not be reachable by a browser that has not signed in.
     try:
-        if not session.current().auth.is_authenticated():
+        mine = session.current()
+        if not mine.auth.is_authenticated():
             return _no(401, 'Not signed in.')
     except Exception:                                         # noqa: BLE001
         return _no(401, 'Not signed in.')
@@ -69,6 +70,15 @@ async def receive(request: Request):
     run = carry.carrier.get(token)
     if run is None:
         return _no(409, 'This filing run is no longer open. Start it again.')
+    # And theirs. Signed in is not enough: a token is the address of
+    # somebody's run, and a file posted into it goes onto their inspection.
+    if not run.belongs_to(mine.id):
+        if upload is not None and hasattr(upload, 'close'):
+            await upload.close()
+        logger.warning(f'A file was offered to a filing run opened by another '
+                       f'session (run {token[:8]})')
+        return _no(403, 'This filing run was started in another session. '
+                        'Start it again from this page.')
     if not run.wants(path):
         # Either a file nobody asked for, or one already sent. Both are
         # answered the same way: a browser retrying a file it has already

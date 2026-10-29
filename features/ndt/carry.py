@@ -29,6 +29,12 @@ A run is opened for the paths it will send and refuses anything else. The
 route is reachable by whatever a signed-in page can be made to do, and a run
 that accepted anything it was offered would be a way to push files into
 Merit from a page.
+
+And it is opened for one session, and takes files from that session only.
+The files go into Merit on the session of whoever posts them, and the record
+is written afterwards on the session of whoever opened the run; a token alone
+let any signed-in user post into somebody else's run, putting their files on
+the other person's inspection.
 """
 
 import threading
@@ -36,6 +42,7 @@ import time
 import uuid
 from typing import Dict, List, Optional
 
+from core import session
 from core.logger import logger
 
 #: How long a run may sit unfinished before its room is taken. Long enough
@@ -51,8 +58,11 @@ class Run:
     """One joint's filing, and the names Merit gave its files."""
 
     def __init__(self, token: str, joint_id: str, inspection_id: str,
-                 wanted: List[str]):
+                 wanted: List[str], owner: str = ''):
         self.token = token
+        #: The session id of the browser that opened it. Empty is nobody's,
+        #: and a run that is nobody's takes files from nobody.
+        self.owner = str(owner or '')
         self.joint_id = joint_id
         self.inspection_id = inspection_id
         self.wanted = list(wanted)
@@ -62,6 +72,9 @@ class Run:
         self.sizes: Dict[str, int] = {}
         self.opened = time.time()
         self.failed = ''
+
+    def belongs_to(self, session_id: str) -> bool:
+        return bool(self.owner) and self.owner == str(session_id or '')
 
     def wants(self, path: str) -> bool:
         return path in self.wanted and path not in self.stored
@@ -88,8 +101,9 @@ class Carrier:
     """
     Every filing run in flight, for every browser.
 
-    Keyed by a token rather than by session, so a stale page cannot post into
-    a run somebody else started.
+    Keyed by a token, and each run owned by the session that opened it: the
+    route takes a file only from that session (see `Run.belongs_to`), so
+    holding somebody else's token is not a way into their run.
     """
 
     def __init__(self):
@@ -97,10 +111,17 @@ class Carrier:
         self._runs: Dict[str, Run] = {}
 
     def open(self, joint_id: str, inspection_id: str,
-             wanted: List[str]) -> Run:
+             wanted: List[str], owner: Optional[str] = None) -> Run:
+        """
+        A run for these paths, belonging to `owner` -- by default the session
+        of the browser whose page is opening it.
+        """
+        if owner is None:
+            owner = _calling_session()
         with self._lock:
             self._forget_the_stale()
-            run = Run(uuid.uuid4().hex, joint_id, inspection_id, list(wanted))
+            run = Run(uuid.uuid4().hex, joint_id, inspection_id, list(wanted),
+                      owner=owner)
             self._runs[run.token] = run
             return run
 
@@ -125,6 +146,19 @@ class Carrier:
     def count(self) -> int:
         with self._lock:
             return len(self._runs)
+
+
+def _calling_session() -> str:
+    """
+    The session id of the browser being answered, or '' outside a request.
+
+    Read here rather than passed in, so every run is owned without each
+    caller having to remember to say so.
+    """
+    try:
+        return session.current().id
+    except Exception:                                         # noqa: BLE001
+        return ''
 
 
 #: One per process. These are in flight rather than stored, so they do not
