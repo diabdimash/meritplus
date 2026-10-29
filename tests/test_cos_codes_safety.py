@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from config.settings import settings
-from features.cos import codes, naming, page, reader
+from features.cos import codes, existing, naming, reader, setup_fields
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def test_a_bad_code_already_in_the_file_is_left_out_when_read(codes_file):
 # -- where a code is drawn as markup --------------------------------------
 
 def test_the_number_preview_escapes_what_it_draws():
-    drawn = page._number_preview_html('<b>1001</b>', '"><img onerror=x>', 2026, 1)
+    drawn = setup_fields._number_preview_html('<b>1001</b>', '"><img onerror=x>', 2026, 1)
     assert '<b>' not in drawn and '<img' not in drawn
     assert '&lt;b&gt;1001&lt;/b&gt;' in drawn
     assert '&quot;&gt;&lt;img onerror=x&gt;' in drawn
@@ -119,8 +119,8 @@ def test_an_upload_never_opens_another_users_file_of_the_same_name(
     from the second one's bytes, wherever the first one's copy is.
     """
     monkeypatch.setattr(settings, 'TEMP_DIR', tmp_path / 'temp')
-    monkeypatch.setattr(page, '_render_certificates', lambda state: None)
-    monkeypatch.setattr(page, '_after_change', lambda state: None)
+    monkeypatch.setattr(existing, '_render_certificates', lambda state: None)
+    monkeypatch.setattr(existing, '_after_change', lambda state: None)
 
     name = 'COS Letter_1003-AMS-AMS087-2009148510613-26-2.docx'
     opened = []
@@ -132,7 +132,7 @@ def test_an_upload_never_opens_another_users_file_of_the_same_name(
     monkeypatch.setattr(reader, 'read', watching)
 
     def drop(sid, number):
-        monkeypatch.setattr(page.session, 'current',
+        monkeypatch.setattr(existing.session, 'current',
                             lambda: SimpleNamespace(id=sid))
         content = io.BytesIO()
         _certificate_docx(tmp_path / 'scratch.docx', number)
@@ -140,7 +140,7 @@ def test_an_upload_never_opens_another_users_file_of_the_same_name(
         content.seek(0)
         state = {'files': [], 'files_picked': set(),
                  'files_note': SimpleNamespace(text='')}
-        asyncio.run(page._load_certificate(
+        asyncio.run(existing._load_certificate(
             state, SimpleNamespace(name=name, content=content)))
         return state['files'][0]
 

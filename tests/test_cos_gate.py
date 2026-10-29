@@ -14,7 +14,7 @@ from unittest.mock import Mock
 import pytest
 
 from features.cos import sheet
-from features.cos import page
+from features.cos import gate
 
 D = datetime.datetime
 
@@ -30,7 +30,7 @@ def row(**kw):
 # -- the gate --------------------------------------------------------------
 
 def test_a_complete_row_passes():
-    assert page._missing_for(row()) == []
+    assert gate._missing_for(row()) == []
 
 
 @pytest.mark.parametrize('column, what', [
@@ -40,34 +40,34 @@ def test_a_complete_row_passes():
     ('NextInspectDate', 'next inspection date'),
 ])
 def test_an_empty_column_is_named(column, what):
-    assert what in ' '.join(page._missing_for(row(**{column: ''})))
+    assert what in ' '.join(gate._missing_for(row(**{column: ''})))
 
 
 @pytest.mark.parametrize('typed', ['TBC', 'soon', '??', 'next week', '2026-13-45'])
 def test_a_date_that_is_not_a_date_is_refused(typed):
     """Filled in is not the same as readable."""
-    short = page._missing_for(row(IssueDate=typed))
+    short = gate._missing_for(row(IssueDate=typed))
     assert short, f'{typed!r} passed the gate'
     assert 'reads as a date' in ' '.join(short)
 
 
 def test_the_refusal_says_what_a_date_looks_like():
-    assert '10-Aug-26' in ' '.join(page._missing_for(row(NextInspectDate='TBC')))
+    assert '10-Aug-26' in ' '.join(gate._missing_for(row(NextInspectDate='TBC')))
 
 
 def test_a_date_typed_in_the_certificate_format_is_accepted():
-    assert page._missing_for(row(IssueDate='10-Aug-26',
+    assert gate._missing_for(row(IssueDate='10-Aug-26',
                                  NextInspectDate='10-Aug-27')) == []
 
 
 # -- and the date that reaches Merit ---------------------------------------
 
 def test_a_real_date_passes_through_untouched():
-    assert page._as_date(D(2026, 8, 10)) == D(2026, 8, 10)
+    assert gate._as_date(D(2026, 8, 10)) == D(2026, 8, 10)
 
 
 def test_a_typed_date_is_read():
-    assert page._as_date('10-Aug-26') == D(2026, 8, 10)
+    assert gate._as_date('10-Aug-26') == D(2026, 8, 10)
 
 
 @pytest.mark.parametrize('typed', ['TBC', '', None, 'next week'])
@@ -76,7 +76,7 @@ def test_an_unreadable_date_is_nothing_rather_than_today(typed):
     It fell back to the current date. A certificate filed against a customer's
     joint carrying today's date is wrong in a way nobody downstream would query.
     """
-    assert page._as_date(typed) is None
+    assert gate._as_date(typed) is None
 
 
 # -- what a failed upload leaves behind ------------------------------------

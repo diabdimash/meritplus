@@ -140,7 +140,7 @@ MERIT_WORDS_ALLOWED = {
     # those files, and each should go once it reads through domain/.
     'features/bolts/sheet.py':
         'reads an asset search row raw; domain.bolts.BoltInsert reads it',
-    'features/cos/page.py':
+    'features/cos/filing_details.py':
         "names 'jointNumber' as the riser field cos/filing takes the "
         'customer reference from, because core.find_riser_by_serial hands '
         "back Merit's own dict rather than a domain.Riser",

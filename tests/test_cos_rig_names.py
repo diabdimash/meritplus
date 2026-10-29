@@ -15,7 +15,7 @@ about everything except which joints they have.
 
 import pytest
 
-from features.cos import codes, page
+from features.cos import codes, merit_names
 
 #: Every shape in the real 52 site roster, including the collisions.
 ROSTER = [
@@ -40,7 +40,7 @@ def roster(monkeypatch):
 # -- what the picker offers ------------------------------------------------
 
 def test_every_site_is_offered_exactly_as_merit_names_it():
-    offered = page._merit_sites()
+    offered = merit_names._merit_sites()
     assert 'Deepwater Corcovado - Offshore' in offered
     assert 'Deepwater Corcovado - Onshore Ex Paros' in offered
     assert 'Deepwater Luanda (DSL) - Onshore' in offered
@@ -51,25 +51,25 @@ def test_two_sites_of_one_rig_stay_two_entries():
     They hold different joints. Collapsing them to "Deepwater Corcovado" left
     one name standing for two sets of joints and no way to say which was meant.
     """
-    corcovado = [name for name in page._merit_sites() if 'Corcovado' in name]
+    corcovado = [name for name in merit_names._merit_sites() if 'Corcovado' in name]
     assert len(corcovado) == 2
 
 
 def test_nothing_is_offered_that_merit_does_not_hold():
-    assert len(page._merit_sites()) == len(ROSTER)
+    assert len(merit_names._merit_sites()) == len(ROSTER)
 
 
 # -- and every one of them resolves ----------------------------------------
 
 def test_every_site_offered_resolves_to_itself():
-    for name in page._merit_sites():
-        assert page._site_for(name), name
+    for name in merit_names._merit_sites():
+        assert merit_names._site_for(name), name
 
 
 def test_each_site_of_one_rig_resolves_to_its_own_id():
     """The point of keying on the site rather than on the rig."""
-    offshore = page._site_for('Deepwater Corcovado - Offshore')
-    onshore = page._site_for('Deepwater Corcovado - Onshore Ex Paros')
+    offshore = merit_names._site_for('Deepwater Corcovado - Offshore')
+    onshore = merit_names._site_for('Deepwater Corcovado - Onshore Ex Paros')
     assert offshore and onshore and offshore != onshore
 
 
@@ -78,13 +78,13 @@ def test_a_rig_name_that_is_not_a_site_resolves_to_nothing():
     "Deepwater Corcovado" is a rig and not a site. It used to match the first
     of three by prefix, which is a wrong answer that looks like a right one.
     """
-    assert page._site_for('Deepwater Corcovado') == ''
-    assert page._site_for('Rig That Does Not Exist') == ''
-    assert page._site_for('') == ''
+    assert merit_names._site_for('Deepwater Corcovado') == ''
+    assert merit_names._site_for('Rig That Does Not Exist') == ''
+    assert merit_names._site_for('') == ''
 
 
 def test_spacing_and_case_are_still_out_of_the_comparison():
-    assert page._site_for('  deepwater   aquila  ')
+    assert merit_names._site_for('  deepwater   aquila  ')
 
 
 # -- two sites printing the same name --------------------------------------
@@ -103,8 +103,8 @@ def test_two_sites_can_carry_one_code_and_one_printed_name(tmp_path, monkeypatch
         assert codes.rig_label('Noble Voyager Offshore') == 'Voyager'
         assert codes.rig_label('Noble HOU01, Mobile - Voyager') == 'Voyager'
         assert codes.rig_code('Noble Voyager Offshore') == 'NVY'
-        assert (page._site_for('Noble Voyager Offshore')
-                != page._site_for('Noble HOU01, Mobile - Voyager'))
+        assert (merit_names._site_for('Noble Voyager Offshore')
+                != merit_names._site_for('Noble HOU01, Mobile - Voyager'))
     finally:
         codes.reload()
 
@@ -116,30 +116,30 @@ def test_a_bracketed_code_is_read_with_the_site_it_belongs_to():
     "Deepwater Luanda (DSL) - Onshore" gives the site whole, the code DSL, and
     "Deepwater Luanda" as what a certificate prints.
     """
-    entry = page._rigs_in_merit()['Deepwater Luanda (DSL) - Onshore']
+    entry = merit_names._rigs_in_merit()['Deepwater Luanda (DSL) - Onshore']
     assert entry.code == 'DSL'
     assert entry.label == 'Deepwater Luanda'
 
 
 def test_a_code_is_read_even_without_a_space_before_the_dash():
-    entry = page._rigs_in_merit()['Discoverer India (DID)- Offshore']
+    entry = merit_names._rigs_in_merit()['Discoverer India (DID)- Offshore']
     assert entry.code == 'DID'
     assert entry.label == 'Discoverer India'
 
 
 def test_sites_that_publish_no_code_are_not_invented_one():
-    assert 'Deepwater Aquila' not in page._rigs_in_merit()
+    assert 'Deepwater Aquila' not in merit_names._rigs_in_merit()
 
 
 # -- customers -------------------------------------------------------------
 
 def test_customers_are_merits_own_accounts_without_repeats():
-    assert page._customer_names_in_merit() == [
+    assert merit_names._customer_names_in_merit() == [
         'Constellation', 'Noble', 'Transocean']
 
 
 def test_a_picker_offers_what_has_a_code_and_what_merit_knows():
-    offered = page._known_and_merit({'Rig With A Code': 'RWC'},
+    offered = merit_names._known_and_merit({'Rig With A Code': 'RWC'},
                                     ['Deepwater Aquila'])
     assert offered == ['Deepwater Aquila', 'Rig With A Code']
 

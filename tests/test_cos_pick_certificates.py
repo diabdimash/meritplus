@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from features.cos import page
+from features.cos import existing
 
 
 class Cert:
@@ -59,7 +59,7 @@ def drop(state, *certs):
 
 def test_only_readable_unfiled_certificates_can_be_ticked():
     state = a_state(Cert('a'), Cert('b', ok=False), Cert('c', filed=True))
-    assert page._fileable_certificates(state) == {0}
+    assert existing._fileable_certificates(state) == {0}
 
 
 def test_everything_arrives_ticked():
@@ -69,41 +69,41 @@ def test_everything_arrives_ticked():
     """
     state = a_state()
     drop(state, Cert('a'), Cert('b'), Cert('c'))
-    assert page._picked_certificates(state) == {0, 1, 2}
+    assert existing._picked_certificates(state) == {0, 1, 2}
 
 
 def test_one_that_cannot_be_read_is_not_ticked_for_you():
     state = a_state()
     drop(state, Cert('a'), Cert('b', ok=False))
-    assert page._picked_certificates(state) == {0}
+    assert existing._picked_certificates(state) == {0}
 
 
 # -- taking them in and out ----------------------------------------------
 
 def test_a_certificate_can_be_left_out(monkeypatch):
-    monkeypatch.setattr(page, '_render_certificates', lambda s: None)
-    monkeypatch.setattr(page, '_after_change', lambda s: None)
+    monkeypatch.setattr(existing, '_render_certificates', lambda s: None)
+    monkeypatch.setattr(existing, '_after_change', lambda s: None)
     state = a_state()
     drop(state, Cert('a'), Cert('b'))
 
-    page._pick_certificate(state, 1, False)
-    assert page._picked_certificates(state) == {0}
+    existing._pick_certificate(state, 1, False)
+    assert existing._picked_certificates(state) == {0}
 
-    page._pick_certificate(state, 1, True)
-    assert page._picked_certificates(state) == {0, 1}
+    existing._pick_certificate(state, 1, True)
+    assert existing._picked_certificates(state) == {0, 1}
 
 
 def test_all_of_them_at_once(monkeypatch):
-    monkeypatch.setattr(page, '_render_certificates', lambda s: None)
-    monkeypatch.setattr(page, '_after_change', lambda s: None)
+    monkeypatch.setattr(existing, '_render_certificates', lambda s: None)
+    monkeypatch.setattr(existing, '_after_change', lambda s: None)
     state = a_state()
     drop(state, Cert('a'), Cert('b'), Cert('c', ok=False))
 
-    page._pick_all_certificates(state, False)
-    assert page._picked_certificates(state) == set()
+    existing._pick_all_certificates(state, False)
+    assert existing._picked_certificates(state) == set()
 
-    page._pick_all_certificates(state, True)
-    assert page._picked_certificates(state) == {0, 1}, \
+    existing._pick_all_certificates(state, True)
+    assert existing._picked_certificates(state) == {0, 1}, \
         'the unreadable one is still not fileable'
 
 
@@ -114,50 +114,50 @@ def test_a_tick_does_not_survive_the_certificate_being_filed():
     """
     state = a_state()
     drop(state, Cert('a'), Cert('b'))
-    assert page._picked_certificates(state) == {0, 1}
+    assert existing._picked_certificates(state) == {0, 1}
 
     state['files'][0].filed = True
-    assert page._picked_certificates(state) == {1}
+    assert existing._picked_certificates(state) == {1}
 
 
 # -- and what the run actually files --------------------------------------
 
 def test_only_the_ticked_ones_are_filed(monkeypatch):
     """The whole point. An unticked certificate must not reach Merit."""
-    monkeypatch.setattr(page, '_render_certificates', lambda s: None)
-    monkeypatch.setattr(page, '_after_change', lambda s: None)
-    monkeypatch.setattr(page, '_busy', lambda s, what: None)
+    monkeypatch.setattr(existing, '_render_certificates', lambda s: None)
+    monkeypatch.setattr(existing, '_after_change', lambda s: None)
+    monkeypatch.setattr(existing, '_busy', lambda s, what: None)
 
     state = a_state()
     drop(state, Cert('a'), Cert('b'), Cert('c'))
     state['site'] = type('V', (), {'value': 'site-1'})()
     state['owner'] = 'me'
-    page._pick_certificate(state, 1, False)
+    existing._pick_certificate(state, 1, False)
 
     asked = {}
-    monkeypatch.setattr(page, '_filing_details',
+    monkeypatch.setattr(existing, '_filing_details',
                         lambda s, count, go, sample=None:
                             asked.update(count=count, sample=sample))
-    page._upload(state, {})
+    existing._upload(state, {})
 
     assert asked['count'] == 2, 'the two that are ticked, not all three'
 
 
 def test_nothing_ticked_says_so_rather_than_filing_everything(monkeypatch):
-    monkeypatch.setattr(page, '_render_certificates', lambda s: None)
-    monkeypatch.setattr(page, '_after_change', lambda s: None)
+    monkeypatch.setattr(existing, '_render_certificates', lambda s: None)
+    monkeypatch.setattr(existing, '_after_change', lambda s: None)
     said = []
-    monkeypatch.setattr(page, '_say',
+    monkeypatch.setattr(existing, '_say',
                         lambda s, text, tone='neutral': said.append((tone, text)))
     reached = []
-    monkeypatch.setattr(page, '_filing_details',
+    monkeypatch.setattr(existing, '_filing_details',
                         lambda *a, **k: reached.append(True))
 
     state = a_state()
     drop(state, Cert('a'))
     state['site'] = type('V', (), {'value': 'site-1'})()
-    page._pick_all_certificates(state, False)
-    page._upload(state, {})
+    existing._pick_all_certificates(state, False)
+    existing._upload(state, {})
 
     assert reached == [], 'no filing dialog with nothing chosen'
     assert said and 'Tick the certificates' in said[0][1]
@@ -166,9 +166,9 @@ def test_nothing_ticked_says_so_rather_than_filing_everything(monkeypatch):
 def test_everything_already_filed_still_says_that_instead(monkeypatch):
     """A different sentence: there is nothing to tick, not nothing ticked."""
     said = []
-    monkeypatch.setattr(page, '_say',
+    monkeypatch.setattr(existing, '_say',
                         lambda s, text, tone='neutral': said.append(text))
     state = a_state(Cert('a', filed=True))
     state['site'] = type('V', (), {'value': 'site-1'})()
-    page._upload(state, {})
+    existing._upload(state, {})
     assert said and 'already been filed' in said[0]
