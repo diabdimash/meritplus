@@ -255,6 +255,12 @@ def write(rows: List[Dict], campaign: str = '',
     _head(page, COLUMNS)
     last_joint = last_line = None
     band = False
+    # The row just written, counted rather than asked for. openpyxl works
+    # `max_row` out by looking at every cell it holds, and `page[n]` asks for
+    # `max_column` the same way, so asking per row made the sheet quadratic:
+    # five thousand files was four seconds of the event loop.
+    at = 1
+    wide = len(COLUMNS)
     for row in rows:
         joint, line_name = row.get('joint', ''), row.get('line', '')
         fresh = joint != last_joint
@@ -269,11 +275,12 @@ def write(rows: List[Dict], campaign: str = '',
             row.get('path', ''),
             row.get('size') or None,
         ])
+        at += 1
         if band:
-            for cell in page[page.max_row]:
-                cell.fill = BAND_FILL
+            for col in range(1, wide + 1):
+                page.cell(at, col).fill = BAND_FILL
         if fresh:
-            page.cell(page.max_row, 1).font = GROUP_FONT
+            page.cell(at, 1).font = GROUP_FONT
         last_joint, last_line = joint, line_name
     _as_text(page)
     _guide(page, len(rows))

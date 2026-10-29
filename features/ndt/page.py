@@ -2045,13 +2045,19 @@ def _dates(state: dict, said):
 AT_A_TIME = 8
 
 
-def _to_excel(state: dict):
+async def _to_excel(state: dict):
     """
     Every identified joint, its files and their paths, as a workbook.
 
     One row per file. Two hundred and twenty-five joints is not a thing to
     work through in a browser, and "which file went where" is the question
     somebody takes away from this page and answers to somebody else.
+
+    The rows are taken on the event loop, where the table lives, and the
+    workbook is built in a worker: openpyxl over a few thousand files is
+    seconds, and on the loop those seconds are every browser on the server
+    standing still. A coroutine, so NiceGUI keeps it in the page's slot and
+    the download reaches this browser after the wait.
     """
     # An empty table exports too, and that is the point of it: the workbook
     # with nothing in it is the template for filling one in by hand. A button
@@ -2063,7 +2069,8 @@ def _to_excel(state: dict):
     rigs = sorted({r['rig'] for r in joints if r['rig']})
     when = datetime.now().strftime('%Y-%m-%d_%H%M')
     try:
-        blob = sheet.write(rows, campaign=', '.join(rigs), joints=joints)
+        blob = await asyncio.to_thread(
+            sheet.write, rows, campaign=', '.join(rigs), joints=joints)
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f'Could not write the workbook: {exc}')
         _say(state, f'Could not write the workbook: {exc}', bad=True)
@@ -2080,7 +2087,7 @@ def _to_excel(state: dict):
                 'through "From a spreadsheet".')
 
 
-def _from_excel(state: dict, said):
+async def _from_excel(state: dict, said):
     """
     A campaign described by a workbook rather than by a folder.
 
@@ -2092,6 +2099,9 @@ def _from_excel(state: dict, said):
     It arrives base64 over the socket rather than through the upload route. A
     list of names is a few hundred kilobytes, and that route is for scans on
     their way to Merit and should go on taking only those.
+
+    Opened in a worker, as the export is written in one: openpyxl loading a
+    workbook is the same seconds either way round.
     """
     if not isinstance(said, dict):
         return
@@ -2104,7 +2114,7 @@ def _from_excel(state: dict, said):
     except Exception as exc:                                  # noqa: BLE001
         _say(state, f'That file could not be read: {exc}', bad=True)
         return
-    got = sheet.read(blob)
+    got = await asyncio.to_thread(sheet.read, blob)
     if not got.ok:
         _say(state, got.trouble, bad=True)
         return
