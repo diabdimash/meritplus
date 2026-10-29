@@ -4,9 +4,11 @@ Handles inspection filtering logic
 """
 
 import re
-from typing import List, Dict
+from typing import List, Dict, Optional
 from datetime import datetime
 from core.logger import logger
+from domain.model import Inspection
+from domain.moments import moment
 
 
 def natural_sort_key(joint_str: str) -> int:
@@ -41,25 +43,19 @@ def sort_joints_naturally(inspections: List[Dict]) -> List[Dict]:
     ))
 
 
-def timestamp_to_datetime(timestamp: float) -> datetime:
+def timestamp_to_datetime(timestamp) -> Optional[datetime]:
     """
-    Convert Unix timestamp to datetime object
-    
-    Args:
-        timestamp: Unix timestamp (seconds or milliseconds)
-    
-    Returns:
-        Datetime object
+    A Merit date as a naive local datetime, or None.
+
+    Seconds or milliseconds, as a number or a string, or an ISO string --
+    the domain's one reading of a date (domain/moments.py). It used to
+    compare a string with a number here and raise, rather than say the
+    date could not be read.
     """
-    try:
-        # Handle both seconds and milliseconds timestamps
-        if timestamp > 1e10:  # If timestamp is in milliseconds
-            timestamp = timestamp / 1000
-        
-        return datetime.fromtimestamp(timestamp)
-    except (ValueError, OSError) as e:
-        logger.error(f"Error converting timestamp {timestamp}: {e}")
-        return None
+    found = moment(timestamp)
+    if found is None and timestamp not in (None, ''):
+        logger.error(f"Error converting timestamp {timestamp!r}")
+    return found
 
 
 def filter_by_year(inspections: List[Dict], target_year: int) -> List[Dict]:
@@ -184,20 +180,12 @@ def filter_by_date_range(inspections: List[Dict], start_date: datetime, end_date
     logger.info(f"Filtering inspections by date range {start_date.date()} to {end_date.date()}")
     
     for inspection in inspections:
-        date_fields = ['dateCreated', 'date', 'createdAt', 'inspectionDate']
-        inspection_date = None
-        
-        for field in date_fields:
-            if field in inspection:
-                try:
-                    if isinstance(inspection[field], (int, float)):
-                        inspection_date = datetime.fromtimestamp(inspection[field])
-                    elif isinstance(inspection[field], str):
-                        inspection_date = datetime.fromisoformat(inspection[field].replace('Z', '+00:00'))
-                    break
-                except:
-                    continue
-        
+        # The domain's reading of an inspection's date. The copy that was
+        # here read milliseconds as no date, and turned an ISO string ending
+        # in Z into an aware datetime that raised when compared with the
+        # naive range below.
+        inspection_date = Inspection.date_of(inspection)
+
         if inspection_date:
             end_of_day = end_date.replace(hour=23, minute=59, second=59)
             if start_date <= inspection_date <= end_of_day:

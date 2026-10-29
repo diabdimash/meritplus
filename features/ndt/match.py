@@ -28,6 +28,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
+from domain.model import Riser as DomainRiser
 from features.ndt.gather import Joint
 
 #: Punctuation and spacing differ between how Merit stores a number and how an
@@ -138,7 +139,15 @@ def _numberish(text) -> bool:
 
 @dataclass
 class Riser:
-    """One joint on a rig, as Merit holds it."""
+    """
+    One joint on a rig, as the matching sees it.
+
+    Kept beside domain.Riser rather than replaced by it because it is the
+    matching's own vocabulary -- a `number` to compare filenames against,
+    mutable and compared by value as the roster index needs -- and the page,
+    the grid and the workbook all hold it. What it does not do any more is
+    read Merit: `from_row` asks the domain, which knows the row's spellings.
+    """
 
     id: str
     number: str
@@ -150,12 +159,9 @@ class Riser:
 
     @classmethod
     def from_row(cls, row: Dict) -> 'Riser':
-        where = row.get('rig') or row.get('site') or {}
-        return cls(id=str(row.get('id') or ''),
-                   number=str(row.get('jointNumber') or '').strip(),
-                   serial=str(row.get('serialNumber') or '').strip(),
-                   rig=str(where.get('name') or '').strip()
-                   if isinstance(where, dict) else str(where).strip())
+        held = DomainRiser.from_merit(row) or DomainRiser(id='')
+        return cls(id=held.id, number=held.joint_number,
+                   serial=held.serial_number, rig=held.site_name)
 
 
 @dataclass

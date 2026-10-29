@@ -117,6 +117,60 @@ def condition_short(code) -> str:
     return head or summary
 
 
+#: How grade 0 is said in words. Merit's catalogue capitalises every word
+#: of it; said beside "Slight" and "Moderate", that reads as a heading.
+ACCESS_NOT_PERMITTED_WORDS = 'Access not permitted'
+
+
+def condition_words(grade) -> str:
+    """
+    A sub-component's grade in words somebody can read: "No damage",
+    "Slight", "Moderate", "Significant", "Severe" -- and, for 0, "Access
+    not permitted".
+
+    Merit's best grade shortens to a bare "No", which says nothing, and its
+    riser status calls the same grade NONE, which title-cased reads as a
+    missing value on a page of dates and numbers -- so the one grade that is
+    good news looked like absent data. It is spelled out as "No damage".
+
+    Grade 0 is said outright. The copy this replaced read the riser status
+    catalogue, where 0 is UNKNOWN, so a part nobody could reach was shown on
+    its record as "Unknown" -- and a fallback beside it that would have said
+    "Access not permitted" never ran, because "Unknown" is not blank.
+
+    Blank for no grade and for a code the catalogue does not hold, rather
+    than a guess: see `name_of`.
+    """
+    if grade in (None, ''):
+        return ''
+    if is_access_not_permitted(grade):
+        return ACCESS_NOT_PERMITTED_WORDS
+    return condition_short(grade)
+
+
+def riser_status_words(code) -> str:
+    """
+    A riser's status in the same words as a grade, for a riser.
+
+    A riser's status (searchRisers' `status`, an assessment's present riser
+    status) is a different catalogue from a sub-component's condition, but
+    for 1 to 5 it names the same severities -- NONE, SLIGHT, MODERATE,
+    SIGNIFICANT, SEVERE -- and is said the same way, by `condition_words`,
+    so a riser at 3 and a part at 3 cannot be described differently. The
+    two part company at 0: on a riser 0 is UNKNOWN, not a part nobody
+    could reach, and is said as that.
+    """
+    if code in (None, ''):
+        return ''
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return ''
+    if code == 0:
+        return riser_status_name(0).title()
+    return condition_words(code)
+
+
 def is_access_not_permitted(code) -> bool:
     """
     Whether a condition code means the sub-component could not be reached.

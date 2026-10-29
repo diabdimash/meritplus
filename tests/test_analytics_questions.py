@@ -13,6 +13,8 @@ count on its own dashboard, because a scrapped joint with a lapsed certificate
 is not work anybody has.
 """
 
+import json
+import pathlib
 from datetime import datetime, timedelta
 
 import pytest
@@ -46,19 +48,10 @@ def rig(name='Deepwater Aquila', joints=()):
 
 # -- reading the row -------------------------------------------------------
 
-ROW = {
-    'id': 'f73afea2-960e-11ef-850b-0242ac180002',
-    'jointNumber': '1',
-    'serialNumber': '10681554-001-9',
-    'account': {'id': 'a-1', 'name': 'Transocean'},
-    'rig': {'id': 'r-1', 'name': 'Deepwater Corcovado - Offshore'},
-    'status': {'id': 3},
-    'certificateIssueDate': 1781758800,
-    'certificateExpirationDate': 1813294800,
-    'assessment': {'nextInspectionDate': 1813294800,
-                   'nextInspectionType': {'id': 2, 'name': 'Annual'},
-                   'riserState': 3},
-}
+#: The row this page was written against, now kept in tests/fixtures so the
+#: domain's parser is pinned to the same one (see its `_note`).
+ROW = json.loads((pathlib.Path(__file__).parent / 'fixtures'
+                  / 'search_risers.json').read_text())['rows'][0]
 
 
 class FakeApi:

@@ -25,6 +25,8 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
+from domain.model import Riser
+from domain.moments import moment
 from ui import palette
 
 #: The states a record moves through, in the order the diagrams draw them.
@@ -60,17 +62,6 @@ STALE_DAYS = 14
 FLOW_COLOURS = dict(palette.WORKFLOW)
 
 INSPECTIONS, ASSESSMENTS = 'inspections', 'assessments'
-
-
-def _moment(value) -> Optional[datetime]:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    if value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
 
 
 @dataclass(frozen=True)
@@ -114,8 +105,21 @@ def _state_of(row: Dict) -> str:
     return str(status.get('name') or '').strip().upper() or 'UNKNOWN'
 
 
+def _about(row: Dict) -> Dict[str, str]:
+    """
+    Which joint a record is about, out of the riser embedded in its row.
+
+    Read by the domain's parser: both searches embed the riser the same way,
+    and it is the same riser getRiser and searchRisers describe in two other
+    spellings -- knowing which is domain.Riser's job, not this page's.
+    """
+    riser = Riser.from_merit(row.get('riser')) or Riser(id='')
+    return {'riser_id': riser.id.strip(), 'joint': riser.joint_number,
+            'serial': riser.serial_number, 'rig': riser.site_name,
+            'account': riser.account}
+
+
 def inspection_record(row: Dict) -> Optional[Record]:
-    riser = row.get('riser') or {}
     if not row.get('id'):
         return None
     return Record(
@@ -123,12 +127,8 @@ def inspection_record(row: Dict) -> Optional[Record]:
         record_id=str(row['id']),
         state=_state_of(row),
         # Only dateCreated is on the row; there is no inspection date here.
-        started=_moment(row.get('dateCreated')),
-        riser_id=str(riser.get('id') or '').strip(),
-        joint=str(riser.get('jointNumber') or '').strip(),
-        serial=str(riser.get('serialNumber') or '').strip(),
-        rig=str((riser.get('site') or {}).get('name') or '').strip(),
-        account=str((riser.get('account') or {}).get('name') or '').strip(),
+        started=moment(row.get('dateCreated')),
+        **_about(row),
         type_name=str((row.get('type') or {}).get('name') or '').strip(),
         raised_by=str(row.get('createdBy') or '').strip(),
         finished_by=str(row.get('confirmedBy') or '').strip(),
@@ -143,12 +143,10 @@ def assessment_record(row: Dict) -> Optional[Record]:
         kind=ASSESSMENTS,
         record_id=str(row['id']),
         state=_state_of(row),
-        started=_moment(row.get('assessedDate')),
-        riser_id=str(riser.get('id') or '').strip(),
-        joint=str(riser.get('jointNumber') or '').strip(),
-        serial=str(riser.get('serialNumber') or '').strip(),
-        rig=str((riser.get('site') or {}).get('name') or '').strip(),
-        account=str((riser.get('account') or {}).get('name') or '').strip(),
+        started=moment(row.get('assessedDate')),
+        **_about(row),
+        # The inspection the assessment was written from, as the riser in
+        # the row carries it. Not a fact about the riser, so not Riser's.
         type_name=str(((riser.get('inspection') or {}).get('type') or {})
                       .get('name') or '').strip(),
         raised_by=str(row.get('assessor') or '').strip(),

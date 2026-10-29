@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from domain import catalog
+from domain.bolts import BoltInspection
 
 #: Merit's asset-type codes, from its AssetTypes catalog: 0 is Bolt, 1 is
 #: Insert. Repeated here so this module reads on its own, and pinned by a
@@ -78,33 +79,27 @@ def read(row: Dict) -> Optional[Found]:
     """
     One search row as a record, or None where it is not one.
 
-    Both spellings of the asset's fields are looked for. The search row says
-    `assetType` and `serialNumber`; the full record from getBoltsAndInserts-
-    Inspection says `assettype` and `serialnumber` for the same things, and
-    a reader that knew one spelling would read the other as blank.
+    Read by domain.bolts, which knows both spellings of the asset's fields:
+    the search row says `assetType` and `serialNumber`, the full record from
+    getBoltsAndInsertsInspection says `assettype` and `serialnumber` for the
+    same things, and a reader that knew one spelling would read the other as
+    blank. This keeps only what the list and the group need.
     """
-    if not isinstance(row, dict):
+    held = BoltInspection.from_merit(row)
+    if held is None or not held.id.strip():
         return None
-    ident = str(row.get('id') or '').strip()
-    if not ident:
-        return None
-    asset = row.get('boltInsert')
-    asset = asset if isinstance(asset, dict) else {}
-    site = asset.get('site')
-    site = site if isinstance(site, dict) else {}
     return Found(
-        id=ident,
-        serial=str(asset.get('serialNumber') or asset.get('serialnumber')
-                   or '').strip(),
-        rfid=str(asset.get('rfid') or '').strip(),
-        site=str(site.get('name') or '').strip(),
-        site_id=str(site.get('id') or '').strip(),
-        asset_type=_code(asset, 'assetType', 'assettype'),
-        kind=_named(row.get('type')),
-        status=_named(row.get('status')).upper(),
-        when=_when(row.get('dateCreated')),
-        created_by=str(row.get('createdBy') or '').strip(),
-        confirmed_by=str(row.get('confirmedBy') or '').strip(),
+        id=held.id.strip(),
+        serial=held.serial_number,
+        rfid=held.rfid,
+        site=held.rig,
+        site_id=held.site_id,
+        asset_type=held.asset_type,
+        kind=held.type_name,
+        status=held.status,
+        when=held.date,
+        created_by=held.created_by,
+        confirmed_by=held.confirmed_by,
     )
 
 
@@ -309,35 +304,3 @@ def _counts(rows: List[Found], name: str) -> Dict[str, int]:
 def _plain(text: str) -> str:
     return ''.join(ch for ch in str(text or '').upper() if not ch.isspace())
 
-
-def _code(asset: Dict, *keys: str) -> Optional[int]:
-    for key in keys:
-        raw = asset.get(key)
-        if raw is None or raw == '':
-            continue
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            return None
-    return None
-
-
-def _named(value) -> str:
-    if isinstance(value, dict):
-        return str(value.get('name') or '').strip()
-    return str(value or '').strip()
-
-
-def _when(raw) -> Optional[datetime]:
-    """A Unix stamp, or an ISO date, as a moment; else nothing."""
-    if raw in (None, ''):
-        return None
-    try:
-        if isinstance(raw, (int, float)):
-            return datetime.fromtimestamp(raw)
-        text = str(raw).strip()
-        if text.isdigit():
-            return datetime.fromtimestamp(int(text))
-        return datetime.fromisoformat(text[:19])
-    except (ValueError, OSError, OverflowError):
-        return None

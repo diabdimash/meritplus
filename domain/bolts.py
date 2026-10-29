@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from domain import catalog
-from domain.library import _moment
+from domain.moments import moment
 
 
 def _code(value) -> Optional[int]:
@@ -111,10 +111,10 @@ class BoltInsert:
             state=catalog.riser_state_name(_code(body.get('boltInsertState'))),
             condition=catalog.riser_status_name(_code(body.get('status'))),
             riser_model=str(body.get('riserModel') or '').strip(),
-            next_inspection=_moment(body.get('nextInspectionDate')),
+            next_inspection=moment(body.get('nextInspectionDate')),
             next_inspection_type=_upper(body.get('nextInspectionType')),
-            certificate_issued=_moment(body.get('certificateIssueDate')),
-            certificate_expires=_moment(body.get('certificateExpirationDate')),
+            certificate_issued=moment(body.get('certificateIssueDate')),
+            certificate_expires=moment(body.get('certificateExpirationDate')),
             material=str(body.get('boltInsertMaterial') or '').strip(),
             part_number=str(body.get('partNumber') or '').strip(),
             nominal_diameter=_number(body.get('nominalDiameter')),
@@ -127,7 +127,7 @@ class BoltInsert:
             hardness_min=_number(body.get('minimumHardnessRequired')),
             hardness_max=_number(body.get('maximumHardnessRequired')),
             hardness_units=str(body.get('unitsOfMeasurement') or '').strip(),
-            manufactured=_moment(body.get('boltInsertManufactureDate')),
+            manufactured=moment(body.get('boltInsertManufactureDate')),
             rfid=str(body.get('rfid') or '').strip(),
         )
 
@@ -150,6 +150,15 @@ class BoltInspection:
     status: str = ''
     created_by: str = ''
     confirmed_by: str = ''
+    #: The asset's kind as Merit's code -- 0 Bolt, 1 Insert -- beside `kind`,
+    #: its name. What a search is narrowed by.
+    asset_type: Optional[int] = None
+    #: The asset's tag and its rig's id, as the search row carries them.
+    rfid: str = ''
+    site_id: str = ''
+    #: The inspection's type as Merit words it, "Major" or "Ad Hoc", beside
+    #: `type`, which is spelt as the catalogue spells it. What a person reads.
+    type_name: str = ''
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['BoltInspection']:
@@ -161,17 +170,27 @@ class BoltInspection:
             return None
         asset = body.get('boltInsert') if isinstance(
             body.get('boltInsert'), dict) else {}
+        where = asset.get('site') or asset.get('rig')
+        # The search row spells it assetType and the full record assettype;
+        # either may be present and empty, so the second is asked for too.
+        code = _code(asset.get('assetType'))
+        if code is None:
+            code = _code(asset.get('assettype'))
         return cls(
             id=str(body['id']),
             bolt_id=str(asset.get('id') or ''),
             serial_number=str(asset.get('serialNumber')
                               or asset.get('serialnumber') or '').strip(),
-            kind=catalog.name_of('AssetTypes', _code(
-                asset.get('assetType', asset.get('assettype')))),
-            rig=_name(asset.get('site') or asset.get('rig')),
-            date=_moment(body.get('dateCreated')),
+            kind=catalog.name_of('AssetTypes', code),
+            rig=_name(where),
+            date=moment(body.get('dateCreated')),
             type=_upper(body.get('type')),
             status=_upper(body.get('status')),
             created_by=str(body.get('createdBy') or '').strip(),
             confirmed_by=str(body.get('confirmedBy') or '').strip(),
+            asset_type=code,
+            rfid=str(asset.get('rfid') or '').strip(),
+            site_id=str(where.get('id') or '').strip()
+            if isinstance(where, dict) else '',
+            type_name=_name(body.get('type')),
         )

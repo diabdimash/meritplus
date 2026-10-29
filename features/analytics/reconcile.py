@@ -26,6 +26,7 @@ whoever is reading can decide which they wanted.
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
 
+from domain.model import Riser
 from features.analytics import merit, stages
 
 #: Which stage on this page answers each of Merit's figures. Two of Merit's
@@ -60,11 +61,9 @@ def riser_id(row: Dict) -> str:
 def label_of(row: Dict) -> str:
     """What to call the joint on screen."""
     held = row.get('riser') if isinstance(row.get('riser'), dict) else row
-    for name in ('jointNumber', 'serialNumber'):
-        value = held.get(name)
-        if value:
-            return str(value)
-    return riser_id(row)[:8] or '-'
+    riser = Riser.from_merit(held)
+    named = (riser.joint_number or riser.serial_number) if riser else ''
+    return named or riser_id(row)[:8] or '-'
 
 
 @dataclass

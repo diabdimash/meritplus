@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from domain import catalog, recorded as recorded_values
+from domain.moments import first_moment, moment
 
 
 def _number(value) -> Optional[float]:
@@ -46,14 +47,20 @@ def _first(source: Dict, *names: str, default=None):
     return default
 
 
-def _when(value) -> Optional[datetime]:
-    """An epoch in seconds or milliseconds, or None."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool) \
-            or value <= 0:
+def _code(value) -> Optional[int]:
+    """
+    A catalogue code, sent bare or as ``{"id": n}``; None where there is none.
+
+    A riser's `status` is the bare ``4`` from getRiser and ``{"id": 3}`` on a
+    search row, so asking which it is belongs here and not at each caller.
+    """
+    if isinstance(value, dict):
+        value = value.get('id')
+    if value in (None, '') or isinstance(value, bool):
         return None
     try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
+        return int(value)
+    except (TypeError, ValueError):
         return None
 
 
@@ -145,15 +152,24 @@ class SubComponent:
     #: under the same keys as a major but means something else by them --
     #: see domain.recorded.MAJOR_WORDS. Set by the inspection it is in.
     annual: bool = True
+    #: Merit's keys for it and its component -- `zndt` under `mainTube` --
+    #: beside the names above, which are what a person reads ("NDT",
+    #: "Main-Tube"). A tool that writes back to one place on the record
+    #: finds it by these, because they are what the record is keyed by.
+    key: str = ''
+    component_key: str = ''
 
     IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 
     @classmethod
-    def from_merit(cls, component: str, key: str, source: Dict) -> 'SubComponent':
+    def from_merit(cls, component: str, key: str, source: Dict,
+                   component_key: str = '') -> 'SubComponent':
         # Merit sends the grade under either key, depending on the inspection.
         condition = (Condition.from_merit(source.get('generalCondition'))
                      or Condition.from_merit(source.get('condition')))
         return cls(
+            key=str(key or ''),
+            component_key=str(component_key or ''),
             # "Riser Hardware" rather than the key "ariserHardware".
             name=str(source.get('name') or key),
             component=component,
@@ -313,13 +329,21 @@ class Riser:
     """
     One section of drilling riser -- the thing inspected and certified.
 
-    Merit returns risers in two shapes that do not agree (see tests/fixtures/):
+    Merit returns risers in more shapes than one, and they do not agree (see
+    tests/fixtures/):
 
     - embedded in getInspection: ``serialnumber`` lowercase, carries ``site``,
       no ``jointNumber``
     - from getRiser: ``serialNumber`` camelCase, has ``jointNumber``, carries
       ``rig`` instead of ``site``, and ``status`` is an integer
+    - a searchRisers row: camelCase like getRiser and carrying ``rig``, but
+      ``status`` is ``{"id": n}`` with no name, the certificate's dates sit
+      on the row itself, and the next inspection is under ``assessment``
+    - embedded in a searchInspections or searchAssessments row: camelCase,
+      carries ``site``, ``status`` as ``{"id": n}`` and ``riserState`` bare
 
+    One parser for all of them, so that a feature holding any of these rows
+    asks for a joint number rather than knowing which spelling it was given.
     Fields are limited to those observed in a real response.
     """
 
@@ -367,6 +391,40 @@ class Riser:
     rfid2: str = ''
     tag1: str = ''
     tag2: str = ''
+    #: `status` as Merit's code, 0..5, beside the name above. What the
+    #: dashboard sorts, counts and colours by.
+    status_code: Optional[int] = None
+    #: `state` as Merit's code, 0..5. On a riser embedded in an inspection or
+    #: assessment row it is `riserState`; a searchRisers row carries it only
+    #: inside `assessment`, as the state the latest assessment left it in.
+    state_code: Optional[int] = None
+    #: The rig's id, where the shape names one -- it is how a row read for
+    #: several rigs at once is put back on the right one.
+    site_id: str = ''
+    # The searchRisers row's. getRiser holds the same certificate dates on
+    # its `attachment`, which is a library document and is read as one
+    # (domain.library), so they are not taken from there.
+    certificate_issued: Optional[datetime] = None
+    certificate_expires: Optional[datetime] = None
+    #: When the next inspection falls due, and of what kind ("Annual",
+    #: "Major"), as the latest assessment set them.
+    next_inspection: Optional[datetime] = None
+    next_inspection_type: str = ''
+
+    @property
+    def water_depth_feet(self) -> Optional[float]:
+        """
+        The water depth as a number of feet, or None where Merit holds none.
+
+        What a certificate's buoyancy rating is written from. `water_depth`
+        stays the text Merit sent, for showing as it is.
+        """
+        return _number(self.water_depth)
+
+    @property
+    def label(self) -> str:
+        """What a person would call it: its joint number, else its serial."""
+        return self.joint_number or self.serial_number or self.id
 
     @staticmethod
     def _status(raw) -> str:
@@ -381,10 +439,16 @@ class Riser:
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
-        if not source:
+        if not source or not isinstance(source, dict):
             return None
+        where =_first(source, 'site', 'rig')
+        assessed = source.get('assessment') if isinstance(
+            source.get('assessment'), dict) else {}
+        state = _code(source.get('riserState'))
+        if state is None:
+            state = _code(assessed.get('riserState'))
         return cls(
-            id=str(source.get('id', '')),
+            id=str(source.get('id') or ''),
             joint_number=str(_first(source, 'jointNumber', 'jointnumber',
                                     default='')).strip(),
             # Genuinely both, depending on the endpoint. Not a typo.
@@ -393,11 +457,19 @@ class Riser:
             has_buoyancy=source.get('buoyancy') == 1,
             length=_number(source.get('length')),
             nominal_diameter=_number(source.get('nominalDiameter')),
-            site_name=_named(_first(source, 'site', 'rig')),
+            site_name=_named(where),
+            site_id=str(where.get('id') or '').strip()
+            if isinstance(where, dict) else '',
             account=_named(source.get('account')),
             # A riser's status is a severity code, not an object with a name.
             status=cls._status(source.get('status')),
-            state=catalog.riser_state_name(source.get('riserState')),
+            status_code=_code(source.get('status')),
+            state=catalog.riser_state_name(state),
+            state_code=state,
+            certificate_issued=moment(source.get('certificateIssueDate')),
+            certificate_expires=moment(source.get('certificateExpirationDate')),
+            next_inspection=moment(assessed.get('nextInspectionDate')),
+            next_inspection_type=_named(assessed.get('nextInspectionType')),
             water_depth=str(source.get('waterDepth') or '').strip(),
             material=catalog.name_of('RiserMaterial', source.get('riserMaterial')),
             manufacturer=catalog.name_of(
@@ -417,7 +489,7 @@ class Riser:
                 'MonitoringSystems', source.get('monitoringSystem')),
             in_transit=source.get('inTransit') if isinstance(
                 source.get('inTransit'), bool) else None,
-            date_assigned=_when(source.get('dateAssigned')),
+            date_assigned=moment(source.get('dateAssigned')),
             rfid1=str(source.get('rfid1') or '').strip(),
             rfid2=str(source.get('rfid2') or '').strip(),
             tag1=str(source.get('tagDescription1') or '').strip(),
@@ -461,10 +533,17 @@ class Inspection:
     #: The detail's; blank on a record nobody rejected.
     rejection_reason: str = ''
     rejection_notes: str = ''
+    #: The type as Merit's code -- 1 Major, 2 Annual, 3 Ad hoc -- sent as
+    #: ``{"id": 3, "name": "Ad Hoc"}`` or bare. `type` above is read from
+    #: the name; this is for a caller that has to send the code back.
+    type_code: Optional[int] = None
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
-    #: ISO strings. Ported from the working filter in the HMH report.
-    DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate')
+    #: ISO strings. Ported from the working filter in the HMH report;
+    #: `submittedDate` last, from the list the NDT filing and core's
+    #: inspection search read, so moving them onto this one dropped nothing.
+    DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate',
+                   'submittedDate')
 
     @classmethod
     def from_merit(cls, source: Dict) -> 'Inspection':
@@ -482,9 +561,10 @@ class Inspection:
             body = body['inspection']
 
         return cls(
-            id=str(body.get('id', '')),
+            id=str(body.get('id') or ''),
             riser=Riser.from_merit(body.get('riser')),
             type=InspectionType.of(_named(body.get('type'))),
+            type_code=_code(body.get('type')),
             status=_named(body.get('status')).upper(),
             created_by=str(body.get('createdBy') or '').strip(),
             confirmed_by=str(body.get('confirmedBy') or '').strip(),
@@ -492,7 +572,7 @@ class Inspection:
                 body.get('preserved'), bool) else None,
             rejection_reason=_named(body.get('rejectionReason')),
             rejection_notes=str(body.get('rejectionNotes') or '').strip(),
-            date=cls._date(body),
+            date=cls.date_of(body),
             sub_components=cls._sub_components(
                 body.get('components') or {},
                 annual=InspectionType.of(_named(body.get('type')))
@@ -500,19 +580,18 @@ class Inspection:
         )
 
     @classmethod
-    def _date(cls, body: Dict) -> Optional[datetime]:
-        for name in cls.DATE_FIELDS:
-            raw = body.get(name)
-            if raw in (None, ''):
-                continue
-            try:
-                if isinstance(raw, (int, float)):
-                    return datetime.fromtimestamp(raw)
-                if isinstance(raw, str):
-                    return datetime.fromisoformat(raw.replace('Z', '+00:00'))
-            except (ValueError, OSError, OverflowError):
-                continue
-        return None
+    def date_of(cls, body: Dict) -> Optional[datetime]:
+        """
+        An inspection's date, from a search row or a detail alike.
+
+        Public so that a caller holding only the row -- a report counting
+        dates as it goes, the COS roster finding each joint's last
+        inspection -- reads the same date this would have parsed, rather
+        than a copy of the field list that drifts. Read by
+        domain.moments, so milliseconds are a date and an ISO string
+        ending in Z is a naive one, like every other date in the app.
+        """
+        return first_moment(body, cls.DATE_FIELDS)
 
     @staticmethod
     def _sub_components(components: Dict[str, Any],
@@ -525,12 +604,23 @@ class Inspection:
         belongs in a report, so the key is only a fallback.
         """
         found = []
+        if not isinstance(components, dict):
+            return found
         for component_key, component in components.items():
             component = component or {}
+            if not isinstance(component, dict):
+                continue
             component_name = str(component.get('name') or component_key)
-            for sub_key, sub in (component.get('subComponents') or {}).items():
+            subs = component.get('subComponents') or {}
+            if not isinstance(subs, dict):
+                continue
+            for sub_key, sub in subs.items():
+                sub = sub or {}
+                if not isinstance(sub, dict):
+                    continue
                 found.append(replace(
-                    SubComponent.from_merit(component_name, sub_key, sub or {}),
+                    SubComponent.from_merit(component_name, sub_key, sub,
+                                            component_key=component_key),
                     annual=annual))
         return found
 

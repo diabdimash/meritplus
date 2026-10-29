@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from core.documents import pages_of
+from domain.model import Riser
 from domain.serials import strip_dashes
 
 #: How many pages to read before giving up on a document. Whose data book it is
@@ -112,15 +113,14 @@ class Match:
 def joints_from(risers: Sequence[Dict]) -> List[Joint]:
     """Merit's risers, as things a file can be recognised as being about."""
     found = []
-    for riser in risers or ():
-        identifier = riser.get('id')
-        if not identifier:
+    for row in risers or ():
+        # The domain's reading of a riser row; whichever spelling of the
+        # serial this endpoint used is domain.Riser's to know.
+        riser = Riser.from_merit(row)
+        if riser is None or not riser.id:
             continue
-        found.append(Joint(
-            riser_id=str(identifier),
-            serial=str(riser.get('serialNumber') or '').strip(),
-            joint_number=str(riser.get('jointNumber') or '').strip(),
-        ))
+        found.append(Joint(riser_id=riser.id, serial=riser.serial_number,
+                           joint_number=riser.joint_number))
     return found
 
 

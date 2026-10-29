@@ -23,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient, all_at_once
 from core.logger import logger
 from domain import catalog
+from domain.moments import moment
 from ui import palette
 
 CERTIFICATES, DATA_BOOKS, DISPOSITIONS, OTHER = (
@@ -73,17 +74,6 @@ def type_groups() -> Dict[str, List[int]]:
     return {group: sorted(codes) for group, codes in found.items()}
 
 
-def _moment(value) -> Optional[datetime]:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    if value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
-
-
 @dataclass(frozen=True)
 class Document:
     """One thing in the library."""
@@ -128,9 +118,9 @@ def document_from(row: Dict, rig: str = '') -> Optional[Document]:
         rig=rig,
         number=str(row.get('certificateNumber') or '').strip(),
         issued_by=str(row.get('certificateIssuedBy') or '').strip(),
-        created=_moment(row.get('createdDate')),
-        issued=_moment(row.get('certificateIssueDate')),
-        expires=_moment(row.get('certificateExpirationDate')),
+        created=moment(row.get('createdDate')),
+        issued=moment(row.get('certificateIssueDate')),
+        expires=moment(row.get('certificateExpirationDate')),
         revision=str(row.get('revision') or '').strip(),
         size=int(row.get('sizeInBytes') or 0),
     )

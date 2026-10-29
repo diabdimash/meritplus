@@ -109,6 +109,93 @@ def test_the_home_page_is_absent_from_the_registry_it_reads():
     assert 'features.home' not in source
 
 
+# -- Merit's vocabulary stays at the boundary ------------------------------------
+
+#: Merit's spellings that say a module is reading Merit's JSON itself. Each is
+#: one the ADR names as the reason domain/ exists: the serial spelt two ways
+#: by endpoint, the joint number hung off a "riser", the grade under either of
+#: two keys, the sub-components nested inside components.
+MERIT_WORDS = {'jointNumber', 'serialNumber', 'serialnumber', 'subComponents',
+               'generalCondition'}
+
+#: Where features/ and ui/ may still spell them, and why. Shrink only: an entry
+#: whose file has stopped needing it fails below, so it is taken off rather
+#: than left as permission nobody is using.
+MERIT_WORDS_ALLOWED = {
+    # The ADR's acknowledged exception. The disposition workbooks go to
+    # customers and were migrated onto nothing until there was a baseline;
+    # tests/golden/ is that baseline now, cell for cell, and moving these
+    # onto domain/ is a change to be made against it, not alongside this.
+    'features/disposition/': 'customer workbooks, pinned by tests/golden',
+    # Writes. saveInspection takes the whole record, so the payload is the
+    # record Merit sent with one node changed, in Merit's words; pinned by
+    # tests/fixtures/save_inspection_ndt.json and test_ndt_like_merit.
+    'features/ndt/payload.py': 'the saveInspection payload',
+    # The saveBoltInsert field map: each field's save spelling beside its
+    # read spelling, which is a statement about Merit's shape by design.
+    'features/bolts/fields.py': 'the saveBoltInsert field map',
+    # Not yet moved. Each reads a riser or asset row raw where the domain
+    # already has a parser for it; they were left because other work owns
+    # those files, and each should go once it reads through domain/.
+    'features/bolts/sheet.py':
+        'reads an asset search row raw; domain.bolts.BoltInsert reads it',
+    'features/cos/page.py':
+        "names 'jointNumber' as the riser field cos/filing takes the "
+        'customer reference from, because core.find_riser_by_serial hands '
+        "back Merit's own dict rather than a domain.Riser",
+    'features/databook/uploader.py':
+        "builds the same Merit-shaped dict core.find_riser_by_serial "
+        'returns; both should become a domain.Riser',
+}
+
+
+def _allowed(path: pathlib.Path) -> bool:
+    return any(named(path).startswith(where) for where in MERIT_WORDS_ALLOWED)
+
+
+def _merit_words(source: str):
+    """Merit's spellings among a module's string constants, with their lines."""
+    return sorted((node.lineno, node.value)
+                  for node in ast.walk(ast.parse(source))
+                  if isinstance(node, ast.Constant)
+                  and isinstance(node.value, str)
+                  and node.value in MERIT_WORDS)
+
+
+def test_features_and_pages_read_merit_through_the_domain():
+    """
+    docs/adr/0001: Merit's JSON is parsed in domain/ and nowhere else, so a
+    change at Merit's end is a change to one parser. A feature that writes
+    `row.get('serialNumber')` has made itself a second parser, and the one
+    that also needed `serialnumber` is how a report ends up printing
+    "Unknown".
+
+    String constants rather than text, so a docstring that mentions the word
+    -- like this one -- is not a breach; what is caught is a key looked up.
+    """
+    breaches = []
+    for where in ('features', 'ui'):
+        for path, source in modules(where):
+            if _allowed(path):
+                continue
+            breaches += [f'{named(path)}:{line} {word!r}'
+                         for line, word in _merit_words(source)]
+    assert breaches == [], (
+        "Merit's spellings outside domain/ -- read the row with "
+        'domain.Riser, Inspection, SubComponent or domain.bolts instead, or '
+        'add the file to MERIT_WORDS_ALLOWED with the reason: '
+        + ', '.join(breaches))
+
+
+def test_every_allowance_is_still_used():
+    """An allowance a file no longer needs is taken off the list."""
+    every = modules('features') + modules('ui')
+    for where in MERIT_WORDS_ALLOWED:
+        found = [path for path, source in every
+                 if named(path).startswith(where) and _merit_words(source)]
+        assert found, f'{where} no longer needs MERIT_WORDS_ALLOWED'
+
+
 # -- what a page may not do ----------------------------------------------------
 
 def test_the_bolts_page_runs_no_javascript_from_the_server():
