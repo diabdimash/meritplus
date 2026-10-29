@@ -49,6 +49,55 @@ def test_owner_survives_status_changes(manager):
     assert manager.get_jobs_for('session-b') == []
 
 
+def _finished_long_ago(manager, owner, count):
+    from datetime import datetime, timedelta
+    for n in range(count):
+        job = manager.create_job(f'Old {n}', owner=owner)
+        job.status = JobStatus.COMPLETED
+        job.completed_at = datetime.now() - timedelta(days=30)
+
+
+def test_listing_jobs_while_the_sweep_removes_them_does_not_raise(manager):
+    """
+    The housekeeping sweep runs cleanup_old_jobs on a worker thread while the
+    pages' timers list jobs on the event loop. Iterating the dict itself while
+    the sweep deleted from it raised "dictionary changed size during
+    iteration" in the middle of drawing somebody's list.
+    """
+    import threading
+    import time
+
+    failures = []
+    stop = time.monotonic() + 0.6
+
+    def sweeping():
+        while time.monotonic() < stop:
+            _finished_long_ago(manager, 'session-a', 200)
+            manager.cleanup_old_jobs(hours=1)
+
+    sweeper = threading.Thread(target=sweeping)
+    sweeper.start()
+    try:
+        while time.monotonic() < stop:
+            try:
+                manager.get_jobs_for('session-a')
+                manager.get_active_jobs()
+                manager.get_all_jobs()
+            except RuntimeError as exc:
+                failures.append(exc)
+                break
+    finally:
+        sweeper.join()
+    assert failures == []
+
+
+def test_a_listing_is_a_copy_the_sweep_cannot_change(manager):
+    _finished_long_ago(manager, 'session-a', 3)
+    listed = manager.get_jobs_for('session-a')
+    assert manager.cleanup_old_jobs(hours=1) == 3
+    assert len(listed) == 3 and manager.get_jobs_for('session-a') == []
+
+
 # --------------------------------------------------------------------------
 # Each report downloads photos into its own directory
 # --------------------------------------------------------------------------

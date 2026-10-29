@@ -320,9 +320,7 @@ def sweep() -> Dict[str, int]:
     done = {'jobs': 0, 'sessions': 0, 'files': 0, 'storage': 0}
 
     try:
-        before = len(job_manager.jobs)
-        job_manager.cleanup_old_jobs()
-        done['jobs'] = before - len(job_manager.jobs)
+        done['jobs'] = job_manager.cleanup_old_jobs()
     except Exception as exc:
         logger.error(f"Job sweep failed: {exc}")
 

@@ -3,6 +3,7 @@ Job Manager for background task processing
 Handles job queue, state management, and progress tracking
 """
 
+import threading
 import uuid
 import asyncio
 from enum import Enum
@@ -109,6 +110,14 @@ class JobManager:
     
     def __init__(self, max_workers: int = None):
         self.jobs: Dict[str, Job] = {}
+        # Held for every change to `jobs` and every read of more than one
+        # job. The housekeeping sweep removes old jobs from a worker thread
+        # (asyncio.to_thread) while the pages' timers walk the same dict on
+        # the event loop, and a dict that changes size while it is iterated
+        # raises -- "dictionary changed size during iteration", in the middle
+        # of drawing somebody's list of reports. Readers take a copy under
+        # the lock and walk that.
+        self._lock = threading.RLock()
         self.executor = ThreadPoolExecutor(
             max_workers=max_workers or settings.MAX_CONCURRENT_JOBS
         )
@@ -134,7 +143,8 @@ class JobManager:
             owner=owner,
             kind=kind,
         )
-        self.jobs[job.id] = job
+        with self._lock:
+            self.jobs[job.id] = job
         logger.info(f"Created job: {job.id} - {name}")
         return job
     
@@ -197,11 +207,17 @@ class JobManager:
     
     def get_job(self, job_id: str) -> Optional[Job]:
         """Get job by ID"""
-        return self.jobs.get(job_id)
-    
+        with self._lock:
+            return self.jobs.get(job_id)
+
+    def _snapshot(self) -> list[Job]:
+        """Every job, as a list nobody else is changing."""
+        with self._lock:
+            return list(self.jobs.values())
+
     def get_all_jobs(self) -> list[Job]:
         """Every job in the process. For diagnostics -- not for the UI."""
-        return list(self.jobs.values())
+        return self._snapshot()
 
     def get_jobs_for(self, owner: Optional[str],
                      kind: Optional[str] = None) -> list[Job]:
@@ -220,13 +236,13 @@ class JobManager:
         """
         if owner is None:
             return []
-        return [job for job in self.jobs.values()
+        return [job for job in self._snapshot()
                 if job.owner == owner and (kind is None or job.kind == kind)]
     
     def get_active_jobs(self) -> list[Job]:
         """Get all active (queued or running) jobs"""
         return [
-            job for job in self.jobs.values()
+            job for job in self._snapshot()
             if job.status in [JobStatus.QUEUED, JobStatus.RUNNING]
         ]
     
@@ -240,7 +256,7 @@ class JobManager:
         Returns:
             True if cancelled, False otherwise
         """
-        job = self.jobs.get(job_id)
+        job = self.get_job(job_id)
         if job and job.status in [JobStatus.QUEUED, JobStatus.RUNNING]:
             job.status = JobStatus.CANCELLED
             job.completed_at = datetime.now()
@@ -248,27 +264,33 @@ class JobManager:
             return True
         return False
     
-    def cleanup_old_jobs(self, hours: int = None):
+    def cleanup_old_jobs(self, hours: int = None) -> int:
         """
         Remove completed jobs older than specified hours
         
         Args:
             hours: Hours threshold (default from settings)
+
+        Returns:
+            How many were removed. Counted here, under the lock, rather than
+            by the caller comparing lengths either side, which a job created
+            in between would throw out.
         """
         hours = hours or settings.JOB_CLEANUP_HOURS
         cutoff = datetime.now() - timedelta(hours=hours)
-        
-        to_remove = [
-            job_id for job_id, job in self.jobs.items()
-            if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]
-            and job.completed_at and job.completed_at < cutoff
-        ]
-        
-        for job_id in to_remove:
-            del self.jobs[job_id]
-        
+
+        with self._lock:
+            to_remove = [
+                job_id for job_id, job in self.jobs.items()
+                if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]
+                and job.completed_at and job.completed_at < cutoff
+            ]
+            for job_id in to_remove:
+                del self.jobs[job_id]
+
         if to_remove:
             logger.info(f"Cleaned up {len(to_remove)} old jobs")
+        return len(to_remove)
     
     async def start_cleanup_task(self):
         """Start periodic cleanup task"""
