@@ -149,7 +149,7 @@ def test_every_reader_agrees_with_this_one():
     from domain import assessment, bolts, comparison, library, model
     from features.analytics import questions, workflow
     from features.bolts import finder
-    from features.disposition import filters, statistics
+    from features.disposition import filters, hmh, statistics
     from features.ndt import filing
 
     for raw in (SECONDS, SECONDS * 1000, str(SECONDS),
@@ -163,6 +163,8 @@ def test_every_reader_agrees_with_this_one():
             == WHEN
         assert filters.filter_by_date_range(
             [row], WHEN, WHEN) == [row]
+        assert hmh.HMHDispositionModule._get_inspection_date(
+            None, row) == WHEN
         counted = statistics.ReportStatistics()
         counted.add_inspection(row)
         assert counted.first == WHEN
