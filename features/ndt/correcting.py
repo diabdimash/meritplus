@@ -11,19 +11,20 @@ from nicegui import ui
 
 from features.ndt import (answer, filing, gather, markup, match, naming,
                           pieces, report)
+from features.ndt.pagestate import Page
 
 
-def choose_riser(state: dict, joint_id: str):
+def choose_riser(state: Page, joint_id: str):
     """The rig's joints, as chips under a filter, for one joint."""
     if not joint_id:
         return
-    fixes = state['edits']
+    fixes = state.work.edits
     choices = riser_choices(state)
     # Lit where it is now, chosen by hand or matched by name. This used to
     # open only for joints the roster could not place, so nothing was ever
     # lit; opened for a placed joint it showed no choice made, and somebody
     # could not tell whether the match had happened at all.
-    state['picking'] = {'riser': fixes.riser.get(joint_id)
+    state.work.picking = {'riser': fixes.riser.get(joint_id)
                         or placed_on(state, joint_id)}
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
@@ -36,21 +37,21 @@ def choose_riser(state: dict, joint_id: str):
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(choices) > 8 else '')
-            + pieces.picks(choices, state['picking']['riser'], 'riser',
+            + pieces.picks(choices, state.work.picking['riser'], 'riser',
                             rows=True)
             + '<div class="ndt-dlg-acts">'
             '<button type="button" class="ndt-top-btn" data-ndt-riserdo='
             '"clear">Clear</button>'
             '<button type="button" class="ndt-top-btn go" '
             'data-ndt-riserdo="keep">Use this joint</button></div>')
-    state['riser_for'] = joint_id
-    state['riser_dialog'] = dialog
+    state.work.riser_for = joint_id
+    state.riser_dialog = dialog
     dialog.open()
 
 
-def _holds_line(state: dict, joint_id: str) -> str:
+def _holds_line(state: Page, joint_id: str) -> str:
     """The files behind the name, in the chooser, so the choice is informed."""
-    for placed in state.get('shown') or []:
+    for placed in state.shown or []:
         if placed.joint.id == joint_id:
             names = [n for _p, n in filing.to_file(placed.joint, '').files]
             if names:
@@ -59,25 +60,25 @@ def _holds_line(state: dict, joint_id: str) -> str:
     return ''
 
 
-def placed_on(state: dict, joint_id: str) -> str:
+def placed_on(state: Page, joint_id: str) -> str:
     """The Merit riser a joint was matched to, if it was."""
-    for placed in state.get('shown') or []:
+    for placed in state.shown or []:
         if placed.joint.id == joint_id and getattr(placed, 'placed', False) \
                 and placed.riser is not None:
             return str(placed.riser.id or '')
     return ''
 
 
-def riser_done(state: dict, what):
+def riser_done(state: Page, what):
     """Keep or clear the joint somebody picked, and shut the dialog."""
-    joint_id = state.get('riser_for')
-    dialog = state.get('riser_dialog')
+    joint_id = state.work.riser_for
+    dialog = state.riser_dialog
     if dialog is not None:
         dialog.close()
     if not joint_id:
         return
-    fixes = state['edits']
-    picked = (state.get('picking') or {}).get('riser') or ''
+    fixes = state.work.edits
+    picked = (state.work.picking or {}).get('riser') or ''
     if str(what) == 'keep' and picked:
         fixes.riser[joint_id] = picked
     else:
@@ -85,7 +86,7 @@ def riser_done(state: dict, what):
     answer.rematch(state)
 
 
-def riser_choices(state: dict) -> Dict[str, str]:
+def riser_choices(state: Page) -> Dict[str, str]:
     """
     Every joint on the chosen rigs, by the number a person would look for.
 
@@ -95,7 +96,7 @@ def riser_choices(state: dict) -> Dict[str, str]:
     """
     # Read the way the matching reads them, which is the domain's reading:
     # the list offered and the joints matched cannot disagree about a row.
-    risers = [match.Riser.from_row(row) for row in state['risers']]
+    risers = [match.Riser.from_row(row) for row in state.work.risers]
     rigs = {riser.rig for riser in risers}
     rigs.discard('')
     several = len(rigs) > 1
@@ -114,7 +115,7 @@ def riser_choices(state: dict) -> Dict[str, str]:
     return dict(sorted(out.items(), key=lambda kv: report.natural(kv[1])))
 
 
-def open_fix(state: dict, at):
+def open_fix(state: Page, at):
     """
     Open the dialog on the file that button belongs to.
 
@@ -122,16 +123,16 @@ def open_fix(state: dict, at):
     redraw may have replaced, so a stale click has to do nothing instead of
     correcting whichever file now holds that place.
     """
-    held = state.get('asides') or []
+    held = state.asides or []
     try:
         item = held[int(at)]
     except (TypeError, ValueError, IndexError):
         return
-    state['fixing'] = item
+    state.work.fixing = item
     show_fix(state)
 
 
-def show_fix(state: dict):
+def show_fix(state: Page):
     """
     What this file is, asked as two questions with the answers on show.
 
@@ -140,12 +141,12 @@ def show_fix(state: dict):
     now, under the small headings the rest of the page uses, so what has been
     chosen is readable without opening anything.
     """
-    item = state.get('fixing')
+    item = state.work.fixing
     if item is None:
         return
-    fixes = state['edits']
+    fixes = state.work.edits
     joints = joint_choices(state)
-    state['picking'] = {'joint': fixes.joint.get(item.filename, ''),
+    state.work.picking = {'joint': fixes.joint.get(item.filename, ''),
                         'line': fixes.what.get(item.filename, '')}
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
@@ -159,13 +160,13 @@ def show_fix(state: dict):
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a joint" aria-label="Find a joint">'
                if len(joints) > 8 else '')
-            + pieces.picks(joints, state['picking']['joint'], 'joint',
+            + pieces.picks(joints, state.work.picking['joint'], 'joint',
                             rows=True)
             + '</div>'
 
             '<div class="ndt-dlg-block">'
             '<div class="ndt-sub">Which line is it</div>'
-            + pieces.picks(type_choices(), state['picking']['line'], 'line',
+            + pieces.picks(type_choices(), state.work.picking['line'], 'line',
                                  word=True)
             + '</div>'
 
@@ -177,19 +178,19 @@ def show_fix(state: dict):
             'data-ndt-fixdo="out">Leave it out</button>'
             '<button type="button" class="ndt-top-btn go" '
             'data-ndt-fixdo="keep">Read it anyway</button></div>')
-    state['fix_dialog'] = dialog
+    state.fix_dialog = dialog
     dialog.open()
 
 
-def fix_done(state: dict, what):
+def fix_done(state: Page, what):
     """Apply what the dialog was told, and shut it."""
-    item = state.get('fixing')
-    dialog = state.get('fix_dialog')
+    item = state.work.fixing
+    dialog = state.fix_dialog
     if dialog is not None:
         dialog.close()
     if item is None:
         return
-    fixes = state['edits']
+    fixes = state.work.edits
     said = str(what or '')
     if said == 'undo':
         fixes.clear(item.filename)
@@ -197,7 +198,7 @@ def fix_done(state: dict, what):
         fixes.dropped.add(item.filename)
         fixes.kept.discard(item.filename)
     else:
-        picked = state.get('picking') or {}
+        picked = state.work.picking or {}
         joint, line = picked.get('joint') or '', picked.get('line') or ''
         if joint:
             fixes.joint[item.filename] = joint
@@ -212,7 +213,7 @@ def fix_done(state: dict, what):
     answer.rematch(state)
 
 
-def chip_picked(state: dict, said):
+def chip_picked(state: Page, said):
     """
     Remember a chip, without drawing anything again.
 
@@ -223,12 +224,12 @@ def chip_picked(state: dict, said):
         return
     field = str(said.get('field') or '')
     if field:
-        state.setdefault('picking', {})[field] = str(said.get('value') or '')
+        state.work.picking[field] = str(said.get('value') or '')
 
 
-def joint_choices(state: dict) -> Dict[str, str]:
+def joint_choices(state: Page) -> Dict[str, str]:
     """Every joint already known, so a file is moved onto a real one."""
-    found = state['gathering']
+    found = state.gathering
     return {j.id: j.id for j in (found.joints if found else [])
             if not j.absorbed}
 

@@ -12,10 +12,11 @@ import asyncio
 from nicegui import ui
 
 from features.ndt import answer, confirming, filing, markup, pieces, tofile
+from features.ndt.pagestate import Page
 from ui.controls import hint
 
 
-def to_merit(state: dict):
+def to_merit(state: Page):
     """
     The one section that writes. Everything above it reads.
 
@@ -23,7 +24,7 @@ def to_merit(state: dict):
     this is the last thing somebody does. Nothing in it happens without being
     asked for: no joint is filed because it looked ready.
     """
-    busy = state.get('busy') or ''
+    busy = state.work.busy or ''
     with ui.element('div').classes('panel w-full').style('min-width: 0'):
         ui.html('<div class="ndt-panel-head">'
                 '<span class="ndt-panel-name">File to Merit</span>'
@@ -56,12 +57,12 @@ def to_merit(state: dict):
                         '</span><span>Taking files off the inspections and '
                         'submitting them again...</span></div>')
             else:
-                said = state.get('file_note') or (
+                said = state.work.file_note or (
                     'Only ad hoc and major inspections take NDT files. Tick '
                     'the joints to file, and send them.')
                 hint(said)
 
-        running = state.get('running') or {}
+        running = state.work.running or {}
         ui.html(
             f'<div class="ndt-run"{"" if running else " hidden"}>'
             '<span>' + markup.escape(running.get('said', ''))
@@ -75,14 +76,14 @@ def to_merit(state: dict):
         # figures, two hundred grid rows and every aside list, once per joint
         # while an upload was in flight. That is what put the page into
         # "waiting for reconnection" for the length of a campaign.
-        state['file_body'] = ui.element('div').style('padding: 12px 16px 16px')
-        with state['file_body']:
+        state.file_body = ui.element('div').style('padding: 12px 16px 16px')
+        with state.file_body:
             unread_note(state)
             _occupied_note(state)
             _filing_body(state)
 
 
-def unread_note(state: dict):
+def unread_note(state: Page):
     """
     How far the background reading has got, while it is still going.
 
@@ -94,7 +95,7 @@ def unread_note(state: dict):
     left = len(tofile.still_to_read(state))
     if not left:
         return
-    if state.get('reading'):
+    if state.work.reading:
         whole = len(tofile.headed_for(state))
         ui.html('<div class="ndt-busy" style="margin-bottom:12px">'
                 '<span class="ndt-spinner"></span><span>Reading what is '
@@ -111,7 +112,7 @@ def unread_note(state: dict):
             'in their NDT sections is not known. Open one to look.</div>')
 
 
-def _occupied_note(state: dict):
+def _occupied_note(state: Page):
     """
     Which of the ticked joints are headed somewhere that already holds scans.
 
@@ -122,7 +123,7 @@ def _occupied_note(state: dict):
     is said, because afterwards nothing says it at all.
     """
     over = tofile.already_filed(state)
-    if not over or state.get('busy'):
+    if not over or state.work.busy:
         return
     ui.html('<div class="ndt-warn">'
             f'<b>{len(over)} of the ticked joints</b> are going onto an '
@@ -135,20 +136,20 @@ def _occupied_note(state: dict):
             '</div>')
 
 
-def _filing_body(state: dict):
+def _filing_body(state: Page):
     ui.html('<div class="ndt-aside-list">' + tofile.rows_html(state)
             + '</div>')
     _confirm_row(state)
 
 
-def draw_filing(state: dict):
+def draw_filing(state: Page):
     """
     Redraw the filing list alone.
 
     Everything else on the page is unchanged by a joint going up, and
     rebuilding it all between joints is what made the socket time out.
     """
-    body = state.get('file_body')
+    body = state.file_body
     if not pieces.alive(body):
         # Nothing to refresh yet, or nothing to refresh into: a body that
         # was never made, or one whose page has gone. Not a reason to draw
@@ -160,7 +161,7 @@ def draw_filing(state: dict):
         _filing_body(state)
 
 
-def _when_fields(state: dict):
+def _when_fields(state: Page):
     """
     Which inspections to look at: the recent ones, or a window somebody types.
 
@@ -168,7 +169,7 @@ def _when_fields(state: dict):
     have to do, and a year of inspections is a list nobody can read. So the
     common answer is a button and the uncommon one is still there.
     """
-    which = state.get('window') or 'latest'
+    which = state.work.window or 'latest'
     ui.html(
         '<div class="ndt-when">'
         f'<button type="button" class="ndt-shape'
@@ -177,15 +178,15 @@ def _when_fields(state: dict):
         f'<button type="button" class="ndt-shape{" on" if which == "range" else ""}" '
         f'data-ndt-when="range">Between dates</button>'
         + ('<input type="date" data-ndt-from '
-           f'value="{markup.escape(state.get("from") or "")}" '
+           f'value="{markup.escape(state.work.date_from or "")}" '
            'aria-label="From">'
            '<input type="date" data-ndt-to '
-           f'value="{markup.escape(state.get("to") or "")}" aria-label="To">'
+           f'value="{markup.escape(state.work.date_to or "")}" aria-label="To">'
            if which == 'range' else '')
         + '</div>')
 
 
-def _confirm_row(state: dict):
+def _confirm_row(state: Page):
     """
     What is written and waiting to be confirmed, and the two ways to do it.
 
@@ -211,7 +212,7 @@ def _confirm_row(state: dict):
                     'confirmed. Nothing is left waiting.</span></div>')
         result_line(state)
         return
-    busy = state.get('busy') == 'confirm'
+    busy = state.work.busy == 'confirm'
     ui.html(
         '<div class="ndt-doing">'
         f'<span class="ndt-doing-said">{len(waiting)} inspection'
@@ -226,7 +227,7 @@ def _confirm_row(state: dict):
     result_line(state)
 
 
-def result_line(state: dict):
+def result_line(state: Page):
     """
     What just happened, said where the thing that did it is.
 
@@ -234,17 +235,17 @@ def result_line(state: dict):
     nobody sees, and "it worked" is exactly the thing somebody is standing
     there waiting to be told.
     """
-    said = state.get('result') or ''
-    if state.get('busy') == 'confirm':
+    said = state.work.result or ''
+    if state.work.busy == 'confirm':
         ui.html('<div class="ndt-result busy">Confirming with Merit...</div>')
         return
     if not said:
         return
-    ui.html(f'<div class="ndt-result{" bad" if state.get("result_bad") else ""}">'
+    ui.html(f'<div class="ndt-result{" bad" if state.work.result_bad else ""}">'
             f'{markup.escape(said)}</div>')
 
 
-def look_for_inspections(state: dict, again: bool = True,
+def look_for_inspections(state: Page, again: bool = True,
                          quiet: bool = False):
     """
     Ask Merit what this campaign could be filed against.
@@ -254,12 +255,12 @@ def look_for_inspections(state: dict, again: bool = True,
     saying no inspections until somebody found the button and pressed it,
     which reads as an answer rather than as a question nobody asked.
     """
-    if state.get('busy') == 'inspections':
+    if state.work.busy == 'inspections':
         return
-    if not again and (state.get('inspections') or state.get('asked_merit')):
+    if not again and (state.work.inspections or state.work.asked_merit):
         return
-    state['asked_merit'] = True
-    state['busy'] = 'inspections'
+    state.work.asked_merit = True
+    state.work.busy = 'inspections'
     # `quiet` when the caller is a draw already in progress. Drawing again
     # from inside a draw re-enters it, and on the first one the panel this
     # would refresh does not exist yet, so it fell back to redrawing the
@@ -272,7 +273,7 @@ def look_for_inspections(state: dict, again: bool = True,
         try:
             await tofile.look_for_inspections(state)
         finally:
-            state['busy'] = ''
+            state.work.busy = ''
         answer.draw(state)
         # Now that there are candidates, find out what is on them. Nobody
         # asked, and nobody should have to: it is part of deciding what to
@@ -283,12 +284,12 @@ def look_for_inspections(state: dict, again: bool = True,
     asyncio.create_task(go())
 
 
-def dates(state: dict, said):
+def dates(state: Page, said):
     """The typed window, remembered without drawing anything."""
     if not isinstance(said, dict):
         return
-    state['from'] = str(said.get('from') or '')
-    state['to'] = str(said.get('to') or '')
+    state.work.date_from = str(said.get('from') or '')
+    state.work.date_to = str(said.get('to') or '')
 
 
 #: How many inspections to read at once. Merit takes one per request and a
@@ -297,13 +298,13 @@ def dates(state: dict, said):
 AT_A_TIME = 8
 
 
-def say(state: dict, words: str, bad: bool = False):
+def say(state: Page, words: str, bad: bool = False):
     """Put a word about what just happened where it can be seen."""
-    state['result'], state['result_bad'] = words, bad
+    state.work.result, state.work.result_bad = words, bad
     answer.draw(state)
 
 
-def read_them(state: dict, only: str = '', quiet: bool = False):
+def read_them(state: Page, only: str = '', quiet: bool = False):
     """
     Read what is on these inspections, without being asked to.
 
@@ -328,12 +329,12 @@ def read_them(state: dict, only: str = '', quiet: bool = False):
     filing panel from inside the draw that is building it re-enters it. The
     draw under way renders the reading state anyway, having just been told.
     """
-    if state.get('reading') or state.get('busy'):
+    if state.work.reading or state.work.busy:
         return
     ids = [only] if only else tofile.still_to_read(state)
     if not ids:
         return
-    state['reading'] = True
+    state.work.reading = True
     if not quiet:
         draw_filing(state)
 
@@ -346,20 +347,20 @@ def read_them(state: dict, only: str = '', quiet: bool = False):
                     break
                 wrong = await tofile.read_some(state, batch)
                 if wrong:
-                    state['result'], state['result_bad'] = wrong, True
+                    state.work.result, state.work.result_bad = wrong, True
                 # After each handful, so the rows fill in as they come rather
                 # than all at the end.
                 draw_filing(state)
                 if only:
                     break
         finally:
-            state['reading'] = False
+            state.work.reading = False
         draw_filing(state)
 
     asyncio.create_task(go())
 
 
-def look_inside(state: dict, joint_id):
+def look_inside(state: Page, joint_id):
     """
     Open one joint's inspections and what each already holds.
 
@@ -368,7 +369,7 @@ def look_inside(state: dict, joint_id):
     joke.
     """
     joint_id = str(joint_id or '')
-    if not joint_id or state.get('busy'):
+    if not joint_id or state.work.busy:
         return
     picked = tofile.chosen_for(state, joint_id)
     if picked and not tofile.read_yet(state, picked):
@@ -383,7 +384,7 @@ def look_inside(state: dict, joint_id):
     _show_where(state, joint_id)
 
 
-def _show_where(state: dict, joint_id: str):
+def _show_where(state: Page, joint_id: str):
     """
     Which inspection this joint's scans go on, and what is on each already.
 
@@ -405,12 +406,12 @@ def _show_where(state: dict, joint_id: str):
             + '<div class="ndt-dlg-acts">'
             '<button type="button" class="ndt-top-btn" data-ndt-noapprove>'
             'Close</button></div>')
-    state['approve_dialog'] = dialog
-    state['where_for'] = joint_id
+    state.approve_dialog = dialog
+    state.work.where_for = joint_id
     dialog.open()
 
 
-def _where_rows(state: dict, offered, picked) -> str:
+def _where_rows(state: Page, offered, picked) -> str:
     if not offered:
         return ('<p class="ndt-dlg-said">No major or ad hoc inspection on '
                 'this joint. Only those two kinds take NDT files.</p>')
@@ -438,13 +439,13 @@ def _where_rows(state: dict, offered, picked) -> str:
     return '<div class="ndt-where-list">' + ''.join(out) + '</div>'
 
 
-def pick_inspection(state: dict, inspection_id):
+def pick_inspection(state: Page, inspection_id):
     """Send this joint's scans to the inspection somebody just chose."""
-    joint_id = state.get('where_for')
+    joint_id = state.work.where_for
     ident = str(inspection_id or '')
     if not joint_id or not ident:
         return
-    state.setdefault('pick', {})[joint_id] = ident
+    state.work.pick[joint_id] = ident
     confirming.shut_approver(state)
     if not tofile.read_yet(state, ident):
         read_them(state, only=ident)
@@ -452,36 +453,36 @@ def pick_inspection(state: dict, inspection_id):
     draw_filing(state)
 
 
-def when_chosen(state: dict, which):
+def when_chosen(state: Page, which):
     """
     The window changed, so what was found against the old one is stale.
 
     Cleared rather than left: a list found over four months, still on screen
     under a heading that now says every inspection, is a screen that lies.
     """
-    state['window'] = str(which or 'latest')
-    state['inspections'] = []
-    state['asked_merit'] = False
+    state.work.window = str(which or 'latest')
+    state.work.inspections = []
+    state.work.asked_merit = False
     answer.draw(state)
-    if state['window'] != 'range':
+    if state.work.window != 'range':
         look_for_inspections(state)
 
 
-def tick(state: dict, said):
+def tick(state: Page, said):
     """A joint ticked or unticked. Remembered without drawing anything."""
     if not isinstance(said, dict):
         return
     joint_id = str(said.get('id') or '')
     if not joint_id:
         return
-    ticked = state.setdefault('ticked', set())
+    ticked = state.work.ticked
     if said.get('on'):
         ticked.add(joint_id)
     else:
         ticked.discard(joint_id)
 
 
-def tick_all(state: dict, on: bool):
+def tick_all(state: Page, on: bool):
     """
     Every joint that could go, or none of them, from the box in the heading.
 
@@ -489,5 +490,5 @@ def tick_all(state: dict, on: bool):
     click. Only the ones with somewhere to go are ticked: ticking a joint
     that cannot be sent would be a count that means nothing.
     """
-    state['ticked'] = set(tofile.tickable(state)) if on else set()
+    state.work.ticked = set(tofile.tickable(state)) if on else set()
     draw_filing(state)

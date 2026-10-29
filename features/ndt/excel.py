@@ -12,9 +12,10 @@ from nicegui import ui
 
 from core.logger import logger
 from features.ndt import answer, grid, markup, naming, rail, sheet, tomerit
+from features.ndt.pagestate import Page
 
 
-async def to_excel(state: dict):
+async def to_excel(state: Page):
     """
     Every identified joint, its files and their paths, as a workbook.
 
@@ -56,7 +57,7 @@ async def to_excel(state: dict):
                        'through "From a spreadsheet".')
 
 
-async def from_excel(state: dict, said):
+async def from_excel(state: Page, said):
     """
     A campaign described by a workbook rather than by a folder.
 
@@ -87,7 +88,7 @@ async def from_excel(state: dict, said):
     if not got.ok:
         tomerit.say(state, got.trouble, bad=True)
         return
-    state['from_sheet'] = True
+    state.work.from_sheet = True
     rail.take(state, got.files)
     fixed = _sheet_corrections(state, got)
     told = (f'{got.count} path{"" if got.count == 1 else "s"} read from '
@@ -106,7 +107,7 @@ async def from_excel(state: dict, said):
                               'names and not the files.')
 
 
-def _sheet_corrections(state: dict, got) -> int:
+def _sheet_corrections(state: Page, got) -> int:
     """
     Take the joint and line columns as corrections, where they disagree.
 
@@ -123,8 +124,8 @@ def _sheet_corrections(state: dict, got) -> int:
     stays unread is Merit's answers and this page's arithmetic, because a
     number typed over those would be a fact invented in Excel.
     """
-    fixes = state['edits']
-    plan = state['plan']
+    fixes = state.work.edits
+    plan = state.work.plan
     made = 0
     for path, told in (got.said or {}).items():
         was = naming.read(path, joint_depth=plan.joint_depth,

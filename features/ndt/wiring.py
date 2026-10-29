@@ -11,9 +11,10 @@ from features.ndt import (asides, confirming, correcting, excel, pieces, rail,
                           reading, removal, runs, style, table, tomerit,
                           welds)
 from features.ndt import route as file_route
+from features.ndt.pagestate import Page
 
 
-def wire(state: dict):
+def wire(state: Page):
     """One handler for every put-it-right button, and one dialog behind it."""
     ui.add_head_html(style.WIRING)
     ui.on('ndt_fix',

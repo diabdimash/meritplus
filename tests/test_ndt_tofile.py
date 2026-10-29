@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from features.ndt import (answer, asides, correcting, filing, gather, match,
                           pieces, style, tofile, tomerit, welds)
+from features.ndt.pagestate import Page
 
 def placed(names, riser_id='r-1', number='026'):
     joint = gather.gather(names).joints[0]
@@ -39,7 +40,7 @@ def test_every_joint_is_offered_finished_or_not():
     it did not need scanning, and the scans that do exist are worth having on
     the record either way.
     """
-    state = {'shown': [placed(WHOLE), placed(HALF, number='027')]}
+    state = Page.of(shown=[placed(WHOLE), placed(HALF, number='027')])
     assert [m.joint.id for m in tofile.joints_here(state)] == ['AMS-001',
                                                                'AMS-002']
 
@@ -51,7 +52,7 @@ def test_a_joint_no_rig_claims_is_shown_but_has_nowhere_to_go():
     """
     loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
                             placed=False, riser=None)
-    state = {'shown': [loose], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[loose], inspections=[inspection('i-1')])
     assert len(tofile.joints_here(state)) == 1
     assert tofile.chosen_for(state, 'AMS-001') is None
     assert tofile.tickable(state) == []
@@ -63,7 +64,7 @@ def test_an_unfinished_joint_says_what_it_is_short_of():
     Said on the row, loudly, rather than used to hide it. Somebody filing an
     unfinished joint should know they are doing it, not be stopped.
     """
-    state = {'shown': [placed(HALF)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(HALF)], inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     assert '4 lines owed' in html
     assert 'ndt-dot part' in html, 'and marked as unfinished at a glance'
@@ -72,16 +73,16 @@ def test_an_unfinished_joint_says_what_it_is_short_of():
 
 
 def test_what_is_owed_is_named_when_it_is_one_or_two_lines():
-    state = {'shown': [placed(['AMS-002-MW.scn', 'AMS-002-MW.csv',
-                                 'AMS-002-BR.scn', 'AMS-002-BR.csv',
-                                 'AMS-002-CK.scn', 'AMS-002-CK.csv'])],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(['AMS-002-MW.scn', 'AMS-002-MW.csv',
+                                     'AMS-002-BR.scn', 'AMS-002-BR.csv',
+                                     'AMS-002-CK.scn', 'AMS-002-CK.csv'])],
+                    inspections=[inspection('i-1')])
     assert 'Kill Line owed' in tofile.rows_html(state)
 
 
 def test_a_finished_joint_says_nothing_about_what_it_owes():
     import re
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     said = re.findall(r'class="ndt-file-owed">([^<]*)<', html)[1]
     assert said == '', 'nothing is owed, so nothing is said'
@@ -96,8 +97,8 @@ def test_tick_all_takes_only_what_could_be_sent():
     """
     loose = SimpleNamespace(joint=gather.gather(['ZZZ-9-MW.scn']).joints[0],
                             placed=False, riser=None)
-    state = {'shown': [placed(WHOLE), placed(HALF, number='027'), loose],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE), placed(HALF, number='027'), loose],
+                    inspections=[inspection('i-1')])
     assert sorted(tofile.tickable(state)) == ['AMS-001', 'AMS-002']
 
 
@@ -107,8 +108,9 @@ def test_a_joint_filed_this_session_waits_for_its_inspection_to_be_read():
     read before the filing predates it. The joint is not offered on the
     strength of that.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    filed={'AMS-001': filing.Outcome('AMS-001', 'i-1')})
     assert tofile.tickable(state) == []
 
 
@@ -119,16 +121,16 @@ def test_only_this_joints_own_riser():
     An inspection belongs to one riser. Offering a rig's whole list against
     every joint would be offering the wrong answer two hundred times over.
     """
-    state = {'shown': [placed(WHOLE, riser_id='r-1')],
-             'inspections': [inspection('mine', riser='r-1'),
-                             inspection('theirs', riser='r-2')]}
+    state = Page.of(shown=[placed(WHOLE, riser_id='r-1')],
+                    inspections=[inspection('mine', riser='r-1'),
+                                 inspection('theirs', riser='r-2')])
     assert [c.id for c in tofile.suggest(state)['AMS-001']] == ['mine']
 
 
 def test_an_annual_is_never_offered():
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('a', kind=filing.ANNUAL),
-                             inspection('b', kind=filing.MAJOR)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('a', kind=filing.ANNUAL),
+                                 inspection('b', kind=filing.MAJOR)])
     assert [c.id for c in tofile.suggest(state)['AMS-001']] == ['b']
 
 
@@ -137,16 +139,16 @@ def test_the_newest_is_suggested_and_can_be_overridden():
     A suggestion so the common case is one button; shown on the row rather
     than applied silently, so the uncommon case is visible.
     """
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('old', days_ago=90),
-                             inspection('new', days_ago=2)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('old', days_ago=90),
+                                 inspection('new', days_ago=2)])
     assert tofile.chosen_for(state, 'AMS-001') == 'new'
-    state['pick'] = {'AMS-001': 'old'}
+    state.work.pick = {'AMS-001': 'old'}
     assert tofile.chosen_for(state, 'AMS-001') == 'old'
 
 
 def test_a_joint_with_nowhere_to_go_chooses_nothing():
-    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[])
     assert tofile.chosen_for(state, 'AMS-001') is None
 
 
@@ -154,17 +156,19 @@ def test_a_joint_with_nowhere_to_go_chooses_nothing():
 
 def test_only_what_was_ticked_is_sent():
     """No joint is filed because it looked ready."""
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i')],
-             'ticked': set()}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i')],
+                    ticked=set())
     assert tofile.to_send(state) == []
-    state['ticked'] = {'AMS-001'}
+    state.work.ticked = {'AMS-001'}
     assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-001']
 
 
 def test_a_joint_filed_this_session_is_not_sent_again_unread():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i')],
-             'ticked': {'AMS-001'},
-             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i')}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i')],
+                    ticked={'AMS-001'},
+                    filed={'AMS-001': filing.Outcome('AMS-001', 'i')})
     assert tofile.to_send(state) == []
 
 
@@ -173,8 +177,10 @@ def test_a_joint_wholly_on_its_inspection_cannot_be_ticked():
     Read, and everything it has is already there. Sending it would put every
     file on the inspection a second time under a second stored name.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1', WHOLE)}, 'ticked': {'AMS-001'}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1', WHOLE)},
+                    ticked={'AMS-001'})
     assert tofile.tickable(state) == []
     assert tofile.to_send(state) == []
     assert 'all on it' in tofile.rows_html(state)
@@ -188,11 +194,12 @@ def test_only_what_is_missing_goes_up():
     """
     welded = placed(WHOLE + ['AMS-001-BOX-GW.scn'])
     report_file = 'YARD/Girth Weld Report REV4.xls'
-    state = {'shown': [welded], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1', WHOLE + ['AMS-001-BOX-GW.scn'])},
-             'filenames': WHOLE + ['AMS-001-BOX-GW.scn', report_file],
-             'ticked': {'AMS-001'},
-             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    state = Page.of(shown=[welded],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1', WHOLE + ['AMS-001-BOX-GW.scn'])},
+                    filenames=WHOLE + ['AMS-001-BOX-GW.scn', report_file],
+                    ticked={'AMS-001'},
+                    filed={'AMS-001': filing.Outcome('AMS-001', 'i-1')})
     assert tofile.tickable(state) == ['AMS-001']
     assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-001']
     run = tofile.open_run(state, welded)
@@ -201,16 +208,17 @@ def test_only_what_is_missing_goes_up():
 
 
 def test_a_joint_with_some_files_missing_sends_only_those():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1', WHOLE[:6])}, 'ticked': {'AMS-001'}}
-    run = tofile.open_run(state, state['shown'][0])
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1', WHOLE[:6])},
+                    ticked={'AMS-001'})
+    run = tofile.open_run(state, state.shown[0])
     assert run.wanted == WHOLE[6:]
     assert '2 to send' in tofile.rows_html(state)
 
 
 def test_a_ticked_joint_with_nowhere_to_go_is_not_sent():
-    state = {'shown': [placed(WHOLE)], 'inspections': [],
-             'ticked': {'AMS-001'}}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[], ticked={'AMS-001'})
     assert tofile.to_send(state) == []
 
 
@@ -219,7 +227,7 @@ def test_a_run_knows_the_files_before_the_browser_sends_them():
     That is what lets the route refuse everything else: it reaches Merit with
     this server's session, so it must not take whatever it is offered.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     run = tofile.open_run(state, tofile.joints_here(state)[0])
     assert run.inspection_id == 'i-1'
     assert len(run.wanted) == 8
@@ -235,20 +243,20 @@ def test_the_default_window_has_no_floor():
     latest inspection that exists, not the ones inside an arbitrary few
     months, so nothing is asked for by date unless somebody types a range.
     """
-    assert tofile.window({}) == (None, None)
-    assert tofile.window({'window': 'latest'}) == (None, None)
+    assert tofile.window(Page.of()) == (None, None)
+    assert tofile.window(Page.of(window='latest')) == (None, None)
 
 
 def test_a_range_is_read_from_what_was_typed():
     since, until = tofile.window(
-        {'window': 'range', 'from': '2026-01-01', 'to': '2026-03-31'})
+        Page.of(window='range', date_from='2026-01-01', date_to='2026-03-31'))
     assert since == datetime(2026, 1, 1)
     assert until == datetime(2026, 3, 31)
 
 
 def test_a_date_nobody_finished_typing_is_no_date():
-    assert tofile.window({'window': 'range', 'from': '2026-0'})[0] is None
-    assert tofile.window({'window': 'range', 'to': ''})[1] is None
+    assert tofile.window(Page.of(window='range', date_from='2026-0'))[0] is None
+    assert tofile.window(Page.of(window='range', date_to=''))[1] is None
 
 
 # -- what is waiting for a second person -----------------------------------
@@ -257,28 +265,28 @@ def test_only_what_went_up_is_waiting_to_be_confirmed():
     good = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('saved', True)])
     bad = filing.Outcome('AMS-002', 'i-2',
                          steps=[filing.Step('saved', False, 'no')])
-    state = {'filed': {'AMS-001': good, 'AMS-002': bad}}
+    state = Page.of(filed={'AMS-001': good, 'AMS-002': bad})
     assert tofile.awaiting(state) == ['i-1']
 
 
 def test_two_joints_on_one_inspection_are_confirmed_once():
     a = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('saved', True)])
     b = filing.Outcome('AMS-002', 'i-1', steps=[filing.Step('saved', True)])
-    assert tofile.awaiting({'filed': {'a': a, 'b': b}}) == ['i-1']
+    assert tofile.awaiting(Page.of(filed={'a': a, 'b': b})) == ['i-1']
 
 
 # -- what the rows say -----------------------------------------------------
 
 def test_a_row_says_where_it_is_going_before_anything_is_sent():
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('i-1', kind=filing.MAJOR, days_ago=3)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1', kind=filing.MAJOR, days_ago=3)])
     html = tofile.rows_html(state)
     assert 'Major' in html
     assert 'data-ndt-tick="AMS-001"' in html
 
 
 def test_a_row_says_when_there_is_nowhere_for_it_to_go():
-    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[])
     assert 'no major or ad hoc inspection' in tofile.rows_html(state)
 
 
@@ -287,11 +295,12 @@ def test_a_row_says_what_happened_to_it_rather_than_a_count_at_the_end():
     "Eighteen filed" over a campaign somebody has to answer for is not
     something anybody can act on. The one that failed is the row that matters.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'filed': {'AMS-001': filing.Outcome(
-                 'AMS-001', 'i-1',
-                 steps=[filing.Step('saved the inspection', False,
-                                    'no permission')])}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    filed={'AMS-001': filing.Outcome(
+                     'AMS-001', 'i-1',
+                     steps=[filing.Step('saved the inspection', False,
+                                        'no permission')])})
     html = tofile.rows_html(state)
     # Merit's own words, on the row rather than only in a tooltip: the first
     # live run put the reason in the server log and nowhere a person looks.
@@ -300,8 +309,9 @@ def test_a_row_says_what_happened_to_it_rather_than_a_count_at_the_end():
 
 
 def test_a_filed_row_cannot_be_ticked_again():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    filed={'AMS-001': filing.Outcome('AMS-001', 'i-1')})
     assert 'disabled' in tofile.rows_html(state)
 
 
@@ -322,7 +332,7 @@ def test_nothing_is_known_about_an_inspection_until_it_is_read():
     NDT" and "nobody has checked" are opposite answers to the question
     somebody asks before sending, and they must not look the same.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     assert 'not checked' in html
     assert 'ndt-file-where unread' in html
@@ -331,17 +341,19 @@ def test_nothing_is_known_about_an_inspection_until_it_is_read():
 
 def test_an_inspection_read_and_empty_says_so():
     """The answer somebody wanted, not the absence of one."""
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1')}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1')})
     html = tofile.rows_html(state)
     assert 'NDT empty' in html
     assert 'ndt-file-where empty' in html
 
 
 def test_an_inspection_read_and_holding_files_says_how_many():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1',
-                                      ['AMS-001-MW.scn', 'AMS-001-MW.CSV'])}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1',
+                                          ['AMS-001-MW.scn', 'AMS-001-MW.CSV'])})
     html = tofile.rows_html(state)
     assert '2 files already in NDT' in html
     assert 'ndt-file-where holds' in html
@@ -352,8 +364,9 @@ def test_files_elsewhere_on_the_record_are_not_the_same_warning():
     A scan under the box end was put there by somebody working differently
     and is not about to be joined. Worth mentioning, not worth warning about.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1', elsewhere=1)}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1', elsewhere=1)})
     html = tofile.rows_html(state)
     assert '1 elsewhere on it' in html
     assert 'already in NDT' not in html
@@ -361,10 +374,11 @@ def test_files_elsewhere_on_the_record_are_not_the_same_warning():
 
 
 def test_the_ticked_joints_nobody_has_checked_are_named():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'ticked': {'AMS-001'}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    ticked={'AMS-001'})
     assert tofile.unchecked(state) == ['i-1']
-    state['detail'] = {'i-1': detail('i-1')}
+    state.work.detail = {'i-1': detail('i-1')}
     assert tofile.unchecked(state) == []
 
 
@@ -374,11 +388,12 @@ def test_the_ticked_joints_headed_somewhere_occupied_are_named():
     a second campaign on one inspection is a real thing, and so is adding the
     export a week after the scan.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'ticked': {'AMS-001'},
-             'detail': {'i-1': detail('i-1', ['old.scn'])}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    ticked={'AMS-001'},
+                    detail={'i-1': detail('i-1', ['old.scn'])})
     assert tofile.already_filed(state) == ['AMS-001']
-    state['detail'] = {'i-1': detail('i-1')}
+    state.work.detail = {'i-1': detail('i-1')}
     assert tofile.already_filed(state) == []
 
 
@@ -392,28 +407,28 @@ def test_what_is_in_there_can_be_named_not_only_counted():
 
 
 def test_nothing_to_file_says_why_rather_than_showing_an_empty_list():
-    assert 'Nothing read yet' in tofile.rows_html({'shown': []})
+    assert 'Nothing read yet' in tofile.rows_html(Page.of(shown=[]))
 
 
 def test_the_heading_says_where_the_step_has_got_to():
-    state = {'shown': [placed(WHOLE)]}
+    state = Page.of(shown=[placed(WHOLE)])
     assert tofile.note(state) == '1 joints'
-    state['filed'] = {'AMS-001': filing.Outcome('AMS-001', 'i')}
+    state.work.filed = {'AMS-001': filing.Outcome('AMS-001', 'i')}
     assert tofile.note(state) == '1 of 1 filed'
-    assert tofile.note({'shown': []}) == 'nothing read yet'
+    assert tofile.note(Page.of(shown=[])) == 'nothing read yet'
 
 
 def test_nothing_in_a_joint_number_can_break_the_markup():
-    state = {'shown': [placed(WHOLE, number='<script>x</script>')],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE, number='<script>x</script>')],
+                    inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     assert '<script>' not in html
     assert '&lt;script&gt;' in html
 
 
 def test_one_file_is_one_file():
-    state = {'shown': [placed(['AMS-001-MW.scn'])],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(['AMS-001-MW.scn'])],
+                    inspections=[inspection('i-1')])
     assert '1 file<' in tofile.rows_html(state)
 
 
@@ -425,33 +440,33 @@ def test_a_major_is_suggested_over_a_newer_adhoc():
     when there is a choice. An ad hoc raised afterwards for something
     unrelated should not take the scans off it just for being more recent.
     """
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('adhoc', kind=filing.ADHOC, days_ago=2),
-                             inspection('major', kind=filing.MAJOR,
-                                        days_ago=40)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('adhoc', kind=filing.ADHOC, days_ago=2),
+                                 inspection('major', kind=filing.MAJOR,
+                                            days_ago=40)])
     assert tofile.chosen_for(state, 'AMS-001') == 'major'
 
 
 def test_the_latest_major_wins_among_majors():
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('old', kind=filing.MAJOR, days_ago=90),
-                             inspection('new', kind=filing.MAJOR,
-                                        days_ago=10)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('old', kind=filing.MAJOR, days_ago=90),
+                                 inspection('new', kind=filing.MAJOR,
+                                            days_ago=10)])
     assert tofile.chosen_for(state, 'AMS-001') == 'new'
 
 
 def test_an_adhoc_is_suggested_when_there_is_no_major():
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('old', kind=filing.ADHOC, days_ago=90),
-                             inspection('new', kind=filing.ADHOC, days_ago=2)]}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('old', kind=filing.ADHOC, days_ago=90),
+                                 inspection('new', kind=filing.ADHOC, days_ago=2)])
     assert tofile.chosen_for(state, 'AMS-001') == 'new'
 
 
 def test_a_person_still_overrides_the_suggestion():
-    state = {'shown': [placed(WHOLE)],
-             'inspections': [inspection('major', kind=filing.MAJOR),
-                             inspection('adhoc', kind=filing.ADHOC)],
-             'pick': {'AMS-001': 'adhoc'}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('major', kind=filing.MAJOR),
+                                 inspection('adhoc', kind=filing.ADHOC)],
+                    pick={'AMS-001': 'adhoc'})
     assert tofile.chosen_for(state, 'AMS-001') == 'adhoc'
 
 
@@ -466,7 +481,7 @@ def test_the_heading_carries_the_box_that_ticks_the_lot():
     It replaced two buttons. A heading with a box in it is where anybody
     looks for select-all, and it names the columns at the same time.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     assert 'data-ndt-tickall' in html
     assert 'ndt-file-row head' in html
@@ -474,20 +489,21 @@ def test_the_heading_carries_the_box_that_ticks_the_lot():
 
 
 def test_the_heading_box_is_ticked_when_everything_that_can_go_is():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'ticked': {'AMS-001'}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    ticked={'AMS-001'})
     assert 'data-ndt-tickall checked' in tofile.rows_html(state)
-    state['ticked'] = set()
+    state.work.ticked = set()
     assert 'data-ndt-tickall checked' not in tofile.rows_html(state)
 
 
 def test_the_heading_box_is_dead_when_nothing_can_go():
-    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[])
     assert 'data-ndt-tickall disabled' in tofile.rows_html(state)
 
 
 def test_the_heading_alone_is_not_a_list():
-    assert 'Nothing read yet' in tofile.rows_html({'shown': []})
+    assert 'Nothing read yet' in tofile.rows_html(Page.of(shown=[]))
 
 
 def test_the_joint_picker_is_a_column_not_a_wall_of_chips():
@@ -518,7 +534,7 @@ def test_a_confirmed_inspection_stops_waiting():
     """
     done = filing.Outcome('AMS-001', 'i-1',
                           steps=[filing.Step('saved the inspection', True)])
-    state = {'filed': {'AMS-001': done}}
+    state = Page.of(filed={'AMS-001': done})
     assert tofile.awaiting(state) == ['i-1']
     assert tofile.confirmed(state) == []
 
@@ -530,13 +546,13 @@ def test_a_confirmed_inspection_stops_waiting():
 def test_two_joints_on_one_confirmed_inspection_count_once():
     a = filing.Outcome('AMS-001', 'i-1', steps=[filing.Step('confirmed', True)])
     b = filing.Outcome('AMS-002', 'i-1', steps=[filing.Step('confirmed', True)])
-    assert tofile.confirmed({'filed': {'a': a, 'b': b}}) == ['i-1']
+    assert tofile.confirmed(Page.of(filed={'a': a, 'b': b})) == ['i-1']
 
 
 def test_one_that_failed_to_file_is_neither_waiting_nor_done():
     bad = filing.Outcome('AMS-001', 'i-1',
                          steps=[filing.Step('saved', False, 'no')])
-    state = {'filed': {'AMS-001': bad}}
+    state = Page.of(filed={'AMS-001': bad})
     assert tofile.awaiting(state) == []
     assert tofile.confirmed(state) == []
 
@@ -548,29 +564,30 @@ def test_every_inspection_a_joint_is_headed_for_is_read_not_just_ticked():
     What is already in an inspection is part of deciding whether to tick it,
     so waiting for the tick means the answer arrives after the decision.
     """
-    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE), placed(HALF, number='027')],
+                    inspections=[inspection('i-1')])
     assert tofile.headed_for(state) == ['i-1']
     assert tofile.still_to_read(state) == ['i-1']
     # No ticking involved.
-    assert state.get('ticked') is None
+    assert state.work.ticked == set()
 
 
 def test_one_inspection_shared_by_two_joints_is_read_once():
-    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE), placed(HALF, number='027')],
+                    inspections=[inspection('i-1')])
     assert len(tofile.headed_for(state)) == 1
 
 
 def test_a_joint_with_nowhere_to_go_adds_nothing_to_read():
     loose = SimpleNamespace(joint=gather.gather(WHOLE).joints[0],
                             placed=False, riser=None)
-    assert tofile.headed_for({'shown': [loose], 'inspections': []}) == []
+    assert tofile.headed_for(Page.of(shown=[loose], inspections=[])) == []
 
 
 def test_once_read_it_is_not_read_again():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': detail('i-1')}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': detail('i-1')})
     assert tofile.headed_for(state) == ['i-1']
     assert tofile.still_to_read(state) == []
 
@@ -580,8 +597,9 @@ def test_one_that_could_not_be_read_is_not_asked_for_for_ever():
     Remembered as read-and-empty rather than left unread, or the background
     loop would come back to it until the tab was closed.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'detail': {'i-1': {}}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    detail={'i-1': {}})
     assert tofile.still_to_read(state) == []
     assert tofile.read_yet(state, 'i-1') is True
 
@@ -607,9 +625,9 @@ def test_the_roster_is_walked_once_a_draw_not_once_a_row():
         one.joint.id = f'AMS-{n:03d}'
         one.riser = match.Riser(id=f'r-{n}', number=f'{n:03d}', serial='s',
                                 rig='Rig')
-    state = {'shown': joints,
-             'inspections': [inspection(f'i-{n}', riser=f'r-{n}')
-                             for n in range(len(joints))]}
+    state = Page.of(shown=joints,
+                    inspections=[inspection(f'i-{n}', riser=f'r-{n}')
+                                 for n in range(len(joints))])
 
     calls = []
     real = filing_mod.candidates
@@ -632,17 +650,17 @@ def test_the_roster_is_walked_once_a_draw_not_once_a_row():
 
 
 def test_new_inspections_are_not_answered_from_the_old_ones():
-    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[])
     assert tofile.chosen_for(state, 'AMS-001') is None
-    state['inspections'] = [inspection('i-1')]
+    state.work.inspections = [inspection('i-1')]
     tofile.forget_suggestions(state)
     assert tofile.chosen_for(state, 'AMS-001') == 'i-1'
 
 
 def test_reading_an_inspection_is_not_answered_from_before_it_was_read():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     assert tofile.rows_html(state).count('not checked') == 1
-    state['detail'] = {'i-1': detail('i-1', ['old.scn'])}
+    state.work.detail = {'i-1': detail('i-1', ['old.scn'])}
     tofile.forget_suggestions(state)
     assert '1 file already in NDT' in tofile.rows_html(state)
 
@@ -653,11 +671,11 @@ def test_the_worked_out_set_notices_when_it_is_out_of_date():
     somebody adds an inspection or reads one and forgets to say so, which
     shows as an answer quietly one step behind rather than as a failure.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': []}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[])
     assert tofile.chosen_for(state, 'AMS-001') is None
-    state['inspections'] = [inspection('i-1')]        # and nobody says so
+    state.work.inspections = [inspection('i-1')]        # and nobody says so
     assert tofile.chosen_for(state, 'AMS-001') == 'i-1'
-    state['detail'] = {'i-1': detail('i-1', ['old.scn'])}
+    state.work.detail = {'i-1': detail('i-1', ['old.scn'])}
     assert '1 file already in NDT' in tofile.rows_html(state)
 
 
@@ -677,8 +695,9 @@ def test_a_run_opens_a_door_for_every_ticked_joint_at_once():
         one.riser = match.Riser(id='r-1', number=f'{n:03d}', serial='s',
                                 rig='Rig')
         joints.append(one)
-    state = {'shown': joints, 'inspections': [inspection('i-1')],
-             'ticked': {j.joint.id for j in joints}}
+    state = Page.of(shown=joints,
+                    inspections=[inspection('i-1')],
+                    ticked={j.joint.id for j in joints})
 
     opened = [tofile.open_run(state, j) for j in tofile.to_send(state)]
     assert len(opened) == 5
@@ -714,11 +733,12 @@ def test_a_stopped_run_leaves_what_was_not_reached_ticked():
         one.riser = match.Riser(id='r-1', number=f'{n:03d}', serial='s',
                                 rig='Rig')
         joints.append(one)
-    state = {'shown': joints, 'inspections': [inspection('i-1')],
-             'ticked': {j.joint.id for j in joints},
-             'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1',
-                                                 steps=[filing.Step('x',
-                                                                    True)])}}
+    state = Page.of(shown=joints,
+                    inspections=[inspection('i-1')],
+                    ticked={j.joint.id for j in joints},
+                    filed={'AMS-001': filing.Outcome('AMS-001', 'i-1',
+                                                     steps=[filing.Step('x',
+                                                                        True)])})
     # The first went; the other two were never reached and are still ticked.
     assert [m.joint.id for m in tofile.to_send(state)] == ['AMS-002',
                                                            'AMS-003']
@@ -734,8 +754,8 @@ def test_every_filing_row_can_be_found_on_its_own():
     that makes that possible.
     """
     import re
-    state = {'shown': [placed(WHOLE), placed(HALF, number='027')],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE), placed(HALF, number='027')],
+                    inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     found = re.findall(r'data-ndt-frow="([^"]+)"', html)
     assert found == ['AMS-001', 'AMS-002'], 'one handle per joint, in order'
@@ -750,7 +770,7 @@ def test_a_joint_id_with_a_quote_in_it_still_gets_a_handle():
     import re
     one = placed(WHOLE)
     one.joint.id = 'AMS-"001'
-    state = {'shown': [one], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[one], inspections=[inspection('i-1')])
     html = tofile.rows_html(state)
     assert 'AMS-"001' not in html, 'the raw quote never reaches the markup'
     assert 'AMS-&quot;001' in html
@@ -781,8 +801,9 @@ def test_the_report_goes_on_every_joint_that_has_a_weld():
     """
     report = 'P/YARD/HMH-Girth Weld Report REV4.xls'
     welded = placed(WHOLE + ['AMS-001-BOX-GW.scn'])
-    state = {'shown': [welded], 'filenames': WHOLE + [report],
-             'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[welded],
+                    filenames=WHOLE + [report],
+                    inspections=[inspection('i-1')])
     assert tofile.weld_reports(state) == [report]
     ready = filing.to_file(welded.joint, 'i-1', tofile.weld_reports(state))
     assert report in [p for p, _n in ready.files]
@@ -816,8 +837,9 @@ def test_a_confirmed_row_says_confirmed_rather_than_waiting():
     import re
     done = filing.Outcome('AMS-001', 'i-1',
                           steps=[filing.Step('saved the inspection', True)])
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'filed': {'AMS-001': done}}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    filed={'AMS-001': done})
 
     def status(html):
         return re.findall(r'class="(ndt-file-said[^"]*)"[^>]*>([^<]*)<',
@@ -881,7 +903,7 @@ def test_only_the_unreadable_files_may_be_named_as_the_report():
     report named like a scan would have been read as one.
     """
     found = gather.gather(WHOLE + ['Weld Summary REV2.xls', 'snaps.jpg'])
-    offered = welds.weld_choices({'gathering': found})
+    offered = welds.weld_choices(Page.of(gathering=found))
     assert sorted(offered.values()) == ['Weld Summary REV2.xls', 'snaps.jpg']
     assert not any(one.endswith('.scn') for one in offered)
 
@@ -897,7 +919,7 @@ def test_a_file_somebody_named_becomes_the_report():
     found = gather.gather(WHOLE + ['Weld Summary REV2.xls'], fixes)
     assert [a.shown for a in found.weld_reports] == ['Weld Summary REV2.xls']
     assert found.review == []
-    assert tofile.weld_reports({'gathering': found}) ==         ['Weld Summary REV2.xls']
+    assert tofile.weld_reports(Page.of(gathering=found)) ==         ['Weld Summary REV2.xls']
 
 
 def test_a_file_the_tool_claimed_can_be_given_back():
@@ -932,14 +954,13 @@ def test_a_report_in_a_folder_left_out_is_not_filed_anyway():
     somebody deliberately excluded would still go onto every welded joint.
     """
     report = 'IGNORED/Girth Weld Report REV4.xls'
-    state = {'gathering': gather.gather(WHOLE),      # the report is not in it
-             'filenames': WHOLE + [report]}
+    state = Page.of(gathering=gather.gather(WHOLE), filenames=WHOLE + [report])
     assert tofile.weld_reports(state) == []
 
 
 def test_it_is_still_read_off_the_pile_before_anything_is_gathered():
     report = 'Girth Weld Report REV4.xls'
-    assert tofile.weld_reports({'filenames': WHOLE + [report]}) == [report]
+    assert tofile.weld_reports(Page.of(filenames=WHOLE + [report])) == [report]
 
 
 def test_two_reports_named_the_same_are_told_apart_in_the_chooser():
@@ -949,7 +970,7 @@ def test_two_reports_named_the_same_are_told_apart_in_the_chooser():
     """
     found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls',
                                    'YARD B/Girth Weld Report.xls'])
-    shown = sorted(welds.weld_choices({'gathering': found}).values())
+    shown = sorted(welds.weld_choices(Page.of(gathering=found)).values())
     assert shown == ['YARD A/Girth Weld Report.xls',
                      'YARD B/Girth Weld Report.xls']
 
@@ -957,14 +978,17 @@ def test_two_reports_named_the_same_are_told_apart_in_the_chooser():
 def test_a_name_that_stands_alone_keeps_its_short_form():
     found = gather.gather(WHOLE + ['YARD A/Girth Weld Report.xls'])
     assert list(welds.weld_choices(
-        {'gathering': found}).values()) == ['Girth Weld Report.xls']
+        Page.of(gathering=found)).values()) == ['Girth Weld Report.xls']
 
 
 def a_page(names, fixes=None):
     """Enough page state to work the slot's buttons, without drawing."""
     from features.ndt import edits as fixes_mod
-    state = {'filenames': list(names), 'edits': fixes or fixes_mod.Edits(),
-             'plan': None, 'risers': [], 'picking': {}}
+    state = Page.of(filenames=list(names),
+                    edits=fixes or fixes_mod.Edits(),
+                    plan=None,
+                    risers=[],
+                    picking={})
     was, answer.draw = answer.draw, lambda st: None
     try:
         answer.rematch(state)
@@ -980,15 +1004,15 @@ def test_choosing_a_file_puts_it_in_the_slot_and_sends_it():
     """
     odd = 'Weld Summary REV2.xls'
     state = a_page(WHOLE + ['AMS-001-BOX-GW.scn', odd])
-    assert state['gathering'].weld_reports == [], 'nothing found by name'
+    assert state.gathering.weld_reports == [], 'nothing found by name'
 
-    state['picking'] = {'weld': odd}
+    state.work.picking = {'weld': odd}
     was, answer.draw = answer.draw, lambda st: None
     try:
         welds.weld_done(state, 'use')
     finally:
         answer.draw = was
-    assert [a.shown for a in state['gathering'].weld_reports] == [odd]
+    assert [a.shown for a in state.gathering.weld_reports] == [odd]
     assert tofile.weld_reports(state) == [odd]
 
 
@@ -1000,16 +1024,16 @@ def test_choosing_a_second_replaces_the_first():
     """
     first, second = 'Girth Weld Report.xls', 'Weld Summary REV2.xls'
     state = a_page(WHOLE + [first, second])
-    assert [a.shown for a in state['gathering'].weld_reports] == [first]
+    assert [a.shown for a in state.gathering.weld_reports] == [first]
 
-    state['picking'] = {'weld': second}
+    state.work.picking = {'weld': second}
     was, answer.draw = answer.draw, lambda st: None
     try:
         welds.weld_done(state, 'use')
     finally:
         answer.draw = was
-    assert [a.shown for a in state['gathering'].weld_reports] == [second]
-    assert first in [a.shown for a in state['gathering'].review]
+    assert [a.shown for a in state.gathering.weld_reports] == [second]
+    assert first in [a.shown for a in state.gathering.review]
 
 
 def test_not_it_gives_the_file_back():
@@ -1020,15 +1044,15 @@ def test_not_it_gives_the_file_back():
         welds.weld_off(state, report_file)
     finally:
         answer.draw = was
-    assert state['gathering'].weld_reports == []
-    assert report_file in [a.shown for a in state['gathering'].review]
+    assert state.gathering.weld_reports == []
+    assert report_file in [a.shown for a in state.gathering.review]
 
 
 def test_cancelling_changes_nothing():
     state = a_page(WHOLE + ['Girth Weld Report.xls'])
-    state['picking'] = {'weld': 'Girth Weld Report.xls'}
+    state.work.picking = {'weld': 'Girth Weld Report.xls'}
     welds.weld_done(state, 'cancel')
-    assert state['edits'].weld_report == {}
+    assert state.work.edits.weld_report == {}
 
 
 def test_the_decision_survives_the_same_folder_dropped_again():
@@ -1041,7 +1065,7 @@ def test_the_decision_survives_the_same_folder_dropped_again():
     fixes = fixes_mod.Edits()
     fixes.weld_report[odd] = True
     again = a_page(WHOLE + [odd], fixes)
-    assert [a.shown for a in again['gathering'].weld_reports] == [odd]
+    assert [a.shown for a in again.gathering.weld_reports] == [odd]
 
 
 def test_every_button_the_slot_draws_is_listened_for():
@@ -1088,9 +1112,10 @@ def test_a_picked_inspection_counts_as_somewhere_to_go():
     inspections had been picked by hand.
     """
     joint = placed(WHOLE)
-    state = {'shown': [joint], 'inspections': [inspection('i-1')],
-             'pick': {'AMS-001': 'i-1'}}
-    said = tofile._found_note(state, state['inspections'])
+    state = Page.of(shown=[joint],
+                    inspections=[inspection('i-1')],
+                    pick={'AMS-001': 'i-1'})
+    said = tofile._found_note(state, state.work.inspections)
     assert '1 of 1 joints have somewhere to go' in said
 
 
@@ -1100,10 +1125,11 @@ def test_the_reader_does_not_start_while_a_run_is_writing():
     old shape after the run has dropped it, and the row would be wrong in
     exactly the way it was wrong before.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'busy': 'send'}
+    state = Page.of(shown=[placed(WHOLE)],
+                    inspections=[inspection('i-1')],
+                    busy='send')
     tomerit.read_them(state)
-    assert not state.get('reading')
+    assert not state.work.reading
 
 
 def test_the_reader_started_from_a_draw_does_not_draw_back():
@@ -1112,7 +1138,7 @@ def test_the_reader_started_from_a_draw_does_not_draw_back():
     re-enters it. Quiet, it sets the reading state and leaves the draw under
     way to render it.
     """
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')]}
+    state = Page.of(shown=[placed(WHOLE)], inspections=[inspection('i-1')])
     drew = []
     was_draw, was_task = tomerit.draw_filing, tomerit.asyncio.create_task
     tomerit.draw_filing = lambda st: drew.append(1)
@@ -1121,7 +1147,7 @@ def test_the_reader_started_from_a_draw_does_not_draw_back():
         tomerit.read_them(state, quiet=True)
     finally:
         tomerit.draw_filing, tomerit.asyncio.create_task = was_draw, was_task
-    assert state.get('reading') is True
+    assert state.work.reading is True
     assert drew == []
 
 
@@ -1161,14 +1187,14 @@ def test_the_filing_rows_count_the_way_a_person_does():
     """
     rows = [placed([f'AMS-{i:03d}-MW.scn'], number=str(n))
             for i, n in enumerate((100, 11, 2, 1, 10, 101), start=1)]
-    state = {'shown': rows}
+    state = Page.of(shown=rows)
     assert [tofile.shown_as(m) for m in tofile.joints_here(state)] == [
         '1', '2', '10', '11', '100', '101']
 
 
 def test_the_riser_chips_count_the_way_a_person_does():
-    state = {'risers': [{'id': f'r{n}', 'jointNumber': str(n),
-                         'serialNumber': 's'} for n in (100, 11, 2, 1, 10)]}
+    state = Page.of(risers=[{'id': f'r{n}', 'jointNumber': str(n),
+                             'serialNumber': 's'} for n in (100, 11, 2, 1, 10)])
     assert list(correcting.riser_choices(state).values()) == [
         '1 - s', '2 - s', '10 - s', '11 - s', '100 - s']
 
@@ -1186,9 +1212,9 @@ def test_the_unplaced_list_shows_what_each_joint_holds_and_offers_to_disown():
     was = asides.ui.html
     asides.ui.html = drawn.append
     try:
-        asides.unplaced_list({'edits': __import__(
-            'features.ndt.edits', fromlist=['Edits']).Edits(),
-            'risers': []}, [loose])
+        asides.unplaced_list(Page.of(edits=__import__(
+                'features.ndt.edits', fromlist=['Edits']).Edits(),
+                                     risers=[]), [loose])
     finally:
         asides.ui.html = was
     html = drawn[0]
@@ -1222,7 +1248,7 @@ def test_undoing_one_set_aside_file_owns_the_joint_again():
     fixes = fixes_mod.Edits()
     fixes.not_a_joint.add('AMS-001')
     found = gather.gather(WHOLE, fixes)
-    state = {'edits': fixes, 'asides': list(found.review)}
+    state = Page.of(edits=fixes, asides=list(found.review))
     was = answer.rematch
     answer.rematch = lambda st: None
     try:

@@ -14,9 +14,10 @@ from nicegui import ui
 
 from core.logger import logger
 from features.ndt import answer, carry, filing, tofile, tomerit
+from features.ndt.pagestate import Page
 
 
-def send_ticked(state: dict):
+def send_ticked(state: Page):
     """
     Open a door for every ticked joint, and hand the browser the lot.
 
@@ -51,11 +52,11 @@ def send_ticked(state: dict):
         tomerit.say(state, 'Nothing is ticked that has any files to send.', bad=True)
         return
 
-    state['busy'] = 'send'
-    state['result'] = ''
-    state['stopping'] = False
+    state.work.busy = 'send'
+    state.work.result = ''
+    state.work.stopping = False
     files = sum(len(one['paths']) for one in plan)
-    state['running'] = {
+    state.work.running = {
         'at': 0,
         'said': f'Starting: {len(plan)} joint'
                 f'{"" if len(plan) == 1 else "s"}, {files} files'}
@@ -63,7 +64,7 @@ def send_ticked(state: dict):
     ui.run_javascript(f'window.ndtFileAll({json.dumps(plan)})')
 
 
-def stop_run(state: dict):
+def stop_run(state: Page):
     """
     Stop after the file in flight.
 
@@ -71,26 +72,26 @@ def stop_run(state: dict):
     the page says what is happening rather than looking as though the button
     did nothing while the last file finishes.
     """
-    if not state.get('busy'):
+    if not state.work.busy:
         return
-    state['stopping'] = True
-    running = state.get('running') or {}
+    state.work.stopping = True
+    running = state.work.running or {}
     running['said'] = 'Stopping after the file that is going now...'
-    state['running'] = running
+    state.work.running = running
     _run_bar(state)
 
 
-def run_stopped(state: dict, said):
+def run_stopped(state: Page, said):
     """The browser stopped where it was told to."""
     asyncio.create_task(finish_run(state, said, stopped=True))
 
 
-def run_all(state: dict, said):
+def run_all(state: Page, said):
     """The browser worked through the whole plan."""
     asyncio.create_task(finish_run(state, said, stopped=False))
 
 
-async def finish_run(state: dict, said, stopped: bool):
+async def finish_run(state: Page, said, stopped: bool):
     """
     The end of a run: once the files are up and the records are written.
 
@@ -106,30 +107,30 @@ async def finish_run(state: dict, said, stopped: bool):
     """
     if not isinstance(said, dict):
         said = {}
-    pending = [t for t in (state.get('writing') or set()) if not t.done()]
+    pending = [t for t in (state.work.writing or set()) if not t.done()]
     if pending:
-        running = state.get('running') or {}
+        running = state.work.running or {}
         running['at'] = 100
         running['said'] = (
             f'Files are up. Writing the last inspection record'
             f'{"" if len(pending) == 1 else "s"}...')
-        state['running'] = running
+        state.work.running = running
         tomerit.draw_filing(state)
         await asyncio.gather(*pending, return_exceptions=True)
 
-    state['busy'] = ''
-    state['running'] = None
-    state['stopping'] = False
+    state.work.busy = ''
+    state.work.running = None
+    state.work.stopping = False
     if stopped:
         joints = int(said.get('joints') or 0)
         files = int(said.get('files') or 0)
-        state['file_note'] = (
+        state.work.file_note = (
             f'Stopped after {joints} joint{"" if joints == 1 else "s"} and '
             f'{files} file{"" if files == 1 else "s"}. What went up is on '
             'Merit; the joints not reached are still ticked, so sending '
             'again carries on from here.')
     else:
-        state['file_note'] = run_over(state)
+        state.work.file_note = run_over(state)
     answer.draw(state)
     # The inspections just written to were dropped from the read pile, being
     # no longer what we last read. Read again, so the rows say what is on
@@ -137,8 +138,8 @@ async def finish_run(state: dict, said, stopped: bool):
     tomerit.read_them(state)
 
 
-def run_over(state: dict) -> str:
-    done = state.get('filed') or {}
+def run_over(state: Page) -> str:
+    done = state.work.filed or {}
     good = sum(1 for o in done.values() if o.ok)
     bad = len(done) - good
     if not done:
@@ -151,7 +152,7 @@ def run_over(state: dict) -> str:
     return said
 
 
-def run_on(state: dict, said):
+def run_on(state: Page, said):
     """
     Where the run has got to. The bar moves; the page is not rebuilt.
 
@@ -159,7 +160,7 @@ def run_on(state: dict, said):
     of eight" says nothing about a campaign of nine hundred files, and the
     question somebody watching this asks is how long it has left.
     """
-    if not isinstance(said, dict) or not state.get('busy'):
+    if not isinstance(said, dict) or not state.work.busy:
         return
     done, whole = int(said.get('done') or 0), int(said.get('whole') or 1)
     # Not on every file. Nine hundred files is nine hundred messages down a
@@ -167,15 +168,15 @@ def run_on(state: dict, said):
     # tenth of a percent. Four times a second is more than anybody reads,
     # and the last one always goes so the bar ends where it should.
     now = time.monotonic()
-    if done < whole and now - float(state.get('bar_at') or 0) < 0.25:
+    if done < whole and now - float(state.work.bar_at or 0) < 0.25:
         return
-    state['bar_at'] = now
-    running = state.get('running') or {}
+    state.work.bar_at = now
+    running = state.work.running or {}
     # By weight where the browser could weigh it. Files counted equally makes
     # a bar that sits still through a 250 MB scan and then jumps a third.
     running['at'] = int(said.get('at') if said.get('at') is not None
                         else done / max(whole, 1) * 100)
-    if state.get('stopping'):
+    if state.work.stopping:
         running['said'] = 'Stopping after the file that is going now...'
     else:
         rate = str(said.get('rate') or '')
@@ -186,11 +187,11 @@ def run_on(state: dict, said):
             f' - {done} of {whole} files'
             + (f', {mb} MB' if mb else '')
             + (f' at {rate} MB/s' if rate else ''))
-    state['running'] = running
+    state.work.running = running
     _run_bar(state)
 
 
-def _run_bar(state: dict):
+def _run_bar(state: Page):
     """
     Move the bar in place rather than redrawing the page.
 
@@ -198,7 +199,7 @@ def _run_bar(state: dict):
     the answer column that often would make the upload the fastest thing on
     screen.
     """
-    running = state.get('running') or {}
+    running = state.work.running or {}
     try:
         ui.run_javascript(
             'var r = document.querySelector(".ndt-run");'
@@ -212,7 +213,7 @@ def _run_bar(state: dict):
         pass
 
 
-def run_done(state: dict, said):
+def run_done(state: Page, said):
     """
     One joint's files are all on Merit. Write its record.
 
@@ -240,12 +241,12 @@ def run_done(state: dict, said):
     # pile and said "Nothing was sent" over a joint that was, at that
     # moment, being filed.
     task = asyncio.create_task(go())
-    writing = state.setdefault('writing', set())
+    writing = state.work.writing
     writing.add(task)
     task.add_done_callback(writing.discard)
 
 
-def patch_row(state: dict, joint_id: str, done):
+def patch_row(state: Page, joint_id: str, done):
     """
     Say what happened to one joint, without redrawing anything around it.
 
@@ -290,7 +291,7 @@ def patch_row(state: dict, joint_id: str, done):
         logger.warning(f'Could not patch the row for {joint_id}: {exc}')
 
 
-def run_failed(state: dict, said):
+def run_failed(state: Page, said):
     """
     A file did not get there, so nothing is written for this joint.
 
@@ -308,6 +309,6 @@ def run_failed(state: dict, said):
         joint_id=run.joint_id, inspection_id=run.inspection_id,
         steps=[filing.Step('send the files', False,
                            str(said.get('said') or 'The upload stopped.'))])
-    state.setdefault('filed', {})[run.joint_id] = out
+    state.work.filed[run.joint_id] = out
     carry.carrier.close(token)
     patch_row(state, run.joint_id, out)

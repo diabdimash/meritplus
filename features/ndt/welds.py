@@ -11,10 +11,11 @@ from typing import Dict
 from nicegui import ui
 
 from features.ndt import answer, gather, markup, pieces
+from features.ndt.pagestate import Page
 from ui.controls import hint
 
 
-def weld_slot(state: dict, found: gather.Gathering):
+def weld_slot(state: Page, found: gather.Gathering):
     """
     The campaign's girth weld report: which file it is, and a way to say so.
 
@@ -81,7 +82,7 @@ def weld_where(one) -> str:
     return head or 'the top of the drop'
 
 
-def weld_choices(state: dict) -> Dict[str, str]:
+def weld_choices(state: Page) -> Dict[str, str]:
     """
     What may be named as the report: the files nothing else could read.
 
@@ -91,7 +92,7 @@ def weld_choices(state: dict) -> Dict[str, str]:
     scan would have been read as one, so it would not be missing in the
     first place.
     """
-    found = state.get('gathering')
+    found = state.gathering
     if not found:
         return {}
     offer = sorted(found.review + found.weld_reports,
@@ -105,12 +106,12 @@ def weld_choices(state: dict) -> Dict[str, str]:
             for a in offer}
 
 
-def ask_weld(state: dict):
+def ask_weld(state: Page):
     """Which of the set-aside files is the report."""
     choices = weld_choices(state)
-    found = state.get('gathering')
+    found = state.gathering
     now = ([a.filename for a in found.weld_reports] if found else [])
-    state['picking'] = {'weld': now[0] if len(now) == 1 else ''}
+    state.work.picking = {'weld': now[0] if len(now) == 1 else ''}
 
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
@@ -122,7 +123,7 @@ def ask_weld(state: dict):
             + ('<input class="ndt-dlg-find" type="text" data-ndt-pickfind '
                'placeholder="Find a file" aria-label="Find a file">'
                if len(choices) > 8 else '')
-            + (pieces.picks(choices, state['picking']['weld'], 'weld', rows=True)
+            + (pieces.picks(choices, state.work.picking['weld'], 'weld', rows=True)
                if choices else
                '<p class="ndt-dlg-said">There is nothing to choose from: '
                'every file in the drop was read as a scan or an export.</p>')
@@ -136,33 +137,33 @@ def ask_weld(state: dict):
                'data-ndt-welddo="use">Use this file</button>'
                if choices else '')
             + '</div>')
-    state['weld_dialog'] = dialog
+    state.weld_dialog = dialog
     dialog.open()
 
 
-def weld_done(state: dict, what):
+def weld_done(state: Page, what):
     """Apply what the dialog was told, and shut it."""
-    dialog = state.get('weld_dialog')
+    dialog = state.weld_dialog
     if dialog is not None:
         dialog.close()
-        state['weld_dialog'] = None
+        state.weld_dialog = None
     said = str(what or '')
     if said == 'cancel':
         return
-    fixes = state['edits']
+    fixes = state.work.edits
     if said == 'none':
-        for one in list((state.get('gathering') or gather.Gathering())
+        for one in list((state.gathering or gather.Gathering())
                         .weld_reports):
             fixes.weld_report[one.filename] = False
         answer.rematch(state)
         return
-    picked = str((state.get('picking') or {}).get('weld') or '')
+    picked = str((state.work.picking or {}).get('weld') or '')
     if not picked:
         return
     # One report unless somebody says otherwise: choosing a second while a
     # first stands is how a campaign ends up filing two reports it does not
     # have. The one being replaced is given back to the set-aside pile.
-    for one in list((state.get('gathering') or gather.Gathering())
+    for one in list((state.gathering or gather.Gathering())
                     .weld_reports):
         if one.filename != picked:
             fixes.weld_report[one.filename] = False
@@ -170,10 +171,10 @@ def weld_done(state: dict, what):
     answer.rematch(state)
 
 
-def weld_off(state: dict, filename):
+def weld_off(state: Page, filename):
     """Take one file back off the slot."""
     name = str(filename or '')
     if not name:
         return
-    state['edits'].weld_report[name] = False
+    state.work.edits.weld_report[name] = False
     answer.rematch(state)

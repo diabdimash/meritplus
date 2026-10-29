@@ -10,9 +10,10 @@ from nicegui import ui
 from features.ndt import (answer, correcting, filing, gather, markup, pieces,
                           report)
 from features.ndt import edits as corrections
+from features.ndt.pagestate import Page
 
 
-def _corrections_note(state: dict):
+def _corrections_note(state: Page):
     """
     How many corrections stand, and the way to take them all back off.
 
@@ -21,7 +22,7 @@ def _corrections_note(state: dict):
     were a paragraph and a Quasar link that never lined up. It belongs with
     the corrections themselves.
     """
-    made = state['edits'].count
+    made = state.work.edits.count
     if not made:
         return
     ui.html('<div class="ndt-doing">'
@@ -53,7 +54,7 @@ WHY = {
 }
 
 
-def did_not_count(state: dict, found: gather.Gathering):
+def did_not_count(state: Page, found: gather.Gathering):
     """
     Everything that counted towards nothing, in one section with a tab each.
 
@@ -69,7 +70,7 @@ def did_not_count(state: dict, found: gather.Gathering):
     lost = sorted((m for m in answer.shown_joints(state)
                    if not getattr(m, 'placed', False)),
                   key=lambda m: report.natural(m.joint.id)) \
-        if state['matches'] else []
+        if state.matches else []
     # A file left out by hand is gone from the piles, because leaving it out
     # is exactly what the correction did. It is put back here so it can be
     # seen and taken back: a decision you cannot find is a decision you
@@ -79,7 +80,7 @@ def did_not_count(state: dict, found: gather.Gathering):
              | {a.filename for a in found.review}
              | {a.filename for a in found.weld_reports})
     by_hand = [gather.Aside(filename=f, why='left out by hand')
-               for f in sorted(state['edits'].dropped) if f not in known]
+               for f in sorted(state.work.edits.dropped) if f not in known]
     piles = {'lost': lost, 'cal': found.calibrations,
              'aside': list(found.review) + by_hand}
     total = sum(len(v) for v in piles.values())
@@ -90,20 +91,20 @@ def did_not_count(state: dict, found: gather.Gathering):
     # gone are counted from the corrections themselves, and the section stays
     # up while any stand, so the record of what was done does not vanish with
     # the last file it applied to.
-    done = state['edits'].count
+    done = state.work.edits.count
     if not total and not done:
         return
 
     # Fixed order, always, so an index is stable. Only the files have one; an
     # unplaced joint is corrected by its own row.
-    held = state['asides'] = []
+    held = state.asides = []
     offsets = {}
     for key, _ in TABS:
         offsets[key] = len(held)
         if key != 'lost':
             held.extend(piles[key])
 
-    tab = state.get('tab') or next((k for k, _ in TABS if piles[k]),
+    tab = state.work.tab or next((k for k, _ in TABS if piles[k]),
                                    TABS[0][0])
     if not piles.get(tab):
         tab = next((k for k, _ in TABS if piles[k]), tab)
@@ -111,9 +112,9 @@ def did_not_count(state: dict, found: gather.Gathering):
     # Everything that ever needed a decision: what is still waiting, plus
     # what has been dealt with and left.
     waiting = sum(1 for a in held
-                  if not state['edits'].touched(a.filename, a.joint))
+                  if not state.work.edits.touched(a.filename, a.joint))
     waiting += sum(1 for m in lost
-                   if m.joint.id not in state['edits'].riser)
+                   if m.joint.id not in state.work.edits.riser)
     asked = done + waiting
 
     with pieces.fold(state, 'aside', 'Did not count', aside_note(total, done),
@@ -146,8 +147,8 @@ def did_not_count(state: dict, found: gather.Gathering):
             elif tab == 'lost':
                 unplaced_list(state, lost)
             else:
-                report.aside_table(list(piles[tab]), state['edits'],
-                                   offsets[tab], state['sizes'])
+                report.aside_table(list(piles[tab]), state.work.edits,
+                                   offsets[tab], state.work.sizes)
             _corrections_note(state)
 
 
@@ -157,12 +158,12 @@ def aside_note(total: int, done: int) -> str:
     return f'{said} · {done} put right' if done else said
 
 
-def tab_chosen(state: dict, key):
-    state['tab'] = str(key or '') or None
+def tab_chosen(state: Page, key):
+    state.work.tab = str(key or '') or None
     answer.draw(state)
 
 
-def unplaced_list(state: dict, lost) -> None:
+def unplaced_list(state: Page, lost) -> None:
     """
     The joints no chosen rig has, in the same list as the files beside them.
 
@@ -174,7 +175,7 @@ def unplaced_list(state: dict, lost) -> None:
     rows = []
     for placed in lost:
         joint = placed.joint
-        chosen = state['edits'].riser.get(joint.id)
+        chosen = state.work.edits.riser.get(joint.id)
         said = (correcting.riser_choices(state).get(chosen, chosen) if chosen
                 else placed.how)
         rows.append(
@@ -216,7 +217,7 @@ def files_of(joint, at_most: int = 6) -> str:
             + shown + (f' and {more} more' if more > 0 else '') + '</div>')
 
 
-def disown(state: dict, joint_id: str):
+def disown(state: Page, joint_id: str):
     """
     Somebody said this is not a joint.
 
@@ -228,11 +229,11 @@ def disown(state: dict, joint_id: str):
     """
     if not joint_id:
         return
-    state['edits'].not_a_joint.add(joint_id)
+    state.work.edits.not_a_joint.add(joint_id)
     answer.rematch(state)
 
 
-def undo_one(state: dict, at):
+def undo_one(state: Page, at):
     """
     Take one correction back off, by the index the button carried.
 
@@ -240,20 +241,20 @@ def undo_one(state: dict, at):
     drawn against a list a redraw may since have replaced, so a stale click
     has to do nothing rather than undo whichever file now holds that place.
     """
-    held = state.get('asides') or []
+    held = state.asides or []
     try:
         which = held[int(at)]
     except (TypeError, ValueError, IndexError):
         return
-    state['edits'].clear(which.filename)
+    state.work.edits.clear(which.filename)
     # A file set aside because its joint was disowned is put back by owning
     # the joint again: the decision was about the joint, and undoing it for
     # one file while the joint stays disowned would be no undo at all.
     if getattr(which, 'joint', ''):
-        state['edits'].own(which.joint)
+        state.work.edits.own(which.joint)
     answer.rematch(state)
 
 
-def undo_all(state: dict):
-    state['edits'] = corrections.Edits()
+def undo_all(state: Page):
+    state.work.edits = corrections.Edits()
     answer.rematch(state)

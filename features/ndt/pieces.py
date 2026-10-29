@@ -10,6 +10,7 @@ from typing import Dict
 from nicegui import ui
 
 from features.ndt import markup
+from features.ndt.pagestate import Page
 
 
 def alive(element) -> bool:
@@ -37,7 +38,7 @@ def alive(element) -> bool:
     return True
 
 
-def fold(state: dict, key: str, name: str, note: str = '',
+def fold(state: Page, key: str, name: str, note: str = '',
          shut_by_default: bool = True, step: str = '', done: bool = False,
          flush: bool = False):
     """
@@ -52,7 +53,7 @@ def fold(state: dict, key: str, name: str, note: str = '',
     that has to be opened to find out whether it is worth opening is a section
     everybody opens.
     """
-    opened = state.setdefault('open', {})
+    opened = state.work.open
     is_open = opened.get(key, not shut_by_default)
     panel = ui.element('details').classes('ndt-fold w-full')
     panel._props['data-ndt-fold'] = key
@@ -75,13 +76,13 @@ def fold(state: dict, key: str, name: str, note: str = '',
     return body
 
 
-def folded(state: dict, said):
+def folded(state: Page, said):
     """The browser saying a section was opened or shut."""
     if not isinstance(said, dict):
         return
     key = str(said.get('id') or '')
     if key:
-        state.setdefault('open', {})[key] = bool(said.get('open'))
+        state.work.open[key] = bool(said.get('open'))
 
 
 def picks(choices: Dict[str, str], chosen: str, field: str,

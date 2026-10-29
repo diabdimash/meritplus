@@ -47,9 +47,7 @@ NiceGUI. This module composes the page; each part of it is drawn by its own:
 from nicegui import ui
 
 from core import session
-from features.ndt import (answer, correcting, dropzone, excel, layout,
-                          pagestate, rail, roster, runs, style, wiring)
-from features.ndt import edits as corrections
+from features.ndt import (answer, correcting, dropzone, excel, pagestate, rail, roster, runs, style, wiring)
 from ui import sitepicker
 from ui.layout import app_shell, require_sign_in
 
@@ -67,48 +65,13 @@ def create_ndt_page():
     # rebuilt from scratch, and eight hundred filenames and an afternoon of
     # corrections are not something to lose to one dropped connection.
     mine = session.current()
-    kept = mine.notes.get('ndt')
-    if kept is None:
-        kept = mine.notes['ndt'] = {
-            'filenames': [],  # every path dropped in, in the order it arrived
-            'sites': [],      # every rig chosen
-            'risers': [],     # their joints, from Merit
-            'edits': corrections.Edits(),
-            'plan': layout.Plan(),
-            'again': 0,       # duplicates ignored on the last drop
-            'view': 'lines',  # which table is showing
-            'order': 'joint',  # which column the table is by
-            'down': False,
-            'look': '',       # the joint being searched for
-            'open': {},       # which sections are unfolded
-            'opened': set(),  # which joints are expanded
-            'tab': None,      # which did-not-count list is showing
-            'hide_done': False,
-            'owner': mine.id,
-        }
-    # The session keeps the work; this page keeps its own elements. See
-    # `pagestate.OnePage`: everything set below that is a piece of this page lands on
-    # it, and the rest goes through to the session's dict.
-    state = pagestate.OnePage(kept)
-    # Never carried across: these are rebuilt from the filenames every draw,
-    # and holding them would keep a page's worth of objects alive for nothing.
-    # A session saved before rigs could be chosen in the plural has no
-    # such key, and its page would fail on the first read rather than
-    # the upgrade being invisible.
-    state.setdefault('sites', [])
-    state.setdefault('sizes', {})
-    state.setdefault('open', {})
-    state.setdefault('order', 'joint')
-    state.setdefault('down', False)
-    state.setdefault('look', '')
-    state.setdefault('opened', set())
-    state.setdefault('tab', None)
-    state['gathering'] = None
-    state['survey'] = None
-    state['shape'] = None
-    state['tree'] = None
-    state['matches'] = []
-    state['asides'] = []
+    work = mine.notes.get('ndt')
+    if not isinstance(work, pagestate.Work):
+        work = mine.notes['ndt'] = pagestate.Work(owner=mine.id)
+    # The session keeps the work; this page keeps its own elements, and
+    # what it works out from the filenames on every draw, on a Page of its
+    # own that goes when the page does. See pagestate.
+    state = pagestate.Page(work=work)
 
     ui.add_head_html(style.CSS)
     ui.add_head_html('<style>' + sitepicker.CSS + '</style>')
@@ -120,19 +83,19 @@ def create_ndt_page():
         with ui.element('div').classes('ndt-shell w-full'):
             with ui.element('div').classes('ndt-rail'):
                 with rail.card(state, '1', 'WHICH RIGS', 'rigs',
-                               done=bool(state['sites'])):
+                               done=bool(state.work.sites)):
                     roster.rig_fields(state)
                 with rail.card(state, '2', 'THE FILES', 'files',
-                               done=bool(state['filenames'])):
+                               done=bool(state.work.filenames)):
                     rail.file_fields(state)
-                state['setup'] = ui.element('div')
+                state.setup = ui.element('div')
             # A column with a gap, like the rail beside it. Left as a
             # plain div the three panels sat flush against each other
             # and read as one long panel with rules through it.
-            state['answer'] = ui.element('div').classes('ndt-answer')
+            state.answer = ui.element('div').classes('ndt-answer')
 
     # Whatever was read before the reload is still here; put it back on screen.
-    answer.rematch(state) if state['filenames'] else answer.draw(state)
+    answer.rematch(state) if state.work.filenames else answer.draw(state)
 
 
 # Reached by these names from tests outside the page's own: the row patch

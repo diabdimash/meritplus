@@ -14,10 +14,11 @@ from core import session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.ndt import answer
+from features.ndt.pagestate import Page
 from ui import sitepicker
 
 
-def rig_fields(state: dict):
+def rig_fields(state: Page):
     """
     Which rigs the files belong to: what is chosen, and a box to add another.
 
@@ -28,25 +29,25 @@ def rig_fields(state: dict):
     in front of them. Only the chips are redrawn; the box and the list are
     drawn once, so typing in the box never loses the caret.
     """
-    state['picker'] = rig_picker(state)
-    state['picker'].draw()
+    state.picker = rig_picker(state)
+    state.picker.draw()
     ui.html('<p class="ndt-hint">Files are matched against the joints on '
             'these rigs, which is what settles a joint number somebody '
             'mistyped.</p>')
-    state['site_note'] = ui.label('').classes('ndt-hint')
+    state.site_note = ui.label('').classes('ndt-hint')
 
 
-def rig_picker(state: dict) -> sitepicker.Picker:
+def rig_picker(state: Page) -> sitepicker.Picker:
     """Every rig, the ones chosen, and how many joints each is known to have."""
     return sitepicker.Picker(
-        rig_names(state), list(state['sites']),
+        rig_names(state), list(state.work.sites),
         lambda chosen: sites_chosen(state, chosen),
         counts=joint_counts(state), unit=' joints', noun='rig',
         add_label='Add a rig',
         empty_words='No rig chosen. Nothing can be matched.')
 
 
-def rig_names(state: dict) -> dict:
+def rig_names(state: Page) -> dict:
     """
     Every rig, id to name.
 
@@ -61,7 +62,7 @@ def rig_names(state: dict) -> dict:
         return {}
 
 
-def joint_counts(state: dict) -> dict:
+def joint_counts(state: Page) -> dict:
     """
     How many joints each rig has, as far as anybody here knows.
 
@@ -72,10 +73,10 @@ def joint_counts(state: dict) -> dict:
     of the session, which is the case that matters, because the rigs somebody
     picks between are the ones they work on.
     """
-    return state.setdefault('rig_joints', {})
+    return state.work.rig_joints
 
 
-def learn_counts(state: dict) -> None:
+def learn_counts(state: Page) -> None:
     """
     Remember what the roster just read came to, per rig, and show it.
 
@@ -86,7 +87,7 @@ def learn_counts(state: dict) -> None:
     """
     kept = joint_counts(state)
     by_name: Dict[str, int] = {}
-    for r in state['risers']:
+    for r in state.work.risers:
         rig = r.get('rig')
         name = str(rig.get('name', '')) if isinstance(rig, dict) else ''
         if name:
@@ -94,22 +95,22 @@ def learn_counts(state: dict) -> None:
     for rid, name in rig_names(state).items():
         if name in by_name:
             kept[rid] = by_name[name]
-    picker = state.get('picker')
+    picker = state.picker
     if picker is not None:
         picker.show_counts(kept)
 
 
-def _roster_note(state: dict):
-    rigs = {r.get('rig', {}).get('name') for r in state['risers']
+def _roster_note(state: Page):
+    rigs = {r.get('rig', {}).get('name') for r in state.work.risers
             if isinstance(r.get('rig'), dict)}
     rigs.discard(None)
-    state['site_note'].text = (
-        f'{len(state["risers"])} joints across '
-        f'{len(rigs) or len(state["sites"])} rig'
+    state.site_note.text = (
+        f'{len(state.work.risers)} joints across '
+        f'{len(rigs) or len(state.work.sites)} rig'
         f'{"" if len(rigs) == 1 else "s"}.')
 
 
-def sites_chosen(state: dict, chosen):
+def sites_chosen(state: Page, chosen):
     """
     Read every chosen rig's joints, and forget the ones no longer wanted.
 
@@ -119,18 +120,18 @@ def sites_chosen(state: dict, chosen):
     nobody notices until a scan is filed in the wrong place.
     """
     wanted = [s for s in (chosen or []) if s]
-    state['sites'] = wanted
+    state.work.sites = wanted
     if not wanted:
-        state['risers'] = []
-        state['site_note'].text = 'No rigs chosen'
+        state.work.risers = []
+        state.site_note.text = 'No rigs chosen'
         answer.rematch(state)
         return
-    state['site_note'].text = (f'Reading the joints on {len(wanted)} rig'
+    state.site_note.text = (f'Reading the joints on {len(wanted)} rig'
                                f'{"" if len(wanted) == 1 else "s"}...')
     asyncio.create_task(_load_roster(state, wanted))
 
 
-async def _load_roster(state: dict, site_ids: List[str]):
+async def _load_roster(state: Page, site_ids: List[str]):
     """
     Every chosen rig's roster, in one request rather than one each.
 
@@ -153,17 +154,17 @@ async def _load_roster(state: dict, site_ids: List[str]):
                 list(site_ids), state=MeritAPIClient.EVERY_STATE))
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f"Could not read the joints: {exc}")
-        state['site_note'].text = f'Could not read those rigs from Merit: {exc}'
+        state.site_note.text = f'Could not read those rigs from Merit: {exc}'
         return
     # A late answer for rigs nobody wants any more is dropped rather than
     # shown: two changes in quick succession would otherwise land out of order
     # and leave the roster describing the earlier choice.
-    if list(site_ids) != list(state['sites']):
+    if list(site_ids) != list(state.work.sites):
         return
-    state['risers'] = rows or []
+    state.work.risers = rows or []
     learn_counts(state)
-    if state['risers']:
+    if state.work.risers:
         _roster_note(state)
     else:
-        state['site_note'].text = 'Merit returned no joints for those rigs'
+        state.site_note.text = 'Merit returned no joints for those rigs'
     answer.rematch(state)

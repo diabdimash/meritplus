@@ -11,9 +11,10 @@ from nicegui import ui
 
 from core.logger import logger
 from features.ndt import answer, confirming, markup, tofile, tomerit
+from features.ndt.pagestate import Page
 
 
-def ask_remove(state: dict, wide: bool = False):
+def ask_remove(state: Page, wide: bool = False):
     """
     What a removal would take off, named, before anything is taken.
 
@@ -25,13 +26,13 @@ def ask_remove(state: dict, wide: bool = False):
     A removal cannot be undone by pressing something else, so nothing here
     happens on opening: it lists, and waits.
     """
-    if state.get('busy'):
+    if state.work.busy:
         return
     jobs = tofile.to_remove(state, mine_only=not wide)
-    state['removing'] = jobs
-    state['remove_wide'] = wide
+    state.work.removing = jobs
+    state.work.remove_wide = wide
     files = sum(len(one['names']) for one in jobs)
-    ticked = len(state.get('ticked') or set())
+    ticked = len(state.work.ticked or set())
 
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
         ui.html(
@@ -51,7 +52,7 @@ def ask_remove(state: dict, wide: bool = False):
                f'data-ndt-doremove>Remove {files} file'
                f'{"" if files == 1 else "s"}</button>' if jobs else '')
             + '</div>')
-    state['approve_dialog'] = dialog
+    state.approve_dialog = dialog
     dialog.open()
 
 
@@ -124,14 +125,14 @@ def remove_list(jobs) -> str:
     return '<div class="ndt-where-list gone">' + ''.join(out) + '</div>'
 
 
-def do_remove(state: dict):
+def do_remove(state: Page):
     """Take them off, having said exactly which."""
-    jobs = state.get('removing') or []
-    if not jobs or state.get('busy'):
+    jobs = state.work.removing or []
+    if not jobs or state.work.busy:
         return
     confirming.shut_approver(state)
-    state['busy'] = 'removing'
-    state['result'] = ''
+    state.work.busy = 'removing'
+    state.work.result = ''
     answer.draw(state)
 
     async def go():
@@ -139,11 +140,11 @@ def do_remove(state: dict):
             got = await tofile.remove_from(state, jobs)
         except Exception as exc:                              # noqa: BLE001
             logger.error(f'Removing failed: {exc}')
-            state['busy'] = ''
+            state.work.busy = ''
             tomerit.say(state, f'Could not remove: {exc}', bad=True)
             return
-        state['busy'] = ''
-        state['removing'] = []
+        state.work.busy = ''
+        state.work.removing = []
         bad = [d for d in got if not d.ok]
         gone = sum(len(job['names'])
                    for job, done in zip(jobs, got) if done.ok)
@@ -162,7 +163,7 @@ def do_remove(state: dict):
     asyncio.create_task(go())
 
 
-def reopen_remove(state: dict, wide: bool):
+def reopen_remove(state: Page, wide: bool):
     """Show the other scope, in place of this one."""
     confirming.shut_approver(state)
     ask_remove(state, wide=wide)

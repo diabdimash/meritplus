@@ -11,9 +11,10 @@ from nicegui import ui
 
 from core.logger import logger
 from features.ndt import filing, markup, tofile, tomerit
+from features.ndt.pagestate import Page
 
 
-def confirm_as_me(state: dict):
+def confirm_as_me(state: Page):
     """
     Confirm under the sign-in already in use.
 
@@ -22,10 +23,10 @@ def confirm_as_me(state: dict):
     Merit to do the same thing by hand.
     """
     ids = tofile.awaiting(state)
-    if not ids or state.get('busy'):
+    if not ids or state.work.busy:
         return
-    state['busy'] = 'confirm'
-    state['result'] = ''
+    state.work.busy = 'confirm'
+    state.work.result = ''
     tomerit.draw_filing(state)
 
     async def go():
@@ -39,28 +40,28 @@ def confirm_as_me(state: dict):
     asyncio.create_task(go())
 
 
-def confirmed(state: dict, got, wrong: str):
+def confirmed(state: Page, got, wrong: str):
     """Say what came of it, in words, where the button was."""
-    state['busy'] = ''
+    state.work.busy = ''
     if wrong:
-        state['result'], state['result_bad'] = wrong, True
+        state.work.result, state.work.result_bad = wrong, True
         tomerit.draw_filing(state)
         return
     bad = [f'{s}' for _i, ok, s in got if not ok]
     good = len(got) - len(bad)
-    state['result_bad'] = bool(bad)
-    state['result'] = (
+    state.work.result_bad = bool(bad)
+    state.work.result = (
         f'{good} inspection{"" if good == 1 else "s"} confirmed.'
         + (f' {len(bad)} refused: ' + '; '.join(bad[:2]) if bad else ''))
     if good:
         # Confirmed inspections are no longer waiting, so the buttons go.
-        for done in (state.get('filed') or {}).values():
+        for done in (state.work.filed or {}).values():
             if done.ok and not any(s.what == 'confirmed' for s in done.steps):
                 done.steps.append(filing.Step('confirmed', True))
     tomerit.draw_filing(state)
 
 
-def ask_approver(state: dict):
+def ask_approver(state: Page):
     """
     The second person's sign-in, in the same hand as the rest of the page.
 
@@ -92,8 +93,8 @@ def ask_approver(state: dict):
             '<p class="ndt-dlg-said ndt-said-quiet">Used once to sign in. Not '
             'stored, not written down, and not kept after this.</p>')
         told = ui.html('')
-        state['approve_told'] = told
-        state['approve_dialog'] = dialog
+        state.approve_told = told
+        state.approve_dialog = dialog
         ui.html('<div class="ndt-dlg-acts">'
                 '<button type="button" class="ndt-top-btn" data-ndt-noapprove>'
                 'Cancel</button>'
@@ -102,7 +103,7 @@ def ask_approver(state: dict):
     dialog.open()
 
 
-def do_approve(state: dict, said):
+def do_approve(state: Page, said):
     """
     Sign in as the approver and confirm, then forget the credentials.
 
@@ -112,7 +113,7 @@ def do_approve(state: dict, said):
     """
     if not isinstance(said, dict):
         return
-    told = state.get('approve_told')
+    told = state.approve_told
 
     def say(words: str, bad: bool = True):
         if told is not None:
@@ -128,7 +129,7 @@ def do_approve(state: dict, said):
         if wrong:
             say(wrong)
             return
-        dialog = state.get('approve_dialog')
+        dialog = state.approve_dialog
         if dialog is not None:
             dialog.close()
         confirmed(state, got, '')
@@ -136,7 +137,7 @@ def do_approve(state: dict, said):
     asyncio.create_task(go())
 
 
-def shut_approver(state: dict):
-    dialog = state.get('approve_dialog')
+def shut_approver(state: Page):
+    dialog = state.approve_dialog
     if dialog is not None:
         dialog.close()

@@ -8,10 +8,11 @@ the drop is. Every setting has a working default, so the step starts done.
 from nicegui import ui
 
 from features.ndt import answer, layout, markup, pieces, report
+from features.ndt.pagestate import Page
 from ui.controls import hint, row
 
 
-def setup_note(state: dict) -> str:
+def setup_note(state: Page) -> str:
     """
     What the setup section says while it is shut.
 
@@ -19,7 +20,7 @@ def setup_note(state: dict) -> str:
     a section everybody opens, so the three things it decides are written on
     the outside of it.
     """
-    plan = state['plan']
+    plan = state.work.plan
     said = []
     said.append(f'labels like {plan.joint_shape}' if plan.joint_shape
                 else 'labels worked out per file')
@@ -32,7 +33,7 @@ def setup_note(state: dict) -> str:
     return ' · '.join(said)
 
 
-def draw_setup(state: dict):
+def draw_setup(state: Page):
     """
     What was dropped, which folders to leave out, and what the levels mean.
 
@@ -45,8 +46,8 @@ def draw_setup(state: dict):
     Shown rather than asked, throughout. Describing a folder convention in the
     abstract is hard; recognising "AMS-001, AMS-002 and 22 more" is easy.
     """
-    shape, found = state.get('shape'), state.get('survey')
-    if shape is None or not shape.files or state.get('tree') is None:
+    shape, found = state.shape, state.survey
+    if shape is None or not shape.files or state.tree is None:
         return
     # Filled in as soon as there is a drop to read, rather than waiting for
     # somebody to set a pattern. Every setting in here has a working default,
@@ -62,7 +63,7 @@ def draw_setup(state: dict):
             _structure(state, found)
 
 
-def _shape(state: dict):
+def _shape(state: Page):
     """
     How the joints are labelled, which is the one setting that fixes a whole
     campaign at once.
@@ -78,8 +79,8 @@ def _shape(state: dict):
     because a person who knows the campaign can recognise the right one much
     faster than they can describe it.
     """
-    plan = state['plan']
-    names = state['filenames']
+    plan = state.work.plan
+    names = state.work.filenames
 
     # A plain field, changed on Enter or on leaving it, rather than a Quasar
     # input reporting every keystroke. Every change re-reads the whole drop,
@@ -113,12 +114,12 @@ def _shape(state: dict):
          .classes('text-xs').style('color: #9c6329;'))
 
 
-def use_shape(state: dict, shape: str):
-    state['plan'].joint_shape = str(shape or '')
+def use_shape(state: Page, shape: str):
+    state.work.plan.joint_shape = str(shape or '')
     answer.rematch(state)
 
 
-def _ignore(state: dict, shape):
+def _ignore(state: Page, shape):
     """
     The drop as a folder tree, with a button on each folder.
 
@@ -127,12 +128,12 @@ def _ignore(state: dict, shape):
     and leaving one out must not leave out the other. Ignoring a folder takes
     everything under it, and the number beside each says what that costs.
     """
-    skipped = state['plan'].skip
+    skipped = state.work.plan.skip
     left = (f'{len(skipped)} folder{"" if len(skipped) == 1 else "s"} ignored'
             if skipped else 'all folders read')
     ui.html('<div class="ndt-sub-row"><span class="ndt-sub">Folders to '
             f'ignore</span><span class="ndt-sub-note">{left}</span></div>')
-    report.tree_html(state['tree'], state['plan'])
+    report.tree_html(state.tree, state.work.plan)
     hint('Ignoring a folder leaves out everything under it. This happens '
          'before the levels below are worked out, so a folder that is not '
          'part of this campaign cannot change what they look like.')
@@ -141,12 +142,12 @@ def _ignore(state: dict, shape):
                 'Use them all again</button>')
 
 
-def skip_folder(state: dict, path):
+def skip_folder(state: Page, path):
     """Toggle one folder, by the path the tree sent."""
     spot = str(path or '')
     if not spot:
         return
-    skip = state['plan'].skip
+    skip = state.work.plan.skip
     if spot in skip:
         skip.discard(spot)
     else:
@@ -154,12 +155,12 @@ def skip_folder(state: dict, path):
     answer.rematch(state)
 
 
-def use_all(state: dict):
-    state['plan'].skip.clear()
+def use_all(state: Page):
+    state.work.plan.skip.clear()
     answer.rematch(state)
 
 
-def _structure(state: dict, found):
+def _structure(state: Page, found):
     """
     What each level is, over what is left after the ignoring.
 
@@ -168,7 +169,7 @@ def _structure(state: dict, found):
     and the panel says so -- a control that looks like it works and does not
     is worse than no control at all.
     """
-    plan = state['plan']
+    plan = state.work.plan
     named = [d for d, r in plan.roles.items() if r in layout.READ_FROM]
     ui.html('<div class="ndt-sub-row"><span class="ndt-sub">What the levels '
             f'are</span><span class="ndt-sub-note">'
@@ -203,8 +204,8 @@ def _structure(state: dict, found):
          'The filename always wins over a folder.')
 
 
-def _role(state: dict, depth: int, value):
-    plan = state['plan']
+def _role(state: Page, depth: int, value):
+    plan = state.work.plan
     if value:
         plan.roles[depth] = value
     else:

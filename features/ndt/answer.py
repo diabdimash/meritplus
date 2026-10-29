@@ -15,9 +15,10 @@ from core.logger import logger
 from features.ndt import (asides, gather, grid, layout, markup, match, pieces,
                           rail, reading, report, table, tofile, tomerit,
                           welds)
+from features.ndt.pagestate import Page
 
 
-def rematch(state: dict):
+def rematch(state: Page):
     """
     Read the pile again and place it again. Cheap: it is all strings.
 
@@ -26,30 +27,30 @@ def rematch(state: dict):
     be undone, and what lets the same folder be dropped again without losing
     the work somebody has done on it.
     """
-    names = state['filenames']
+    names = state.work.filenames
     # The joints are about to change, so anything worked out from them is
     # stale. Cleared here as well as at the top of a draw, because a caller
     # may read the new joints before the draw that follows.
     tofile.forget_suggestions(state)
-    fixes, plan = state['edits'], state['plan']
+    fixes, plan = state.work.edits, state.work.plan
     # Twice, and the order is the point. Everything, so a folder that has
     # been left out is still offered to put back; then only what is kept, so
     # the levels describe the campaign rather than the campaign plus whatever
     # was excluded from it. Surveying once over everything let an ignored
     # folder change which level looked like the joints.
-    state['shape'] = layout.survey(names) if names else None
-    state['tree'] = layout.tree(names) if names else None
-    state['survey'] = (layout.survey(layout.keep(names, plan))
+    state.shape = layout.survey(names) if names else None
+    state.tree = layout.tree(names) if names else None
+    state.survey = (layout.survey(layout.keep(names, plan))
                        if names else None)
-    state['gathering'] = gather.gather(names, fixes, plan) if names else None
-    state['matches'] = (
-        match.merge(match.resolve(state['gathering'].joints,
-                                  state['risers'], fixes))
-        if state['gathering'] and state['risers'] else [])
+    state.gathering = gather.gather(names, fixes, plan) if names else None
+    state.matches = (
+        match.merge(match.resolve(state.gathering.joints,
+                                  state.work.risers, fixes))
+        if state.gathering and state.work.risers else [])
     draw(state)
 
 
-def shown_joints(state: dict) -> List:
+def shown_joints(state: Page) -> List:
     """
     The joints to draw: matched where a rig is chosen, gathered otherwise.
 
@@ -58,28 +59,28 @@ def shown_joints(state: dict) -> List:
     Absorbed joints are left out: they hold no files, having given them to the
     joint they turned out to be.
     """
-    if state['matches']:
-        return state['matches']
-    found = state['gathering']
+    if state.matches:
+        return state.matches
+    found = state.gathering
     return [SimpleNamespace(joint=j, placed=False, riser=None,
                             how='no rig chosen', ambiguous=False)
             for j in (found.joints if found else []) if not j.absorbed]
 
 
-def draw(state: dict):
+def draw(state: Page):
     # For a page that is still there. The answer column is the last thing a
     # build makes, so it is the one to ask; a build that has not got that far
     # has nothing to draw into yet either.
-    if not pieces.alive(state.get('answer')):
+    if not pieces.alive(state.answer):
         logger.info('Skipped a redraw: the page it was for is gone.')
         return
     # The joints as the tables show them, kept where every section can read
     # the same list. Filing offers exactly what the answer shows, so a joint
     # somebody can see is a joint somebody can file.
-    state['shown'] = shown_joints(state)
+    state.shown = shown_joints(state)
     tofile.forget_suggestions(state)
     rail.rail_notes(state)
-    setup = state.get('setup')
+    setup = state.setup
     if setup is not None:
         setup.clear()
         with setup:
@@ -89,9 +90,9 @@ def draw(state: dict):
     # having to find the button. A page holding everything it needs while
     # saying "no inspections" reads as an answer rather than as a question
     # nobody put.
-    if state.get('sites') and state.get('filenames') \
-            and not state.get('asked_merit') \
-            and (state.get('window') or 'latest') != 'range':
+    if state.work.sites and state.work.filenames \
+            and not state.work.asked_merit \
+            and (state.work.window or 'latest') != 'range':
         tomerit.look_for_inspections(state, again=False, quiet=True)
 
     # Before the panels are drawn, so the reading state is already set when
@@ -99,13 +100,13 @@ def draw(state: dict):
     # would say "not read yet" for the length of the first batch.
     tomerit.read_them(state, quiet=True)
 
-    holder = state.get('answer')
+    holder = state.answer
     if holder is None:
         return
     holder.clear()
-    state['asides'] = []
+    state.asides = []
     with holder:
-        found = state['gathering']
+        found = state.gathering
         if not found or not found.seen:
             # Drawn out empty rather than left blank. A page that shows a
             # heading and then stops reads as one that failed halfway through
@@ -120,10 +121,10 @@ def draw(state: dict):
         tomerit.to_merit(state)
 
 
-def _empty(state: dict):
+def _empty(state: Page):
     """The dashboard and the table before there is anything in them."""
     waiting = ('Choose a rig, then drop the campaign folder in.'
-               if not state['sites'] else
+               if not state.work.sites else
                'Drop the campaign folder in. Nothing is uploaded: only the '
                'filenames are read.')
 
@@ -172,7 +173,7 @@ def _figure_bones(label: str):
             'style="width:56px"></span></div></div>')
 
 
-def _headline(state: dict, found: gather.Gathering):
+def _headline(state: Page, found: gather.Gathering):
     """
     What is owed, and the proof the counts are worth reading.
 
@@ -209,7 +210,7 @@ def _headline(state: dict, found: gather.Gathering):
         # here and again in the clause below: three files with one dropped
         # read "2 of 2 accounted for, 1 in folders you left out, 1 left out
         # by hand", which is one file twice and a folder rule nobody made.
-        skipped = len(state['filenames']) - found.seen - found.dropped
+        skipped = len(state.work.filenames) - found.seen - found.dropped
         note = (f'{out} of {found.seen} files accounted for'
                 + (f', {skipped} in folders you left out' if skipped else '')
                 + (f', {found.dropped} left out by hand'

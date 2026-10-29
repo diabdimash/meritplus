@@ -15,9 +15,10 @@ from nicegui import ui
 from features.ndt import (answer, dropzone, layout, markup, pieces, report,
                           roster)
 from features.ndt import edits as corrections
+from features.ndt.pagestate import Page
 
 
-def card(state: dict, step: str, name: str, key: str, done: bool = False):
+def card(state: Page, step: str, name: str, key: str, done: bool = False):
     """
     One step in the rail: its number, its name, and what it has been told.
 
@@ -31,33 +32,33 @@ def card(state: dict, step: str, name: str, key: str, done: bool = False):
             # reason the note is: the rail is built once and the page redraws
             # around it, so a number written in stays grey however far
             # somebody gets.
-            state[f'step_{key}'] = ui.html(
+            state.step_marks[key] = ui.html(
                 f'<span class="ndt-step{"" if done else " todo"}">'
                 f'{markup.escape(step)}</span>')
             ui.html(f'<span class="ndt-card-name">'
                     f'{markup.escape(name)}</span>')
-            state[f'note_{key}'] = ui.label('').classes('ndt-card-note')
+            state.step_notes[key] = ui.label('').classes('ndt-card-note')
         return ui.element('div').classes('ndt-card-body')
 
 
-def rail_notes(state: dict):
+def rail_notes(state: Page):
     """Bring the rail up to date. Cheap, and called on every draw."""
-    for key, said, done in (('rigs', rig_note(state), bool(state['sites'])),
+    for key, said, done in (('rigs', rig_note(state), bool(state.work.sites)),
                            ('files', files_note(state),
-                            bool(state['filenames']))):
-        spot = state.get(f'note_{key}')
+                            bool(state.work.filenames))):
+        spot = state.step_notes.get(key)
         if pieces.alive(spot):
             spot.text = said
-        step = state.get(f'step_{key}')
+        step = state.step_marks.get(key)
         if pieces.alive(step):
             step.content = (f'<span class="ndt-step{"" if done else " todo"}">'
                             f'{"1" if key == "rigs" else "2"}</span>')
 
-    read = state['filenames']
-    spot = state.get('drop_zone')
+    read = state.work.filenames
+    spot = state.drop_zone
     if pieces.alive(spot):
         spot.set_visibility(not read)
-    done = state.get('file_done')
+    done = state.file_done
     if pieces.alive(done):
         done.clear()
         if read:
@@ -65,7 +66,7 @@ def rail_notes(state: dict):
                 _what_was_read(state)
 
 
-def _what_was_read(state: dict):
+def _what_was_read(state: Page):
     """
     What the drop came to, where the drop target was.
 
@@ -73,27 +74,27 @@ def _what_was_read(state: dict):
     a campaign that should be a gigabyte and reads as forty megabytes was half
     copied, and no other number on this page would say so.
     """
-    total = sum(state['sizes'].get(f, 0) for f in state['filenames'])
+    total = sum(state.work.sizes.get(f, 0) for f in state.work.filenames)
     # Every folder, not just the top one. "1 top folder" is true of almost
     # every drop and so says nothing; twenty six folders against a campaign
     # somebody remembers as three days of work is worth a second look.
     seen = set()
-    for one in state['filenames']:
+    for one in state.work.filenames:
         parts = layout.folders(one)
         for depth in range(len(parts)):
             seen.add('/'.join(parts[:depth + 1]))
     said = [report.file_size({'x': total}, 'x')] if total else []
     said.append(f'{len(seen)} folder{"" if len(seen) == 1 else "s"}')
-    said.append(f'read {state.get("read_at") or ""}'.strip())
+    said.append(f'read {state.work.read_at or ""}'.strip())
     # A campaign often arrives in several drops. Saying how many of the last
     # one had already been read is the difference between a drop that did
     # nothing and a drop that was the wrong folder.
-    again = state.get('again') or 0
+    again = state.work.again or 0
     if again:
         said.append(f'{again} already seen')
     with ui.element('div').classes('ndt-read'):
         ui.html(f'<div><div class="ndt-read-n">'
-                f'{len(state["filenames"])} files read</div>'
+                f'{len(state.work.filenames)} files read</div>'
                 f'<div class="ndt-read-l">'
                 f'{markup.escape(" · ".join(x for x in said if x))}</div>'
                 f'</div>')
@@ -103,7 +104,7 @@ def _what_was_read(state: dict):
         ui.html('<button type="button" data-ndt-forget>Start again</button>')
 
 
-def rig_note(state: dict) -> str:
+def rig_note(state: Page) -> str:
     """
     How many rigs of how many, on the card's own heading.
 
@@ -111,17 +112,17 @@ def rig_note(state: dict) -> str:
     still has to say what it is waiting for, and how much there is to choose
     from is the thing somebody wants to know before opening the list.
     """
-    chosen = len(state['sites'])
+    chosen = len(state.work.sites)
     available = len(roster.rig_names(state))
     return f'{chosen} of {available}' if available else f'{chosen} chosen'
 
 
-def files_note(state: dict) -> str:
-    return f'{len(state["filenames"])} read' if state['filenames'] \
+def files_note(state: Page) -> str:
+    return f'{len(state.work.filenames)} read' if state.work.filenames \
         else 'nothing yet'
 
 
-def file_fields(state: dict):
+def file_fields(state: Page):
     """
     The drop target, and what has been dropped on it so far.
 
@@ -133,13 +134,13 @@ def file_fields(state: dict):
     # The target stands down once there are files. It is the biggest thing
     # in the rail and has nothing left to say after the drop; what somebody
     # wants there afterwards is what was read and a way to start over.
-    state['drop_zone'] = ui.element('div').classes('w-full')
-    with state['drop_zone']:
+    state.drop_zone = ui.element('div').classes('w-full')
+    with state.drop_zone:
         dropzone.draw()
-    state['file_done'] = ui.element('div').classes('w-full')
+    state.file_done = ui.element('div').classes('w-full')
 
 
-def take(state: dict, arrived: List[tuple]) -> None:
+def take(state: Page, arrived: List[tuple]) -> None:
     """
     Add what was just dropped to what is already there.
 
@@ -153,8 +154,8 @@ def take(state: dict, arrived: List[tuple]) -> None:
     string, a file that was dropped twice while somebody was still copying it
     would be two files.
     """
-    already = set(state['filenames'])
-    sizes = state.setdefault('sizes', {})
+    already = set(state.work.filenames)
+    sizes = state.work.sizes
     fresh = []
     for path, size in arrived:
         if size is not None:
@@ -162,15 +163,15 @@ def take(state: dict, arrived: List[tuple]) -> None:
         if path not in already:
             fresh.append(path)
             already.add(path)
-    state['again'] = len(arrived) - len(fresh)
-    state['filenames'].extend(fresh)
+    state.work.again = len(arrived) - len(fresh)
+    state.work.filenames.extend(fresh)
     if fresh:
-        state['read_at'] = datetime.now().strftime('%H:%M')
+        state.work.read_at = datetime.now().strftime('%H:%M')
     answer.rematch(state)
 
 
-def forget(state: dict):
-    state['filenames'] = []
-    state['sizes'] = {}
-    state['edits'] = corrections.Edits()
+def forget(state: Page):
+    state.work.filenames = []
+    state.work.sizes = {}
+    state.work.edits = corrections.Edits()
     answer.rematch(state)

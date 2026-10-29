@@ -8,10 +8,11 @@ is told afterwards, so a redraw for another reason comes back the same way.
 from nicegui import ui
 
 from features.ndt import answer, gather, grid, markup, report
+from features.ndt.pagestate import Page
 from ui.controls import hint
 
 
-def toggle_joint(state: dict, joint_id):
+def toggle_joint(state: Page, joint_id):
     """
     A joint was clicked: show its detail, or put it away again.
 
@@ -21,12 +22,12 @@ def toggle_joint(state: dict, joint_id):
     key = str(joint_id or '')
     if not key:
         return
-    opened = state.setdefault('opened', set())
+    opened = state.work.opened
     opened.discard(key) if key in opened else opened.add(key)
     answer.draw(state)
 
 
-def sorted_by(state: dict, column):
+def sorted_by(state: Page, column):
     """
     A heading was clicked: sort by it, or turn it round if it already is.
 
@@ -36,14 +37,14 @@ def sorted_by(state: dict, column):
     column = str(column or '')
     if not column:
         return
-    if state.get('order') == column:
-        state['down'] = not state.get('down')
+    if state.work.order == column:
+        state.work.down = not state.work.down
     else:
-        state['order'], state['down'] = column, False
+        state.work.order, state.work.down = column, False
     answer.draw(state)
 
 
-def tables(state: dict, found: gather.Gathering):
+def tables(state: Page, found: gather.Gathering):
     """
     The answer: every joint, tube by tube, or weld by weld.
 
@@ -52,7 +53,7 @@ def tables(state: dict, found: gather.Gathering):
     """
     every = answer.shown_joints(state)
     shown = looked_for(state, every)
-    look = str(state.get('look') or '')
+    look = str(state.work.look or '')
     with ui.element('div').classes('panel w-full').style('min-width: 0'):
         # Plain markup, not Quasar controls. Both of these live inside the
         # panel the page redraws, and a control that is destroyed and rebuilt
@@ -70,14 +71,14 @@ def tables(state: dict, found: gather.Gathering):
             f'aria-label="Find a joint or a file" '
             f'value="{markup.escape(look)}">'
             f'<button type="button" class="ndt-only'
-            f'{" on" if state["hide_done"] else ""}" data-ndt-only>'
+            f'{" on" if state.work.hide_done else ""}" data-ndt-only>'
             'Only unfinished</button>'
             '<button type="button" class="ndt-only" data-ndt-toxl>'
             'To Excel</button>'
             '</span></div>')
 
         with ui.element('div').style('min-width: 0'):
-            if not state['matches']:
+            if not state.matches:
                 with ui.element('div').style('padding: 12px 16px 0'):
                     hint('Choose a rig above to place these on the joints '
                          'Merit holds. Until then a joint typed two ways is '
@@ -86,7 +87,7 @@ def tables(state: dict, found: gather.Gathering):
             _grid(state, shown)
 
 
-def _grid(state: dict, shown):
+def _grid(state: Page, shown):
     """
     Every joint as one row, and the opened ones with their detail under them.
 
@@ -96,15 +97,15 @@ def _grid(state: dict, shown):
     widgets. This page has been broken that way once already.
     """
     wanted = [m for m in shown
-              if not state['hide_done'] or not m.joint.complete]
-    ordered = report.in_order(wanted, state['order'], state['down'])
+              if not state.work.hide_done or not m.joint.complete]
+    ordered = report.in_order(wanted, state.work.order, state.work.down)
     # The empty state is drawn inside the table rather than in place of it, so
     # the search box and the filter that emptied it are still on screen to be
     # undone. Hidden rather than left out when there is something to show:
     # the browser decides which of the two is up, without asking.
     ui.html('<div class="ndt-scroll"><div class="ndt-grid">'
-            + grid.heading(state['order'], state['down'])
-            + grid.rows(ordered, state['opened'])
+            + grid.heading(state.work.order, state.work.down)
+            + grid.rows(ordered, state.work.opened)
             + '<div class="ndt-nohit"' + ('' if not ordered else ' hidden')
             + '><b>No joint matches</b><span>Clear the search, or turn off '
             '"only unfinished".</span></div>'
@@ -122,7 +123,7 @@ def joints_note(shown: int, every: int) -> str:
     return f'{shown} of {every} joints'
 
 
-def looked_for(state: dict, matches):
+def looked_for(state: Page, matches):
     """
     The joints a search matches, by anything a person might type.
 
@@ -130,7 +131,7 @@ def looked_for(state: dict, matches):
     filenames themselves -- because "which joint was that scan on" is asked at
     least as often as "show me joint 26".
     """
-    look = str(state.get('look') or '').strip().upper()
+    look = str(state.work.look or '').strip().upper()
     if not look:
         return matches
 
@@ -147,7 +148,7 @@ def looked_for(state: dict, matches):
     return [m for m in matches if hit(m)]
 
 
-def noted(state: dict, key: str, value):
+def noted(state: Page, key: str, value):
     """
     Remember what the browser is already showing, without drawing it again.
 
@@ -155,5 +156,8 @@ def noted(state: dict, key: str, value):
     told so that the next redraw, for some other reason, comes back filtered
     the same way; redrawing here would undo the very thing that was just
     done, and take the caret with it.
+
+    `key` names a field of the work, as the wiring spells it: a name it does
+    not have is an AttributeError rather than a new key nobody reads.
     """
-    state[key] = value
+    setattr(state.work, key, value)
