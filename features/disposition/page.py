@@ -188,8 +188,24 @@ def _sites_row() -> dict:
                 .classes('flex-1 min-w-0')
             refresh = ui.button(icon='refresh').props('flat dense size=sm') \
                 .tooltip('Reload the site list from Merit')
-        refresh.on('click', lambda: sites.refresh_into(select, session.get_auth()))
+        refresh.on('click', lambda: _reload_sites(refresh, select))
     return {'sites': select}
+
+
+async def _reload_sites(button, select):
+    """
+    Reload the site list without holding the server while Merit answers.
+
+    The auth is taken here, on the loop, where the browser's session can be
+    resolved; the fetch itself is a worker's. The button is held down while
+    it runs, so an impatient second click does not ask Merit twice.
+    """
+    auth = session.get_auth()
+    button.disable()
+    try:
+        await sites.refresh_into(select, auth)
+    finally:
+        button.enable()
 
 
 def _period_row() -> dict:
