@@ -30,6 +30,7 @@ than any of this and should be readable without a browser.
 
 import asyncio
 import re
+from html import escape
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -366,11 +367,27 @@ def _example_number(controls: dict, into):
             return
 
         with ui.element('div').classes('number-preview'):
-            ui.html(f'<span class="np-set">{customer}-{rig}-</span>'
-                    f'<span class="np-var">joint</span>'
-                    f'<span class="np-set">-</span>'
-                    f'<span class="np-var">serial</span>'
-                    f'<span class="np-set">-{year % 100:02d}-{revision}</span>')
+            ui.html(_number_preview_html(customer, rig, year, revision))
+
+
+def _number_preview_html(customer: str, rig: str, year: int,
+                         revision: int) -> str:
+    """
+    The example number as markup, its fixed parts escaped.
+
+    The codes come from the dictionary, which any signed-in user can edit and
+    every user's page draws. codes.py checks they are letters and digits when
+    they are saved and when they are read, and they are escaped here as well:
+    markup that is safe only because another file checked its input stops being
+    safe the day that check is loosened.
+    """
+    fixed = escape(f'{customer}-{rig}-', quote=True)
+    tail = escape(f'-{year % 100:02d}-{revision}', quote=True)
+    return (f'<span class="np-set">{fixed}</span>'
+            f'<span class="np-var">joint</span>'
+            f'<span class="np-set">-</span>'
+            f'<span class="np-var">serial</span>'
+            f'<span class="np-set">{tail}</span>')
 
 
 # ------------------------------------------------------- the joint list
@@ -562,21 +579,33 @@ def _pick_certificate(state: dict, index: int, wanted: bool):
     _after_change(state)
 
 
+def _upload_folder() -> Path:
+    """
+    Where this browser's dropped certificates are kept until they are filed.
+
+    A folder per session, not one for everybody. Unique names alone keep two
+    uploads from overwriting each other; a folder of one's own also means no
+    name anybody can give a file reaches a document somebody else dropped.
+    """
+    folder = settings.TEMP_DIR / 'cos_uploads' / session.current().id
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 async def _load_certificate(state: dict, event: events.UploadEventArguments):
     """Read one dropped certificate and add it to the list."""
     try:
-        folder = settings.TEMP_DIR / 'cos_uploads'
-        folder.mkdir(parents=True, exist_ok=True)
-        held = files.reserve_unique_path(folder, Path(event.name).name)
+        given = Path(event.name).name
+        held = files.reserve_unique_path(_upload_folder(), given)
         held.write_bytes(event.content.read())
 
         # Read from the held copy, but under the name the user gave it: the
         # serial and the number are in that name, and the held copy can carry a
-        # uniqueness suffix that would stop it parsing.
-        certificate = reader.read(held)
-        if not certificate.ok and held.name != event.name:
-            certificate = reader.read(held.with_name(event.name))
-        certificate.path = held
+        # uniqueness suffix that would stop it parsing. The name is handed over
+        # as a string. This used to open held.with_name(event.name) -- the file
+        # of that name in a folder everyone's uploads went into, which is the
+        # one somebody else dropped a minute earlier if they dropped one.
+        certificate = reader.read(held, name=given)
         if not certificate.ok:
             logger.warning(f"{event.name} cannot be filed: "
                            f"{'; '.join(certificate.problems)}")
@@ -2203,7 +2232,14 @@ def _edit_codes(state: dict):
                     .props('flat no-caps dense').style('color: var(--text-muted);')
 
                 def keep():
-                    codes.save(tables['customers'], tables['rigs'])
+                    # Checked again here, not only as each is typed: a code
+                    # edited in its row is held as typed, and nothing is
+                    # written while any of them could not be a number.
+                    try:
+                        codes.save(tables['customers'], tables['rigs'])
+                    except codes.InvalidCode as exc:
+                        ui.notify(str(exc), type='warning', multi_line=True)
+                        return
                     state['customer'].options = _known_and_merit(
                         tables['customers'], _customer_names_in_merit())
                     state['customer'].update()
@@ -2271,6 +2307,11 @@ def _code_section(tables: dict, kind: str, title: str, name_hint: str,
             if not code:
                 ui.notify(f'{name} needs a code', type='warning')
                 return
+            try:
+                code = codes.check_code(code, name)
+            except codes.InvalidCode as exc:
+                ui.notify(str(exc), type='warning', multi_line=True)
+                return
             tables[kind][name] = codes.Code(
                 code=code, label=(label_input.value or '').strip() or name)
             name_input.value = None
@@ -2327,7 +2368,15 @@ def _code_row(tables: dict, kind: str, name: str, draw, redraw):
         code_cell = ui.input(value=entry.code) \
             .props('dense borderless hide-bottom-space debounce=300') \
             .classes('code-cell code-strong')
-        code_cell.on_value_change(lambda event: revise(code=event.value))
+        def recode(event):
+            revise(code=event.value)
+            # Said as it is typed, so the warning on Save is not the first
+            # anyone hears of it.
+            try:
+                codes.check_code(tables[kind][name].code, name)
+            except codes.InvalidCode as exc:
+                ui.notify(str(exc), type='warning', multi_line=True)
+        code_cell.on_value_change(recode)
 
         def drop():
             tables[kind].pop(name, None)

@@ -92,6 +92,11 @@ class Certificate:
     #: second certificate against the same riser, which nothing here can undo.
     filed: bool = False
     outcome: str = ''
+    #: The name the person gave the file, where it is not the name it is kept
+    #: under. An upload is held under a name of its own so two people dropping
+    #: the same file cannot overwrite each other, and that name can carry a
+    #: suffix; the one they gave is the one they recognise in the list.
+    filename: str = ''
 
     @property
     def ok(self) -> bool:
@@ -104,21 +109,29 @@ class Certificate:
 
     @property
     def name(self) -> str:
-        return self.path.name
+        return self.filename or self.path.name
 
 
-def read(path) -> Certificate:
+def read(path, name: Optional[str] = None) -> Certificate:
     """
     Everything needed to file one certificate in Merit.
 
     The serial comes from the filename, which is the rule for certificates
     generated elsewhere. The dates come from the document. Both are checked
     against each other where they overlap.
+
+    `name` is the filename to read the number from, when the file is kept
+    under another. It is only ever read as a string. An upload is kept under a
+    name of its own, and opening a path built from the name somebody gave a
+    file opens whichever file of that name is there -- another person's, in a
+    folder they share.
     """
     path = Path(path)
-    certificate = Certificate(path=path)
+    given = Path(str(name)).name if name else ''
+    certificate = Certificate(path=path,
+                              filename=given if given != path.name else '')
 
-    from_name = naming.parse(path.name)
+    from_name = naming.parse(given or path.name)
     if from_name is None:
         certificate.problems.append(
             'The filename is not a certificate number, so there is no way to '

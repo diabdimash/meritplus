@@ -24,6 +24,7 @@ reads as wrong until someone tries to find it by number.
 """
 
 import json
+import re
 import threading
 from pathlib import Path
 from dataclasses import dataclass
@@ -102,6 +103,39 @@ class UnknownCode(LookupError):
     """A customer or rig with no agreed code. Never substituted for a guess."""
 
 
+class InvalidCode(ValueError):
+    """A code that cannot be a segment of a certificate number."""
+
+
+#: What a code may be: letters and digits, and not many of them.
+#:
+#: Read off the number it goes into. A certificate number is six segments joined
+#: by dashes, and naming.parse splits it apart again on exactly that, with each
+#: segment letters and digits only. A code with a dash in it builds a number
+#: that cannot be read back, and the upload of existing certificates skips it as
+#: not a certificate at all. Anything else -- a space, a quote, an angle bracket
+#: -- has no place on a document sent to a customer, and the dictionary is
+#: shown on a page every signed-in user opens, so it is not somewhere markup
+#: may be kept.
+_CODE_SHAPE = re.compile(r'^[A-Za-z0-9]{1,16}$')
+
+
+def check_code(code: str, name: str = '') -> str:
+    """
+    The code, stripped, or InvalidCode saying what is wrong with it.
+
+    Said in the words the editor shows, because that is where it is read.
+    """
+    code = str(code or '').strip()
+    if not _CODE_SHAPE.match(code):
+        whose = f' for {name}' if name else ''
+        raise InvalidCode(
+            f"The code{whose} can only be letters and digits, at most 16 of "
+            f"them: it becomes part of the certificate number, which is split "
+            f"on its dashes when it is read back.")
+    return code
+
+
 def _entry(name: str, value) -> Code:
     """
     One entry, however the file spells it.
@@ -132,13 +166,35 @@ def _read() -> Dict[str, Dict[str, Code]]:
         source = _source()
         if source:
             raw = json.loads(source.read_text(encoding='utf-8'))
-            return {kind: {str(name).strip(): _entry(name, value)
-                           for name, value in (raw.get(kind) or {}).items()}
+            return {kind: _readable(raw.get(kind) or {}, kind)
                     for kind in ('customers', 'rigs')}
     except Exception as exc:
         logger.error(f"Could not read {CODES_FILE.name}, using defaults: {exc}")
     return {kind: {name: _entry(name, value) for name, value in entries.items()}
             for kind, entries in DEFAULTS.items()}
+
+
+def _readable(table: Mapping, kind: str) -> Dict[str, Code]:
+    """
+    The entries of a file, leaving out any whose code is not a code.
+
+    The file is edited outside the app too, and one written before codes were
+    checked may hold anything. An entry left out is a customer or rig that says
+    it has no code, which stops a fill and says why; an entry kept would put
+    whatever it holds on a certificate and on the page.
+    """
+    entries = {}
+    for name, value in table.items():
+        entry = _entry(name, value)
+        try:
+            check_code(entry.code, str(name).strip())
+        except InvalidCode:
+            logger.error(f"Ignoring the {kind[:-1]} code stored for "
+                         f"{str(name).strip()!r} in {CODES_FILE.name}: it is not "
+                         f"letters and digits")
+            continue
+        entries[str(name).strip()] = entry
+    return entries
 
 
 def all_codes() -> Dict[str, Dict[str, Code]]:
@@ -237,6 +293,8 @@ def save(customers_table: Dict, rigs_table: Dict):
 
     Written whole rather than merged: the page edits a complete table, and a
     merge would make deleting an entry impossible.
+
+    Raises InvalidCode, writing nothing, if any code is not letters and digits.
     """
     cleaned = {'customers': _clean(customers_table),
                'rigs': _clean(rigs_table)}
@@ -255,13 +313,19 @@ def save(customers_table: Dict, rigs_table: Dict):
 
 
 def _clean(table: Dict) -> Dict[str, Code]:
-    """Whatever the caller passed, as entries, without the empty ones."""
+    """
+    Whatever the caller passed, as entries, without the empty ones.
+
+    A code that is there but is not a code is refused rather than dropped: the
+    person saving it would otherwise be told it was saved and find it gone.
+    """
     cleaned = {}
     for name, value in (table or {}).items():
         name = str(name).strip()
         entry = value if isinstance(value, Code) else _entry(name, value)
         if name and entry.code:
-            cleaned[name] = Code(code=entry.code, label=entry.label or name)
+            cleaned[name] = Code(code=check_code(entry.code, name),
+                                 label=entry.label or name)
     return cleaned
 
 
