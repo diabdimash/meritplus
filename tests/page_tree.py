@@ -55,7 +55,22 @@ class Drawn:
 
     def all(self, under=None):
         """Every element drawn under `under` (or at all), in reading order."""
-        return list((under if under is not None else self.root).descendants())
+        if under is not None:
+            return list(under.descendants())
+        return [one for top in self.tops
+                for one in top.descendants(include_self=top is not self.root)]
+
+    @property
+    def tops(self):
+        """
+        The drawing's own div, and anything hung beside it on the page's
+        root -- a dialog built through `record_window.page_root` is.
+        """
+        content = getattr(self.client, 'content', None)
+        beside = [one for one in (content.default_slot.children
+                                  if content is not None else ())
+                  if one is not self.root]
+        return [self.root] + beside
 
     def with_class(self, name: str, under=None):
         return [one for one in self.all(under) if name in one.classes]
@@ -74,7 +89,7 @@ class Drawn:
 
     def words(self, under=None):
         """Every label's text and every piece of markup, in order."""
-        return words(under if under is not None else self.root)
+        return _said(self.all(under))
 
     def text(self, under=None) -> str:
         return ' | '.join(self.words(under))
@@ -105,8 +120,12 @@ class Drawn:
 
 
 def words(element):
+    return _said(element.descendants())
+
+
+def _said(elements):
     said = []
-    for one in element.descendants():
+    for one in elements:
         text = getattr(one, 'text', None)
         if isinstance(text, str) and text:
             said.append(text)

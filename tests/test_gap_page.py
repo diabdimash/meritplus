@@ -6,18 +6,40 @@ Merit. What it can still do is show one site's joints under another
 site's name, or let a workbook be exported from figures that were
 gathered under a different rule. Both come from the same mistake -- keeping
 what was found after the question changed -- and both are tested for here.
+
+What the page draws is drawn here too (tests/page_tree.py) and read back,
+and the read is run against a fake Merit, so a test says what the page does
+rather than how its source happens to be spelt. The browser half (WIRING)
+is run in node against a stand-in for the few DOM calls it makes.
 """
 
 import asyncio
+import html
 import inspect
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import threading
+from datetime import datetime
+from types import SimpleNamespace
 from typing import Dict
 
+import pytest
+from nicegui import ui
+
+from bolts_drawn import data_attributes, emitted, listened_for
 from domain import comparison as compare
 from features.gap import page
+from page_tree import click, drawn, drawn_page
+from ui import sitepicker
 
 A_SITE = 'site-a'
 B_SITE = 'site-b'
 ROSTER = {A_SITE: 'Deepwater Luanda', B_SITE: 'Constellation Brava Star'}
+NODE = shutil.which('node')
+FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
 
 
 class Quiet:
@@ -45,14 +67,23 @@ class Quiet:
         return False
 
 
+THEN = datetime(2024, 3, 12)
+NOW = datetime(2026, 1, 8)
+
+
 def a_gap(rid: str, worse: bool = True, **kw) -> compare.Gap:
     shift = compare.Shift('Box-End', 'Riser Hardware', 2, 4,
                           compare.WORSE if worse else compare.SAME,
                           notes=kw.get('notes', ''),
                           notes_before=kw.get('notes_before', ''))
-    return compare.Gap(riser_id=rid, joint=rid.upper(), serial='S',
-                       site='A rig', latest=compare.Seen('i2'),
-                       previous=compare.Seen('i1'), shifts=[shift])
+    return compare.Gap(
+        riser_id=rid, joint=rid.upper(), serial='S', site='A rig',
+        latest=compare.Seen('i2', when=NOW, kind='Annual', status='CONFIRMED',
+                            by='Newer Inspector', confirmed_by='Newer Approver'),
+        previous=compare.Seen(kw.get('previous_id', 'i1'), when=THEN,
+                              kind='Major', status='CONFIRMED',
+                              by='Older Inspector'),
+        shifts=[shift])
 
 
 class Deaf:
@@ -89,6 +120,22 @@ def hushed(fn, *args, **kw):
         (page._draw_right, page._draw_find, page._draw_bar) = was
 
 
+@pytest.fixture
+def the_page(monkeypatch):
+    """The whole page drawn, with the state it built."""
+    held = {}
+    fresh = page._fresh
+
+    def caught():
+        held['state'] = fresh()
+        return held['state']
+
+    monkeypatch.setattr(page, '_fresh', caught)
+    made = drawn_page(monkeypatch, page, page.create_gap_page, ROSTER)
+    made.state = held['state']
+    return made
+
+
 # -- what is shown and what it is about must be the same site -------------
 
 def test_choosing_other_sites_throws_away_what_was_found():
@@ -112,23 +159,125 @@ def test_choosing_no_site_at_all_throws_it_away_too():
     assert state['sites'] == [] and state['gaps'] == []
 
 
-def test_the_house_picker_is_what_chooses_them():
+def test_the_house_picker_is_what_chooses_them(the_page):
     """
     The same picker as the NDT loader and the bolts page, so a site is
     chosen the same way in every tool. It also means the id is checked
     against the roster there rather than trusted here.
     """
-    source = inspect.getsource(page)
-    assert 'sitepicker.Picker(' in source
-    assert 'sitepicker.JS + WIRING' in source, 'and its script is on the page'
+    picker = the_page.state['picker']
+    assert isinstance(picker, sitepicker.Picker)
+    assert sitepicker.JS in the_page.body, 'and its script is on the page'
+    assert page.WIRING in the_page.body
+    offered = set(re.findall(r'data-sp-pick="([^"]+)"', the_page.markup()))
+    assert offered <= set(ROSTER), 'only what the roster holds is offered'
 
 
-def test_a_read_that_lands_after_the_sites_moved_is_dropped():
+# -- reading, against a Merit that answers --------------------------------------
+
+class Merit:
+    """Just enough of the client for the read: rows, then pairs of details."""
+
+    def __init__(self, rows=(), during_rows=None):
+        self.rows = list(rows)
+        self.during_rows = during_rows
+        self.asked_rows = []
+        self.details = []
+
+    def inspection_rows(self, sites):
+        self.asked_rows.append(list(sites))
+        if self.during_rows:
+            self.during_rows()
+        return self.rows
+
+    def get_inspection_detail(self, rid):
+        self.details.append((rid, threading.get_ident()))
+        return {'id': rid}
+
+    def spread(self, jobs):
+        return [job() for job in jobs]
+
+
+def run_a_read(monkeypatch, state, api):
+    """Start a read as the button does, and let it run to the end."""
+    monkeypatch.setattr(page, 'MeritAPIClient', lambda _auth: api)
+    monkeypatch.setattr(page.session, 'get_auth', lambda: None)
+    monkeypatch.setattr(page, '_this_client', lambda: None)
+    monkeypatch.setattr(page, '_draw_right', lambda st: None)
+    monkeypatch.setattr(page, '_draw_find', lambda st: None)
+
+    async def go():
+        before = asyncio.all_tasks()
+        page._read(state)
+        started = asyncio.all_tasks() - before
+        await asyncio.gather(*started)
+
+    asyncio.run(go())
+
+
+def some_pairs(count):
+    return compare.Pairing(
+        [({'id': f'r{at}'}, compare.Seen(f'n{at}', when=NOW),
+          compare.Seen(f'o{at}', when=THEN)) for at in range(count)], [])
+
+
+def test_a_read_that_lands_after_the_sites_moved_is_dropped(monkeypatch):
     """Its answer is about somewhere else."""
-    body = inspect.getsource(page._read)
-    assert "asked_for = list(state['sites'])" in body
-    assert "if state.get('sites') != asked_for:" in body
-    assert 'inspection_rows(asked_for)' in body
+    state = a_page(found=False, gaps=[])
+    api = Merit(during_rows=lambda: state.update(sites=[B_SITE]))
+    run_a_read(monkeypatch, state, api)
+    assert api.asked_rows == [[A_SITE]], 'asked about the sites at the click'
+    assert state['pairing'] is None and state['gaps'] == []
+    assert state['found'] is False
+    assert state['busy'] == ''
+
+
+def test_a_read_whose_sites_held_still_is_kept(monkeypatch):
+    state = a_page(found=False, gaps=[])
+    run_a_read(monkeypatch, state, Merit())
+    assert state['pairing'] is not None and state['found'] is True
+    assert state['busy'] == ''
+
+
+def test_stop_is_heard_between_batches(monkeypatch):
+    state = a_page(found=False, gaps=[])
+    batches = []
+    monkeypatch.setattr(page, 'AT_A_TIME', 1)
+    monkeypatch.setattr(compare, 'pair_up', lambda rows, only: some_pairs(3))
+
+    def details(api, group):
+        batches.append(group)
+        page._stop(state)
+        return [a_gap(group[0][0]['id'])]
+
+    monkeypatch.setattr(page, '_details', details)
+    run_a_read(monkeypatch, state, Merit())
+    assert len(batches) == 1, 'nothing more was asked of Merit'
+    assert state['stopped'] is True and state['found'] is True
+    assert [g.riser_id for g in state['gaps']] == ['r0']
+
+
+def test_start_over_stops_the_loop_though_it_empties_the_state(monkeypatch):
+    """
+    Start over empties the state dict, the flag in it included. A loop
+    reading its flag from there would find False, carry on asking Merit for
+    every pair on the site, and leave nothing on screen saying so.
+    """
+    state = a_page(found=False, gaps=[])
+    batches = []
+    monkeypatch.setattr(page, 'AT_A_TIME', 1)
+    monkeypatch.setattr(compare, 'pair_up', lambda rows, only: some_pairs(3))
+    monkeypatch.setattr(page, '_draw_bar', lambda st: None)
+
+    def details(api, group):
+        batches.append(group)
+        page._reset(state)
+        state['sites'] = [A_SITE]        # and chose the same site again
+        return [a_gap(group[0][0]['id'])]
+
+    monkeypatch.setattr(page, '_details', details)
+    run_a_read(monkeypatch, state, Merit())
+    assert len(batches) == 1
 
 
 # -- and the same rule ---------------------------------------------------------
@@ -173,16 +322,6 @@ def test_stop_reaches_a_run_that_has_already_started():
     stopper = state['stopper'] = {'stop': False}
     page._stop(state)
     assert stopper['stop'] is True
-
-
-def test_the_loop_reads_the_flag_it_was_handed_not_the_one_in_state():
-    """
-    Start over empties the state dict. A loop reading its flag from there
-    would find False, carry on, and leave nothing on screen saying so.
-    """
-    body = inspect.getsource(page._read)
-    assert "stopper = state['stopper'] = {'stop': False}" in body
-    assert "if stopper['stop']:" in body
 
 
 def test_a_second_read_cannot_start_on_top_of_the_first():
@@ -231,17 +370,26 @@ def test_nothing_ticked_writes_no_file():
     page.ui = type('U', (), {'download': staticmethod(
         lambda *a, **k: wrote.append(a))})
     try:
-        import asyncio
         asyncio.run(page._export(state))
     finally:
         page.ui = was
     assert wrote == []
 
 
-def test_the_export_is_handed_exactly_what_is_ticked():
-    body = inspect.getsource(page._export)
-    assert 'kept = _wanted(state)' in body
-    assert 'export.write(site, kept,' in body
+def test_the_export_is_handed_exactly_what_is_ticked(monkeypatch):
+    state = a_page(out={'r2'})
+    written, downloaded = [], []
+    monkeypatch.setattr(page.sites, 'options', lambda: dict(ROSTER))
+    monkeypatch.setattr(page.export, 'write', lambda site, kept, lone, **kw:
+                        written.append((site, kept, kw)) or b'workbook')
+    monkeypatch.setattr(page.ui, 'download',
+                        lambda blob, name: downloaded.append((blob, name)))
+    asyncio.run(page._export(state))
+    (site, kept, said), = written
+    assert [g.riser_id for g in kept] == ['r1']
+    assert site == ROSTER[A_SITE], 'filed under the site it was read for'
+    assert said['confirmed_only'] is True
+    assert downloaded and downloaded[0][0] == b'workbook'
 
 
 # -- what a page may not do ----------------------------------------------------
@@ -274,20 +422,149 @@ def test_a_row_carries_what_the_browser_search_matches_on():
 
 
 def test_the_browser_half_is_one_guarded_script():
+    """
+    Contract, not style: the page adds WIRING each time it is built, and
+    the handlers are on `document`, so bound twice one click would tick a
+    joint and untick it again.
+    """
     assert page.WIRING.count('<script') == 1
     assert 'if (window.igWired) { return; }' in page.WIRING
 
 
-def test_a_tick_does_not_also_open_the_row_it_is_inside():
+def everything_drawn(state):
+    """The right column in each of the shapes it takes, as markup."""
+    markup = []
+    for more in ({}, {'out': {'r1'}}, {'gaps': []}):
+        st = dict(state, **more)
+        made = drawn(lambda st=st: (page._figures(st), page._rows(st)))
+        markup.append(made.markup())
+    for more in ({'busy': 'reading'}, {'found': True}, {'sites': []},
+                 {'trouble': 'The read failed'}):
+        st = dict(state, **more)
+        st['find_el'] = None
+        made = drawn(lambda st=st: st.update(
+            find_el=ui.element('div')) or page._draw_find(st))
+        markup.append(made.markup())
+    return ''.join(markup)
+
+
+def test_every_hook_the_browser_half_listens_for_is_drawn_and_answered(
+        the_page):
+    """
+    The page is one delegated handler: the markup marks what a click is
+    for with a data attribute, the script turns it into an event, and
+    `_wire` answers the event. Renamed in one of the three, a button does
+    nothing and nothing says so.
+    """
+    drawn_hooks = data_attributes(everything_drawn(a_page()), 'ig')
+    heard = listened_for(page.WIRING, 'ig')
+    assert drawn_hooks == heard, (drawn_hooks ^ heard)
+    sent = emitted(page.WIRING, 'ig')
+    answered = {name for name in the_page.listened if name.startswith('ig_')}
+    assert sent == answered, sent ^ answered
+
+
+# -- the browser half, run -------------------------------------------------------
+
+HARNESS = r"""
+var handlers = {}, sent = [];
+function emitEvent(name, arg) { sent.push([name, arg]); }
+var window = {};
+var document = {
+  addEventListener: function (kind, fn) { handlers[kind] = fn; },
+  querySelectorAll: function () { return []; },
+  querySelector: function () { return null; }
+};
+function camel(name) {
+  return name.replace(/^data-/, '').replace(/-([a-z])/g,
+    function (_m, c) { return c.toUpperCase(); });
+}
+function el(tag, attrs, parent) {
+  var made = {tag: tag, attrs: attrs, parent: parent, dataset: {},
+              disabled: !!attrs.disabled, title: '', on: {},
+              classList: {
+                toggle: function (c, force) {
+                  var on = force === undefined ? !made.on[c] : force;
+                  made.on[c] = on; return on; },
+                contains: function (c) { return !!made.on[c]; }}};
+  Object.keys(attrs).forEach(function (k) {
+    if (k.indexOf('data-') === 0) { made.dataset[camel(k)] = attrs[k]; } });
+  made.querySelector = function () { return null; };
+  made.closest = function (sel) {
+    for (var at = made; at; at = at.parent) {
+      if (sel === 'button' ? at.tag === 'button'
+          : at.attrs[sel.slice(1, -1)] !== undefined) { return at; }
+    }
+    return null;
+  };
+  return made;
+}
+function press(target) {
+  sent = [];
+  var stopped = false;
+  handlers.click({target: target,
+                  stopPropagation: function () { stopped = true; }});
+  return {sent: sent, stopped: stopped};
+}
+/* WIRING */
+var row = el('div', {'data-ig-row': ''}, null);
+var top = el('div', {'data-ig-open': ''}, row);
+var tick = el('button', {'data-ig-tick': 'r1'}, top);
+var date = el('button', {'data-ig-form': 'r1|then'}, top);
+var said = el('div', {}, top);
+var off = el('button', {'data-ig-export': '', disabled: true}, null);
+var out = {};
+out.tick = press(tick); out.tick.open = row.on.open || false;
+out.tick.out = row.on.out || false;
+out.date = press(date); out.date.open = row.on.open || false;
+out.row = press(said); out.row.open = row.on.open || false;
+out.off = press(off);
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.fixture(scope='module')
+def clicks(tmp_path_factory):
+    if NODE is None:
+        pytest.skip('node is not installed here')
+    where = tmp_path_factory.mktemp('wiring') / 'wiring.js'
+    script = re.sub(r'</?script[^>]*>', '', page.WIRING)
+    where.write_text(HARNESS.replace('/* WIRING */', script),
+                     encoding='utf-8')
+    done = subprocess.run([NODE, str(where)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_a_tick_does_not_also_open_the_row_it_is_inside(clicks):
     """
     The tick sits inside the row, and the row opens on click. Without the
     handler answering the tick first and stopping, leaving a joint out also
     unfolded it.
     """
-    at_tick = page.WIRING.index("data-ig-tick]")
-    at_open = page.WIRING.index("data-ig-open]")
-    assert at_tick < at_open
-    assert 'e.stopPropagation();' in page.WIRING
+    assert clicks['tick']['sent'] == [['ig_tick', 'r1']]
+    assert clicks['tick']['out'] is True, 'the row is struck through'
+    assert clicks['tick']['open'] is False
+    assert clicks['tick']['stopped'] is True
+
+
+def test_opening_the_form_does_not_also_unfold_the_row(clicks):
+    """
+    The dates sit inside the row, and the row opens on click. Answered
+    before the row and stopped, or one click would do both.
+    """
+    assert clicks['date']['sent'] == [['ig_form', 'r1|then']]
+    assert clicks['date']['open'] is False
+    assert clicks['date']['stopped'] is True
+
+
+def test_the_row_itself_opens_in_the_browser_alone(clicks):
+    assert clicks['row']['sent'] == []
+    assert clicks['row']['open'] is True
+
+
+def test_a_disabled_button_does_nothing(clicks):
+    assert clicks['off']['sent'] == []
 
 
 # -- both inspectors' words, each against its own date ------------------------
@@ -333,9 +610,10 @@ def test_a_note_block_closes_its_own_markup():
 
 
 def test_the_detail_labels_the_notes_with_the_two_inspection_dates():
-    body = inspect.getsource(page._detail)
-    assert 'gap.previous.short_day' in body
-    assert 'gap.latest.short_day' in body
+    gap = a_gap('r1', notes='crack, 40mm', notes_before='slight crack')
+    whens = re.findall(r'class="nt-when[^"]*">([^<]*)<', page._detail(gap))
+    assert whens == [gap.latest.short_day, gap.previous.short_day]
+    assert whens == ['08 Jan 26', '12 Mar 24']
 
 
 # -- the way into the inspection form ------------------------------------------
@@ -354,17 +632,6 @@ def test_a_joints_dates_are_the_way_into_the_form():
     assert markup.count('<div') == markup.count('</div>')
 
 
-def test_opening_the_form_does_not_also_unfold_the_row():
-    """
-    The dates sit inside the row, and the row opens on click. Answered
-    before the row and stopped, or one click would do both.
-    """
-    at_form = page.WIRING.index('data-ig-form]')
-    at_open = page.WIRING.index('data-ig-open]')
-    assert at_form < at_open
-    assert page.WIRING.count('e.stopPropagation();') >= 3
-
-
 def test_a_joint_nobody_is_showing_opens_nothing():
     """The id arrives from the browser, so it is looked up rather than used."""
     state = a_page()
@@ -378,43 +645,88 @@ def test_a_second_open_cannot_start_while_the_first_is_reading():
     assert state['form_busy'] is True, 'and the first read is left alone'
 
 
-def test_the_form_is_opened_inside_the_click_rather_than_beside_it():
+def opening(monkeypatch, state, *said):
+    """Open the form as the dates do, against a Merit that answers."""
+    api = Merit()
+    drew = []
+    monkeypatch.setattr(page, 'MeritAPIClient', lambda _auth: api)
+    monkeypatch.setattr(page.session, 'get_auth', lambda: None)
+    monkeypatch.setattr(page.inspection_form, 'photo_api', lambda: None)
+    monkeypatch.setattr(page, '_draw_form', lambda st, gap, which, read, ph:
+                        drew.append((which, read, threading.get_ident(),
+                                     st.get('form_busy'))))
+
+    async def go():
+        loop = threading.get_ident()
+        for one in said:
+            await page._open_form(state, one)
+        return loop
+
+    loop = asyncio.run(go())
+    return SimpleNamespace(api=api, drew=drew, loop=loop)
+
+
+def test_the_form_is_opened_inside_the_click_rather_than_beside_it(
+        monkeypatch):
     """
     A dialog built from a task NiceGUI did not await has no slot to be
     built in: "the slot stack for this task is empty", raised out of
     ui.dialog(), with the window never appearing. An event handler's own
-    coroutine keeps the client's context across its awaits.
+    coroutine keeps the client's context across its awaits -- so Merit is
+    asked on a worker, and the window is drawn back on the loop before the
+    handler returns.
     """
     assert inspect.iscoroutinefunction(page._open_form)
-    body = inspect.getsource(page._open_form)
-    assert 'asyncio.create_task' not in body
-    assert 'await asyncio.to_thread' in body
+    state = a_page()
+    seen = opening(monkeypatch, state, 'r1')
+    (which, _read, drawn_on, busy), = seen.drew
+    assert drawn_on == seen.loop, 'drawn on the loop, inside the handler'
+    assert {thread for _rid, thread in seen.api.details} != {seen.loop}, \
+        'Merit is asked on a worker thread'
+    assert busy is False, 'and the next one may open'
 
 
-def test_the_inspections_are_read_again_rather_than_kept():
+def test_the_inspections_are_read_again_rather_than_kept(monkeypatch):
     """
     Keeping a hundred joints' worth of inspections -- every reading and
     every attachment on both visits -- to save two requests on the few
     somebody opens is the wrong side of that trade.
     """
-    body = inspect.getsource(page._open_form)
-    assert 'api.get_inspection_detail(one) for one in wanted' in body
-    assert 'asyncio.to_thread' in body
+    state = a_page()
+    seen = opening(monkeypatch, state, 'r1', 'r1')
+    assert [rid for rid, _t in seen.api.details] == ['i2', 'i1', 'i2', 'i1']
+    assert 'i2' not in str(state.keys())
 
 
-def test_either_inspection_can_be_opened_on_its_own():
+def test_either_inspection_can_be_opened_on_its_own(monkeypatch):
     """
     A date opens that inspection; the pair between them opens both. One
     control for all three was a guess at which was wanted.
     """
-    body = inspect.getsource(page._open_form)
-    assert "rid, _, which = str(said or '').partition('|')" in body
-    assert "[gap.latest.id] if which == 'now'" in body
-    assert "[gap.previous.id] if which == 'then'" in body
+    state = a_page()
+    seen = opening(monkeypatch, state, 'r1|now', 'r1|then', 'r1')
+    assert [rid for rid, _t in seen.api.details] == ['i2', 'i1', 'i2', 'i1']
+    assert [(which, [one['id'] for one in read])
+            for which, read, _t, _b in seen.drew] == [
+        ('now', ['i2']), ('then', ['i1']), ('', ['i2', 'i1'])]
     markup = page._row(a_gap('r1'), False)
     assert 'data-ig-form="r1|then"' in markup
     assert 'data-ig-form="r1|now"' in markup
     assert 'data-ig-form="r1"' in markup
+
+
+def an_inspection():
+    return json.loads((FIXTURES / 'get_inspection_full.json').read_text())
+
+
+def a_form(which, read=None, state=None, monkeypatch=None):
+    state = state if state is not None else a_page()
+    gap = a_gap('r1')
+    read = read if read is not None else (
+        [an_inspection()] if which else [an_inspection(), an_inspection()])
+    made = drawn(lambda: page._draw_form(state, gap, which, read, None))
+    made.state = state
+    return made
 
 
 def test_gap_opens_the_same_window_the_analytics_rail_does():
@@ -422,11 +734,18 @@ def test_gap_opens_the_same_window_the_analytics_rail_does():
     Two windows for one record is two answers to what an inspection looks
     like. This page had a smaller frame of its own for a commit.
     """
-    body = inspect.getsource(page._draw_form)
-    assert 'record_window.show(' in body
-    assert 'record_window.page_root()' in body
-    assert 'ui.dialog()' not in body, 'the frame builds the dialog'
-    assert 'rec-bar' not in body, 'and the bar'
+    made = a_form('')
+    assert len(made.of_type(ui.dialog)) == 1, 'the frame builds the dialog'
+    assert len(made.with_class('rec-bar')) == 1, 'and the bar'
+    assert len(made.with_class('rec-pair')) == 1, 'both, side by side'
+    assert made.state['form_dialog'] is made.of_type(ui.dialog)[0]
+    one = a_form('now')
+    assert one.with_class('rec-tabs') and not one.with_class('rec-pair')
+
+
+def test_merit_not_answering_opens_no_window():
+    made = a_form('now', read=[None])
+    assert not made.of_type(ui.dialog)
 
 
 def test_a_single_inspection_still_gets_its_facts_in_the_head():
@@ -434,8 +753,14 @@ def test_a_single_inspection_still_gets_its_facts_in_the_head():
     They belong to a column only when there are two columns. With one
     record under it the head is the place for them.
     """
-    body = inspect.getsource(page._draw_form)
-    assert 'facts_rows=() if both else (' in body
+    one = a_form('now')
+    assert one.words(one.one('rec-facts')) == [
+        'Inspector', 'Newer Inspector', 'Approved by', 'Newer Approver',
+        'Dated', '08 Jan 2026', 'Rig', 'A rig']
+    then = a_form('then')
+    assert then.words(then.one('rec-facts'))[:2] == [
+        'Inspector', 'Older Inspector'], 'the one that was opened'
+    assert not a_form('').with_class('rec-facts')
 
 
 def test_a_second_window_replaces_the_first_rather_than_stacking():
@@ -443,45 +768,55 @@ def test_a_second_window_replaces_the_first_rather_than_stacking():
     Two windows left the one underneath showing a joint somebody had
     stopped looking at.
     """
-    body = inspect.getsource(page._draw_form)
-    assert "state.pop('form_dialog', None)" in body
-    assert 'previous.delete()' in body
+    gone = []
+    state = a_page(form_dialog=SimpleNamespace(delete=lambda: gone.append(1)))
+    made = a_form('now', state=state)
+    assert gone == [1]
+    assert state['form_dialog'] is made.of_type(ui.dialog)[0]
 
 
 def test_the_newer_inspection_is_handed_over_as_the_newer_one():
-    body = inspect.getsource(page._draw_form)
-    assert 'facts=_facts(gap.latest)' in body
-    assert 'older_facts=_facts(gap.previous) if both else None' in body
-
-
-def test_the_page_carries_everything_the_form_needs():
-    """
-    Adding its parts by hand is how this page came to have the stylesheet
-    and not the zoom engine, so a photograph opened onto a viewer with
-    nothing behind it and never loaded.
-    """
-    source = inspect.getsource(page)
-    assert 'inspection_form.head_html()' in source
-    assert 'inspection_form.body_html()' in source
+    made = a_form('')
+    then, = made.with_prop('data-rec-pane', 'then')
+    now, = made.with_prop('data-rec-pane', 'now')
+    assert '12 Mar 2024' in made.words(then)
+    assert 'Older Inspector' in made.text(then)
+    assert '08 Jan 2026' in made.words(now) and 'the newer' in made.words(now)
+    assert 'Newer Inspector' in made.text(now)
 
 
 def test_the_form_looks_the_same_wherever_it_was_opened_from():
     """
     A form opened from this page and one opened from the analytics rail
-    should not differ. Both go through record_window.show, and this page
-    hands it the same four facts and the same foot control.
+    should not differ: the same frame, and the same control at the far
+    left of the foot.
     """
-    body = inspect.getsource(page._draw_form)
-    assert "('Inspector'" in body and "('Approved by'" in body
-    assert "('Dated'" in body and "('Rig'" in body
-    assert 'foot=lambda dialog: _form_foot(' in body
+    for which, said in (('now', 'Compare with previous'),
+                        ('', 'Show just this one')):
+        made = a_form(which)
+        foot = made.one('rec-foot').default_slot.children
+        assert said in foot[0].content
+        assert 'rec-btn rec-btn-sm' in foot[0].content
+        assert 'rec-btn-out' in foot[-1].classes
 
 
-def test_a_single_inspection_can_be_paired_and_a_pair_put_back_to_one():
-    foot = inspect.getsource(page._form_foot)
-    assert 'Show just this one' in foot
-    assert 'Compare with previous' in foot
-    assert foot.index('if both:') < foot.index('Compare with previous')
+def test_a_single_inspection_can_be_paired_and_a_pair_put_back_to_one(
+        monkeypatch):
+    asked = []
+    monkeypatch.setattr(page, '_open_form',
+                        lambda state, said: asked.append(said))
+    state = a_page()
+    gap = a_gap('r1')
+    for both, said, wants in ((True, 'Show just this one', 'r1|now'),
+                              (False, 'Compare with previous', 'r1')):
+        made = drawn(lambda both=both: page._form_foot(state, gap, '', both))
+        button, = made.of_type(ui.html)
+        assert said in button.content
+        click(button)
+        assert asked[-1] == wants
+    alone = a_gap('r1', previous_id='')
+    assert not drawn(lambda: page._form_foot(state, alone, 'now', False)
+                     ).of_type(ui.html), 'nothing before it to compare with'
 
 
 def test_the_confirmer_is_carried_as_well_as_the_inspector():
@@ -517,18 +852,17 @@ def test_every_figure_on_the_panel_says_what_it_counts():
     assert 'Access Not Permitted' in page.FIGURE_WHY['blocked']
     assert 'Higher is worse' in page.FIGURE_WHY['worsened']
     assert 'nothing to compare' in page.FIGURE_WHY['lone']
-    body = inspect.getsource(page._figures)
-    assert 'title="{html.escape(why)}"' in body
-    assert body.count('FIGURE_WHY[') == 4
-
-
-def test_the_figures_look_like_something_worth_hovering():
-    from features.gap import look
-    assert '.ig-stat { background: var(--surface); padding: 12px 16px;' \
-        ' cursor: help; }' in look.CSS
+    made = drawn(lambda: page._figures(a_page()))
+    titles = re.findall(r'class="ig-stat" title="([^"]*)"', made.markup())
+    assert titles == [html.escape(page.FIGURE_WHY[key]) for key in
+                      ('risers', 'worsened', 'blocked', 'lone')]
 
 
 # -- the actions are in the head, and the foot is empty ------------------------
+
+def rows_of(state):
+    return drawn(lambda: page._rows(state))
+
 
 def test_what_can_be_done_to_the_list_is_in_the_head_of_it():
     """
@@ -536,61 +870,70 @@ def test_what_can_be_done_to_the_list_is_in_the_head_of_it():
     ticked, which the ticks already say, and the export button sat at the
     bottom of a list somebody had scrolled to the end of to reach it.
     """
-    body = inspect.getsource(page._rows)
-    assert "state['bar'] = ui.element('div').classes('ig-head-acts')" in body
-    assert body.index("ndt-panel-head") < body.index("state['bar']")
-    assert 'ig-bar' not in body
-
-
-def test_the_foot_of_the_table_is_gone_entirely():
-    source = inspect.getsource(page)
-    for gone in ('ig-bar', 'ig-big', 'ig-bar-words', 'ig-bar-acts'):
-        assert gone not in source, gone
-    from features.gap import look
-    assert 'ig-bar' not in look.CSS
-
-
-def test_the_search_box_is_not_redrawn_when_a_joint_is_ticked():
-    """Rebuilt under the pointer it loses the caret somebody is typing in."""
-    rows = inspect.getsource(page._rows)
-    bar = inspect.getsource(page._draw_bar)
-    assert 'data-ig-look' in rows
-    assert 'data-ig-look' not in bar
-
-
-def test_the_head_carries_the_export_and_the_way_back():
-    bar = inspect.getsource(page._draw_bar)
-    assert 'data-ig-export' in bar
-    assert 'data-ig-putback' in bar
-    assert 'ig-act go' in bar, 'the export is the one being offered'
-    assert 'joint' in bar, 'and says how many it will write'
+    state = a_page()
+    made = rows_of(state)
+    head = made.one('ndt-panel-head')
+    assert state['bar'] in made.all(head)
+    assert 'data-ig-export' in made.markup(state['bar'])
 
 
 def test_there_is_nothing_at_all_under_the_rows():
     """
-    The colour key went with the action strip. The chips are the app's own
-    now and each carries its wording on hover, so a key was a second
-    answer to a question already answered in place.
+    The action strip and its colour key went: the chips are the app's own
+    now and each carries its wording on hover, so a key was a second answer
+    to a question already answered in place.
     """
-    body = inspect.getsource(page._rows)
-    assert 'ig-legend' not in body
-    assert body.rstrip().endswith('_draw_bar(state)')
-    from features.gap import look
-    assert 'ig-legend' not in look.CSS
-    assert 'ig-hint' not in look.CSS
+    made = rows_of(a_page())
+    panel = made.one('panel')
+    last = panel.default_slot.children[-1]
+    assert 'class="ig-scroll"' in last.content, 'the rows are the last thing'
+
+
+def test_the_search_box_is_not_redrawn_when_a_joint_is_ticked():
+    """Rebuilt under the pointer it loses the caret somebody is typing in."""
+    state = a_page()
+    made = rows_of(state)
+    look, = [one for one in made.of_type(ui.html)
+             if 'data-ig-look' in one.content]
+    with made.inside():
+        page._tick(state, 'r1')
+    assert not look.is_deleted
+    assert look in made.all(), 'the same box, still on the page'
+    assert 'Write the 1 ticked joint' in made.markup(state['bar']), \
+        'while the buttons beside it were redrawn'
+
+
+def test_the_head_carries_the_export_and_the_way_back():
+    state = a_page(out={'r1'})
+    made = rows_of(state)
+    bar = made.markup(state['bar'])
+    assert 'data-ig-putback' in bar
+    assert 'class="ig-act go" data-ig-export' in bar, \
+        'the export is the one being offered'
+    assert 'Write the 1 ticked joint to one sheet' in bar, \
+        'and says how many it will write'
+
+    state = a_page()
+    bar = rows_of(state).markup(state['bar'])
+    assert 'data-ig-putback' not in bar, 'nothing to put back'
+    assert 'Write the 2 ticked joints' in bar
+
+    state = a_page(out={'r1', 'r2'})
+    made = rows_of(state)
+    assert 'data-ig-export disabled' in made.markup(state['bar'])
 
 
 def test_how_to_open_a_thing_is_said_beside_the_panels_name():
-    """
-    Matched on one line of the source, not on the phrase: the note is
-    written across two string literals, so the sentence a reader sees is
-    not a substring of the code that writes it.
-    """
-    body = inspect.getsource(page._rows)
-    assert 'ndt-panel-note' in body
-    assert 'a date opens that ' in body
-    assert 'opens what moved' in body
-    assert body.index('ndt-panel-note') < body.index("state['bar']")
+    state = a_page()
+    made = rows_of(state)
+    head = made.one('ndt-panel-head')
+    note, = [one for one in made.of_type(ui.html, head)
+             if 'ndt-panel-note' in one.content]
+    words = re.sub(r'<[^>]+>', '', html.unescape(note.content))
+    assert 'a date opens that inspection' in words
+    assert 'the row opens what moved' in words
+    order = made.all(head)
+    assert order.index(note) < order.index(state['bar'])
 
 
 # -- how far through somebody is ------------------------------------------------
@@ -626,26 +969,48 @@ def test_the_steps_mark_themselves_off_as_somebody_gets_through_them():
     assert 'todo' not in state['read_step'].content
 
 
-def test_the_number_is_an_element_the_page_holds():
+def test_the_number_is_an_element_the_page_holds(the_page):
     """
     A head drawn once with a number written into it stays grey however far
     somebody gets -- which is the fault the NDT rail carries a note about.
     """
-    site = inspect.getsource(page._site_panel)
-    read = inspect.getsource(page._read_panel)
-    assert "state['site_step'] = ui.html(step_html(1, False))" in site
-    assert "state['read_step'] = ui.html(step_html(2, False))" in read
-    assert site.index("state['site_step']") < site.index('ndt-panel-name')
+    state = the_page.state
+    for key, number, name in (('site_step', 1, 'Which site'),
+                              ('read_step', 2, 'Read and compare')):
+        step = state[key]
+        assert step.content == page.step_html(number, False)
+        head = step.parent_slot.parent
+        assert 'ndt-panel-head' in head.classes
+        children = head.default_slot.children
+        assert children[0] is step and name in children[1].content, \
+            'the number first, then the name'
+    with the_page.inside():
+        page._sites_changed(state, [A_SITE])
+    assert state['site_step'].content == page.step_html(1, True), \
+        'the same element, marked off'
+    assert state['site_step'] in the_page.all()
 
 
 def test_every_move_forward_marks_the_steps_off():
     """
     A site chosen, a read finished, a start over: all of them come through
-    the one place, so the steps are marked there rather than at each.
+    the one place, so the steps are marked there rather than at each --
+    even where there is no read panel to redraw.
     """
-    body = inspect.getsource(page._draw_find)
-    assert '_draw_steps(state)' in body
-    assert body.index('_draw_steps(state)') < body.index("state.get('find_el')")
+    state = a_page(found=True, find_el=None)
+    state['site_step'] = Quiet()
+    state['read_step'] = Quiet()
+    page._draw_find(state)
+    assert 'todo' not in state['site_step'].content
+    assert 'todo' not in state['read_step'].content
+    hushed_right = page._draw_right
+    page._draw_right = lambda st: None
+    try:
+        page._reset(state)
+    finally:
+        page._draw_right = hushed_right
+    assert 'todo' in state['site_step'].content
+    assert 'todo' in state['read_step'].content
 
 
 def test_the_two_steps_are_the_two_that_are_gated():
