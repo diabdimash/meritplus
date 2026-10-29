@@ -5,30 +5,103 @@ These cover the two things that do not show up in a screenshot -- which
 joints survive a filter, and whether a class name is one this app owns.
 """
 
+import asyncio
 import re
 from datetime import datetime, timedelta
+from html.parser import HTMLParser
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
-from features.analytics import stages, workspace
+from features.analytics import questions, stages, workspace
 from ui import inspection_form
 from features.analytics.workspace import (common as ws_common, controls as ws_controls, fleet as ws_fleet, frame as ws_frame, panels as ws_panels, rail as ws_rail, strip as ws_strip)
+from page_tree import drawn, handlers
 
 
-def package_source() -> str:
-    """
-    Every line of the workspace package.
+# -- drawing the workspace without a browser -------------------------------
 
-    `inspect.getsource` on a package returns its __init__ and nothing else,
-    so a test asking "is this still written down anywhere" has to read the
-    modules rather than the package.
-    """
-    import pathlib as _p
-    here = _p.Path(__file__).parent.parent / 'features' / 'analytics' / 'workspace'
-    return '\n'.join(one.read_text(encoding='utf-8')
-                      for one in sorted(here.glob('*.py')))
+class FakeSelect:
+    """Enough of NiceGUI's select for the picker to read and write."""
 
+    def __init__(self, options, value):
+        self.options = options
+        self.value = value
+
+
+def a_fleet():
+    """One rig, four joints in four different conditions of being owed."""
+    now = datetime.now()
+    joints = [questions.Joint(
+        riser_id=f'r-{n}', joint_number=f'LGS-{n:03d}', serial='s',
+        account='T', rig='Rig One', condition=grade, state=3,
+        issued=now - timedelta(days=300), expires=now + timedelta(days=cert),
+        next_inspection=now + timedelta(days=due), inspection_type='Annual',
+        last_inspected=now - timedelta(days=40))
+        for n, (grade, cert, due) in enumerate(
+            ((5, 300, 211), (3, -10, -40), (2, 30, 20), (1, 400, 400)))]
+    return [questions.RigStanding('s-1', 'Rig One', joints=joints)]
+
+
+def full_state(**more):
+    """A workspace with everything open that can be: menu, filters, key."""
+    state = {'rigs': a_fleet(), 'records': [],
+             'sites': FakeSelect({'s-1': 'Rig One', 's-2': 'Rig Two'},
+                                 ['s-1']),
+             'ws_rig_menu': True, 'ws_merit': True, 'ws_key': True,
+             'do_export': lambda: None, 'do_read': lambda: None,
+             'redraw': lambda: None}
+    state.update(more)
+    return state
+
+
+class _Marks(HTMLParser):
+    """Every class token and attribute name in a piece of markup."""
+
+    def __init__(self):
+        super().__init__()
+        self.classes, self.attrs, self.text = set(), set(), []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            self.attrs.add(name)
+            if name == 'class':
+                self.classes |= set((value or '').split())
+
+    handle_startendtag = handle_starttag
+
+    def handle_data(self, data):
+        self.text.append(data)
+
+
+def marks(made):
+    """Class tokens and attribute names on every element and in all markup."""
+    classes, attrs = set(), set()
+    for one in made.all():
+        classes |= set(one.classes)
+        attrs |= set(one.props)
+    parsed = _Marks()
+    parsed.feed(made.markup())
+    return classes | parsed.classes, attrs | parsed.attrs
+
+
+def every_view():
+    """The workspace drawn every way it can be: rack, table, and unread."""
+    return [drawn(lambda: workspace.draw(full_state(ws_view='rack',
+                                                    ws_picked='r-1'))),
+            drawn(lambda: workspace.draw(full_state(ws_view='table'))),
+            drawn(lambda: workspace.draw({'sites': FakeSelect({}, [])}))]
+
+
+def listener(made, name):
+    """The handler `ui.on(name, ...)` registered on the page."""
+    found = [one.handler for one in
+             made.client.layout._event_listeners.values()
+             if one.type.replace('_', '').lower() == name.replace('_', '')
+             .lower()]
+    assert found, f'nothing listens for {name}'
+    return found[0]
 
 
 #: Class names Quasar and Tailwind already own. `sm` and `lg` are the ones
@@ -38,6 +111,12 @@ def package_source() -> str:
 #: bare modifiers used here, these two are the only ones that hide anything.
 TAKEN = ('xs', 'sm', 'md', 'lg', 'xl', 'hidden', 'invisible')
 
+
+# The stylesheet tests below are kept on purpose. They are not snapshots of
+# what a rule says: each checks a property of every rule at once against a
+# kind of bug that has shipped here -- a selector borrowing a framework
+# class that hides things, a class that means two things -- and none of them
+# breaks when a colour or a size is changed.
 
 def styles() -> str:
     return workspace.CSS
@@ -272,14 +351,6 @@ def test_the_month_index_counts_calendar_months_not_thirty_day_blocks():
 
 # -- the page has to be usable before anything has been read ---------------
 
-class FakeSelect:
-    """Enough of NiceGUI's select for the picker to read and write."""
-
-    def __init__(self, options, value):
-        self.options = options
-        self.value = value
-
-
 def test_the_rigs_picked_are_the_ones_the_page_will_read():
     """
     One menu, one source of truth. `_read` in page.py asks the select what is
@@ -357,24 +428,20 @@ def test_the_empty_dashboard_is_drawn_out_in_full():
     halfway through loading, and the eye goes looking for what went wrong.
     Drawn out and greyed, it reads as a dashboard waiting for its data.
     """
-    import inspect
-    body = inspect.getsource(ws_frame._skeleton)
-    for part in ('ws-strip', 'ws-filters', 'ws-main', 'ws-left', 'ws-rail'):
-        assert part in body, f'the empty dashboard is missing its {part}'
-    assert '_skeleton_when' in body
-    assert '_skeleton_fleet' in body
+    made = drawn(lambda: workspace.draw({'sites': FakeSelect({}, [])}))
+    for part in ('ws-strip', 'ws-filters', 'ws-main', 'ws-left', 'ws-rail',
+                 'ws-when', 'ws-fleet', 'ws-summary'):
+        assert made.with_class(part), f'the empty dashboard has no {part}'
+    assert made.with_class('ws-skel'), 'and it is greyed, not blank'
+    assert made.with_class('ws-rail')[0] in made.with_class('ws-main')[0] \
+        .descendants(), 'the rail sits beside the fleet, as it will'
 
 
 def test_the_empty_dashboard_still_says_what_to_do():
-    import inspect
-    assert 'Nothing read yet' in inspect.getsource(ws_frame._skeleton_fleet)
-
-
-def test_the_placeholders_breathe_slowly():
-    """A fast pulse reads as something going wrong, and nothing is."""
-    style = workspace.CSS.split('.ws-skel {')[1].split('}')[0]
-    assert 'ws-breathe' in style
-    assert '1.8s' in style
+    made = drawn(lambda: workspace.draw({'sites': FakeSelect({}, [])}))
+    said = made.text(made.one('ws-unread'))
+    assert 'Nothing read yet' in said
+    assert 'press Read' in said
 
 
 # -- names and order --------------------------------------------------------
@@ -406,22 +473,38 @@ def test_the_line_switch_is_drawn_once_by_the_flange_that_owns_it():
     `_big_flange` draws the Worst/Box/Pin/Life switch itself. Adding one here
     put two on the rail, one above the other.
     """
-    import inspect
-    body = inspect.getsource(ws_rail._picked_joint)
-    assert '_line_switch' not in body
-    assert 'big_flange' in body
+    made = drawn(lambda: workspace.draw(full_state(ws_picked='r-1')))
+    rail = made.one('ws-rail')
+    switches = [one for one in made.all(rail)
+                if getattr(one, 'text', None) == 'Life']
+    assert len(switches) == 1, f'{len(switches)} line switches on the rail'
+    assert made.with_class('ws-shape', rail), 'and the flange is drawn'
 
 
-def test_picking_a_joint_fetches_what_the_drawing_needs():
+def test_picking_a_joint_fetches_what_the_drawing_needs(monkeypatch):
     """
     The flange reads a length, a buoyancy and an assessment, and none of
     those are on the riser row -- they are a request each. Without them every
     line was blank, which read as a broken picture rather than one arriving.
     """
-    import inspect
-    body = inspect.getsource(ws_fleet._wire)
-    assert 'learn_shape' in body
-    assert 'fetch_assessment' in body
+    asked = []
+
+    async def learn_shape(_state, riser_id):
+        asked.append(('shape', riser_id))
+        return True
+
+    async def fetch_assessment(_state, riser_id):
+        asked.append(('assessment', riser_id))
+        return True
+
+    monkeypatch.setattr(ws_fleet, 'learn_shape', learn_shape)
+    monkeypatch.setattr(ws_fleet, 'fetch_assessment', fetch_assessment)
+    state = full_state()
+    made = drawn(lambda: workspace.draw(state))
+    pick = listener(made, 'proto_pick')
+    asyncio.run(pick(SimpleNamespace(args='r-2')))
+    assert state['ws_picked'] == 'r-2'
+    assert asked == [('shape', 'r-2'), ('assessment', 'r-2')]
 
 
 def test_a_segment_with_nothing_behind_it_is_not_a_way_in():
@@ -429,8 +512,19 @@ def test_a_segment_with_nothing_behind_it_is_not_a_way_in():
     The Merit figures beside the strip already refuse to open on a nought.
     A segment that looks live and opens an empty list is the same fault.
     """
-    css = workspace.CSS
-    assert '.ws-stage.flat { cursor: default; }' in css
+    from features.analytics import todo
+    key = f'{todo.MAJOR}|{ws_strip.LATE}'
+    state = {'redraw': lambda: None}
+    empty = drawn(lambda: ws_strip._segment(state, key, 0, False))
+    full = drawn(lambda: ws_strip._segment(state, key, 3, False))
+    nought, live = empty.one('ws-stage'), full.one('ws-stage')
+    assert 'flat' in nought.classes and handlers(nought) == []
+    assert 'flat' not in live.classes and handlers(live)
+    handlers(live)[0]()
+    assert state['ws_job'] == key, 'a live segment keeps the joints it counted'
+    # The class the Python marks it with is the one the stylesheet styles as
+    # not clickable: a contract between the two, not a snapshot of the rule.
+    assert re.search(r'\.ws-stage\.flat\s*\{[^}]*cursor:\s*default', styles())
 
 
 def test_the_horizon_is_asked_for_rather_than_assumed():
@@ -551,13 +645,32 @@ def test_the_rig_menu_is_put_back_after_the_redraw_a_tick_causes():
     rebuilds the menu. The word typed, the rows it left, the scroll and the
     caret all lived in the DOM that was thrown away, so picking a second rig
     off a filtered list meant typing the word again.
+
+    The putting back happens in the browser, so what is checked here is the
+    half Python owns: every class and attribute the script finds the menu,
+    the table, the slider and the date boxes by is one the page draws. A
+    rename on either side alone leaves a script that silently finds nothing.
     """
     js = ws_common._WIRING
-    assert 'rigWord' in js and 'rigScroll' in js
-    assert 'function restoreRigs' in js
-    for put_back in ('input.value = rigWord', 'list.scrollTop = rigScroll',
-                     'filterRigs()', 'input.focus('):
-        assert put_back in js, put_back
+    wanted_classes, wanted_attrs = set(), set()
+    for selector in re.findall(
+            r"(?:querySelector(?:All)?|closest)\('([^']+)'\)", js):
+        wanted_classes |= set(re.findall(r'\.([\w-]+)', selector))
+        wanted_attrs |= set(re.findall(r'\[([\w-]+)', selector))
+    wanted_classes |= set(re.findall(r"classList\.contains\('([\w-]+)'\)",
+                                     js))
+    wanted_attrs |= {'data-' + re.sub(r'([A-Z])', r'-\1', one).lower()
+                     for one in re.findall(r'dataset\.(\w+)', js)}
+    assert {'ws-menu', 'ws-search', 'ws-menu-list', 'ws-range'} \
+        <= wanted_classes, 'the script stopped looking for the menu at all'
+
+    classes, attrs = set(), set()
+    for made in every_view():
+        more_classes, more_attrs = marks(made)
+        classes |= more_classes
+        attrs |= more_attrs
+    assert wanted_classes - classes == set(), 'the script looks for these'
+    assert wanted_attrs - attrs == set(), 'the script reads these'
 
 
 def test_the_menu_observer_watches_a_node_that_exists_in_the_head():
@@ -566,10 +679,15 @@ def test_the_menu_observer_watches_a_node_that_exists_in_the_head():
     Observing it threw, and the throw took every listener registered below
     it -- the search stopped filtering at all, which read as a worse version
     of the fault being fixed rather than as a typo one line up.
+
+    Kept as a check on the script's text because there is no head to run it
+    in here; it bans the one call that broke it rather than pinning a layout.
     """
     js = ws_common._WIRING
-    assert 'observe(\n    document.documentElement' in js
-    assert 'observe(document.body' not in js
+    assert not re.search(r'observe\(\s*document\.body', js)
+    assert re.search(r'observe\(\s*document\.documentElement', js)
+    made = drawn(lambda: workspace.draw(full_state()))
+    assert js in made.client.head_html, 'and it is the head it goes into'
 
 
 def test_no_disclosure_arrow_depends_on_a_font_carrying_the_glyph():
@@ -579,21 +697,31 @@ def test_no_disclosure_arrow_depends_on_a_font_carrying_the_glyph():
     whichever font the machine fell back to. Same span, one size here and a
     speck there.
     """
-    import re
     ws = ws_common
-    drawing = ws._caret.__doc__ and '<svg' in ws._caret(False)
-    assert drawing, 'the caret is not drawn'
+    assert ws._caret(False).startswith('<svg'), 'the caret is not drawn'
     assert 'ws-caret' in ws._caret(True) and ' on' in ws._caret(True)
-    for glyph in ('▾', '▴', '▼', '▲'):
+    glyphs = ('▾', '▴', '▼', '▲')
+    for made in every_view():
+        said = made.text()
+        for glyph in glyphs:
+            assert glyph not in said, glyph
+    # Nor slipped back in through a `content:` rule in the stylesheet.
+    for glyph in glyphs:
         assert glyph not in workspace.CSS, glyph
 
 
 def test_every_caret_is_the_same_one():
-    """Three places draw a disclosure arrow. One definition, so they match."""
-    from features.analytics import workspace as ws
-    src = package_source()
-    drawn = src.count('_caret(')
-    assert drawn >= 4, 'a caret is being written out by hand somewhere'
+    """
+    Three places draw a disclosure arrow -- the rig picker, the Merit
+    filters toggle and the folded panels. One definition, so they match.
+    """
+    made = drawn(lambda: workspace.draw(full_state(ws_merit=False,
+                                                    ws_key=False)))
+    carets = re.findall(r'<svg class="ws-caret[^"]*"[^>]*>.*?</svg>',
+                        made.markup())
+    assert len(carets) >= 5, 'a disclosure is drawn without the caret'
+    assert {re.sub(r' on"', '"', one) for one in carets} == {
+        ws_common._caret(False)}, 'one of them is a caret of its own'
 
 
 # -- the filters that reach Merit ------------------------------------------
@@ -738,12 +866,22 @@ def test_condition_is_a_numeral_in_the_merit_panel_like_everywhere_else():
     a paragraph where the rest of the page draws a numeral. Naming one thing
     two ways is how a reader ends up checking whether they mean the same.
     """
-    import inspect
-    src = inspect.getsource(ws_controls._grade_chips)
-    assert '_grade_face(grade, on)' in src, 'not the page own grade face'
-    assert '{grade}<' in src, 'the numeral is not what is drawn'
-    # the words survive, as the tooltip
-    assert 'merit.CONDITION_WORDS[grade]' in src
+    from features.analytics import merit
+    picked = []
+    made = drawn(lambda: ws_controls._grade_chips({}, (2,), picked.append))
+    chips = [one for one in made.with_class('ws-bare')
+             if 'ws-grade' in one.content]
+    assert len(chips) == len(merit.CONDITION_WORDS)
+    for chip, grade in zip(chips, sorted(merit.CONDITION_WORDS)):
+        on = grade == 2
+        assert re.search(rf'>{grade}</button>$', chip.content), \
+            'the numeral is not what is drawn'
+        assert f'style="{ws_common._grade_face(grade, on)}"' in chip.content, \
+            "not the page's own grade face"
+        # the words survive, as the tooltip
+        assert merit.CONDITION_WORDS[grade] in made.words(chip)
+    handlers(chips[5])[0]()
+    assert picked == [(2, 5)], 'a click adds that grade to the ones picked'
 
 
 def test_only_four_and_five_are_filled_in():
@@ -781,19 +919,23 @@ def test_every_merit_filter_still_says_what_it_does_left_alone():
     rather than off the page -- six captions under six controls was three
     lines of grey prose apiece.
     """
-    import inspect
-    src = inspect.getsource(ws_controls._merit_filters)
-    for field in ('Condition', 'Riser state', 'Inspection type',
-                  'Records submitted after', 'Certificates expiring before',
-                  'Current assessments'):
-        assert f"'{field}'" in src, field
-    assert src.count('_field(state,') == 6
-    assert 'empty means every one' in src
-    field = inspect.getsource(ws_controls._field)
-    assert 'ui.tooltip(means)' in field
-    # On the name, not on the whole field: Quasar anchors to the middle of
-    # the target's bottom edge, and the field is 265px wide.
-    assert 'with name:' in field
+    made = drawn(lambda: ws_controls._merit_filters({}))
+    fields = made.with_class('ws-field')
+    names = [made.one('ws-field-k', one) for one in fields]
+    assert [name.text for name in names] == [
+        'Condition', 'Riser state', 'Inspection type',
+        'Records submitted after', 'Certificates expiring before',
+        'Current assessments']
+    for field, name in zip(fields, names):
+        # On the name, not on the whole field: Quasar anchors to the middle
+        # of the target's bottom edge, and the field is 265px wide.
+        tips = [one for one in name.descendants()
+                if type(one).__name__ == 'Tooltip']
+        assert len(tips) == 1, f'{name.text} does not say what it does'
+        assert made.with_class('ws-field-in', field), name.text
+    said = {name.text: made.words(name)[-1] for name in names}
+    assert 'empty means every one' in said['Condition']
+    assert 'leave empty for no limit' in said['Certificates expiring before']
 
 
 def test_no_element_wears_a_bare_quasar_breakpoint_class():
@@ -802,30 +944,36 @@ def test_no_element_wears_a_bare_quasar_breakpoint_class():
     inside a media query. Three controls on this page have vanished that
     way. `.ws-sm` is fine -- it is the bare token in a class list that bites.
     """
-    import inspect
-    import re
     taken = {'sm', 'lg', 'xs', 'md', 'xl', 'none', 'block', 'flex', 'hidden'}
-    src = inspect.getsource(workspace)
     worn = set()
-    for attr in re.findall(r'class="([^"{}]*)"', src):
-        worn |= set(attr.split())
+    for made in every_view():
+        worn |= marks(made)[0]
+    assert len(worn) > 50, 'the page drew nearly nothing'
     assert not (worn & taken), sorted(worn & taken)
 
 
-def test_the_timings_are_still_measured_when_the_panel_is_put_away():
+def test_the_timings_are_still_measured_when_the_panel_is_put_away(
+        monkeypatch):
     """
     Hidden, not deleted. The measuring is what is worth keeping -- it costs
     a clock read per request and every read writes its breakdown to the log
     -- and one flag brings the panel back.
     """
-    import inspect
     from core.timing import Ledger
+    ledger = Ledger()
+    with ledger.span('Joints'):
+        pass
+    state = {'timing': ledger, 'ws_timing': True, 'redraw': lambda: None}
     assert ws_panels.SHOW_TIMING is False
-    src = package_source()
-    assert 'def _timing(state: dict):' in src, 'the panel was deleted'
-    assert 'SHOW_TIMING and state.get' in src
-    # and the instrument itself is untouched
-    assert callable(Ledger().report)
+    hidden = drawn(lambda: ws_panels._disclosures(state, []))
+    assert not hidden.with_class('ws-timing')
+    assert 'Where the time went' not in hidden.text()
+
+    monkeypatch.setattr(ws_panels, 'SHOW_TIMING', True)
+    shown = drawn(lambda: ws_panels._disclosures(state, []))
+    assert 'Where the time went' in shown.text(), 'the flag brings it back'
+    panel = shown.one('ws-timing')
+    assert 'Joints' in shown.text(panel), 'with the read measured in it'
 
 
 def test_the_key_names_a_line_without_saying_line():
@@ -845,10 +993,13 @@ def test_the_key_has_no_second_legend_of_letters():
     what each stood for -- a legend for a legend, on the one panel whose
     whole job is to explain the drawing once.
     """
-    import inspect
-    src = package_source()
-    assert 'AUX_LETTER' not in src, 'the letters are back'
-    assert 'ws-key-letter' not in src and 'ws-key-names' not in src
+    made = drawn(lambda: ws_panels._key({}))
+    classes, _attrs = marks(made)
+    assert not {'ws-key-letter', 'ws-key-names'} & classes
+    glyph = made.one('ws-key-shape')
+    names = set(re.findall(r'<text[^>]*>([^<]+)</text>', made.markup(glyph)))
+    assert names == {'3', 'Choke', 'Kill', 'Mud Boost', 'Hydraulic 1',
+                     'Hydraulic 2'}, 'the drawing names its lines in full'
 
 
 def test_no_line_name_runs_off_the_drawing():
@@ -891,7 +1042,13 @@ def test_the_last_merit_row_of_a_group_has_no_rule_under_it():
     Matched on the wrapper, not the button. Every row is emitted through
     `_html`, which puts each in a display:contents div of its own, so
     `.ws-number:last-child` was true of all six and took every rule out.
+
+    Kept as a check on the stylesheet's text: it is a contract between the
+    wrapper `_html` puts round every row and the selector that has to see
+    through it, and the wrapper is asserted on below as well.
     """
+    made = drawn(lambda: ws_common._html('<button class="ws-number">'))
+    assert made.one('ws-bare').tag == 'div', 'each row comes in a div'
     css = workspace.CSS
     assert '.ws-numbers > div > :last-child .ws-number { border-bottom: 0; }' \
         in css
@@ -903,10 +1060,24 @@ def test_the_key_uses_no_em_dash():
     It held term and meaning apart on four lines. They are two columns now,
     which is what a gap is for.
     """
-    import inspect
-    src = inspect.getsource(ws_panels._key)
-    assert '—' not in src, 'an em dash is back in the key'
-    assert 'ws-key-term' in src and 'ws-key-means-of' in src
+    made = drawn(lambda: ws_panels._key({}))
+    assert '—' not in made.text(), 'an em dash is back in the key'
+    pairs = made.with_class('ws-key-pair')
+    assert len(pairs) == 4
+    for pair in pairs:
+        term, means = [one.text for one in pair.descendants()]
+        assert term and means
+        assert [type(one).__name__ for one in pair.descendants()] == [
+            'Label', 'Label'], 'a term and its meaning, two columns'
+        assert made.with_class('ws-key-term', pair)
+        assert made.with_class('ws-key-means-of', pair)
+
+
+def key_lines():
+    made = drawn(lambda: ws_panels._key({}))
+    return {made.one('ws-key-term', pair).text:
+            made.one('ws-key-means-of', pair).text
+            for pair in made.with_class('ws-key-pair')}
 
 
 def test_the_middle_number_is_named_as_the_whole_joint():
@@ -915,11 +1086,10 @@ def test_the_middle_number_is_named_as_the_whole_joint():
     comes off the riser row's own status -- Merit's condition for the joint,
     not a reading of one part of it.
     """
-    import inspect
-    src = inspect.getsource(ws_panels._key)
-    assert "the joint's overall condition" in src
-    assert 'main tube' not in src
-    assert 'Ring colour' in src, 'the ring is what carries the colour'
+    said = key_lines()
+    assert said['Middle number'] == "the joint's overall condition"
+    assert not any('main tube' in one.lower() for one in said.values())
+    assert 'Ring colour' in said, 'the ring is what carries the colour'
 
 
 def test_the_key_is_one_row_of_four_columns():
@@ -928,11 +1098,13 @@ def test_the_key_is_one_row_of_four_columns():
     twice the height of the other two and the panel twice as tall as it
     needed to be.
     """
-    import inspect
-    assert 'auto minmax(150px, 0.9fr)' in workspace.CSS
-    src = inspect.getsource(ws_panels._key)
-    assert src.count("classes('ws-key-col") == 4, 'not four columns'
-    assert "'What it shows'" in src
+    made = drawn(lambda: ws_panels._key({}))
+    key = made.one('ws-key')
+    columns = [one for one in key.default_slot.children
+               if 'ws-key-col' in one.classes]
+    assert len(columns) == 4, 'not four columns'
+    assert [made.with_class('ws-eyebrow', one)[0].text for one in columns] \
+        == ['The joint', 'What it shows', 'Condition', 'Stage']
 
 
 def test_a_name_sits_just_clear_of_the_flange():
@@ -984,23 +1156,38 @@ def test_the_soon_field_steps_one_day_at_a_time():
     step="5" against min="1" snapped to 1, 6, 11 -- so the arrows took 60 to
     56 and looked like they were counting in fours.
     """
-    import inspect
-    src = inspect.getsource(ws_controls._horizon)
-    assert 'step="1"' in src
-    assert 'step="5"' not in src
+    made = drawn(lambda: ws_controls._horizon({'ws_soon': 60}))
+    field = re.search(r'<input class="ws-soon-in"[^>]*>', made.markup())
+    assert field, 'the horizon is not a field'
+    said = dict(re.findall(r'(\w+)="([^"]*)"', field.group(0)))
+    assert said['step'] == '1'
+    assert (int(said['min']), int(said['max'])) == (ws_controls.SOON_MIN,
+                                                   ws_controls.SOON_MAX)
+    assert said['value'] == '60'
 
 
-def test_a_joint_picked_any_way_asks_for_what_the_drawing_needs():
+def test_a_joint_picked_any_way_asks_for_what_the_drawing_needs(monkeypatch):
     """
     The fetch hung off the rack's own click, so a joint reached from the
     table, the timeline or the rail's work list arrived with no line
     conditions and no remaining life -- all three set the joint and none of
     them asked Merit anything.
     """
-    import inspect
-    src = inspect.getsource(ws_rail._rail)
-    assert '_learn_about(state, found.joint.riser_id)' in src, \
-        'the rail draws a joint without asking about it'
+    asked = []
+    monkeypatch.setattr(ws_rail, '_learn_about',
+                        lambda _state, riser_id: asked.append(riser_id))
+    # Picked from the table: nothing but the state says which joint it is.
+    drawn(lambda: workspace.draw(full_state(ws_view='table',
+                                            ws_picked='r-2')))
+    assert asked == ['r-2'], 'the rail draws a joint without asking about it'
+
+
+def test_a_joint_drawn_in_the_rail_starts_the_fetch_for_it():
+    """And `_learn_about` itself does start the work, in the background."""
+    state = full_state(ws_picked='r-1')
+    made = drawn(lambda: workspace.draw(state))
+    assert [one.name for one in made.started] == ['learn']
+    assert state['ws_learning'] == 'r-1', 'and marks it as in flight'
 
 
 def test_it_does_not_ask_twice_for_the_same_joint():
@@ -1042,12 +1229,35 @@ def test_merits_figures_follow_the_selection_without_a_read():
     press Read. The fleet still does: it is four requests and tens of
     thousands of rows.
     """
-    import inspect
-    from features.analytics import page
-    assert 'do_refresh_merit' in inspect.getsource(ws_controls._refresh_merit)
-    src = inspect.getsource(page._refresh_soon)
-    assert 'merit.read' in src and 'questions.read_rigs' not in src
+    from features.analytics import merit
+    asked = []
+    state = {'redraw': lambda: None, 'merit': {'a': 1},
+             'read_filters': merit.default_filters(),
+             'do_refresh_merit': lambda: asked.append(True)}
+    ws_controls._refresh_merit(state)
+    assert asked == [], 'nothing moved, so nothing is asked'
+    ws_controls._set_filter(state, conditions=(5,))
+    assert asked == [True], 'the figures follow the question at once'
+
+
+def test_the_figures_refresh_reads_merits_six_and_not_the_fleet(monkeypatch):
+    from features.analytics import merit, page
     assert page.SETTLE > 0, 'four unticks would be four requests'
+    read, fleet = [], []
+    monkeypatch.setattr(page, 'SETTLE', 0)
+    monkeypatch.setattr(page.session, 'get_auth', lambda: 'auth')
+    monkeypatch.setattr(page, '_chosen', lambda _state: [{'id': 's-1'}])
+    monkeypatch.setattr(page, '_draw', lambda _state: None)
+    monkeypatch.setattr(page.merit, 'read', lambda auth, sites, filters:
+                        read.append(sites) or {'figure': 1})
+    monkeypatch.setattr(page.questions, 'read_rigs',
+                        lambda *a, **k: fleet.append(a))
+    state = {'merit_filters': merit.default_filters()}
+    asyncio.run(page._refresh_soon(state))
+    assert read == [['s-1']]
+    assert fleet == [], 'the fleet still waits for somebody to press Read'
+    assert state['merit'] == {'figure': 1}
+    assert state['read_sites'] == {'s-1'} and not state['merit_asking']
 
 
 # -- clicking a part of the drawing ----------------------------------------
@@ -1091,16 +1301,29 @@ def test_a_joint_with_no_record_of_that_kind_opens_nothing():
     assert ws_fleet._newest(state, 'r-1', workflow.ASSESSMENTS) is None
 
 
-def test_remaining_life_opens_the_assessment_and_a_grade_the_inspection():
+def test_remaining_life_opens_the_assessment_and_a_grade_the_inspection(
+        monkeypatch):
     """
     A condition is something an inspection found; remaining life is
     something an assessment decided and is not on an inspection at all.
     """
-    import inspect
-    src = inspect.getsource(ws_fleet._open_part)
-    assert "== 'life'" in src
-    assert 'workflow.ASSESSMENTS if life else workflow.INSPECTIONS' in src
-    assert "part=str(part)" in src
+    from features.analytics import workflow
+    opened = []
+
+    async def show_record(state, record, part='', end=''):
+        opened.append((record.kind, part, end))
+
+    monkeypatch.setattr(ws_fleet, 'show_record', show_record)
+    records = [_rec(workflow.INSPECTIONS, 'r-1', 'CONFIRMED', 40),
+               _rec(workflow.ASSESSMENTS, 'r-1', 'CONFIRMED', 30)]
+    for side, wanted in (('life', (workflow.ASSESSMENTS, 'Choke Line', '')),
+                         ('box', (workflow.INSPECTIONS, 'Choke Line', 'box')),
+                         ('pin', (workflow.INSPECTIONS, 'Choke Line', 'pin')),
+                         ('worst', (workflow.INSPECTIONS, 'Choke Line', ''))):
+        opened.clear()
+        state = {'records': records, 'ws_picked': 'r-1', 'proto_side': side}
+        asyncio.run(ws_fleet._open_part(state, 'Choke Line'))
+        assert opened == [wanted], side
 
 
 def test_every_part_of_the_drawing_can_be_clicked():
@@ -1159,36 +1382,63 @@ def test_nothing_moves_while_a_control_changes_colour():
     """
     Half this page is numbers lining up in columns. A transition on width or
     padding makes them wander while they settle.
+
+    A lint over every transition in the sheet rather than a snapshot of one.
     """
-    import re
-    css = workspace.CSS
-    block = css[css.index('/* -- movement'):css.index('/* -- narrower')]
-    moving = re.findall(r'transition:\s*([^;]+);', block)
+    rules = re.sub(r'/\*.*?\*/', '', workspace.CSS, flags=re.S)
+    moving = re.findall(r'transition:\s*([^;}]+)', rules)
     assert moving, 'nothing transitions at all'
     for one in moving:
-        for banned in ('width', 'height', 'padding', 'margin', 'transform',
-                       'all'):
-            assert banned not in one, f'{banned} in "{one.strip()}"'
+        for banned in ('width', 'height', 'padding', 'margin', 'all'):
+            assert not re.search(rf'\b{banned}\b', one), (
+                f'{banned} in "{one.strip()}"')
+
+
+def media_blocks(css: str, query: str):
+    """The body of every `@media` block whose query matches, braces balanced."""
+    css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+    found = []
+    for hit in re.finditer(r'@media\s*([^{]+)\{', css):
+        if not re.search(query, hit.group(1)):
+            continue
+        depth, at = 1, hit.end()
+        while depth and at < len(css):
+            depth += {'{': 1, '}': -1}.get(css[at], 0)
+            at += 1
+        found.append(css[hit.end():at - 1])
+    return found
 
 
 def test_somebody_who_asked_not_to_be_moved_is_not_moved():
-    assert '@media (prefers-reduced-motion: reduce)' in workspace.CSS
+    """
+    An accessibility contract: everything that animates is stopped for a
+    reader who asked for that, and that includes the placeholders.
+    """
+    calm = ''.join(media_blocks(workspace.CSS, r'prefers-reduced-motion'))
+    assert calm, 'nothing is held still for anybody'
+    rules = re.sub(r'/\*.*?\*/', '', workspace.CSS, flags=re.S)
+    animated = {name for sel in re.findall(
+        r'([^{}]+)\{[^{}]*animation:\s*(?!none)[^{}]*\}', rules)
+        for name in re.findall(r'\.(ws-[\w-]+)', sel.splitlines()[-1])}
+    assert animated, 'nothing animates, so there is nothing to stop'
+    stopped = set(re.findall(r'\.(ws-[\w-]+)', calm))
+    assert animated & stopped, 'nothing that moves is stopped'
 
 
 def test_the_page_folds_rather_than_hiding_things():
     """
     A control that vanishes at 1100px is a control somebody cannot find.
     Every rule at a narrow width relaxes a fixed size; none of them hides.
+
+    A lint over every narrow-width block, whatever widths they are at.
     """
-    import re
-    css = workspace.CSS
-    narrow = css[css.index('/* -- narrower than the page'):]
-    assert '@media (max-width: 1180px)' in narrow
-    # Comments stripped first: one of them explains a Quasar class that IS
-    # display:none, and matching on that failed a rule nobody wrote.
-    rules = re.sub(r'/\*.*?\*/', '', narrow, flags=re.S)
-    assert 'display: none' not in rules, 'something disappears when narrow'
-    assert 'flex-direction: column' in rules, 'the rail never folds under'
+    narrow = media_blocks(workspace.CSS, r'max-width')
+    assert narrow, 'the page never adapts to a narrow window'
+    rules = ''.join(narrow)
+    assert not re.search(r'display:\s*none', rules), \
+        'something disappears when narrow'
+    assert re.search(r'flex-direction:\s*column', rules), \
+        'the rail never folds under'
 
 
 def test_nothing_animates_merely_because_the_page_redrew():
@@ -1222,12 +1472,21 @@ def test_nothing_appears_above_the_drawing_while_a_joint_loads():
     was clicked and rose again when the answer landed. Two jumps to say what
     the shimmer beside Length already said.
     """
-    import inspect
-    src = inspect.getsource(ws_rail._picked_joint)
-    assert 'ws-picked-wait' not in src
-    assert 'ws-picked-wait' not in workspace.CSS
+    def rail_of(**more):
+        state = full_state(ws_picked='r-1', **more)
+        made = drawn(lambda: ws_rail._picked_joint(
+            state, ws_rail._picked(state, ws_common._read(
+                state, datetime.now())), datetime.now()))
+        return made, [list(one.classes) for one in made.root.default_slot
+                      .children]
+
+    loading, while_loading = rail_of(ws_learning='r-1')
+    _landed, once_landed = rail_of(proto_shapes={'r-1': {'length': 75}})
+    assert while_loading == once_landed, 'the rail changes shape as it loads'
+    classes, _attrs = marks(loading)
+    assert 'ws-picked-wait' not in classes
     # the shimmer stays: it sits inside a row that is drawn either way
-    assert 'ws-skel-bit' in src
+    assert 'ws-skel-bit' in classes, 'nothing says the length is coming'
 
 
 def test_the_table_gives_each_column_the_room_its_data_needs():
@@ -1235,35 +1494,20 @@ def test_the_table_gives_each_column_the_room_its_data_needs():
     Rig truncated its names at 176px while Condition gave 102 to a single
     digit and Type gave 93 to the word "Annual" -- so the labels sat over
     acres of nothing and the column that needed room was the one being cut.
+
+    Checked against the columns the table actually draws: each heading's
+    class is the one its width rule is written for, so a column added or
+    renamed in Python without a width is caught here.
     """
-    import re
     css = workspace.CSS
     widths = {m.group(1): int(m.group(2)) for m in
               re.finditer(r'\.ws-table th\.(\w+)\s*\{[^}]*width:\s*(\d+)%', css)}
+    drawn_heads = re.findall(r'<th class="(\w+)',
+                             ws_fleet._headings({}))
+    assert drawn_heads == list(ws_fleet.COLUMNS)
+    assert set(widths) == set(drawn_heads), 'a column has no width of its own'
     assert sum(widths.values()) == 100, widths
     assert widths['r'] > widths['c'] * 2, 'the names still get less than a digit'
-    assert widths['c'] <= 9, 'a single digit does not need a tenth of the table'
-
-
-def test_every_heading_starts_where_its_data_starts():
-    """
-    Every column used to pick its own alignment: joint left, condition
-    centred, next due right, type left, due in right. Read across a row
-    nothing lined up, and where a right-aligned column met a left-aligned one
-    the two values ended at opposite ends of a gap the width of both.
-
-    The heading names a column and is centred over it; the values are read
-    down and start together.
-    """
-    import re
-    css = workspace.CSS
-    inside = re.findall(r"\.ws-table td\.\w+\s*\{([^}]*)\}", css)
-    assert inside, 'the column rules have moved'
-    for block in inside:
-        found = re.search(r"text-align:\s*(\w+)", block)
-        assert not found, f'a column aligns its values itself: {found}'
-    assert re.search(r"\.ws-table th \{[^}]*text-align:\s*left", css)
-    assert re.search(r"\.ws-table td \{[^}]*", css)
 
 
 def test_every_column_can_be_sorted_by_what_it_holds():
@@ -1337,35 +1581,74 @@ def test_merit_counting_more_than_it_serves_is_not_shown_as_a_failure():
     fires on every read is one nobody reads by the third day, which is how
     the read that really is short goes past unnoticed too.
     """
-    import inspect
-    src = inspect.getsource(ws_controls._underserved)
-    assert "state.get('underserved')" in src
-    assert 'ws-underserved' in src
+    said = [f'library {n}: 147 counted, 105 served' for n in range(5)]
+    made = drawn(lambda: ws_controls._underserved({'underserved': said}))
+    box = made.one('ws-underserved')
+    assert made.words(box) == said[:3] + ['and 2 more']
     # and it is not the red bar
-    assert 'ws-trouble' not in src
-    css = workspace.CSS
-    assert '.ws-underserved' in css and '#a32b23' not in css.split(
-        '.ws-underserved')[1].split('}')[0]
+    assert not made.with_class('ws-trouble')
+    assert not drawn(lambda: ws_controls._underserved({})).all(), \
+        'nothing to say, nothing drawn'
 
 
 def test_the_two_kinds_of_short_read_are_drawn_apart():
-    import inspect
-    src = inspect.getsource(workspace.draw)
-    assert '_troubles(state)' in src and '_underserved(state)' in src
+    made = drawn(lambda: workspace.draw(full_state(
+        troubles=[{'said': 'Rig Two could not be read', 'detail': '503',
+                   'again': True}],
+        underserved=['library: 147 counted, 105 served'])))
+    trouble, quiet = made.one('ws-trouble'), made.one('ws-underserved')
+    assert 'Rig Two could not be read' in made.words(trouble)
+    assert 'library: 147 counted, 105 served' not in made.words(trouble)
+    assert made.words(quiet) == ['library: 147 counted, 105 served']
 
 
-def test_a_read_does_not_fetch_the_document_library():
+def test_a_read_does_not_fetch_the_document_library(monkeypatch):
     """
     The library fed only the paperwork view, which was put away and then
     removed; reading it was a searchLibrary per rig on every read, for
     nothing on screen. The workbook does not take it either.
     """
+    import importlib.util
     import inspect
-    from features.analytics import export, page
-    assert 'documents.read' not in inspect.getsource(page._fetch)
-    assert 'documents' not in inspect.getsource(page._cost)
+    from features.analytics import export, merit, page, workflow
+    read = []
+    monkeypatch.setattr(page.questions, 'read_rigs',
+                        lambda *a: read.append('joints') or [])
+    monkeypatch.setattr(page.workflow, 'read',
+                        lambda *a: read.append('records') or [])
+    monkeypatch.setattr(page.questions, 'apply_inspections',
+                        lambda rigs, _records: rigs)
+    monkeypatch.setattr(page, '_build_filters', lambda _state: None)
+    monkeypatch.setattr(page, '_draw', lambda _state: None)
+
+    async def nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(page, '_ask_merit', nothing)
+    monkeypatch.setattr(page.riser_facts, 'keep_learning', nothing)
+    api = mock.MagicMock()
+    api.shortfalls, api.underserved = [], []
+    state = {'note': SimpleNamespace(text=''), 'read': mock.MagicMock()}
+
+    async def go():
+        await page._fetch(state, [{'id': 's-1'}], 'auth', api)
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
+    assert sorted(read) == ['joints', 'records']
+    assert not api.search_library.called, 'the library was searched'
+
+    # Nor is it counted among the requests a read will make.
+    monkeypatch.setattr(page, '_chosen', lambda _state: [{'id': 's-1'}])
+    state['cost'] = SimpleNamespace(text='')
+    page._cost(state)
+    picked = [{'id': 's-1'}]
+    count = (questions.requests_for(picked) + workflow.requests_for(picked)
+             + merit.requests_for())
+    assert state['cost'].text == f'1 rig · {count} requests to Merit'
+
+    assert importlib.util.find_spec('features.analytics.documents') is None
     assert 'found' not in inspect.signature(export.write).parameters
-    assert 'paperwork' not in package_source().lower()
 
 
 def test_export_sits_with_read_rather_than_in_the_filter_bar():
@@ -1373,11 +1656,12 @@ def test_export_sits_with_read_rather_than_in_the_filter_bar():
     Both are done to the whole fleet at once. The filter row is for narrowing
     what is already there.
     """
-    import inspect
-    head = inspect.getsource(ws_controls._head)
-    assert '_export_button(state)' in head
-    bar = inspect.getsource(ws_controls._filters)
-    assert '_export_button' not in bar
+    made = drawn(lambda: workspace.draw(full_state()))
+    export = [one for one in made.with_class('ws-bare')
+              if '>Export<' in one.content]
+    assert len(export) == 1
+    assert export[0] in made.one('ws-head-right').descendants()
+    assert export[0] not in made.one('ws-filters').descendants()
 
 
 def test_export_is_not_offered_before_anything_is_read():

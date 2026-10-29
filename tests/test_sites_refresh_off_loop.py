@@ -47,8 +47,31 @@ def test_the_fetch_runs_in_a_worker_and_the_loop_keeps_turning(monkeypatch):
     assert list(select.options) == ['s1']
 
 
-def test_the_disposition_button_awaits_the_refresh():
+def test_the_disposition_button_awaits_the_refresh(monkeypatch):
+    """
+    The click hands NiceGUI a coroutine to await rather than calling Merit
+    itself, and the button is held down for exactly as long as it runs.
+    """
+    from nicegui import ui
     from features.disposition import page
-    assert inspect.iscoroutinefunction(page._reload_sites)
-    assert 'await sites.refresh_into' in inspect.getsource(page._reload_sites)
-    assert 'sites.refresh_into(select' not in inspect.getsource(page._sites_row)
+    from page_tree import click, drawn
+
+    monkeypatch.setattr(page.sites, 'options', lambda: {'s1': 'Rig One'})
+    monkeypatch.setattr(page.session, 'get_auth', lambda: 'the auth')
+    seen = []
+
+    async def refresh_into(select, auth):
+        seen.append((select, auth, button.enabled))
+
+    monkeypatch.setattr(page.sites, 'refresh_into', refresh_into)
+    held = {}
+    made = drawn(lambda: held.update(page._sites_row()))
+    button = next(one for one in made.of_type(ui.button)
+                  if one.props.get('icon') == 'refresh')
+    handed_back = click(button)
+    assert seen == [], 'nothing is fetched by the click itself'
+    assert len(handed_back) == 1 and inspect.iscoroutine(handed_back[0])
+    asyncio.run(handed_back[0])
+    assert seen == [(held['sites'], 'the auth', False)], \
+        'awaited, with the button held down while it ran'
+    assert button.enabled, 'and let go after'

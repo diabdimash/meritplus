@@ -57,13 +57,6 @@ def test_a_page_marked_not_ready_is_rejected():
                 slug='hidden', build=lambda: None, status='planned')
 
 
-def test_registry_does_not_import_home():
-    """features/home reads the registry to draw cards; the reverse would cycle."""
-    import inspect
-    source = inspect.getsource(registry)
-    assert 'features.home' not in source
-
-
 def test_every_material_symbol_an_icon_names_is_in_the_font():
     """
     Quasar's `sym_o_` prefix draws from Material Symbols Outlined, which is

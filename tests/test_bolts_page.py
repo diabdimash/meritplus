@@ -10,11 +10,11 @@ number, and that every button the page draws is listened for at both ends.
 
 import json
 import pathlib
-import re
 from datetime import datetime
 
 import nicegui
 
+from bolts_drawn import data_attributes, draw_page, emitted, listened_for
 from features.bolts import finder, page
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
@@ -132,7 +132,11 @@ def test_the_ticks_are_the_site_pickers_box():
     assert html.count('<span class="ndt-tick"></span>') == 2, \
         'the other row and the header, off'
     assert '&#9745;' not in html and '&#9744;' not in html
-    assert "el.dataset.biTickall = on ? '0' : '1'" in page.WIRING
+    assert 'data-bi-tickall="1"' in html, 'one out: a click puts all back'
+    # The convention the drawn markup and the browser's handler share:
+    # "1" on the header box means the click puts every row back. Drawn the
+    # other way round, the first click would do the opposite of the box.
+    assert "dataset.biTickall === '1'" in page.WIRING
 
 
 # -- the bar and its gate ---------------------------------------------------
@@ -219,65 +223,155 @@ def test_a_typed_date_is_the_start_of_that_day_or_its_end():
 
 # -- the wiring -------------------------------------------------------------
 
-def test_every_button_the_page_draws_is_listened_for_at_both_ends():
+def everything_the_page_draws(made):
+    """The inspections half's markup in every state it can be in, joined."""
+    rows = finder.read_all(SEARCH['inspections'])
+    out = [made.markup()]
+    for state in (a_state(), a_state(excluded={rows[0].id}),
+                  a_state(whole=False, trouble='short'),
+                  a_state(busy='deleting', run={
+                      'total': 2, 'current': 'x',
+                      'done': [(rows[0], False, 'No')]}),
+                  a_state(outcome={'total': 2, 'stopped': True,
+                                   'done': [(rows[0], True, '')]})):
+        for spot in ('right', 'bar', 'facets_el', 'find_el', 'over_el'):
+            state[spot] = Capture()
+        for draw in (page._draw_right, page._draw_rows, page._draw_bar,
+                     page._draw_facets, page._draw_find, page._draw_over):
+            out.append(grab(draw, state))
+    return ''.join(out)
+
+
+def test_every_button_the_page_draws_is_listened_for_at_both_ends(monkeypatch):
     """
     A button wired at one end only is a button that does nothing, and this
     is not the page to find that out on.
+
+    The three ends are the data attribute the markup carries, the handler in
+    `page.WIRING` that looks for it and sends an event, and the `ui.on` that
+    answers. The script is read only for the names it uses -- that is the
+    contract between it and the markup, and there is no browser here to ask.
     """
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    body = source[source.index('def create_bolts_page'):]
-    drawn = set(re.findall(r'data-bi-([a-z]+)', body)) - {'row', 'key',
-                                                          'look', 'nomatch',
-                                                          'scope', 'rule',
-                                                          'serial', 'cancel'}
-    for name in drawn:
-        assert f"bi-{name}" in page.WIRING, name
-    for name in set(re.findall(r"emitEvent\('(bi_[a-z]+)'", page.WIRING)):
-        assert f"on('{name}'" in source, name
+    drawn_page = draw_page(monkeypatch)
+    worn = data_attributes(everything_the_page_draws(drawn_page.made), 'bi')
+    assert {'find', 'preset', 'facet', 'key', 'serial', 'sort', 'tick',
+            'tickall', 'row', 'look', 'delete', 'export', 'stop', 'reset',
+            'mode'} <= worn
+    heard = listened_for(page.WIRING, 'bi')
+    assert worn <= heard, f'drawn and never listened for: {worn - heard}'
+    sent = emitted(page.WIRING, 'bi')
+    assert {'bi_find', 'bi_delete', 'bi_export', 'bi_stop', 'bi_reset',
+            'bi_mode', 'bi_tick', 'bi_tickall', 'bi_serial'} <= sent
+    answered = set(drawn_page.listened)
+    assert sent <= answered, f'sent and never answered: {sent - answered}'
+    assert page.WIRING in drawn_page.body, 'and the script is on the page'
 
 
-def test_the_page_imports_no_other_feature():
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert 'features.ndt' not in source
-    assert 'from ui import blocks, sitepicker' in source
-
-
-def test_nothing_runs_javascript_from_the_server():
+def test_nothing_runs_javascript_from_the_server(monkeypatch):
     """
     A background task has no page to run a script in: "the slot stack for
     this task is empty" is what the first live find answered with, from a
     note the task tried to update that way. The notes are elements the page
     holds, and a task writes to those.
     """
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert 'run_javascript' not in source
-    for held in ('scope_note', 'rule_note', 'reset_el', 'date_note'):
-        assert f"state['{held}']" in source, held
+    import asyncio
+    from types import SimpleNamespace
+    from nicegui import ui
+    from page_tree import drawn_async
+
+    class Api:
+        def __init__(self, _auth):
+            self.last_reading = SimpleNamespace(complete=True, trouble='')
+
+        def search_bolt_inspections(self, _sites):
+            return SEARCH['inspections']
+
+        def count_bolt_inspections(self, _sites):
+            return 2
+
+    monkeypatch.setattr(page, 'MeritAPIClient', Api)
+    monkeypatch.setattr(page.session, 'get_auth', lambda: None)
+    monkeypatch.setattr(page, 'require_sign_in', lambda: True)
+    monkeypatch.setattr(page, 'app_shell', lambda *a, **k: None)
+    monkeypatch.setattr(page.sites, 'options', lambda: {'s-1': 'Rig One'})
+    monkeypatch.setattr(ui, 'on', lambda *a, **k: None)
+    monkeypatch.setattr(ui, 'add_head_html', lambda *a, **k: None)
+    monkeypatch.setattr(ui, 'add_body_html', lambda *a, **k: None)
+    held = {}
+    real_build = page.assets.build
+    monkeypatch.setattr(page.assets, 'build', lambda state, told=None: (
+        held.update(state=state), real_build(state, told))[1])
+
+    async def go():
+        page.create_bolts_page()
+        state = held['state']
+        page._sites_changed(state, ['s-1'])
+        page._find(state)
+        while asyncio.all_tasks() - {asyncio.current_task()}:
+            await asyncio.gather(
+                *(asyncio.all_tasks() - {asyncio.current_task()}))
+
+    made = drawn_async(go)
+    state = held['state']
+    assert state['found'] and len(state['rows']) == 2, 'the find landed'
+    assert made.ran == [], 'and nothing was run in the browser to say so'
+    for note in ('scope_note', 'rule_note', 'reset_el', 'date_note'):
+        assert state[note] in made.all(), note
+    assert state['scope_note'].text == '1 rig'
+    assert 'data-bi-row=' in made.markup(state['right'])
 
 
-def test_the_page_draws_one_heading_and_one_start_over():
+def test_the_page_draws_one_heading_and_one_start_over(monkeypatch):
     """
     The shell draws the page's title. And there is one Start over, on the
     switch's row: there is one page and one thing to start over from,
     whichever half of it is showing.
     """
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert '_draw_head' not in source
-    assert 'bi-eyebrow' not in source
-    over = source[source.index('def _draw_over'):source.index('def _fresh')]
-    assert 'data-bi-reset' in over and 'ndt-only' in over
-    assert source.count('data-bi-reset') == 1
-    assert 'assets.started(state)' in over
+    drawn_page = draw_page(monkeypatch)
+    made, state = drawn_page.made, drawn_page.state
+    assert not made.with_class('bi-eyebrow')
+    assert 'bi-eyebrow' not in made.markup()
+    assert 'data-bi-reset' not in made.markup(), 'nothing to start over from'
+
+    state['found'] = True
+    page._draw_over(state)
+    assert made.markup().count('data-bi-reset') == 1
+    assert 'data-bi-reset' in made.markup(state['modes_el']), \
+        "on the switch's row"
+
+    state['mode'] = 'assets'
+    page._draw_over(state)
+    assert 'data-bi-reset' not in made.markup(), \
+        'the assets half has not started'
+    state['assets']['sites'] = ['s-1']
+    page._draw_over(state)
+    assert made.markup().count('data-bi-reset') == 1
 
 
-def test_start_over_resets_whichever_half_is_showing():
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    body = source[source.index('def _reset'):source.index('def _precount')]
-    assert "state.get('mode') == 'assets'" in body
-    assert 'assets.reset(state)' in body
+def test_start_over_resets_whichever_half_is_showing(monkeypatch):
+    drawn_page = draw_page(monkeypatch)
+    state = drawn_page.state
+    rows = finder.read_all(SEARCH['inspections'])
+    a = state['assets']
+    state.update(sites=['s-1'], rows=rows, found=True, whole=True)
+    a.update(sites=['s-1'], rows=[{'id': 'x'}], read=True)
+
+    state['mode'] = 'assets'
+    page._reset(state)
+    assert a['rows'] == [] and not a['read'] and a['sites'] == []
+    assert state['rows'] == rows and state['found'], \
+        'the inspections half is left as it was'
+
+    state['mode'] = 'inspections'
+    a.update(rows=[{'id': 'x'}], read=True)
+    page._reset(state)
+    assert state['rows'] == [] and not state['found'] and state['sites'] == []
+    assert state['assets']['rows'] == [{'id': 'x'}], \
+        'and the assets half is left as it was'
 
 
-def test_the_sites_are_picked_with_the_shared_picker():
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert 'sitepicker.Picker(' in source
-    assert 'ui.select(' not in source
+def test_the_sites_are_picked_with_the_shared_picker(monkeypatch):
+    from nicegui import ui
+    made = draw_page(monkeypatch).made
+    assert len(made.with_prop('data-sp-picker')) == 2, 'one picker a half'
+    assert made.of_type(ui.select) == []

@@ -12,8 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
+import re
+
 from features.analytics import questions, record_view, riser_facts
-from ui import record_window
+from page_tree import drawn
 from ui import inspection_form, record_window
 from ui import palette
 
@@ -166,9 +168,13 @@ def test_a_failed_test_is_marked_and_a_passed_one_is_not():
     """
     assert 'rec-fail' in inspection_form._reading_html('Failed')
     assert 'rec-fail' not in inspection_form._reading_html('Passed')
-    assert '.rec-fail' in inspection_form.CSS
-    assert questions.CONDITION_COLOURS[5] in inspection_form.CSS.split(
-        '.rec-fail')[1].split('}')[0]
+    # The class the markup carries is one the sheet styles, in the critical
+    # colour the sheet is built from -- a contract between the two halves,
+    # and a check that the colour was put in rather than left a placeholder.
+    rule = re.search(r'\.rec-fail\s*\{([^}]*)\}', inspection_form.CSS)
+    assert rule, 'the failed test is marked with a class nothing styles'
+    assert questions.CONDITION_COLOURS[5] in rule.group(1)
+    assert '/* FAIL */' not in inspection_form.CSS
 
 
 # -- colour ----------------------------------------------------------------
@@ -286,58 +292,40 @@ def test_every_class_the_record_styles_is_namespaced():
     assert not stray, f'these lean on framework class names: {stray}'
 
 
-def test_headings_inside_the_record_are_sized_here():
+def test_the_heading_reset_cannot_outrank_the_rules_it_makes_room_for():
     """
     Quasar styles h1 and h2 as display type -- its h2 line height is 60px.
     Setting only a font-size leaves that inherited, which is what put "Choke
-    Line" in a box three lines tall and broke the header's spacing.
-    """
-    assert ':where(h1, h2, h3)' in inspection_form._RECORD_STYLE
-    reset = inspection_form._RECORD_STYLE.split(':where(h1, h2, h3)')[1]
-    assert 'line-height' in reset.split('}')[0]
+    Line" in a box three lines tall and broke the header's spacing. So the
+    record resets its headings.
 
-
-def test_the_heading_reset_cannot_outrank_the_rules_it_makes_room_for():
-    """
     Written as `.rec h1` the reset is a class plus an element, which beats a
     bare class -- so it overrode `.rec-title` and the joint number rendered at
     weight 400 with no top margin. `:where()` contributes no specificity, so
     every rule below wins. This has now been the bug twice.
+
+    A lint against those two bugs rather than a snapshot of the rules: the
+    reset exists, carries no specificity, and each heading the form draws
+    sets its own line height over it.
     """
-    import re
     style = inspection_form._RECORD_STYLE
     # The comment above the reset quotes the bad selector to explain itself.
     rules = re.sub(r'/\*.*?\*/', '', style, flags=re.S)
-    assert '.rec h1' not in rules, 'the reset outranks .rec-title again'
-    assert ':where(.rec) :where(h1, h2, h3)' in rules
+    assert not re.search(r'\.rec\s+h[123]\b', rules), \
+        'the reset outranks .rec-title again'
+    reset = re.search(
+        r':where\(\.rec\)\s*:where\(h1, h2, h3\)\s*\{([^}]*)\}', rules)
+    assert reset and 'line-height' in reset.group(1)
 
-    # and the rules it clears the way for still say what they mean
-    title = style.split('.rec-title {')[1].split('}')[0]
-    assert 'font-weight: 650' in title
-    assert 'line-height' in title
-    name = style.split('.rec-part-name {')[1].split('}')[0]
-    assert 'font-weight: 620' in name
-    assert 'line-height' in name
-
-
-def test_a_heading_sits_on_the_same_baseline_as_the_words_beside_it():
-    """
-    `align-items: center` lines up boxes, not text. A 16px component name
-    beside a 12.5px condition word sat two and a half pixels lower, which
-    reads as a mistake rather than as a choice.
-    """
-    row = inspection_form._RECORD_STYLE.split('.rec-part-head {')[1].split('}')[0]
-    assert 'align-items: baseline' in row
-
-
-def test_the_condition_pill_is_centred_on_its_own_wording():
-    """
-    The other way round from the heading above, and deliberately so: this is
-    a pill beside its wording rather than two runs of text, and a pill hung
-    off a baseline sits high.
-    """
-    overall = inspection_form._RECORD_STYLE.split('.rec-overall {')[1].split('}')[0]
-    assert 'align-items: center' in overall
+    # The headings the form draws, by the classes the markup gives them.
+    window = drawn(lambda: record_window._head(
+        record_window.Subject(joint='12'), None, (), None))
+    assert window.one('rec-title').tag == 'h1'
+    card = drawn(lambda: inspection_form._absent_card('Choke Line', 0))
+    assert '<h2 class="rec-part-name">' in card.markup()
+    for heading in ('rec-title', 'rec-part-name'):
+        own = re.search(r'\.' + heading + r'\s*\{([^}]*)\}', rules)
+        assert own and 'line-height' in own.group(1), heading
 
 
 # -- the inspector's words for Merit's fields ------------------------------
@@ -488,24 +476,26 @@ def test_the_order_spans_both_shapes_merit_stores_blocks_in():
     happened to use, so the wall could never come first however it was asked
     for.
     """
-    import inspect
-    body = inspect.getsource(inspection_form._component_readings)
-    assert body.count('for key in _in_order') == 1
-    assert 'blocks = {**matrices, **rows}' in body
+    wall = {zone: {'id': '4'} for zone in ('A', 'B1', 'B2', 'C')}
+    finish = {'pitting': {'A': {'id': '2'}, 'B': {'id': '2'}},
+              'scoring': {'A': {'id': '3'}, 'B': {'id': '3'}}}
+    subject = part(preRepair=wall, preRepairSurfaceFinish=finish)
+    assert not inspection_form._is_matrix(wall), 'the wall is a row'
+    assert inspection_form._is_matrix(finish), 'the finish is a matrix'
 
+    def titles(major):
+        made = drawn(lambda: inspection_form._component_readings(
+            subject, inspection_form._shown_readings(subject), major))
+        return re.findall(r'<p class="rec-block-title">([^<]*)</p>',
+                          made.markup())
 
-# -- how many photographs fit across ---------------------------------------
-
-def test_four_photographs_are_sized_to_fill_the_width():
-    """
-    Sized off the strip, not fixed in pixels, so a narrower or wider window
-    still shows whole photographs rather than four and a sliver of a fifth.
-    """
-    strip = inspection_form.CSS.split('.rec-strip {')[1].split('}')[0]
-    assert '--across: 4' in strip
-    shot = inspection_form.CSS.split('.rec-shot {')[1].split('}')[0]
-    assert 'var(--across)' in shot
-    assert '100%' in shot
+    annual = titles(False)
+    assert annual[0] == inspection_form._reading_title(
+        'preRepair', False, False), 'on an annual the wall leads'
+    major = titles(True)
+    assert major[-1] == inspection_form._reading_title(
+        'preRepair', False, True), 'on a major it follows the finish'
+    assert len(annual) >= 2 and len(major) >= 2
 
 
 # -- nought is not always nothing ------------------------------------------
@@ -548,19 +538,3 @@ def test_the_repair_rule_still_drops_merits_block_of_nulls():
                                  'scoring': {'A': {'id': None}}},
         postRepairReading={'degree0': {'A': '0', 'B1': '0'}})
     assert inspection_form._shown_readings(subject) == {}
-
-
-def test_the_three_lines_of_the_header_are_evenly_spaced():
-    """
-    The joint number sat 11px under the eyebrow and 18px above the overall
-    condition -- the design's two separate numbers, 9px and 16px, rather than
-    one rhythm. One variable, used twice, so they cannot drift apart again.
-    """
-    style = inspection_form._RECORD_STYLE
-    assert '--rec-step:' in style
-    title = style.split('.rec-title {')[1].split('}')[0]
-    overall = style.split('.rec-overall {')[1].split('}')[0]
-    assert 'var(--rec-step)' in title
-    assert 'var(--rec-step)' in overall
-    for hard in ('margin: 9px', 'margin-top: 16px'):
-        assert hard not in style

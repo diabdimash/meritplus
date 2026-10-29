@@ -18,8 +18,11 @@ Proven against the running app by scratch harness `reconnect_loop.py`: at the
 stock three seconds a browser away for 3.5s came back to a reloaded page, and
 at thirty it did not.
 """
-import inspect
+import os
+import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -28,10 +31,14 @@ from config.settings import settings
 from core import connections
 
 
-def test_the_app_sets_a_reconnect_timeout_at_all():
+def test_the_app_sets_a_reconnect_timeout_at_all(monkeypatch):
     """Left unset, it is NiceGUI's three seconds."""
-    body = inspect.getsource(main.main)
-    assert 'reconnect_timeout=settings.RECONNECT_TIMEOUT' in body
+    ran = {}
+    monkeypatch.setattr(main, 'init_app', lambda: None)
+    monkeypatch.setattr(main, 'register_feature_routes', lambda: None)
+    monkeypatch.setattr(main.ui, 'run', lambda **kw: ran.update(kw))
+    main.main()
+    assert ran['reconnect_timeout'] == settings.RECONNECT_TIMEOUT
 
 
 def test_a_browser_may_be_away_far_longer_than_nicegui_allows_by_default():
@@ -57,19 +64,33 @@ def test_it_is_not_so_long_that_an_idle_socket_looks_dead_to_a_proxy():
         f'enough for a proxy to cut it')
 
 
-def test_the_timeout_can_be_moved_without_a_deploy(monkeypatch):
-    """A guess about somebody's network is worth being able to change."""
-    source = inspect.getsource(settings.__class__)
-    line = next(l for l in source.splitlines() if 'RECONNECT_TIMEOUT =' in l)
-    assert "os.environ.get('RECONNECT_TIMEOUT')" in line
+def test_the_timeout_can_be_moved_without_a_deploy():
+    """
+    A guess about somebody's network is worth being able to change. The
+    settings are read once, when the module is imported, so a fresh process
+    is asked rather than this one's settings reloaded under everybody else.
+    """
+    root = pathlib.Path(__file__).resolve().parent.parent
+    said = subprocess.run(
+        [sys.executable, '-c', 'from config.settings import settings; '
+                               'print(settings.RECONNECT_TIMEOUT)'],
+        cwd=root, capture_output=True, text=True, timeout=60,
+        env=dict(os.environ, RECONNECT_TIMEOUT='45'))
+    assert said.returncode == 0, said.stderr
+    assert float(said.stdout.strip().splitlines()[-1]) == 45.0
 
 
 # -- the log that says which of the two reasons it was -------------------
 
-def test_both_reasons_a_page_reloads_are_logged():
-    registered = inspect.getsource(connections.watch)
-    assert 'app.on_startup(_say_hello)' in registered
-    assert 'app.on_disconnect(_forget)' in registered
+def test_both_reasons_a_page_reloads_are_logged(monkeypatch):
+    registered = []
+    monkeypatch.setattr(connections.app, 'on_startup',
+                        lambda fn: registered.append(('startup', fn)))
+    monkeypatch.setattr(connections.app, 'on_disconnect',
+                        lambda fn: registered.append(('disconnect', fn)))
+    connections.watch()
+    assert ('startup', connections._say_hello) in registered
+    assert ('disconnect', connections._forget) in registered
 
 
 def test_the_startup_line_says_whether_the_secret_survives_a_restart(
@@ -141,8 +162,13 @@ def test_the_count_only_covers_the_recent_past(monkeypatch, caplog):
     assert 'which is the server' not in caplog.text
 
 
-def test_the_boot_id_is_on_both_lines():
+def test_the_boot_id_is_on_both_lines(caplog):
     """Two different ids across one complaint means the process restarted."""
     assert re.fullmatch(r'[0-9a-f]{8}', connections.BOOT_ID)
-    assert 'BOOT_ID' in inspect.getsource(connections._say_hello)
-    assert 'BOOT_ID' in inspect.getsource(connections._forget)
+    with caplog.at_level('INFO'):
+        connections._say_hello()
+        connections._forget(_Client())
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 2
+    for line in lines:
+        assert connections.BOOT_ID in line, line

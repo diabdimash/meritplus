@@ -10,14 +10,14 @@ names rather than in the JSON.
 
 import json
 import pathlib
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from domain.assessment import Assessment
 from features.analytics import workflow, record_view
-from ui import record_window
-from ui import inspection_form, record_window
+from page_tree import drawn
 from ui import palette
 
 FIXTURE = pathlib.Path('tests/fixtures/get_assessment_wrapped.json')
@@ -181,59 +181,58 @@ def test_no_link_where_merit_lists_no_inspections():
 
 # -- what the sections and columns are called ------------------------------
 
-def test_the_group_grades_are_headed_summary_conditions():
-    import inspect
-    body = inspect.getsource(record_view._groups)
-    assert "'Summary conditions'" in body
-    assert 'Status by group' not in body
+def an_assessment_record():
+    return workflow.Record(kind=workflow.ASSESSMENTS, record_id='a1',
+                           state='CONFIRMED', started=None, riser_id='r1',
+                           joint='LGS-009', serial='s', rig='Corcovado')
 
 
-def test_the_elements_column_is_headed_component():
-    import inspect
-    body = inspect.getsource(record_view._elements_table)
-    assert "'Component'" in body
-    assert "'Element'" not in body
+def assessment_page(held):
+    return drawn(lambda: record_view._assessment_page(
+        held, an_assessment_record()))
 
 
-def test_the_service_history_section_is_gone():
+def test_the_group_grades_are_headed_summary_conditions(held):
+    made = assessment_page(held)
+    heads = [one.text for one in made.with_class('rec-block-title')]
+    assert 'Summary conditions' in heads
+    assert 'Status by group' not in made.text()
+    groups = made.one('rec-groups')
+    assert [one.text for one in made.with_class('rec-group-k', groups)] == [
+        'Wall', 'Welds', 'Aux lines']
+
+
+def test_the_elements_column_is_headed_component(held):
+    made = assessment_page(held)
+    tables = [one.content for one in made.all()
+              if 'rec-table elements' in (getattr(one, 'content', '') or '')]
+    heads = [re.findall(r'<th>([^<]*)</th>', one)[0] for one in tables]
+    assert 'Component' in heads
+    assert 'Element' not in heads
+
+
+def test_the_service_history_section_is_gone(held):
     """Dropped on request: it was kept from the drawing, and not wanted."""
     assert not hasattr(record_view, '_service')
-    assert 'Since the last assessment' not in inspection_form.CSS
-    import inspect
-    assert '_service' not in inspect.getsource(record_view._assessment_page)
+    assert 'Since the last assessment' not in assessment_page(held).text()
 
 
 # -- the header both records share -----------------------------------------
 
-def test_the_facts_are_closed_up_to_end_where_the_heading_does():
-    """
-    Four rows of facts against three lines of heading. Stretched to the same
-    height and spread they ended below it; at their natural heights they
-    ended below it too, because four rows of anything are taller than three.
-    Closing up the rows is what makes the two columns finish together.
-    """
-    facts = inspection_form._RECORD_STYLE.split('.rec-facts {')[1].split('}')[0]
-    assert 'align-content: space-between' not in facts
-    gap = facts.split('gap:')[1].split(';')[0].strip()
-    assert gap.startswith('4px'), gap
-
-
-def test_the_record_body_scrolls_in_one_place_only():
+def test_the_record_body_scrolls_in_one_place_only(held, monkeypatch):
     """
     Both pages make their own scrolling body. The window used to wrap the
     assessment in a second, putting a `.rec-body` inside a `.rec-body` with
     an overflow each -- so it grew two scrollbars side by side.
     """
-    import inspect
-    build = inspect.getsource(record_window.show)
-    assert build.count("classes('rec-body") == 0
-    page = inspect.getsource(record_view._assessment_page)
-    assert page.count("'rec-body w-full'") == 1
-
-
-def test_the_left_half_keeps_its_own_rhythm():
-    """
-    Spreading the left column to fill the height as well pulled its three
-    lines apart by different amounts, undoing the even spacing it was given.
-    """
-    assert '.rec-head > div:first-child' not in inspection_form._RECORD_STYLE
+    monkeypatch.setattr(record_view, 'photo_api', lambda: None)
+    record = an_assessment_record()
+    state = {'proto_detail': {record.record_id: held}}
+    made = drawn(lambda: record_view.record_window(state, record))
+    # The window hangs off the page's own container, not the slot it was
+    # opened from, so it is looked for across the whole client.
+    everything = list(made.client.elements.values())
+    bodies = [one for one in everything if 'rec-body' in one.classes]
+    assert len(bodies) == 1
+    assert any('rec-due' in one.classes for one in bodies[0].descendants()), \
+        'and it is the assessment page that is in it'

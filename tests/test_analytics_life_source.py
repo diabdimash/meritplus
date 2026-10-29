@@ -9,11 +9,15 @@ newest regardless, which then showed a record with no mention of the number
 that had been clicked.
 """
 
+import asyncio
+import re
 from datetime import datetime
+from types import SimpleNamespace
 
 from domain.assessment import Anomaly, Assessment
 from features.analytics import workflow
 from features.analytics.riser_facts import life_source
+from page_tree import drawn
 
 
 class Joint:
@@ -73,19 +77,39 @@ def test_nothing_read_yet():
     assert life_source({}, Joint()) == (None, None)
 
 
-def test_the_life_click_takes_the_record_the_figure_came_from():
-    """
-    Read from the source rather than exercised: `_open_part` needs a page,
-    a picked riser and a rack to resolve the joint.
-    """
-    import inspect
+def clicked_on_life(state, monkeypatch):
+    """Click a line on the drawing's Life view; return the record opened."""
     from features.analytics.workspace import fleet
-    body = inspect.getsource(fleet._open_part)
-    assert 'if life:' in body
-    assert '_held, from_record = life_source(state, joint)' in body
-    assert 'record = from_record' in body
-    assert body.index('record = _newest(') < body.index('if life:'), (
-        'the newest is the starting point and the life source overrides it')
+    opened = []
+
+    async def show_record(_state, record, part='', end=''):
+        opened.append((record, part, end))
+
+    monkeypatch.setattr(fleet, 'show_record', show_record)
+    rig = SimpleNamespace(joints=[Joint()])
+    state.update({'rigs': [rig], 'ws_picked': 'r1', 'proto_side': 'life'})
+    asyncio.run(fleet._open_part(state, 'Choke Line'))
+    assert len(opened) == 1
+    return opened[0]
+
+
+def test_the_life_click_takes_the_record_the_figure_came_from(monkeypatch):
+    record, part, end = clicked_on_life({
+        'records': [a_record('a2', NEWER), a_record('a1', OLDER)],
+        'proto_assess': {'r1': an_assessment(NEWER, None)},
+        'proto_detail': {'a1': an_assessment(OLDER, 7.0)},
+    }, monkeypatch)
+    assert record.record_id == 'a1', 'not the newest, the one that measured it'
+    assert (part, end) == ('Choke Line', '')
+
+
+def test_with_no_life_measured_the_click_opens_the_newest(monkeypatch):
+    """The newest is the starting point; the life source only overrides it."""
+    record, _part, _end = clicked_on_life({
+        'records': [a_record('a2', NEWER), a_record('a1', OLDER)],
+        'proto_assess': {'r1': an_assessment(NEWER, None)},
+    }, monkeypatch)
+    assert record.record_id == 'a2'
 
 
 def test_a_joint_is_found_on_the_rack_by_its_riser_id():
@@ -108,19 +132,36 @@ def test_a_joint_is_found_on_the_rack_by_its_riser_id():
 
 # -- and it lands on the row ----------------------------------------------------
 
-def test_an_assessment_is_still_scrolled_to_the_row_that_was_clicked():
+def test_an_assessment_is_still_scrolled_to_the_row_that_was_clicked(
+        monkeypatch):
     """
     When the inspection form took over its own scrolling, this call went
     with it -- and the Life view then opened the right assessment at the
     top of it. An assessment is one page of tables whose row names are
     unique on it, so it is scrolled from here.
     """
-    import inspect
     from features.analytics import record_view
-    body = inspect.getsource(record_view.show_record)
-    assert 'if part and record.kind != workflow.INSPECTIONS:' in body
-    assert '_scroll_to_part(part)' in body
-    assert body.index('record_window(') < body.index('_scroll_to_part(')
+    done = []
+    monkeypatch.setattr(record_view, 'record_window',
+                        lambda _state, record, open_at=None:
+                        done.append(('window', record.record_id, open_at)))
+    monkeypatch.setattr(record_view, '_scroll_to_part',
+                        lambda name: done.append(('scroll', name)))
+    assessment = a_record('a1', OLDER)
+    state = {'proto_detail': {'a1': an_assessment(OLDER, 7.0)}}
+    asyncio.run(record_view.show_record(state, assessment, part='Choke Line'))
+    assert done == [('window', 'a1', ('Choke Line', '')),
+                    ('scroll', 'Choke Line')], 'drawn, then scrolled'
+
+    # An inspection scrolls itself, from inside the form.
+    done.clear()
+    inspection = workflow.Record(kind=workflow.INSPECTIONS, record_id='i1',
+                                 state='CONFIRMED', started=OLDER,
+                                 riser_id='r1')
+    state['proto_detail']['i1'] = 'failed: not read'
+    asyncio.run(record_view.show_record(state, inspection, part='Choke Line',
+                                        end='box'))
+    assert done == [('window', 'i1', ('Choke Line', 'box'))]
 
 
 def test_the_drawings_part_names_are_the_anchors_the_tables_write():
@@ -137,13 +178,27 @@ def test_the_drawings_part_names_are_the_anchors_the_tables_write():
     assert part_anchor('Hydraulic Line 1') == 'rec-part-hydraulic-line-1'
     assert part_anchor('Main Tube') == 'rec-part-main-tube'
     # The table writes it with the name alone, as it always did.
-    import inspect
     from features.analytics import record_view
-    assert 'id="{part_anchor(name)}"' in inspect.getsource(
-        record_view._elements)
+    held = Assessment(id='x', anomalies=[
+        Anomaly(part=part, box=3, pin=3, remaining_life=5.0)
+        for _label, part, _bore, _angle in AUX_LINES])
+    made = drawn(lambda: record_view._elements_table(held))
+    rows = set(re.findall(r'<tr id="([^"]+)"', made.markup()))
+    assert rows == {part_anchor(part) for _l, part, _b, _a in AUX_LINES}
 
 
 def test_a_table_row_can_show_the_mark_at_all():
-    """A row paints nothing of its own, so the mark goes on its cells."""
+    """
+    A row paints nothing of its own, so the mark goes on its cells.
+
+    The scroll marks whatever it found with a class, and the found thing is
+    a table row here; the stylesheet has to carry a rule for that class on
+    a row's cells. A contract between the script and the sheet.
+    """
+    from features.analytics import record_view
     from ui import inspection_form
-    assert 'tr.rec-part-came-for td' in inspection_form.CSS
+    made = drawn(lambda: record_view._scroll_to_part('Choke Line'))
+    assert len(made.ran) == 1
+    assert "'rec-part-came-for'" in made.ran[0]
+    assert "'rec-part-choke-line'" in made.ran[0]
+    assert re.search(r'tr\.rec-part-came-for\s+td\s*[,{]', inspection_form.CSS)

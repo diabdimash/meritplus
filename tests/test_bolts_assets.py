@@ -7,9 +7,9 @@ every button is listened for at both ends.
 
 import json
 import pathlib
-import re
 from types import SimpleNamespace
 
+from bolts_drawn import data_attributes, draw_page, emitted, listened_for
 from features.bolts import assets, changes, page
 from features.bolts.sheet import Row
 
@@ -206,27 +206,83 @@ def test_a_refusal_is_kept_in_merits_words():
 
 # -- the wiring ------------------------------------------------------------------
 
-def test_every_button_the_mode_draws_is_listened_for_at_both_ends():
-    source = pathlib.Path(assets.__file__).read_text('utf-8')
-    body = source[source.index('def build'):]
-    drawn = set(re.findall(r'data-ba-([a-z]+)', body)) - {'file'}
-    for name in drawn:
-        assert f"'{name}'" in assets.WIRING or f'data-ba-{name}' in assets.WIRING, name
-    for name in set(re.findall(r"emitEvent\('(ba_[a-z]+)'", assets.WIRING)):
-        assert f"on('{name}'" in source, name
-    assert "'ba_' + pairs[i]" in assets.WIRING
-    for name in ('read', 'blank', 'filled', 'apply', 'stop', 'log'):
-        assert f"on('ba_{name}'" in source, name
-    assert "on('ba_reset'" not in source,         'Start over belongs to the page, on the switch row'
+def everything_the_mode_draws(made):
+    """The markup of the mode in every state it can be in, joined."""
+    from features.bolts import sheet
+    plan = a_two_change_plan()
+    out = [made.markup()]
+    for state in (a_state(read=False, rows=[]),
+                  a_state(busy='reading', read=False),
+                  a_state(sheet=sheet.Read(True), plan=plan,
+                          left_out={changes.mark(plan.matched[0],
+                                                 plan.matched[0].changes[0])}),
+                  a_state(busy='applying', run={
+                      'total': 2, 'current': 'NE 42-12', 'done': []}),
+                  a_state(outcome={'total': 1, 'stopped': False, 'halted': '',
+                                   'done': [(plan.matched[0], 'refused',
+                                             'Locked')]})):
+        state['assets']['plan_bar'] = Capture()
+        for draw in (assets._draw_read, assets._draw_sheet_box,
+                     assets._draw_right, assets._draw_plan_bar):
+            out.append(grab(draw, state))
+    return ''.join(out)
 
 
-def test_the_page_has_two_modes_and_builds_both():
-    source = pathlib.Path(page.__file__).read_text('utf-8')
-    assert 'assets.build(state, lambda: _draw_over(state))' in source
-    assert "data-bi-mode" in page.WIRING
-    assert "on('bi_mode'" in source
-    assert 'run_javascript' not in source
-    assert 'run_javascript' not in pathlib.Path(assets.__file__).read_text('utf-8')
+def test_every_button_the_mode_draws_is_listened_for_at_both_ends(monkeypatch):
+    """
+    The contract between the three ends of a button: the data attribute the
+    markup carries, the delegated handler in `assets.WIRING` that looks for
+    it and sends an event, and the `ui.on` in Python that answers. A button
+    wired at one end only does nothing, and nothing says so.
+
+    Reading the script for the names it uses is the only way to see the
+    browser's end without a browser; nothing else of its text is asserted.
+    """
+    drawn_page = draw_page(monkeypatch)
+    markup = everything_the_mode_draws(drawn_page.made)
+    worn = data_attributes(markup, 'ba')
+    assert {'read', 'blank', 'filled', 'pick', 'file', 'apply', 'stop', 'log',
+            'tick', 'tickall', 'row', 'look'} <= worn
+    heard = listened_for(assets.WIRING, 'ba')
+    assert worn <= heard, f'drawn and never listened for: {worn - heard}'
+
+    sent = emitted(assets.WIRING, 'ba')
+    assert {'ba_read', 'ba_blank', 'ba_filled', 'ba_apply', 'ba_stop',
+            'ba_log', 'ba_sheet', 'ba_tick', 'ba_tickall'} <= sent
+    answered = set(drawn_page.listened)
+    assert sent <= answered, f'sent and never answered: {sent - answered}'
+    assert 'ba_reset' not in answered, \
+        'Start over belongs to the page, on the switch row'
+    assert assets.WIRING in drawn_page.body, 'and the script is on the page'
+
+
+def test_the_page_has_two_modes_and_builds_both(monkeypatch):
+    """
+    Both halves are built at once and the switch only shows one or the
+    other, so switching back loses nothing -- and nothing is done by running
+    a script from the server, which a background task has no page to do.
+    """
+    from nicegui import ui
+    drawn_page = draw_page(monkeypatch)
+    state, made = drawn_page.state, drawn_page.made
+    assert len(made.with_class('bi-cols')) == 2
+    assert state['insp_cols'].visible and not state['assets_cols'].visible
+    assert data_attributes(made.markup(), 'bi') >= {'mode'}
+    assert 'mode' in listened_for(page.WIRING, 'bi')
+    assert 'bi_mode' in emitted(page.WIRING, 'bi')
+
+    for handler in drawn_page.listened['bi_mode']:
+        handler(SimpleNamespace(args='assets'))
+    assert not state['insp_cols'].visible and state['assets_cols'].visible
+    switch = made.markup(state['modes_el'])
+    assert 'data-bi-mode="assets"' in switch.split('bi-mode on')[1][:40]
+
+    for handler in drawn_page.listened['bi_mode']:
+        handler(SimpleNamespace(args='not-a-mode'))
+    assert state['assets_cols'].visible, 'an unknown mode changes nothing'
+    assert made.ran == [], 'nothing runs a script from the server'
+    assert not [one for one in made.all() if isinstance(one, ui.html)
+                and '<script' in one.content]
 
 
 def test_the_sheet_card_is_three_numbered_steps():
@@ -258,15 +314,14 @@ def test_an_unreadable_sheet_says_so_in_its_own_colour():
     assert 'ba-sheet bad' in html and 'No Serial column.' in html
 
 
-def test_no_arrow_and_no_control_characters_in_the_stylesheet():
+def test_no_control_characters_in_the_stylesheet():
     """
-    The arrow before every new value is gone: the two columns are Now
-    and Becomes, and a heading each says which is which. It was also
-    written as a CSS escape once, which Python read as an octal escape
-    and turned into a control character and the digits 92 on screen.
+    A CSS escape written into a Python string once came out as an octal
+    escape: a control character in the sheet and the digits 92 on screen.
+    Not a style snapshot -- any control character is a string mistake,
+    whatever the rules around it say.
     """
     from features.bolts import look
-    assert 'now::before' not in look.CSS
     assert not [c for c in look.CSS if ord(c) < 32 and c != chr(10)]
 
 
@@ -356,15 +411,57 @@ def test_the_write_takes_the_ticked_changes_only():
     assert a['run']['total'] == 1, 'one asset, and only its ticked change'
 
 
-def test_the_matched_records_are_read_a_batch_at_a_time():
+def planned(monkeypatch, at_a_time):
+    """
+    Plan a two-row sheet against a client that says how it was asked: how
+    many records each `spread` was handed, and which were fetched.
+    """
+    import asyncio
+    from features.bolts import sheet as sheetmod
+    asked = {'spread': [], 'fetched': []}
+
+    class Api:
+        def __init__(self, _auth):
+            pass
+
+        def spread(self, jobs):
+            asked['spread'].append(len(jobs))
+            return [job() for job in jobs]
+
+        def get_bolt_asset(self, ident):
+            asked['fetched'].append(ident)
+            return dict(RECORD, id=ident)
+
+    monkeypatch.setattr(assets, 'MeritAPIClient', Api)
+    monkeypatch.setattr(assets.session, 'get_auth', lambda: None)
+    monkeypatch.setattr(assets, 'AT_A_TIME', at_a_time)
+    redrawn = []
+    monkeypatch.setattr(assets, '_draw_right', redrawn.append)
+    state = a_state(sheet=sheetmod.Read(True, rows=[
+        Row(2, 'NE 42-12', {'markinginformation': 'NE 42-13'}),
+        Row(3, 'NE 25-15', {'rfid': 'E200'})]))
+    asyncio.run(assets._plan(state))
+    return state['assets'], asked, redrawn
+
+
+def test_the_matched_records_are_read_a_batch_at_a_time(monkeypatch):
     """
     One at a time, two hundred and forty rows was two hundred and forty
     round trips end to end, and the column was redrawn every fifth of them.
     """
-    import inspect
-    body = inspect.getsource(assets._plan)
-    assert 'api.spread(' in body
-    assert 'AT_A_TIME' in body and assets.AT_A_TIME >= 12
+    assert assets.AT_A_TIME >= 12
+    a, asked, redrawn = planned(monkeypatch, assets.AT_A_TIME)
+    assert asked['spread'] == [2], 'both records in one parallel batch'
+    assert len(asked['fetched']) == 2
+    assert len(a['plan'].matched) == 2 and a['planning'] == (2, 2)
+    assert redrawn == [], 'one batch, so nothing to redraw part way'
+
+
+def test_more_matches_than_a_batch_are_read_in_several(monkeypatch):
+    a, asked, redrawn = planned(monkeypatch, 1)
+    assert asked['spread'] == [1, 1]
+    assert a['planning'] == (2, 2)
+    assert len(redrawn) == 1, 'the column moves between batches'
 
 
 def test_the_dialog_says_only_what_is_about_to_happen():
@@ -372,10 +469,24 @@ def test_the_dialog_says_only_what_is_about_to_happen():
     What the sheet asked for and could not have is on the panel behind it.
     In the moment before typing a number it is somebody else's news.
     """
-    import inspect
-    body = inspect.getsource(assets._confirm)
-    assert 'changes.sentence(' in body
-    assert 'changes.asides(' not in body
+    import html
+    from page_tree import drawn
+    plan = changes.match([Row(2, 'NE 42-12', {'markinginformation': 'NE 42-13'}),
+                          Row(3, 'NE 25-15', {'rfid': 'x'})],
+                         ASSETS['boltsAndInserts'])
+    changes.settle(plan.matched[0], RECORD)
+    changes.settle(plan.matched[1], dict(RECORD, rfid='x'))
+    assert plan.already_so, 'one row asks for what Merit already holds'
+    state = a_state(plan=plan)
+    asides = changes.asides(plan)
+    assert asides
+    made = drawn(lambda: assets._confirm(state))
+    said = made.markup()
+    assert html.escape(changes.sentence(
+        plan, assets._site_names(state['assets']))) in said
+    for one in asides:
+        assert html.escape(one) not in said, one
+    assert f'Type <b>{len(plan.to_do):,}</b> to confirm.' in said
 
 
 # -- what a sheet with no read behind it does -------------------------------
@@ -447,10 +558,16 @@ def test_the_bar_is_drawn_inside_the_card_not_after_it():
     browser closed it and the bar element became a sibling: a strip
     floating under the card with the number and the button on it.
     """
-    import inspect
-    body = inspect.getsource(assets._draw_plan)
-    assert "with ui.element('div').classes('panel w-full'):" in body
-    assert "ui.html('</div>')" not in body
-    at_bar = body.index("a['plan_bar'] = ui.element('div')")
-    at_panel = body.index("with ui.element('div').classes('panel w-full'):")
-    assert at_panel < at_bar, 'the bar is opened inside the panel'
+    from features.bolts import sheet
+    from page_tree import drawn
+    state = a_state(sheet=sheet.Read(True), plan=a_two_change_plan())
+    made = drawn(lambda: assets._draw_plan(state))
+    bar = state['assets']['plan_bar']
+    panel = made.one('panel')
+    assert bar in made.all(panel), 'the bar is inside the card'
+    assert 'data-ba-apply' in made.markup(bar), 'and carries the button'
+    for one in made.all(panel):
+        markup = getattr(one, 'content', None)
+        if isinstance(markup, str):
+            assert markup.count('<div') == markup.count('</div>'), \
+                'every piece of markup closes what it opens'
