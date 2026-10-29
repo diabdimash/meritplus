@@ -36,7 +36,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
-from domain.moments import moment
+from domain.model import Riser
 from ui import palette
 
 MONTHS_AHEAD = 12
@@ -404,32 +404,32 @@ def sample_rows(auth, site_id: str, count: int = 3) -> List[Dict]:
 
 
 def _joint_from(row: Dict, rig_fallback: str) -> Optional[Joint]:
-    identifier = row.get('id')
-    if not identifier:
+    """
+    A riser row as a joint, read by the domain's parser (domain.Riser, pinned
+    to tests/fixtures/search_risers.json) rather than by a copy of it here.
+    """
+    riser = Riser.from_merit(row)
+    if riser is None or not riser.id:
         return None
-    assessment = row.get('assessment') or {}
-    kind = (assessment.get('nextInspectionType') or {})
     return Joint(
-        riser_id=str(identifier),
-        joint_number=str(row.get('jointNumber') or '').strip(),
-        serial=str(row.get('serialNumber') or '').strip(),
-        account=str((row.get('account') or {}).get('name') or '').strip(),
-        rig=str((row.get('rig') or {}).get('name') or rig_fallback).strip(),
-        condition=(row.get('status') or {}).get('id'),
-        state=assessment.get('riserState'),
-        issued=moment(row.get('certificateIssueDate')),
-        expires=moment(row.get('certificateExpirationDate')),
-        next_inspection=moment(assessment.get('nextInspectionDate')),
-        inspection_type=str(kind.get('name') or '').strip(),
+        riser_id=riser.id,
+        joint_number=riser.joint_number,
+        serial=riser.serial_number,
+        account=riser.account,
+        rig=riser.site_name or str(rig_fallback or '').strip(),
+        condition=riser.status_code,
+        state=riser.state_code,
+        issued=riser.certificate_issued,
+        expires=riser.certificate_expires,
+        next_inspection=riser.next_inspection,
+        inspection_type=riser.next_inspection_type,
     )
 
 
 def _row_site(row: Dict) -> str:
     """Which rig a riser row is about, by whatever it carries."""
-    rig = row.get('rig') or row.get('site') or {}
-    if not isinstance(rig, dict):
-        return ''
-    return str(rig.get('id') or rig.get('name') or '').strip()
+    riser = Riser.from_merit(row) if isinstance(row, dict) else None
+    return (riser.site_id or riser.site_name) if riser else ''
 
 
 def read_rigs(auth, sites: Sequence[Dict],

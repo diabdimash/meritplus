@@ -47,6 +47,23 @@ def _first(source: Dict, *names: str, default=None):
     return default
 
 
+def _code(value) -> Optional[int]:
+    """
+    A catalogue code, sent bare or as ``{"id": n}``; None where there is none.
+
+    A riser's `status` is the bare ``4`` from getRiser and ``{"id": 3}`` on a
+    search row, so asking which it is belongs here and not at each caller.
+    """
+    if isinstance(value, dict):
+        value = value.get('id')
+    if value in (None, '') or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _named(value) -> str:
     """
     A name out of a Merit reference.
@@ -303,13 +320,21 @@ class Riser:
     """
     One section of drilling riser -- the thing inspected and certified.
 
-    Merit returns risers in two shapes that do not agree (see tests/fixtures/):
+    Merit returns risers in more shapes than one, and they do not agree (see
+    tests/fixtures/):
 
     - embedded in getInspection: ``serialnumber`` lowercase, carries ``site``,
       no ``jointNumber``
     - from getRiser: ``serialNumber`` camelCase, has ``jointNumber``, carries
       ``rig`` instead of ``site``, and ``status`` is an integer
+    - a searchRisers row: camelCase like getRiser and carrying ``rig``, but
+      ``status`` is ``{"id": n}`` with no name, the certificate's dates sit
+      on the row itself, and the next inspection is under ``assessment``
+    - embedded in a searchInspections or searchAssessments row: camelCase,
+      carries ``site``, ``status`` as ``{"id": n}`` and ``riserState`` bare
 
+    One parser for all of them, so that a feature holding any of these rows
+    asks for a joint number rather than knowing which spelling it was given.
     Fields are limited to those observed in a real response.
     """
 
@@ -357,6 +382,40 @@ class Riser:
     rfid2: str = ''
     tag1: str = ''
     tag2: str = ''
+    #: `status` as Merit's code, 0..5, beside the name above. What the
+    #: dashboard sorts, counts and colours by.
+    status_code: Optional[int] = None
+    #: `state` as Merit's code, 0..5. On a riser embedded in an inspection or
+    #: assessment row it is `riserState`; a searchRisers row carries it only
+    #: inside `assessment`, as the state the latest assessment left it in.
+    state_code: Optional[int] = None
+    #: The rig's id, where the shape names one -- it is how a row read for
+    #: several rigs at once is put back on the right one.
+    site_id: str = ''
+    # The searchRisers row's. getRiser holds the same certificate dates on
+    # its `attachment`, which is a library document and is read as one
+    # (domain.library), so they are not taken from there.
+    certificate_issued: Optional[datetime] = None
+    certificate_expires: Optional[datetime] = None
+    #: When the next inspection falls due, and of what kind ("Annual",
+    #: "Major"), as the latest assessment set them.
+    next_inspection: Optional[datetime] = None
+    next_inspection_type: str = ''
+
+    @property
+    def water_depth_feet(self) -> Optional[float]:
+        """
+        The water depth as a number of feet, or None where Merit holds none.
+
+        What a certificate's buoyancy rating is written from. `water_depth`
+        stays the text Merit sent, for showing as it is.
+        """
+        return _number(self.water_depth)
+
+    @property
+    def label(self) -> str:
+        """What a person would call it: its joint number, else its serial."""
+        return self.joint_number or self.serial_number or self.id
 
     @staticmethod
     def _status(raw) -> str:
@@ -371,10 +430,16 @@ class Riser:
 
     @classmethod
     def from_merit(cls, source: Optional[Dict]) -> Optional['Riser']:
-        if not source:
+        if not source or not isinstance(source, dict):
             return None
+        where =_first(source, 'site', 'rig')
+        assessed = source.get('assessment') if isinstance(
+            source.get('assessment'), dict) else {}
+        state = _code(source.get('riserState'))
+        if state is None:
+            state = _code(assessed.get('riserState'))
         return cls(
-            id=str(source.get('id', '')),
+            id=str(source.get('id') or ''),
             joint_number=str(_first(source, 'jointNumber', 'jointnumber',
                                     default='')).strip(),
             # Genuinely both, depending on the endpoint. Not a typo.
@@ -383,11 +448,19 @@ class Riser:
             has_buoyancy=source.get('buoyancy') == 1,
             length=_number(source.get('length')),
             nominal_diameter=_number(source.get('nominalDiameter')),
-            site_name=_named(_first(source, 'site', 'rig')),
+            site_name=_named(where),
+            site_id=str(where.get('id') or '').strip()
+            if isinstance(where, dict) else '',
             account=_named(source.get('account')),
             # A riser's status is a severity code, not an object with a name.
             status=cls._status(source.get('status')),
-            state=catalog.riser_state_name(source.get('riserState')),
+            status_code=_code(source.get('status')),
+            state=catalog.riser_state_name(state),
+            state_code=state,
+            certificate_issued=moment(source.get('certificateIssueDate')),
+            certificate_expires=moment(source.get('certificateExpirationDate')),
+            next_inspection=moment(assessed.get('nextInspectionDate')),
+            next_inspection_type=_named(assessed.get('nextInspectionType')),
             water_depth=str(source.get('waterDepth') or '').strip(),
             material=catalog.name_of('RiserMaterial', source.get('riserMaterial')),
             manufacturer=catalog.name_of(

@@ -22,7 +22,7 @@ from typing import Callable, Dict, Iterable, List, Optional
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from domain.model import Inspection
+from domain.model import Inspection, Riser
 from features.cos import naming
 from features.cos.fill import JointFacts
 
@@ -51,7 +51,7 @@ class Roster:
         return len(self.by_serial)
 
 
-def _asked_for(risers: List[Dict], wanted: Optional[Iterable]) -> Optional[set]:
+def _asked_for(risers: List[Riser], wanted: Optional[Iterable]) -> Optional[set]:
     """
     Which riser ids the caller actually asked about, or None for all of them.
 
@@ -68,13 +68,11 @@ def _asked_for(risers: List[Dict], wanted: Optional[Iterable]) -> Optional[set]:
 
     asked = set()
     for riser in risers:
-        riser_id = riser.get('id')
-        if not riser_id:
+        if not riser.id:
             continue
-        for value in (riser.get('serialNumber'), riser.get('serialnumber'),
-                      riser.get('jointNumber')):
+        for value in (riser.serial_number, riser.joint_number):
             if naming.strip_dashes(value).casefold() in keys:
-                asked.add(riser_id)
+                asked.add(riser.id)
                 break
     return asked
 
@@ -97,28 +95,32 @@ def gather(auth, site_id: str, wanted: Optional[Iterable] = None,
     """
     api = MeritAPIClient(auth)
 
-    risers = api.search_risers([site_id])
-    if not risers:
+    rows = api.search_risers([site_id])
+    if not rows:
         logger.warning(f"No risers on site {site_id}")
         return Roster({}, {})
 
+    # Read by the domain, which knows both spellings of the serial and that
+    # buoyancy is a flag; this module asks for a serial and a flag.
+    risers = [riser for riser in (Riser.from_merit(row) for row in rows)
+              if riser is not None]
     last_seen = _last_inspection_per_riser(api, site_id)
     asked = _asked_for(risers, wanted)
 
     by_serial: Dict[str, JointFacts] = {}
     by_joint: Dict[str, JointFacts] = {}
-    total = len(risers) if asked is None else len(asked)
+    total = len(rows) if asked is None else len(asked)
     done = 0
 
     for riser in risers:
-        riser_id = riser.get('id')
-        serial = str(riser.get('serialNumber') or riser.get('serialnumber') or '').strip()
-        joint = str(riser.get('jointNumber') or '').strip()
+        riser_id = riser.id
+        serial = riser.serial_number
+        joint = riser.joint_number
 
         facts = JointFacts(
             serial=serial,
             joint_number=joint,
-            riser_id=riser_id or '',
+            riser_id=riser_id,
             last_inspection=last_seen.get(riser_id),
         )
 
@@ -129,10 +131,10 @@ def gather(auth, site_id: str, wanted: Optional[Iterable] = None,
             done += 1
             if progress:
                 progress(done, total, f'Reading joint {joint or serial}')
-            detail = api.get_riser_info(riser_id)
+            detail = Riser.from_merit(api.get_riser_info(riser_id))
             if detail:
-                facts.has_buoyancy = detail.get('buoyancy') == 1
-                facts.water_depth = detail.get('waterDepth')
+                facts.has_buoyancy = detail.has_buoyancy
+                facts.water_depth = detail.water_depth_feet
 
         if serial:
             by_serial[naming.strip_dashes(serial).casefold()] = facts
@@ -157,7 +159,8 @@ def _last_inspection_per_riser(api: MeritAPIClient, site_id: str) -> Dict[str, d
 
     latest: Dict[str, datetime] = {}
     for inspection in inspections:
-        riser_id = (inspection.get('riser') or {}).get('id')
+        riser = Riser.from_merit(inspection.get('riser'))
+        riser_id = riser.id if riser else ''
         when = Inspection.date_of(inspection)
         if not riser_id or not when:
             continue

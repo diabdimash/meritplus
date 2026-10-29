@@ -37,6 +37,17 @@ Facts these pin, which nothing else in the repo records:
 - Attachments include `generatedThumbnailFilename` -- Merit already holds a
   thumbnail for each photograph.
 
+- search_risers.json is the one shape here that is *not* a browser
+  capture, and says so in its own `_note`: it is the searchRisers row the
+  dashboard was built against when Merit was asked from inside the app,
+  moved out of test_analytics_questions so domain.Riser is pinned to it.
+  What it pins: camelCase `jointNumber`/`serialNumber` and `rig` like
+  getRiser, but `status` as `{"id": n}` with no name, the certificate's
+  issue and expiry dates on the row itself rather than on an `attachment`,
+  and the next inspection's date and kind, with the riser's state, inside
+  `assessment`. The envelope is not recorded and none is invented. Replace
+  it with a capture when one is taken.
+
 - search_bolts_inspections.json and get_bolts_inspection.json are the bolt
   and insert family, captured from Merit's own screen. The search wraps its
   request in `data` like every other search (sent bare, Merit answers 500

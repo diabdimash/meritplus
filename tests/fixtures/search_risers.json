@@ -1,0 +1,20 @@
+{
+  "_note": "One searchRisers row. NOT a browser capture: this is the row the dashboard was written against when Merit was asked from inside the app (see the docstring of features/analytics/questions.py), which test_analytics_questions has asserted since. It is moved here so that domain.Riser is pinned to it like every other shape. The envelope Merit wraps these in is not recorded, so none is invented; replace this with a capture from the network tab when one is taken.",
+  "rows": [
+    {
+      "id": "f73afea2-960e-11ef-850b-0242ac180002",
+      "jointNumber": "1",
+      "serialNumber": "10681554-001-9",
+      "account": {"id": "a-1", "name": "Transocean"},
+      "rig": {"id": "r-1", "name": "Deepwater Corcovado - Offshore"},
+      "status": {"id": 3},
+      "certificateIssueDate": 1781758800,
+      "certificateExpirationDate": 1813294800,
+      "assessment": {
+        "nextInspectionDate": 1813294800,
+        "nextInspectionType": {"id": 2, "name": "Annual"},
+        "riserState": 3
+      }
+    }
+  ]
+}

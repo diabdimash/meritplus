@@ -1435,30 +1435,25 @@ def _riser_choices(state: dict) -> Dict[str, str]:
     is only unique within a rig: a list offering "026" twice is a list nobody
     can choose from.
     """
-    rows = state['risers']
-    rigs = {_rig_of(r) for r in rows}
+    # Read the way the matching reads them, which is the domain's reading:
+    # the list offered and the joints matched cannot disagree about a row.
+    risers = [match.Riser.from_row(row) for row in state['risers']]
+    rigs = {riser.rig for riser in risers}
     rigs.discard('')
     several = len(rigs) > 1
 
     out = {}
-    for row in rows:
-        rid = str(row.get('id') or '')
-        if not rid:
+    for riser in risers:
+        if not riser.id:
             continue
-        number = str(row.get('jointNumber') or '').strip()
-        serial = str(row.get('serialNumber') or '').strip()
-        label = f'{number} - {serial}' if number else serial or rid
+        label = (f'{riser.number} - {riser.serial}' if riser.number
+                 else riser.serial or riser.id)
         if several:
-            label = f'{label}   ({_rig_of(row)})'
-        out[rid] = label
+            label = f'{label}   ({riser.rig})'
+        out[riser.id] = label
     # By the number, as a person counts. Merit's roster comes in whatever
     # order it comes, and under the find box it read 1, 10, 100, 101, 102.
     return dict(sorted(out.items(), key=lambda kv: report._natural(kv[1])))
-
-
-def _rig_of(row: dict) -> str:
-    where = row.get('rig') or row.get('site') or {}
-    return str(where.get('name') or '').strip() if isinstance(where, dict)         else str(where).strip()
 
 
 def _disown(state: dict, joint_id: str):
