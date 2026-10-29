@@ -31,17 +31,13 @@ from typing import Dict, Iterable, List, Mapping, Optional
 
 from core.logger import logger
 from domain import catalog
+from ui import palette
 
 #: Condition grade to colour. Green for undamaged through to the critical red
 #: the rest of the app uses for failure, with grey for "nobody could look".
-CONDITION_COLOURS = {
-    0: '#98a2b0',
-    1: '#2f7d5d',
-    2: '#6a9a4f',
-    3: '#b3862a',
-    4: '#c2691f',
-    5: '#a32b23',
-}
+#: The Disposition page's own scale, which ui/palette.py holds beside the
+#: analytics one and explains why the two differ.
+CONDITION_COLOURS = dict(palette.DISPOSITION_CONDITION)
 
 #: Riser status shares the condition scale's shape: 0 unknown, 5 severe.
 RISER_STATUS_COLOURS = dict(CONDITION_COLOURS)

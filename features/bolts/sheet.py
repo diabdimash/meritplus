@@ -204,7 +204,7 @@ def read(blob: bytes) -> Read:
             if any(c not in (None, '') for c in held):
                 out.blank_serials += 1
             continue
-        key = _norm(serial)
+        key = normalise(serial)
         if key in seen_serials:
             out.problems.append(f'line {number}: {serial} is on the sheet '
                                 'twice; the first row is used')
@@ -238,5 +238,19 @@ def _looks_like_help(line, serial_at: int) -> bool:
     return isinstance(cell, str) and cell.startswith('Must match Merit')
 
 
-def _norm(serial: str) -> str:
+def normalise(serial) -> str:
+    """
+    Spaces and case aside: "pe42-015" is "PE 42-015".
+
+    The one rule for a bolt or insert serial, used to key both the sheet's
+    rows and Merit's assets (features/bolts/changes.py), so the two halves
+    of a match cannot spell a serial differently.
+
+    The dashes stay, which is not domain.serials.strip_dashes. That is a
+    riser serial's rule: Merit punctuates a riser serial and a certificate
+    number does not, so the dash is known to be decoration there. Nothing
+    says the same of a bolt serial, which reaches this sheet from Merit
+    with its dash and comes back with it, so matching keeps what was
+    written rather than deciding two serials are one.
+    """
     return ''.join(ch for ch in str(serial or '').upper() if not ch.isspace())

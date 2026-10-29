@@ -32,7 +32,8 @@ from features.databook.uploader import (DATA_BOOK_TYPES,
 from ui.controls import group, hint, row, section, step_html
 from ui.layout import app_shell, panel, require_sign_in
 
-#: This tool's accent, matching its card and sidebar entry.
+#: This tool's accent. features/registry.py reads it from here for the
+#: tool's card and sidebar entry, so the page and its card cannot disagree.
 ACCENT = '#9c6329'
 
 #: What this page's jobs are tagged with, so its list is its own work.

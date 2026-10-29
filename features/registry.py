@@ -18,9 +18,13 @@ draw its cards, so listing it here would be circular.
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from features.cos import page as cos
 from features.cos.page import create_cos_page
+from features.analytics import page as analytics
 from features.analytics.page import create_analytics_page
+from features.databook import page as databook
 from features.databook.page import create_databook_page
+from features.disposition import page as disposition
 from features.disposition.page import create_disposition_page
 from features.ndt.page import create_ndt_page
 from features.bolts.page import create_bolts_page
@@ -37,6 +41,12 @@ class Feature:
     icon: str
     #: Accent for this tool. One hue per tool, same saturation across the
     #: set, so the group reads as a palette rather than a rainbow.
+    #:
+    #: A page that paints with its accent holds it as ACCENT and this list
+    #: reads it from there. The other way round is not possible: this module
+    #: imports every page, so a page importing it is a circle. Written in
+    #: both places they had drifted -- COS was #3f7a5f on its page and
+    #: #2f7d5f on its card.
     colour: str
 
     #: URL path without the leading slash. None for a tool not built yet.
@@ -74,7 +84,7 @@ FEATURES = [
         description='Generate comprehensive riser disposition reports with '
                     'inspection data and condition assessments',
         icon='assessment',
-        colour='#2c5f8a',
+        colour=disposition.ACCENT,
         slug='disposition',
         build=create_disposition_page,
         status='active',
@@ -84,7 +94,7 @@ FEATURES = [
         description='Generate Certificate of Service documents and upload them '
                     'directly to the system',
         icon='upload_file',
-        colour='#2f7d5f',
+        colour=cos.ACCENT,
         slug='cos',
         build=create_cos_page,
         status='active',
@@ -94,7 +104,7 @@ FEATURES = [
         description='Upload and manage riser databooks with batch processing '
                     'and validation',
         icon='cloud_upload',
-        colour='#9c6329',
+        colour=databook.ACCENT,
         slug='databook',
         build=create_databook_page,
         status='active',
@@ -142,7 +152,7 @@ FEATURES = [
         description='Fleet condition and what needs doing, from Merit\'s own '
                     'answers rather than a second opinion',
         icon='bar_chart',
-        colour='#8a4a5f',
+        colour=analytics.ACCENT,
         slug='analytics',
         build=create_analytics_page,
         status='active',

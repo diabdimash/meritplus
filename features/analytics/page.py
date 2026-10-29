@@ -33,7 +33,8 @@ from ui import inspection_form
 from ui import palette
 from ui.layout import app_shell, require_sign_in
 
-#: This tool's accent, matching its card and sidebar entry.
+#: This tool's accent. features/registry.py reads it from here for the
+#: tool's card and sidebar entry, so the page and its card cannot disagree.
 ACCENT = '#8a4a5f'
 
 def create_analytics_page():
