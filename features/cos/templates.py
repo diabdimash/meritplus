@@ -72,7 +72,7 @@ class Template:
 
 def shipped_dir() -> Path:
     """Committed to the repository, and so inside the image."""
-    return settings.BASE_DIR / 'cos_templates'
+    return settings.COS_TEMPLATES_DIR
 
 
 def added_dir() -> Path:

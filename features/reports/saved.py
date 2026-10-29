@@ -68,8 +68,6 @@ class NameTaken(ValueError):
 
 # ------------------------------------------------------------- the presets
 
-MAJOR_LINES = LINE_ORDER[:4]
-
 BUILT_IN: List[Report] = [
     Report(
         name='Risers inspected this year',

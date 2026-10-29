@@ -188,10 +188,6 @@ def link_options(report: Report, current: str = '') -> List[Option]:
     return out
 
 
-def can_link_more(report: Report) -> bool:
-    return any(o.enabled for o in link_options(report))
-
-
 def part_words(report: Report) -> Tuple[str, str]:
     """What the rows are split into, one and many: line/lines, weld/welds."""
     over = report.expand.over if report.expand else 'anomalies'
@@ -374,11 +370,6 @@ _SPLITS = (
                 'Riser Hardware, Box end › Choke Line, Pin end › Kill Line '
                 '… — with its grade, notes, repair and every reading on it'),
 )
-
-#: Which splits come from which record.
-SPLIT_FROM = {'anomalies': 'assessments', 'recorded_anomalies': 'assessments',
-              'welds': 'assessments', 'parts': 'inspections'}
-
 
 def _why_no_lines(report: Report) -> str:
     """Why this report holds no assessment to split, or ''."""

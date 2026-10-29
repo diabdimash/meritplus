@@ -34,6 +34,13 @@ produce documents clients receive, so they keep reading dicts until there is a
 verified baseline to compare against. `domain/` is introduced alongside them and
 adopted where it is safe first.
 
+> **29 Oct 2026.** The baseline exists: `tests/test_disposition_golden.py`
+> builds both disposition workbooks (Transocean and HMH) from the captured
+> fixtures and compares every cell against `tests/golden/`. The exception
+> above still stands -- the reports still read dicts -- but its reason no
+> longer does: migrating them is now a change that can be checked cell for
+> cell. `domain/GAPS.md` says what the model carries for them.
+
 ## Corrections, and why fixtures now exist
 
 The first version of `domain/` was written from the code that consumes Merit

@@ -1,5 +1,7 @@
 """
-Every colour the analytics pages use, and the rules for using them.
+Every colour the analytics pages use, and the rules for using them -- and,
+kept apart under its own name, the one other condition scale in the app
+(`DISPOSITION_CONDITION`, below).
 
 There were seventeen hex values across nine dictionaries, and the same hue
 meant different things in different places: #c9862f was "inspection under way"
@@ -74,6 +76,24 @@ CONDITION = {
 #: Where a condition is not known at all. Lighter than the 0 grey, because
 #: "nobody looked" and "the inspector could not get to it" are different facts.
 CONDITION_UNKNOWN = '#cfd4da'
+
+#: The Disposition page's condition scale, which is not `CONDITION`.
+#:
+#: Two condition palettes, on purpose rather than by drift: this one colours
+#: the breakdown bars under a Disposition report's results -- the worst grade
+#: per joint, every sub component graded, riser status -- and is a brighter
+#: ramp than the muted one above, because there it is a filled bar with its
+#: count beside it rather than a chip among other signals. Only grade 5, the
+#: app's critical red, is shared. Named apart so neither page picks up the
+#: other's by accident; features/disposition/statistics.py reads it from here.
+DISPOSITION_CONDITION = {
+    0: '#98a2b0',   # nobody could look
+    1: '#2f7d5d',
+    2: '#6a9a4f',
+    3: '#b3862a',
+    4: '#c2691f',
+    5: '#a32b23',   # the critical red, as in CONDITION
+}
 
 
 # -- 2. Stage: categorical, muted -----------------------------------------

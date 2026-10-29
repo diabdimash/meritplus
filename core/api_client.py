@@ -1274,22 +1274,6 @@ class MeritAPIClient:
             retries=1, keep_errors=True)
         return self._said_yes(response, 'delete the inspection')
 
-    def count_risers(self, site_ids: List[str], **filters) -> int:
-        """
-        How many risers match, without carrying them all back if it can be helped.
-
-        One row is asked for first: where Merit reports a total, that is the
-        answer and the rows are never fetched. Where it does not, the search is
-        repeated for real and the rows counted, which costs a second request
-        the first time and is still one question rather than one per joint.
-        """
-        self.search_risers(site_ids, count=1, **filters)
-        # This thread's total: the search just made, whatever else is
-        # reading on this client at the same time.
-        if self.last_total is not None:
-            return self.last_total
-        return len(self.search_risers(site_ids, count=2000, **filters))
-
     # ------------------------------------------------- library documents
     #
     # A certificate and a data book are the same record to Merit, told apart by

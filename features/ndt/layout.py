@@ -107,10 +107,6 @@ class Survey:
         return None
 
     @property
-    def deepest(self) -> int:
-        return len(self.levels)
-
-    @property
     def tickable(self) -> List[Level]:
         """
         The levels whose folders are worth offering one by one.

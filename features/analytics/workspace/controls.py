@@ -556,7 +556,7 @@ def _filters(state: dict, shown):
             if _any_filter(state):
                 _html('<button class="ws-reset" type="button">reset'
                         '</button>').on('click', lambda: _reset(state))
-            _tabs(state, 'ws_sort', (('By joint no.', 'joint'),
+            _tabs(state, 'ws_sort', (('By joint number', 'joint'),
                                      ('By urgency', 'urgency')))
             if state.get('ws_view') == 'table':
                 _group_toggle(state)

@@ -25,9 +25,6 @@ from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
                                             is_pup, learn_shape)
 
 
-SIDES = (('Worst', 'worst'), ('Box', 'box'), ('Pin', 'pin'), ('Life', 'life'))
-
-
 def _asof(state: dict) -> datetime:
     return datetime.now() + timedelta(days=int(state.get('ws_days') or 0))
 
@@ -237,13 +234,6 @@ def _state_word(joint) -> str:
     """
     name = str(getattr(joint, 'state_name', '') or '').strip()
     return name.title() if name else 'Active'
-
-
-_SAMPLE = SimpleNamespace(
-    stage=stages.INSPECTION_DUE,
-    label='000',
-    joint=SimpleNamespace(condition=3, fit_to_return=True, riser_id='',
-                          joint_number='000'))
 
 
 KEY_CHAR, KEY_CAP = 6.6, 11.5

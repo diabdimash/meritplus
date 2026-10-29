@@ -1,11 +1,11 @@
 """
 The shared site picker: chips for what is chosen, a box, a list.
 
-Born on the NDT File Loader and lifted so a second page could have the same
-one. What is checked is the split that makes it work -- only the chips are
-the server's, the box and the list are drawn once -- and that its browser
-code answers only its own attributes, so it never takes a click meant for
-the NDT page's handler.
+Born on the NDT File Loader and lifted so other pages could have the same
+one; NDT now draws it too. What is checked is the split that makes it work --
+only the chips are the server's, the box and the list are drawn once -- and
+that its browser code answers only its own attributes, so it never takes a
+click meant for a page's own handlers.
 """
 
 import re
@@ -84,6 +84,33 @@ def test_compact_opens_from_a_button_with_the_box_inside_the_list():
     assert 'ndt-rig-add' not in plain._list_html(), 'other pages unchanged'
 
 
+def test_a_page_can_say_rig_and_joints_in_its_own_words():
+    """NDT's picker is of rigs, and what it counts beside each is joints."""
+    p = sitepicker.Picker(ROSTER, [], lambda _: None, counts={'r-1': 147},
+                          noun='rig', unit=' joints')
+    html = p._list_html()
+    assert '147 joints' in html
+    assert 'No rig matches that.' in html
+    assert '0 chosen of 3 rigs' in html
+    plain, _ = picker()
+    assert 'No site matches that.' in plain._list_html(), 'others unchanged'
+    assert "picker.dataset.spNoun || 'site'" in sitepicker.JS, \
+        'the count the browser keeps uses the same word'
+
+
+def test_counts_learned_later_are_put_in_place_not_redrawn(monkeypatch):
+    """Drawing the list again would take the caret out of the box."""
+    ran = []
+    monkeypatch.setattr(sitepicker.ui, 'run_javascript', ran.append)
+    p = sitepicker.Picker(ROSTER, [], lambda _: None, unit=' joints')
+    p.show_counts({'r-2': 1038, 'r-3': 0})
+    assert len(ran) == 1
+    assert '"r-2": "1,038 joints"' in ran[0]
+    assert 'r-3' not in ran[0], 'nothing known, nothing said'
+    assert p.name in ran[0], 'only this picker\'s list'
+    assert '1,038 joints' in p._list_html(), 'and a later draw agrees'
+
+
 def test_a_site_not_on_the_roster_is_not_chosen():
     p, _ = picker(['r-1', 'nowhere'])
     assert p.chosen == ['r-1']
@@ -122,9 +149,9 @@ def test_set_from_the_server_does_not_tell_the_page():
 
 def test_the_browser_code_answers_only_its_own_attributes():
     """
-    The NDT page still carries its own copy of this behaviour under
-    `data-ndt-*`. Two handlers on one document that both answered the same
-    click would tick a site twice.
+    A page keeps its own handlers for its own `data-ndt-*` buttons. Two
+    handlers on one document that both answered the same click would tick a
+    site twice.
     """
     assert 'data-ndt-' not in sitepicker.JS
     assert 'ndt_rig' not in sitepicker.JS
@@ -153,46 +180,28 @@ def test_the_browser_code_parses(tmp_path):
     assert done.returncode == 0, done.stderr
 
 
-# -- and the copy on the NDT page behaves the same -----------------------------
+# -- one picker, not two ------------------------------------------------------
 
-def _ndt_script() -> str:
-    from features.ndt import report
-    import pathlib
-    return pathlib.Path(report.__file__).read_text(encoding='utf-8')
-
-
-def test_both_pickers_shut_their_list_on_a_click_outside_it():
+def test_the_list_shuts_on_a_click_outside_it_and_on_done():
     """
-    The NDT page carries its own copy of this picker -- same stylesheet,
-    its own markup and handlers -- and the copy had no outside-click close.
-    So the same-looking control stayed open until somebody found Done on
-    one page and closed by itself on the others. Two pickers that look
-    identical and behave differently is worse than either behaviour.
+    The NDT page used to carry its own copy of this picker, and the copy had
+    no outside-click close: the same-looking control stayed open on one page
+    and closed by itself on the others. It draws this one now.
     """
-    from ui import sitepicker
     assert 'A click outside the picker shuts its list.' in sitepicker.JS
     assert '!p.contains(t)' in sitepicker.JS
-
-    ndt = _ndt_script()
-    assert 'A click outside the picker shuts its list' in ndt
-    assert '!box.contains(e.target)' in ndt
-    assert 'list.hidden = true' in ndt
-
-
-def test_the_ndt_close_is_its_own_listener():
-    """
-    The handler it would otherwise live in is a run of `return`s, so a
-    click on anything that handler already knows about would never reach a
-    close put at the end of it.
-    """
-    ndt = _ndt_script()
-    at = ndt.index('A click outside the picker shuts its list')
-    said = ndt[at:at + 900]
-    assert "document.addEventListener('click'" in said
-    assert 'list.hidden = true' in said
-
-
-def test_both_pickers_still_shut_on_the_done_button():
-    from ui import sitepicker
     assert 'data-sp-shut' in sitepicker.JS
-    assert 'data-ndt-riglist' in _ndt_script()
+
+
+def test_no_page_keeps_a_copy_of_the_picker():
+    """
+    The markup, the stylesheet and the handlers live here and only here. A
+    page may still dress the picker for where it sits (`.rp-runbar .ndt-rig`)
+    but not define it again.
+    """
+    import pathlib
+    root = pathlib.Path(sitepicker.__file__).resolve().parent.parent
+    for path in (root / 'features').rglob('*.py'):
+        text = path.read_text(encoding='utf-8')
+        for copy in ('\n.ndt-rig {', 'data-ndt-rig', 'ndtRigCount'):
+            assert copy not in text, f'{path.name} carries {copy!r}'

@@ -36,12 +36,6 @@ from core.logger import logger
 from features.ndt import (carry, filing, gather, naming, report,
                           sending)
 
-#: How far back a dated search reaches when somebody has not said. Only used
-#: for the typed window's open end; the default asks for everything and takes
-#: the latest, because a campaign can be filed long after it was run.
-RECENT_DAYS = 120
-
-
 def note(state: dict) -> str:
     """What the step says on its own heading, without being opened."""
     here = joints_here(state)

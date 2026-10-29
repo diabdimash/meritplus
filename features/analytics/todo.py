@@ -266,20 +266,6 @@ def gather(rigs: Sequence, records: Sequence = (),
     return found
 
 
-def shown_kinds(tally: Dict[str, int]) -> tuple:
-    """
-    Which kinds to draw.
-
-    The untyped inspection tile is a fallback for a riser row that does not say
-    which of the two is due -- a gap in the data rather than a step in anybody's
-    workflow -- so it appears only when something is in it. The real kinds are
-    named at nought, because a step missing from a count reads as one that does
-    not exist rather than one nothing is sitting at.
-    """
-    return tuple(kind for kind in KINDS
-                 if kind != INSPECT or tally.get(kind))
-
-
 def counts(items: Sequence[Item]) -> Dict[str, int]:
     """How much of each kind of work there is."""
     tally: Counter = Counter()
@@ -304,45 +290,3 @@ def by_rig(items: Sequence[Item]) -> Dict[str, int]:
 
 def overdue(items: Sequence[Item]) -> List[Item]:
     return [item for item in items if item.urgency == LATE]
-
-
-def month_wall(items: Sequence[Item], months: int = 12,
-               now: Optional[datetime] = None) -> Dict:
-    """
-    What lands each month, by kind of work.
-
-    One chart for all four rather than one per view. A month where
-    certificates, inspections and assessments all fall together is the month
-    somebody has to plan around, and that is only visible when they are drawn
-    on the same axis.
-    """
-    now = now or datetime.now()
-    starts, year, month = [], now.year, now.month
-    for _ in range(months):
-        starts.append(datetime(year, month, 1))
-        month += 1
-        if month > 12:
-            month, year = 1, year + 1
-
-    rows = {kind: [0] * months for kind in KINDS}
-    late = {kind: 0 for kind in KINDS}
-
-    for item in items:
-        if item.when is None:
-            continue
-        if item.when < starts[0]:
-            late[item.kind] += 1
-            continue
-        for index, start in enumerate(starts):
-            end = (starts[index + 1] if index + 1 < months
-                   else datetime(start.year + (start.month == 12),
-                                 start.month % 12 + 1, 1))
-            if start <= item.when < end:
-                rows[item.kind][index] += 1
-                break
-
-    return {
-        'months': [start.strftime('%b %y') for start in starts],
-        'rows': {kind: counts for kind, counts in rows.items() if any(counts)},
-        'late': {kind: count for kind, count in late.items() if count},
-    }

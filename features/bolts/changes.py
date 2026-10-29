@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set
 
 from domain.bolts import BoltInsert
 from features.bolts import fields
-from features.bolts.sheet import Row
+from features.bolts.sheet import Row, normalise
 
 
 @dataclass(frozen=True)
@@ -90,11 +90,6 @@ class Plan:
             for c in p.changes:
                 seen.setdefault(c.field.key, c.field)
         return list(seen.values())
-
-
-def normalise(serial) -> str:
-    """Spaces and case aside: "pe42-015" is "PE 42-015"."""
-    return ''.join(ch for ch in str(serial or '').upper() if not ch.isspace())
 
 
 def index(assets: Sequence[Dict]) -> Dict[str, List[Dict]]:

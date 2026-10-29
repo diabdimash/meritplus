@@ -7,9 +7,8 @@ import re
 import os
 from pathlib import Path
 from datetime import datetime
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Any
 from docx import Document
-from docx.shared import Inches
 import pandas as pd
 from core.logger import logger
 from config.settings import settings
@@ -26,8 +25,8 @@ class COSGenerator:
     """Generates COS documents from Word templates"""
     
     def __init__(self):
-        self.template_dir = settings.BASE_DIR / 'cos_templates'
-        self.output_dir = settings.OUTPUTS_DIR / 'cos_exports'
+        self.template_dir = settings.COS_TEMPLATES_DIR
+        self.output_dir = settings.COS_OUTPUTS_DIR
         
         # Ensure directories exist
         self.template_dir.mkdir(parents=True, exist_ok=True)
@@ -43,100 +42,7 @@ class COSGenerator:
         """
         from features.cos import templates
         return templates.names()
-    
-    def extract_placeholders(self, template_path: str) -> List[str]:
-        """
-        Extract all placeholders from a Word template
-        
-        Args:
-            template_path: Path to the Word template
-            
-        Returns:
-            List of placeholder names (without # symbols)
-        """
-        try:
-            doc = Document(template_path)
-            text = ""
-            
-            # Get text from paragraphs
-            for para in doc.paragraphs:
-                text += para.text + "\n"
-            
-            # Get text from tables
-            for table in doc.tables:
-                for row in table.rows:
-                    for cell in row.cells:
-                        text += cell.text + "\n"
-            
-            # Get text from headers/footers
-            for section in doc.sections:
-                if section.header:
-                    for para in section.header.paragraphs:
-                        text += para.text + "\n"
-                if section.footer:
-                    for para in section.footer.paragraphs:
-                        text += para.text + "\n"
-            
-            # Find all placeholders with pattern #name# or #name@modifier#
-            pattern = r'#([^#@]+)(?:@[ulp])?#'
-            matches = re.findall(pattern, text, re.IGNORECASE)
-            
-            # Remove duplicates while preserving order
-            seen = set()
-            placeholders = []
-            for match in matches:
-                clean_name = match.strip().lower()
-                if clean_name not in seen:
-                    seen.add(clean_name)
-                    placeholders.append(match.strip())
-            
-            logger.info(f"Found {len(placeholders)} unique placeholders in template")
-            return placeholders
-            
-        except Exception as e:
-            logger.error(f"Error extracting placeholders: {e}")
-            return []
-    
-    def parse_excel_data(self, excel_path: str) -> tuple[List[str], List[Dict]]:
-        """
-        Parse Excel file and extract headers and data rows
-        
-        Args:
-            excel_path: Path to Excel file
-            
-        Returns:
-            Tuple of (headers list, data rows list)
-        """
-        try:
-            df = pd.read_excel(excel_path, header=4)  # Headers at row 5 (0-indexed: 4)
-            
-            # Clean headers - remove # symbols and modifiers
-            clean_headers = []
-            original_headers = []
-            for col in df.columns:
-                original_headers.append(str(col))
-                clean = str(col).strip()
-                clean = re.sub(r'^#|#$|@[ulp]#$', '', clean, flags=re.IGNORECASE)
-                clean_headers.append(clean)
-            
-            # Convert to list of dicts
-            df.columns = clean_headers
-            data_rows = df.to_dict('records')
-            
-            # Filter out empty rows
-            data_rows = [row for row in data_rows if any(
-                pd.notna(v) and str(v).strip() != '' 
-                for k, v in row.items() 
-                if k.lower() not in ['status', 'unnamed']
-            )]
-            
-            logger.info(f"Parsed {len(data_rows)} data rows from Excel")
-            return clean_headers, data_rows
-            
-        except Exception as e:
-            logger.error(f"Error parsing Excel: {e}")
-            return [], []
-    
+
     def _apply_case_modifier(self, value: str, modifier: str) -> str:
         """Apply case modifier to value"""
         if not value:
@@ -294,53 +200,6 @@ class COSGenerator:
                 if part:
                     for paragraph in part.paragraphs:
                         visit(paragraph)
-
-    def _convert_to_pdf(self, word_path: str, pdf_path: str) -> bool:
-        """Convert Word document to PDF"""
-        word_app = None
-        doc = None
-        
-        try:
-            import win32com.client as win32
-            
-            # Create new Word instance
-            word_app = win32.gencache.EnsureDispatch('Word.Application')
-            word_app.Visible = False
-            word_app.DisplayAlerts = 0
-            
-            # Open document
-            doc = word_app.Documents.Open(
-                FileName=word_path,
-                ConfirmConversions=False,
-                ReadOnly=True,
-                AddToRecentFiles=False
-            )
-            
-            # Export to PDF (wdExportFormatPDF = 17)
-            doc.ExportAsFixedFormat(
-                OutputFileName=pdf_path,
-                ExportFormat=17,
-                OpenAfterExport=False
-            )
-            
-            logger.info(f"PDF created: {pdf_path}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"PDF conversion error: {e}")
-            return False
-            
-        finally:
-            try:
-                if doc:
-                    doc.Close(SaveChanges=False)
-                if word_app:
-                    word_app.Quit()
-            except Exception:
-                pass
-
-
-    
 
     def generate_bulk(
         self,
@@ -579,42 +438,3 @@ class COSGenerator:
                     pass
         
         return results
-
-
-    def generate_document(
-        self,
-        template_path: str,
-        data: Dict[str, Any],
-        output_name: str,
-        output_pdf: bool = True,
-        output_word: bool = False
-    ) -> Dict[str, str]:
-        """Generate a single document (for single document generation)"""
-        word_app = None
-        
-        try:
-            # Open Word for single document
-            if output_pdf and os.name == 'nt':
-                try:
-                    import win32com.client
-                    word_app = win32com.client.gencache.EnsureDispatch('Word.Application')
-                    word_app.Visible = False
-                    word_app.DisplayAlerts = 0
-                except Exception:
-                    word_app = None
-            
-            return self._generate_single(
-                template_path=template_path,
-                data=data,
-                output_name=output_name,
-                output_pdf=output_pdf,
-                output_word=output_word,
-                word_app=word_app
-            )
-        
-        finally:
-            if word_app:
-                try:
-                    word_app.Quit()
-                except Exception:
-                    pass

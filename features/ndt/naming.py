@@ -226,11 +226,6 @@ def _mark(token: str):
     return None, None
 
 
-def _is_calibration(token: str) -> bool:
-    """CAL, CALOUT, CAL5, CALIN, CAL0UT -- all of them, one rule."""
-    return _mark(token)[0] == 'CAL'
-
-
 def _anchor(marks: list) -> int:
     """
     Where the joint id stops: the first token that says what the file is.

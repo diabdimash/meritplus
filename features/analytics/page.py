@@ -28,35 +28,14 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
 from features.analytics import (
-    export, joint_icon, merit, questions, record_view, riser_facts, workflow, workspace)
+    export, joint_icon, merit, questions, riser_facts, workflow, workspace)
 from ui import inspection_form
 from ui import palette
-from ui import photos
 from ui.layout import app_shell, require_sign_in
 
-#: This tool's accent, matching its card and sidebar entry.
+#: This tool's accent. features/registry.py reads it from here for the
+#: tool's card and sidebar entry, so the page and its card cannot disagree.
 ACCENT = '#8a4a5f'
-
-#: The frame the workspace is drawn in.
-#:
-#: Wider than the app's other pages because the timeline is eighteen month
-#: columns side by side: at 1180 they came out about forty pixels each, the
-#: pips wrapped three deep, and everything else read as oversized in a frame
-#: too small for it.
-
-#: Three views, because there are three questions. There were five, and two
-#: of them drew the same facts a second time: the certificate split appeared in
-#: the headline, in a donut and in a bar, and the work somebody owed was spread
-#: across three of them so that seeing all of it meant adding up by hand.
-TODO = 'Everything to do'
-CONDITION = 'Where everything stands'
-
-#: Column tracks for the lists. Header and rows share one track list so they
-#: cannot drift apart: written twice, they line up until somebody changes one
-#: of them, and then they are wrong in a way nobody notices for a while.
-DUE_COLS = ('4px minmax(0, 1.6fr) 108px minmax(0, 1.3fr) 104px 92px 92px 60px')
-STUCK_COLS = ('4px 80px 92px minmax(0, 1.5fr) 100px 90px minmax(0, 1fr) 74px')
-
 
 def create_analytics_page():
     """Compose the page."""
@@ -623,14 +602,7 @@ async def _ask_merit(state: dict, auth, picked: List[Dict], api):
     _draw(state)
 
 
-# --------------------------------------------------------- one joint
-
 # ------------------------------------------------------------- filters
-
-#: How far ahead somebody plans. Anything is the default because the page is
-#: read to find out what is coming, not to confirm what you already knew.
-WINDOWS = {0: 'Any time', 30: 'Next 30 days', 60: 'Next 60 days',
-           90: 'Next 90 days', 180: 'Next 6 months', 365: 'Next year'}
 
 
 def _build_filters(state: dict):
@@ -783,17 +755,3 @@ def _draw(state: dict):
     body.clear()
     with body:
         workspace.draw(state)
-
-
-# ------------------------------------------------------------- operations
-
-# ------------------------------------------------- everything to do
-
-#: The work list's columns. Header and rows share one track list.
-TODO_COLS = ('4px 150px minmax(0, 1.5fr) 108px minmax(0, 1.2fr) 92px 104px 58px')
-
-
-# ------------------------------------------------------------- workflow
-
-# ------------------------------------------------------------- fleet
-

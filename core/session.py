@@ -68,10 +68,6 @@ class UserSession:
         # rather than a file, held per browser and swept with the session.
         self.notes: Dict[str, object] = {}
 
-    @property
-    def user_email(self) -> Optional[str]:
-        return self.auth.get_user_email()
-
     def reset(self):
         """Drop Merit credentials and anything derived from them."""
         self.auth.logout()
@@ -190,13 +186,6 @@ def remembered_email() -> Optional[str]:
         return app.storage.user.get('email')
     except Exception:
         return None
-
-
-def forget_email():
-    try:
-        app.storage.user.pop('email', None)
-    except Exception:
-        pass
 
 
 def prune(idle_timeout: timedelta = SESSION_IDLE_TIMEOUT) -> int:

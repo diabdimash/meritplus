@@ -36,10 +36,6 @@ COVERS_WITHIN = timedelta(days=90)
 #: "This will ignore ad hoc inspections."
 COUNTS_AS_INSPECTION = ('major', 'annual')
 
-#: "Color Red if any riser in this state > 14 days." A threshold for the
-#: colour, not for the count -- which is the distinction that was missed.
-RED_AFTER = timedelta(days=14)
-
 
 @dataclass
 class History:
@@ -68,14 +64,6 @@ class History:
             self.open_inspections = []
         if self.open_assessments is None:
             self.open_assessments = []
-
-    @property
-    def oldest_open(self):
-        """The record holding this riser up, if any. Inspections come first."""
-        for held in (self.open_inspections, self.open_assessments):
-            if held:
-                return held[0]
-        return None
 
 
 def _is_major_annual(record) -> bool:
@@ -232,10 +220,3 @@ def open_records(history: Optional[History], kind: Optional[str] = None) -> List
     if kind == workflow.ASSESSMENTS:
         return list(history.open_assessments)
     return list(history.open_inspections) + list(history.open_assessments)
-
-
-def is_red(record, now: datetime, after: timedelta = RED_AFTER) -> bool:
-    """Old enough that Merit would colour it. A colour, not a filter."""
-    if record is None or record.started is None:
-        return False
-    return (now - record.started) > after

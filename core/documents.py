@@ -46,8 +46,3 @@ def pages_of(path, limit: Optional[int] = None) -> List[str]:
     except Exception as exc:
         logger.error(f"Could not read {path.name}: {exc}")
     return []
-
-
-def text_of(path, limit: Optional[int] = None) -> str:
-    """The whole document as one string, or '' if it cannot be read."""
-    return '\n'.join(pages_of(path, limit))

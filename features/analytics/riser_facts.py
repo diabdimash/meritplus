@@ -41,16 +41,6 @@ from ui.inspection_form import LOUD_GRADES, grade_rules  # noqa: F401
 from ui.tasks import step_task
 
 
-VARIANTS = {'D': 'Workspace'}
-
-LABEL_W = 13.0          # the rig's name
-GUTTER = 7.0            # everything already overdue, piled up
-AXIS = LABEL_W + GUTTER  # where the months begin
-
-MONTHS = 18
-
-OPEN_SPAN = 6.0
-
 
 def refresh(state: dict):
     """Rebuild the pictures, leaving the date bar above them alone."""
@@ -306,22 +296,6 @@ async def fetch_assessment(state: dict, riser_id: str) -> bool:
     return True
 
 
-BY_JOINT, BY_URGENCY = 'joint', 'urgency'
-
-
-BARE = palette.FAINT
-
-WANTED_FIELDS = (
-    ('nextInspectionDate', 'the soonest next date'),
-    ('nextInspectionType', 'which kind that date is'),
-    ('nextMajorInspectionDate', 'next major, on its own clock'),
-    ('nextStandardInspectionDate', 'next annual, on its own clock'),
-    ('presentRiserStatus', 'the condition the assessment left it in'),
-    ('mainTubeRemainingLife', 'remaining life, main tube'),
-)
-
-STATE_TINT = dict(palette.WORKFLOW)
-
 PUP_UNDER_FT = 90.0
 
 
@@ -505,11 +479,6 @@ def short(label: str) -> str:
     """The part of a joint number that tells joints apart."""
     tail = str(label or '').split('-')[-1].strip()
     return (tail[-4:] if tail else '·') or '·'
-
-
-CROWDED = 34
-
-LANE_PX = 880
 
 
 def date(moment):

@@ -39,8 +39,6 @@ from domain import catalog
 from domain.model import Riser
 from ui import palette
 
-MONTHS_AHEAD = 12
-
 #: Not lapsed yet, but close enough to plan around.
 #:
 #: The default, not the rule. How far ahead is worth planning is a question
@@ -92,11 +90,6 @@ INSPECTION_WORDS = {MAJOR: 'Major', ANNUAL: 'Annual', '': 'Inspection'}
 #: would let a joint back into service on a technicality about provenance.
 BLOCKS_RETURN = (5,)
 
-#: Remaining life at or below this means the same thing. It lives on the
-#: assessment detail -- one request per riser -- so nothing populates it yet;
-#: the rule is written for it so that switching it on is a matter of filling
-#: the field rather than finding every place that needed to know.
-SPENT_LIFE = 0.0
 
 
 def inspection_kind(name) -> str:
@@ -109,16 +102,6 @@ def inspection_kind(name) -> str:
     low = str(name or '').strip().lower()
     return low if low in (MAJOR, ANNUAL) else ''
 
-#: Where a date stands, from palette.py. Overdue borrows the top of the
-#: condition ramp because it is the same kind of fact -- this needs attention
-#: now -- rather than a sixth hue that has to be learned separately.
-STATE_COLOURS = {
-    'expired': palette.CONDITION[5],
-    'expiring': palette.stage('inspecting'),
-    'valid': palette.stage('settled'),
-    'done': palette.stage('certificate_due'),
-    'unknown': palette.stage('out'),
-}
 STATE_WORDS = {
     'expired': 'Expired', 'expiring': 'Expiring soon',
     'valid': 'In certificate', 'done': 'Done, not assessed',
@@ -177,9 +160,6 @@ class Joint:
     #: different clocks and an annual does not discharge a major.
     last_major: Optional[datetime] = None
     last_annual: Optional[datetime] = None
-    #: Years left in the worst component, where it has been read. None means
-    #: nobody looked, which is not the same as none left -- see SPENT_LIFE.
-    remaining_life: Optional[float] = None
 
     @property
     def counted(self) -> bool:
@@ -231,29 +211,23 @@ class Joint:
         """
         Whether the joint is in a state it can go back to work in.
 
-        A major inspection that ends in condition 5, or with nothing left in
-        the worst component, has not finished the job. The joint cannot return
-        to service without a valid condition, so it owes another inspection
-        whatever its next date says -- an inspection that produced an
-        unusable answer is not an inspection that has been done.
+        A major inspection that ends in condition 5 has not finished the job.
+        The joint cannot return to service without a valid condition, so it
+        owes another inspection whatever its next date says -- an inspection
+        that produced an unusable answer is not an inspection that has been
+        done.
 
-        Remaining life is only counted where it was actually read. None means
-        nobody looked, and treating that as nothing left would put the whole
-        fleet out of service on missing data.
+        Remaining life is not part of this. The riser row does not carry it
+        (it is on the assessment detail, a read per riser), and a field that
+        nothing ever filled made a rule nothing could reach.
         """
-        if self.condition in BLOCKS_RETURN:
-            return False
-        if self.remaining_life is not None and self.remaining_life <= SPENT_LIFE:
-            return False
-        return True
+        return self.condition not in BLOCKS_RETURN
 
     @property
     def why_unfit(self) -> str:
         """Said on the row, because "due" without a reason is not actionable."""
         if self.condition in BLOCKS_RETURN:
             return f'condition {self.condition} - not fit to return to service'
-        if self.remaining_life is not None and self.remaining_life <= SPENT_LIFE:
-            return 'no remaining life - not fit to return to service'
         return ''
 
     def inspected_since_due(self) -> bool:
@@ -312,10 +286,6 @@ class Joint:
 
     def due(self, kind: str) -> Optional[datetime]:
         return self.expires if kind == CERTIFICATE else self.next_inspection
-
-    def days_left(self, now: datetime, kind: str = CERTIFICATE) -> Optional[int]:
-        due = self.due(kind)
-        return None if due is None else (due - now).days
 
     def soonest(self) -> Optional[datetime]:
         """
@@ -397,11 +367,6 @@ def _tally(joints, of) -> Dict[str, int]:
 
 
 # -- the one thing that talks to Merit -------------------------------------
-
-def sample_rows(auth, site_id: str, count: int = 3) -> List[Dict]:
-    """A few riser rows exactly as Merit sends them, for looking inside."""
-    return MeritAPIClient(auth).search_risers([site_id], count=count)
-
 
 def _joint_from(row: Dict, rig_fallback: str) -> Optional[Joint]:
     """
@@ -598,28 +563,6 @@ def apply_inspections(rigs: Sequence[RigStanding], records: Sequence
     ]
 
 
-def awaiting_assessment(rigs: Sequence[RigStanding],
-                        now: Optional[datetime] = None) -> List[tuple]:
-    """
-    Joints inspected but not yet assessed, as (rig, joint) pairs.
-
-    Real work: somebody has to write the assessment that sets the next date.
-
-    This is **not** Merit's Assessments Due, which this once said it was and
-    which cost the page its agreement with Merit. Merit's rule is "no
-    assessment on file, or the most recent one over a year old" -- about the
-    assessment's age, with no mention of an inspection. That rule lives in
-    `rules.assessment_due` and is the one the counts are built on. This
-    question is narrower and is kept because it is worth asking; anything
-    comparing itself to Merit should not ask it.
-    """
-    now = now or datetime.now()
-    found = [(rig, joint) for rig in rigs for joint in rig.counted()
-             if joint.inspection_state(now) == 'done']
-    found.sort(key=lambda pair: pair[1].last_inspected or datetime.max)
-    return found
-
-
 def requests_for(sites: Sequence[Dict]) -> int:
     """
     One for the lot where the rows can be told apart, one each where not.
@@ -637,85 +580,6 @@ def requests_for(sites: Sequence[Dict]) -> int:
 
 
 # -- what falls due, and when ----------------------------------------------
-
-@dataclass
-class DueWall:
-    """
-    What lands each month, kept apart by what kind of work it is.
-
-    Merit shows certificates expiring and inspections due as two charts. They
-    are the same planning question -- when does work arrive -- so they are one
-    chart here, with the kinds stacked rather than separated.
-    """
-    months: List[str] = field(default_factory=list)
-    #: kind -> a count per month
-    rows: Dict[str, List[int]] = field(default_factory=dict)
-    #: kind -> how many are already past, which belongs to no future month
-    overdue: Dict[str, int] = field(default_factory=dict)
-
-    def total_in(self, month: str) -> int:
-        if month not in self.months:
-            return 0
-        index = self.months.index(month)
-        return sum(row[index] for row in self.rows.values())
-
-    @property
-    def busiest(self) -> Optional[str]:
-        totals = [self.total_in(month) for month in self.months]
-        return self.months[totals.index(max(totals))] if any(totals) else None
-
-    @property
-    def overdue_total(self) -> int:
-        return sum(self.overdue.values())
-
-
-def _month_starts(now: datetime, count: int) -> List[datetime]:
-    starts, year, month = [], now.year, now.month
-    for _ in range(count):
-        starts.append(datetime(year, month, 1))
-        month += 1
-        if month > 12:
-            month, year = 1, year + 1
-    return starts
-
-
-def due_wall(rigs: Sequence[RigStanding], months: int = MONTHS_AHEAD,
-             now: Optional[datetime] = None,
-             kinds: Sequence[str] = (CERTIFICATE, INSPECTION)) -> DueWall:
-    """
-    Certificates expiring and inspections falling due, month by month.
-
-    A rig is normally certified in one campaign, so its whole string comes due
-    together and this has spikes in it rather than a slope. The spike is the
-    month somebody has to plan around.
-    """
-    now = now or datetime.now()
-    starts = _month_starts(now, months)
-    wall = DueWall(months=[start.strftime('%b %y') for start in starts])
-
-    for kind in kinds:
-        row = [0] * months
-        past = 0
-        for rig in rigs:
-            for joint in rig.counted():
-                due = joint.due(kind)
-                if due is None:
-                    continue
-                if due < starts[0]:
-                    past += 1
-                    continue
-                for index, start in enumerate(starts):
-                    end = (starts[index + 1] if index + 1 < months
-                           else datetime(start.year + (start.month == 12),
-                                         start.month % 12 + 1, 1))
-                    if start <= due < end:
-                        row[index] += 1
-                        break
-        wall.rows[kind] = row
-        wall.overdue[kind] = past
-
-    return wall
-
 
 def inspection_types(rigs: Sequence[RigStanding],
                      now: Optional[datetime] = None) -> Dict[str, int]:
@@ -737,43 +601,6 @@ def inspection_types(rigs: Sequence[RigStanding],
 
 # -- the fleet, by state and condition -------------------------------------
 
-def condition_matrix(rigs: Sequence[RigStanding]) -> Dict:
-    """
-    Every counted joint placed by state and condition.
-
-    Merit shows this as a table of numbers. The pair is what matters: an Active
-    joint in SEVERE condition is a different problem from a Preserved one, and
-    a single count of "severe" hides which.
-    """
-    cells: Counter = Counter()
-    states, conditions = set(), set()
-    for rig in rigs:
-        for joint in rig.counted():
-            if joint.state is None or joint.condition is None:
-                continue
-            cells[(joint.state, joint.condition)] += 1
-            states.add(joint.state)
-            conditions.add(joint.condition)
-    return {
-        'cells': dict(cells),
-        'states': sorted(states),
-        'conditions': sorted(conditions),
-    }
-
-
-def fleet_counts(rigs: Sequence[RigStanding], now: Optional[datetime] = None,
-                 kind: str = CERTIFICATE) -> Dict[str, int]:
-    """One tally across every rig read, for whichever kind of work."""
-    now = now or datetime.now()
-    counts = {name: 0 for name in STATE_WORDS}
-    for rig in rigs:
-        source = (rig.certificate_counts(now) if kind == CERTIFICATE
-                  else rig.inspection_counts(now))
-        for name, count in source.items():
-            counts[name] += count
-    return counts
-
-
 def excluded(rigs: Sequence[RigStanding]) -> Dict[str, int]:
     """
     What was left out, and why. Said rather than silently dropped.
@@ -787,36 +614,6 @@ def excluded(rigs: Sequence[RigStanding]) -> Dict[str, int]:
             if not joint.counted:
                 counts[joint.state_name or 'Unknown'] += 1
     return dict(counts)
-
-
-def attention_list(rigs: Sequence[RigStanding], now: Optional[datetime] = None,
-                   kind: str = CERTIFICATE,
-                   limit: Optional[int] = None) -> List[tuple]:
-    """Every joint needing something, soonest first, as (rig, joint) pairs."""
-    now = now or datetime.now()
-    found = []
-    for rig in rigs:
-        for joint in rig.counted():
-            standing = (joint.certificate_state(now) if kind == CERTIFICATE
-                        else joint.inspection_state(now))
-            if standing in ('expired', 'expiring'):
-                found.append((rig, joint))
-    found.sort(key=lambda pair: (pair[1].due(kind) or datetime.max))
-    return found[:limit] if limit else found
-
-
-def certificate_life(rigs: Sequence[RigStanding]) -> Optional[int]:
-    """
-    The usual gap between a certificate being issued and expiring, in days.
-
-    Reported rather than assumed: the COS generator writes exactly a year, and
-    real joints have carried both 365 and 422.
-    """
-    spans = sorted(
-        (joint.expires - joint.issued).days
-        for rig in rigs for joint in rig.joints
-        if joint.issued and joint.expires and joint.expires > joint.issued)
-    return spans[len(spans) // 2] if spans else None
 
 
 def certificate_tracks_inspection(rigs: Sequence[RigStanding]) -> Optional[float]:
@@ -834,18 +631,3 @@ def certificate_tracks_inspection(rigs: Sequence[RigStanding]) -> Optional[float
     same = sum(1 for joint in both
                if abs((joint.expires - joint.next_inspection).days) <= 1)
     return same / len(both)
-
-
-def falls_in(due: Optional[datetime], month_label: str) -> bool:
-    """
-    Whether a date lands in a month written as "Nov 26".
-
-    Used to open a bar: the chart knows which month was clicked by its label,
-    and the joints behind it are the ones falling due in it.
-    """
-    if due is None or not month_label:
-        return False
-    try:
-        return due.strftime('%b %y') == month_label
-    except ValueError:
-        return False

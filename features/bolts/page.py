@@ -37,7 +37,7 @@ from typing import Dict, List, Optional
 
 from nicegui import ui
 
-from core import session, sites
+from core import cells, session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from features.bolts import assets, finder, look
@@ -214,12 +214,6 @@ def _draw_over(state: Dict):
         if started:
             ui.html('<button type="button" class="ndt-only bi-over" '
                     'data-bi-reset>Start over</button>')
-
-
-def _running(state: Dict) -> bool:
-    """Whether either half is part-way through writing to Merit."""
-    return bool(state.get('busy') == 'deleting'
-                or (state.get('assets') or {}).get('busy') == 'applying')
 
 
 def _mode(state: Dict, which):
@@ -566,9 +560,12 @@ def _find(state: Dict):
     async def go():
         try:
             api = MeritAPIClient(session.get_auth())
-            rows = await asyncio.to_thread(
-                lambda: api.search_bolt_inspections(asked_for))
-            reading = api.last_reading
+            # The reading taken on the thread that searched, beside its rows,
+            # as assets.py does: that thread's last reading is this search's,
+            # whatever else the client is doing by the time the loop asks.
+            rows, reading = await asyncio.to_thread(
+                lambda: (api.search_bolt_inspections(asked_for),
+                         api.last_reading))
             if state['sites'] != asked_for:
                 # The sites moved while this was in the air. Its answer is
                 # about somewhere else, and `whole` would be a completeness
@@ -1032,10 +1029,25 @@ def _delete_all(state: Dict, group: List[finder.Found]):
 
 # ------------------------------------------------------------------ export
 
-def _export(state: Dict):
-    group = _deletable(state)
+async def _export(state: Dict):
+    """
+    The inspections in the group as a workbook, built in a worker.
+
+    What goes in is taken here, on the event loop, where the ticks live;
+    building and saving it is openpyxl's, and on the loop that was every
+    browser on the server waiting for one sheet. A coroutine, so NiceGUI
+    awaits it in the page's slot and the download reaches this browser.
+    """
+    group = list(_deletable(state))
     if not group:
         return
+    blob = await asyncio.to_thread(_inspections_sheet, group)
+    ui.download(blob,
+                f'bolt-insert-inspections-{datetime.now():%Y%m%d-%H%M}.xlsx')
+
+
+def _inspections_sheet(group) -> bytes:
+    """The workbook itself. Off the loop; touches no page."""
     from openpyxl import Workbook
     book = Workbook()
     sheet = book.active
@@ -1043,14 +1055,13 @@ def _export(state: Dict):
     sheet.append(['Inspected', 'Site', 'Serial', 'RFID', 'Kind', 'Inspection',
                   'Status', 'Created by', 'Confirmed by', 'Merit id'])
     for one in group:
-        sheet.append([one.when.strftime('%Y-%m-%d') if one.when else '',
-                      one.site, one.serial, one.rfid, one.asset, one.kind,
-                      one.status_said, one.created_by, one.confirmed_by,
-                      one.id])
+        cells.append(sheet, [
+            one.when.strftime('%Y-%m-%d') if one.when else '',
+            one.site, one.serial, one.rfid, one.asset, one.kind,
+            one.status_said, one.created_by, one.confirmed_by, one.id])
     blob = io.BytesIO()
     book.save(blob)
-    ui.download(blob.getvalue(),
-                f'bolt-insert-inspections-{datetime.now():%Y%m%d-%H%M}.xlsx')
+    return blob.getvalue()
 
 
 # ---------------------------------------------------------------- the small

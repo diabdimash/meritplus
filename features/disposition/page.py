@@ -47,7 +47,8 @@ from ui.layout import app_shell, panel, require_sign_in, status
 #: everything this person has run elsewhere in the app.
 KIND = 'disposition'
 
-#: This tool's accent, matching its card and sidebar entry.
+#: This tool's accent. features/registry.py reads it from here for the
+#: tool's card and sidebar entry, so the page and its card cannot disagree.
 ACCENT = '#2c5f8a'
 
 #: Format names as they appear on the cards. CVD is a rig code (Deepwater

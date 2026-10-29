@@ -4,11 +4,10 @@ Handles inspection filtering logic
 """
 
 import re
-from typing import List, Dict, Optional
+from typing import List, Dict
 from datetime import datetime
 from core.logger import logger
 from domain.model import Inspection
-from domain.moments import moment
 
 
 def natural_sort_key(joint_str: str) -> int:
@@ -41,59 +40,6 @@ def sort_joints_naturally(inspections: List[Dict]) -> List[Dict]:
     return sorted(inspections, key=lambda x: natural_sort_key(
         x.get('riser', {}).get('jointNumber')
     ))
-
-
-def timestamp_to_datetime(timestamp) -> Optional[datetime]:
-    """
-    A Merit date as a naive local datetime, or None.
-
-    Seconds or milliseconds, as a number or a string, or an ISO string --
-    the domain's one reading of a date (domain/moments.py). It used to
-    compare a string with a number here and raise, rather than say the
-    date could not be read.
-    """
-    found = moment(timestamp)
-    if found is None and timestamp not in (None, ''):
-        logger.error(f"Error converting timestamp {timestamp!r}")
-    return found
-
-
-def filter_by_year(inspections: List[Dict], target_year: int) -> List[Dict]:
-    """
-    Filter inspections to only include those from the target year
-    
-    Args:
-        inspections: List of inspection dictionaries
-        target_year: Target year to filter by
-    
-    Returns:
-        Filtered list of inspections
-    """
-    filtered = []
-    
-    logger.info(f"Filtering inspections by year {target_year}")
-    
-    for inspection in inspections:
-        # Try multiple date fields
-        date_fields = ['dateCreated', 'date', 'createdAt', 'inspectionDate']
-        inspection_date = None
-        
-        for field in date_fields:
-            date_value = inspection.get(field)
-            if date_value:
-                inspection_date = timestamp_to_datetime(date_value)
-                if inspection_date:
-                    break
-        
-        if not inspection_date:
-            logger.warning(f"No valid date found for inspection {inspection.get('id', 'Unknown')}")
-            continue
-        
-        if inspection_date.year == target_year:
-            filtered.append(inspection)
-    
-    logger.info(f"Filtered from {len(inspections)} to {len(filtered)} inspections")
-    return filtered
 
 
 def filter_by_riser_condition(inspections: List[Dict], min_condition: int) -> List[Dict]:

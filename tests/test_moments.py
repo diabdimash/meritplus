@@ -147,7 +147,7 @@ def test_every_reader_agrees_with_this_one():
     """Each of these had its own copy, and not all of them read milliseconds."""
     from core import api_client
     from domain import assessment, bolts, comparison, library, model
-    from features.analytics import documents, questions, workflow
+    from features.analytics import questions, workflow
     from features.bolts import finder
     from features.disposition import filters, statistics
     from features.ndt import filing
@@ -161,7 +161,6 @@ def test_every_reader_agrees_with_this_one():
         assert comparison._when_of(row) == WHEN
         assert filing.candidates([{'id': 'i', 'type': 3, **row}])[0].when \
             == WHEN
-        assert filters.timestamp_to_datetime(raw) == WHEN
         assert filters.filter_by_date_range(
             [row], WHEN, WHEN) == [row]
         counted = statistics.ReportStatistics()
@@ -170,8 +169,6 @@ def test_every_reader_agrees_with_this_one():
         assert finder.read({'id': 'i', **row}).when == WHEN
         assert bolts.BoltInspection.from_merit({'id': 'i', **row}).date \
             == WHEN
-        assert documents.document_from(
-            {'id': 'd', 'createdDate': raw}).created == WHEN
         assert workflow.inspection_record({'id': 'i', **row}).started == WHEN
         assert questions._joint_from(
             {'id': 'r', 'certificateIssueDate': raw}, '').issued == WHEN

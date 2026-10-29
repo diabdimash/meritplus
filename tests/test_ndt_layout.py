@@ -602,32 +602,11 @@ def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
 
 # -- the rig picker, and the page before there is anything on it ----------
 
-class _Box:
-    """A stand-in for a NiceGUI container, keeping the markup put into it."""
-
-    def __init__(self):
-        self.out = []
-
-    def clear(self):
-        self.out.clear()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
-def _picker(state):
-    """Draw the picker with the roster stubbed, and give back its markup."""
+def _rig_picker(state):
+    """The page's rig picker, with the roster stubbed."""
     from features.ndt import page
     import features.ndt.page as mod
-    box = _Box()
-    state.setdefault('rig_chips', box)
-    real_ui, real_sites = mod.ui, mod.sites
-    mod.ui = type('U', (), {
-        'html': staticmethod(lambda m: box.out.append(m)),
-        'run_javascript': staticmethod(lambda *_a, **_k: None)})
+    real_sites = mod.sites
     # Site values rather than the id-to-label mapping: the picker shows the
     # rig's own name, and the label carries the customer in brackets after it.
     from domain import Site
@@ -635,11 +614,32 @@ def _picker(state):
         Site(id='s-1', name='Deepwater Corcovado', account='Transocean'),
         Site(id='s-2', name='Noble Viking', account='Noble')])})
     try:
-        page._draw_chips(state)
-        page._draw_rig_list(state)
+        return page._rig_picker(state)
     finally:
-        mod.ui, mod.sites = real_ui, real_sites
-    return ''.join(box.out)
+        mod.sites = real_sites
+
+
+def _picker(state):
+    """What the picker draws: its chips, then its box and list."""
+    picker = _rig_picker(state)
+    return picker.chips_html() + picker._list_html()
+
+
+def test_the_page_draws_the_shared_picker():
+    """
+    The picker was born here and lifted into ui/sitepicker.py; this page
+    carried its own copy alongside -- markup, stylesheet and browser code --
+    until the two drifted (the copy never closed on a click outside it).
+    One picker now, so a fix to it is a fix everywhere.
+    """
+    from ui import sitepicker
+    from features.ndt import report
+    picker = _rig_picker({'sites': ['s-1'], 'risers': []})
+    assert isinstance(picker, sitepicker.Picker)
+    assert picker.noun == 'rig' and picker.add_label == 'Add a rig'
+    for gone in ('data-ndt-rig', 'data-ndt-unrig', 'ndtRigCount', 'ndt_rig'):
+        assert gone not in report.WIRING, gone
+    assert '.ndt-rig {' not in report.CSS, 'the stylesheet is the shared one'
 
 
 def test_the_picker_shows_what_is_chosen_and_what_is_left():
@@ -654,10 +654,10 @@ def test_the_picker_shows_what_is_chosen_and_what_is_left():
     """
     html = _picker({'sites': ['s-1'], 'risers': []})
     assert 'Deepwater Corcovado' in html            # the chip
-    assert 'data-ndt-unrig="s-1"' in html           # and how to take it off
-    assert 'data-ndt-rig="s-1"' in html             # still in the list
+    assert 'data-sp-unpick="s-1"' in html           # and how to take it off
+    assert 'data-sp-opt="s-1"' in html              # still in the list
     assert 'ndt-rig-opt on' in html                 # and ticked
-    assert 'data-ndt-rig="s-2"' in html
+    assert 'data-sp-opt="s-2"' in html
     assert 'data-name="noble viking"' in html       # lower-cased, for filtering
     # The rig, not the rig and its customer. In a rail this narrow the label
     # ellipsises down to the customer being invisible and the rig half read.
@@ -671,7 +671,6 @@ def test_a_rig_says_how_many_joints_it_has_once_that_is_known():
     Blank until then, which is honest; a rig chosen once carries its count
     for the rest of the session, which is the case that matters.
     """
-    from features.ndt import page
     assert 'joints' not in _picker({'sites': [], 'risers': []})
     html = _picker({'sites': [], 'risers': [], 'rig_joints': {'s-1': 147}})
     assert '147 joints' in html
@@ -704,6 +703,29 @@ def test_the_count_is_learned_from_the_rig_each_joint_names():
     assert state['rig_joints'] == {'s-1': 2, 's-2': 1}
 
 
+def test_a_count_learned_later_goes_into_the_list_already_drawn():
+    """
+    The list is drawn once, so the box keeps its caret; a count learned after
+    that is handed to the picker to put in place, not drawn again.
+    """
+    from features.ndt import page
+    import features.ndt.page as mod
+    from domain import Site
+    told = []
+    state = {'sites': ['s-1'], 'rig_joints': {},
+             'risers': [{'rig': {'name': 'Noble Viking'}}],
+             'picker': type('P', (), {'show_counts': staticmethod(told.append)})}
+    real_sites = mod.sites
+    mod.sites = type('S', (), {'sites': staticmethod(lambda: [
+        Site(id='s-1', name='Deepwater Corcovado'),
+        Site(id='s-2', name='Noble Viking')])})
+    try:
+        page._learn_counts(state)
+    finally:
+        mod.sites = real_sites
+    assert told == [{'s-2': 1}]
+
+
 def test_the_whole_roster_is_drawn_so_typing_never_asks_the_server():
     """
     Filtering in Python redraws the list and takes the caret with it, which
@@ -713,7 +735,7 @@ def test_the_whole_roster_is_drawn_so_typing_never_asks_the_server():
     """
     html = _picker({'sites': [], 'risers': []})
     assert html.count('ndt-rig-opt') == 2           # every rig, unfiltered
-    assert 'data-ndt-rigfilter' in html             # the box that filters them
+    assert 'data-sp-filter' in html                 # the box that filters them
     assert 'hidden' in html                         # shut until focused
 
 
@@ -962,8 +984,10 @@ def test_everything_the_browser_hides_is_told_to_disappear():
     """
     import re
     from features.ndt import report
+    from ui import sitepicker
 
-    css = _bare_css(report.CSS)
+    # The page loads both: its own rules, and the shared rig picker's.
+    css = _bare_css(report.CSS + sitepicker.CSS)
     # Every class the wiring sets `hidden` on, or renders with a hidden
     # attribute. Add to this when something new is hidden, which is the whole
     # point of the test.
@@ -986,9 +1010,10 @@ def test_the_rule_is_not_a_blanket_one():
     """
     import re
     from features.ndt import report
+    from ui import sitepicker
 
     for rule in re.findall(r'([^{}]+)\{[^{}]*display:\s*none\s*!important',
-                           _bare_css(report.CSS)):
+                           _bare_css(report.CSS + sitepicker.CSS)):
         for one in rule.split(','):
             one = one.strip()
             if not one:

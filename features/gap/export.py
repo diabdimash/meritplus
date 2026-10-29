@@ -31,6 +31,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from core import cells
 from domain import comparison as compare
 from domain.comparison import Gap, Lone
 
@@ -157,7 +158,7 @@ def _title(page, site: str, gaps: Sequence[Gap], lone: Sequence[Lone],
            ' · confirmed, pending and draft inspections'),
     ]
     for row, line in enumerate(said, start=1):
-        cell = page.cell(row=row, column=1, value=line)
+        cell = cells.write(page.cell(row=row, column=1), line)
         cell.font = Font(bold=row == 1, size=11 if row == 1 else 9,
                          color='1A1D21' if row == 1 else '5A6069')
         cell.alignment = Alignment(vertical='center')
@@ -170,7 +171,7 @@ def _group_cell(page, row: int, first: int, last: int, label: str):
     if last > first:
         page.merge_cells(start_row=row, start_column=first,
                          end_row=row, end_column=last)
-    cell = page.cell(row=row, column=first, value=label)
+    cell = cells.write(page.cell(row=row, column=first), label)
     cell.fill = GROUP_FILL
     cell.font = Font(bold=True, size=9, color='4A4A8A')
     cell.alignment = Alignment(horizontal='center', vertical='center')
@@ -184,7 +185,7 @@ def _heads(page, first: int, columns, with_site: bool):
     group_row, head_row = first, first + 1
 
     for index, label in enumerate(leads, start=1):
-        cell = page.cell(row=head_row, column=index, value=label)
+        cell = cells.write(page.cell(row=head_row, column=index), label)
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = Alignment(vertical='center')
@@ -198,7 +199,7 @@ def _heads(page, first: int, columns, with_site: bool):
             _group_cell(page, group_row, start, at - 1, last)
             start = at
         last = component
-        cell = page.cell(row=head_row, column=at, value=part)
+        cell = cells.write(page.cell(row=head_row, column=at), part)
         cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = Alignment(horizontal='center', vertical='bottom',
@@ -227,7 +228,7 @@ def _rows(page, at: int, gaps: Sequence[Gap], columns, leads: int,
             lead.append(gap.site)
         lead += [gap.previous.when, gap.latest.when]
         for index, value in enumerate(lead, start=1):
-            cell = page.cell(row=at, column=index, value=value)
+            cell = cells.write(page.cell(row=at, column=index), value)
             cell.border = Border(left=RULE, right=RULE, top=RULE, bottom=RULE)
         dates = 4 if with_site else 3
         page.cell(row=at, column=dates).number_format = DATE_FORMAT
@@ -236,8 +237,8 @@ def _rows(page, at: int, gaps: Sequence[Gap], columns, leads: int,
         column = leads + 1
         for _component, _part, key in columns:
             shift = found.get(key)
-            cell = page.cell(row=at, column=column,
-                             value=said_in_a_cell(shift) or None)
+            cell = cells.write(page.cell(row=at, column=column),
+                               said_in_a_cell(shift) or None)
             _dress(cell, shift)
             column += 1
         at += 1
@@ -255,21 +256,21 @@ def _not_compared(page, at: int, lone: Sequence[Lone], width: int) -> int:
     if not lone:
         return at
     at += 1
-    cell = page.cell(row=at, column=1,
-                     value=f'Not compared — {len(lone)} joints with no '
-                           'second inspection to compare against')
+    cell = cells.write(page.cell(row=at, column=1),
+                       f'Not compared — {len(lone)} joints with no '
+                       'second inspection to compare against')
     cell.font = Font(bold=True, size=10, color='8A6414')
     page.merge_cells(start_row=at, start_column=1, end_row=at,
                      end_column=max(width, 6))
     at += 1
     for one in lone:
-        page.cell(row=at, column=1, value=one.joint)
-        page.cell(row=at, column=2, value=one.serial)
-        when = page.cell(row=at, column=3,
-                         value=one.only.when if one.only else None)
+        cells.write(page.cell(row=at, column=1), one.joint)
+        cells.write(page.cell(row=at, column=2), one.serial)
+        when = cells.write(page.cell(row=at, column=3),
+                           one.only.when if one.only else None)
         when.number_format = DATE_FORMAT
-        page.cell(row=at, column=4,
-                  value=(one.only.kind if one.only else '') or one.why)
+        cells.write(page.cell(row=at, column=4),
+                    (one.only.kind if one.only else '') or one.why)
         for column in range(1, 5):
             page.cell(row=at, column=column).font = QUIET_FONT
         at += 1

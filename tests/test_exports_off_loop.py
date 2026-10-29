@@ -10,6 +10,7 @@ reaches the browser that asked.
 import asyncio
 import inspect
 import threading
+from datetime import datetime
 from types import SimpleNamespace
 
 from domain import comparison as compare
@@ -77,3 +78,87 @@ def test_the_ndt_and_bolt_workbooks_are_built_in_a_worker():
         body = inspect.getsource(fn)
         assert 'asyncio.to_thread(' in body, fn.__name__
         assert call in body.split('asyncio.to_thread(', 1)[1][:80], fn.__name__
+
+
+def test_the_bolt_inspections_workbook_is_built_in_a_worker(monkeypatch):
+    from features.bolts import page
+    built, handed = [], []
+    real = page._inspections_sheet
+
+    def sheet(group):
+        built.append(threading.current_thread())
+        return real(group)
+
+    monkeypatch.setattr(page, '_inspections_sheet', sheet)
+    one = SimpleNamespace(when=None, site='Rig', serial='=1+1', rfid='',
+                          asset='', kind='', status_said='', created_by='',
+                          confirmed_by='', id='i1')
+    monkeypatch.setattr(page, '_deletable', lambda state: [one])
+    monkeypatch.setattr(page, 'ui', SimpleNamespace(
+        download=lambda blob, name: handed.append(
+            (blob, threading.current_thread()))))
+
+    async def run():
+        await page._export({})
+        return threading.current_thread()
+
+    loop = asyncio.run(run())
+    assert built and built[0] is not loop
+    assert handed and handed[0][0][:2] == b'PK' and handed[0][1] is loop
+
+
+def test_the_bolt_search_reading_is_taken_in_the_worker():
+    """
+    The client's last reading is per thread. Asked on the loop after the
+    worker had searched, it was the loop's -- whatever the client did last
+    anywhere -- rather than this search's.
+    """
+    from features.bolts import page
+    body = inspect.getsource(page._find)
+    worker = body.split('asyncio.to_thread(', 1)[1][:160]
+    assert 'search_bolt_inspections' in worker and 'last_reading' in worker
+
+
+def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
+    from features.cos import page
+    monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path)
+    monkeypatch.setattr(page.settings, 'TEMP_DIR', tmp_path / 'temp')
+    built, handed = [], []
+    for name in ('_write_template', '_write_sheet', '_zip', '_keep_and_read'):
+        real = getattr(page, name)
+
+        def spy(*a, _real=real, _name=name, **k):
+            built.append((_name, threading.current_thread()))
+            return _real(*a, **k)
+
+        monkeypatch.setattr(page, name, spy)
+    monkeypatch.setattr(page.ui.download, 'file',
+                        lambda path, name: handed.append(
+                            threading.current_thread()))
+    monkeypatch.setattr(page, '_after_change', lambda state: None)
+    monkeypatch.setattr(page, '_say', lambda *a, **k: None)
+    for n in range(2):
+        (tmp_path / f'COS Letter_{n}.pdf').write_bytes(b'%PDF')
+    blank = tmp_path / 'blank.xlsx'
+    page.sheet.write_new([page.sheet.blank_row()], blank)
+
+    upload = SimpleNamespace(name='joints.xlsx', content=SimpleNamespace(
+        read=lambda: blank.read_bytes()))
+    state = {'rows': [page.sheet.blank_row()], 'sheet': None,
+             'sheet_note': SimpleNamespace(text='')}
+    job = SimpleNamespace(created_at=datetime(2026, 1, 1))
+
+    async def run():
+        await page._download_template(state)
+        await page._download_sheet(state)
+        await page._download_all(
+            [tmp_path / 'COS Letter_0.pdf', tmp_path / 'COS Letter_1.pdf'], job)
+        await page._load_sheet(state, upload)
+        return threading.current_thread()
+
+    loop = asyncio.run(run())
+    assert sorted(name for name, _t in built) == [
+        '_keep_and_read', '_write_sheet', '_write_template', '_zip']
+    assert all(thread is not loop for _n, thread in built)
+    assert handed == [loop, loop, loop]
+    assert state['sheet'] is not None, 'the upload was read'

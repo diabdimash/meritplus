@@ -1,7 +1,8 @@
 """
 The rules that keep the app in layers, checked rather than remembered.
 
-They were written down in CONTEXT.md and held to by hand. Held by hand,
+They are written down in README.md ("The layers") and were held to by
+hand. Held by hand,
 the first import that breaks one is the one nobody notices: it works, the
 tests pass, and the next person has a reason to add a second. So they are
 checked here, once, and a breach names the file and the line.
@@ -303,3 +304,33 @@ def test_the_record_window_frame_belongs_to_no_feature_either():
         assert built == [], (
             f'{named(path)} builds its own window as well as using the '
             f'shared one: {built}')
+
+
+# -- a value written once --------------------------------------------------------
+
+def test_a_tool_s_accent_is_written_once():
+    """
+    Written on the page and again on its card, the two drifted: COS painted
+    #3f7a5f and its card showed #2f7d5f. The registry reads a page's ACCENT
+    rather than repeating it.
+    """
+    from features import registry
+    from features.analytics import page as analytics
+    from features.cos import page as cos
+    from features.databook import page as databook
+    from features.disposition import page as disposition
+    by_slug = {f.slug: f.colour for f in registry.FEATURES}
+    for slug, page in (('cos', cos), ('analytics', analytics),
+                       ('databook', databook), ('disposition', disposition)):
+        assert by_slug[slug] == page.ACCENT, slug
+    source = (ROOT / 'features' / 'registry.py').read_text(encoding='utf-8')
+    for page in (cos, analytics, databook, disposition):
+        assert f"colour='{page.ACCENT}'" not in source
+
+
+def test_the_two_condition_scales_are_named_apart_in_one_place():
+    from features.disposition import statistics
+    from ui import palette
+    assert statistics.CONDITION_COLOURS == palette.DISPOSITION_CONDITION
+    assert palette.DISPOSITION_CONDITION != palette.CONDITION
+    assert palette.DISPOSITION_CONDITION[5] == palette.CONDITION[5]

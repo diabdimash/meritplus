@@ -53,8 +53,11 @@ from ui.layout import app_shell, panel, require_sign_in
 #: not everything this person has run elsewhere in the app.
 KIND = 'cos'
 
-#: This tool's accent, matching its card and sidebar entry.
-ACCENT = '#3f7a5f'
+#: This tool's accent. features/registry.py reads it from here for the
+#: tool's card and sidebar entry, so the page and its card cannot disagree.
+#: The card's green, which is the one the home page and sidebar always
+#: showed; this page had its own slightly different one (#3f7a5f).
+ACCENT = '#2f7d5f'
 
 FROM_SHEET = 'From a spreadsheet'
 EXISTING = 'Existing certificates'
@@ -415,14 +418,25 @@ def _sheet_source(state: dict) -> dict:
     return controls
 
 
-async def _load_sheet(state: dict, event: events.UploadEventArguments):
-    """Read an uploaded workbook, keeping the file so it can be written back."""
-    try:
-        settings.TEMP_DIR.mkdir(parents=True, exist_ok=True)
-        held = files.reserve_unique_path(settings.TEMP_DIR, Path(event.name).name)
-        held.write_bytes(event.content.read())
+def _keep_and_read(name: str, content: bytes) -> 'sheet.Sheet':
+    """The upload on disk, so it can be written back, and read. Off the loop."""
+    settings.TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    held = files.reserve_unique_path(settings.TEMP_DIR, name)
+    held.write_bytes(content)
+    return sheet.read(held)
 
-        loaded = sheet.read(held)
+
+async def _load_sheet(state: dict, event: events.UploadEventArguments):
+    """
+    Read an uploaded workbook, keeping the file so it can be written back.
+
+    Written and read in a worker: load_workbook over a customer's sheet is
+    the event loop -- every browser on the server -- standing still for it.
+    What it found is put on the page back here, on the loop.
+    """
+    try:
+        loaded = await asyncio.to_thread(
+            _keep_and_read, Path(event.name).name, event.content.read())
         state['sheet'] = loaded
         state['rows'] = [dict(entry) for entry in loaded.rows]
         state['problems'] = {}
@@ -1045,7 +1059,7 @@ def _change_template(state: dict, body: dict, action, name: str):
 def _download_one_template(state: dict, name: str):
     """A copy of a template, to edit and bring back."""
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
+        folder = settings.COS_OUTPUTS_DIR
         out = files.reserve_unique_path(folder, name)
         templates.copy_out(name, out)
         ui.download.file(out, name)
@@ -1054,46 +1068,61 @@ def _download_one_template(state: dict, name: str):
         _say(state, f'Could not download that template: {exc}', 'critical')
 
 
-def _download_template(state: dict):
+async def _download_template(state: dict):
     """
     An empty workbook to fill in elsewhere and bring back.
 
     Laid out exactly as this reads them, which is the point: a sheet somebody
     builds in Excel from a blank page has the columns in whatever order seemed
-    sensible that day, and this reads by letter.
+    sensible that day, and this reads by letter. Built in a worker, handed
+    over on the loop.
     """
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
-        folder.mkdir(parents=True, exist_ok=True)
-        out = files.reserve_unique_path(folder, 'Joint_list_template.xlsx')
-        sheet.write_new([sheet.blank_row() for _ in range(20)], out)
+        out = await asyncio.to_thread(_write_template)
         ui.download.file(out, 'Joint list template.xlsx')
     except Exception as exc:
         logger.error(f"Could not write the template: {exc}")
         _say(state, f'Could not write the template: {exc}', 'critical')
 
 
-def _download_sheet(state: dict):
-    """Hand back the same workbook with the gaps closed."""
+def _write_template() -> Path:
+    folder = settings.COS_OUTPUTS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    out = files.reserve_unique_path(folder, 'Joint_list_template.xlsx')
+    return sheet.write_new([sheet.blank_row() for _ in range(20)], out)
+
+
+async def _download_sheet(state: dict):
+    """
+    Hand back the same workbook with the gaps closed.
+
+    The rows are taken here, on the loop, as they stand when the button is
+    pressed; copying the workbook, loading it and saving it is a worker's.
+    """
     if not state['rows']:
         return
+    rows = [dict(entry) for entry in state['rows']]
+    loaded = state.get('sheet')
     try:
-        folder = settings.OUTPUTS_DIR / 'cos_exports'
-        folder.mkdir(parents=True, exist_ok=True)
-        loaded = state.get('sheet')
-        if loaded:
-            out = files.reserve_unique_path(
-                folder, f'{loaded.path.stem}_filled.xlsx')
-            sheet.write(loaded, state['rows'], out)
-        else:
-            # Typed in rather than uploaded, so there is no workbook to write
-            # back into and a new one is laid out the way this reads them.
-            out = files.reserve_unique_path(folder, 'Joint_list.xlsx')
-            sheet.write_new(state['rows'], out)
+        out = await asyncio.to_thread(_write_sheet, loaded, rows)
         ui.download.file(out, out.name)
     except Exception as exc:
         logger.error(f"Could not write the workbook: {exc}")
         _say(state, f'Could not write the workbook: {exc}', 'critical')
+
+
+def _write_sheet(loaded, rows) -> Path:
+    """The workbook written back, or laid out new. Off the loop."""
+    folder = settings.COS_OUTPUTS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    if loaded:
+        out = files.reserve_unique_path(
+            folder, f'{loaded.path.stem}_filled.xlsx')
+        return sheet.write(loaded, rows, out)
+    # Typed in rather than uploaded, so there is no workbook to write back
+    # into and a new one is laid out the way this reads them.
+    out = files.reserve_unique_path(folder, 'Joint_list.xlsx')
+    return sheet.write_new(rows, out)
 
 
 # ---------------------------------------------------------- generating
@@ -2106,7 +2135,7 @@ def _download_one(document: Path):
     ui.download.file(document, document.name)
 
 
-def _download_all(documents: List[Path], job):
+async def _download_all(documents: List[Path], job):
     """
     Every certificate in the run, as one zip.
 
@@ -2114,6 +2143,10 @@ def _download_all(documents: List[Path], job):
     works only while the server and the browser are the same machine, which
     stops being true the moment this is deployed, and downloading forty four
     certificates one at a time is not a workflow either.
+
+    Zipped in a worker: deflating forty certificates on the event loop is
+    every browser on the server waiting for one person's download. What is
+    said about it, and the download itself, happen back on the loop.
     """
     live = [document for document in documents if document.exists()]
     if not live:
@@ -2123,35 +2156,17 @@ def _download_all(documents: List[Path], job):
         _download_one(live[0])
         return
 
-    folder = settings.OUTPUTS_DIR / 'cos_exports'
-    archive = None
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        archive = files.reserve_unique_path(
-            folder, f'Certificates_{job.created_at:%Y%m%d_%H%M}.zip')
-
-        # Checked for existing a moment ago and checked again per file,
-        # because housekeeping sweeps outputs/ on its own schedule and can
-        # take one between the two. A certificate that has gone is named
-        # rather than silently left out of the zip somebody then sends on.
-        missing = []
-        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
-            for document in live:
-                try:
-                    bundle.write(document, document.name)
-                except OSError:
-                    missing.append(document.name)
+        archive, missing = await asyncio.to_thread(
+            _zip, live, f'Certificates_{job.created_at:%Y%m%d_%H%M}.zip')
     except OSError as exc:
         logger.error(f'Could not build the zip: {exc}')
-        if archive is not None:
-            archive.unlink(missing_ok=True)
         ui.notify('Could not build the zip. The certificates are still '
                   'listed above and can be downloaded one at a time.',
                   type='negative')
         return
 
-    if len(missing) == len(live):
-        archive.unlink(missing_ok=True)
+    if archive is None:
         ui.notify('Those certificates are no longer on disk', type='negative')
         return
     if missing:
@@ -2159,6 +2174,38 @@ def _download_all(documents: List[Path], job):
                   f'are not in the zip: {", ".join(missing[:3])}'
                   + (' ...' if len(missing) > 3 else ''), type='warning')
     ui.download.file(archive, archive.name)
+
+
+def _zip(live: List[Path], name: str):
+    """
+    The certificates in one zip: (where it is, the names that had gone).
+
+    Checked for existing a moment ago and checked again per file, because
+    housekeeping sweeps outputs/ on its own schedule and can take one between
+    the two. A certificate that has gone is named rather than silently left
+    out of the zip somebody then sends on. If every one has gone there is no
+    zip, rather than an empty one, and nothing half built is left behind.
+    """
+    folder = settings.COS_OUTPUTS_DIR
+    archive = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        archive = files.reserve_unique_path(folder, name)
+        missing = []
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            for document in live:
+                try:
+                    bundle.write(document, document.name)
+                except OSError:
+                    missing.append(document.name)
+    except OSError:
+        if archive is not None:
+            archive.unlink(missing_ok=True)
+        raise
+    if len(missing) == len(live):
+        archive.unlink(missing_ok=True)
+        return None, missing
+    return archive, missing
 
 
 def _size_of(path: Path) -> str:
