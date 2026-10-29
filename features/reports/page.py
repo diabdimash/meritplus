@@ -1838,7 +1838,8 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
             # columns it became, with theirs in a second row beneath.
             spread = {key: labels for key, labels in
                       ((made or {}).get('spread') or {}).items()
-                      if key in report.columns and labels}
+                      if key in report.columns and labels
+                      and labels != [FIELDS[key].title]}
             tall = 'rowspan=2' if spread else ''
             with ui.element('thead'):
                 with ui.element('tr'):
@@ -1983,14 +1984,15 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
             report.columns, [o.value for o in options])))
 
     def heading(classes: str, text: str, colour: str, options):
-        # "Add all" takes every named field under the heading that can be
-        # filled now. Counts and "everything recorded" stay single picks:
-        # a count beside the fields it counts, or every reading twice --
-        # once named, once spread -- is not what "all" means.
+        # "Add all" takes every field under the heading that can be filled
+        # now, a block of readings with them. Counts and "everything
+        # recorded" stay single picks: a count beside the fields it counts,
+        # or every part's every reading beside them, is not what "all"
+        # means.
         wanted_all = [o for o in options if o.enabled
                       and o.value not in report.columns
                       and not FIELDS[o.value].counts
-                      and not FIELDS[o.value].spread]
+                      and FIELDS[o.value].group != 'Everything recorded']
         with ui.element('div').classes(classes):
             if colour:
                 ui.html(f'<span class="rp-dot" style="background:{colour}">'

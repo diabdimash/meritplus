@@ -246,30 +246,70 @@ INSPECTION = (
            about='Who made the inspection record.'),
     _field('inspections', 'confirmed_by', 'Confirmed By',
            about='Who confirmed it.'),
-    # The detail's.
-    _field('inspections', 'worst_condition', 'Worst Condition', CHOICE,
-           catalog='Conditions', costly=True,
-           about='The worst grade any part was given, 1 to 5.'),
-    _field('inspections', 'worst_grade', 'Worst Grade', NUMBER, costly=True,
-           about='The worst grade any part was given, as a number.'),
-    _field('inspections', 'parts_graded', 'Parts Graded', NUMBER,
-           costly=True, about='How many parts were given a condition.'),
+    # The detail's. A grade belongs to a part at an end -- the box end's
+    # main tube is not the pin end's -- so what is said for the whole joint
+    # says so, and each end has its own.
+    _field('inspections', 'worst_grade', 'Worst Grade, Whole Joint', NUMBER,
+           costly=True, group='Grades by end',
+           about='The worst grade given to any part at any end, 1 to 5, '
+                 'access not permitted aside. Which end and part it was is '
+                 'in "Where The Worst Grade Is"; each end has its own.'),
+    _field('inspections', 'worst_condition', 'Worst Condition, Whole Joint',
+           CHOICE, catalog='Conditions', costly=True, group='Grades by end',
+           about='The whole joint\'s worst grade, in words.'),
+    _field('inspections', 'worst_parts', 'Where The Worst Grade Is',
+           costly=True, group='Grades by end',
+           about='The part that carries the worst grade, with its end: '
+                 '"Box end › Choke Line". Where parts tie, each of them, '
+                 'separated by semicolons.'),
+    _field('inspections', 'box_worst_grade', 'Box End Worst Grade', NUMBER,
+           costly=True, group='Grades by end',
+           about='The worst grade given to any part at the box end -- its '
+                 'riser hardware, its lines, its end of the main tube.'),
+    _field('inspections', 'main_tube_worst_grade', 'Main Tube Worst Grade',
+           NUMBER, costly=True, group='Grades by end',
+           about='The worst grade given to any part recorded under the main '
+                 'tube -- buoyancy, welds.'),
+    _field('inspections', 'pin_worst_grade', 'Pin End Worst Grade', NUMBER,
+           costly=True, group='Grades by end',
+           about='The worst grade given to any part at the pin end.'),
+    _field('inspections', 'part_grades', 'Grade Of Each Part', costly=True,
+           spread=True, group='Grades by end',
+           about='A column per part graded, named by where it is -- "Box '
+                 'end › Choke Line", "Pin end › Kill Line" -- holding its '
+                 'grade. The way to see every part\'s grade on one row.'),
+    _field('inspections', 'parts_graded', 'Parts Graded, Whole Joint',
+           NUMBER, costly=True, group='Counts over the whole joint',
+           about='How many parts, at every end, were given a condition.'),
     _field('inspections', 'parts_moderate_or_worse',
-           'Parts Graded 3 Or Worse', NUMBER, costly=True,
-           about='How many parts were graded Moderate or worse.'),
-    _field('inspections', 'parts_not_reachable', 'Parts Not Reachable',
-           NUMBER, costly=True,
-           about='How many parts were recorded as access not permitted.'),
-    _field('inspections', 'repairs', 'Repairs Done', NUMBER, costly=True,
-           about='How many parts were recorded as repaired.'),
+           'Parts Graded 3 Or Worse, Whole Joint', NUMBER, costly=True,
+           group='Counts over the whole joint',
+           about='How many parts, at every end, were graded Moderate or '
+                 'worse.'),
+    _field('inspections', 'parts_not_reachable',
+           'Parts Not Reachable, Whole Joint', NUMBER, costly=True,
+           group='Counts over the whole joint',
+           about='How many parts, at every end, were recorded as access not '
+                 'permitted.'),
+    _field('inspections', 'repairs', 'Parts Repaired, Whole Joint', NUMBER,
+           costly=True, group='Counts over the whole joint',
+           about='How many parts, at every end, were recorded as repaired.'),
+    _field('inspections', 'rejection_reason', 'Rejection Reason', CHOICE,
+           catalog='InspectionRejectionReasons', costly=True,
+           group='The inspection',
+           about='Why the inspection was rejected; blank where it was not.'),
+    _field('inspections', 'rejection_notes', 'Rejection Notes', costly=True,
+           group='The inspection',
+           about='What the rejection said.'),
     _field('inspections', 'preserved', 'Inspected In Preservation', FLAG,
            costly=True, about='Whether the joint was preserved when '
                               'inspected.'),
     _field('inspections', 'every_part', 'Every part, every field',
            costly=True, spread=True, group='Everything recorded',
-           about='A column for each part and each thing recorded on it -- '
-                 '"Box end › Choke Line › Grade", "… › Inner seal depth", '
-                 'zone by zone -- as many as the run finds. One row per '
+           about='A column for each part and each thing recorded on it, '
+                 'named by end and part -- "Box end › Choke Line › '
+                 'Condition", "Box end › Choke Line › Surface finish › '
+                 'Pitting › A" -- as many as the run finds. One row per '
                  'inspection, very wide; to read parts as rows, split the '
                  'rows into each part instead.'),
 )
@@ -283,35 +323,59 @@ def _reading(key: str, title: str, kind: str = NUMBER, about: str = '',
                                   f'this part.')
 
 
+def _block(path: str, title: str, keys: Tuple[str, ...],
+           about: str) -> Field:
+    """
+    A block of readings: one choice, a column per zone and row the run
+    finds, named the way the inspection viewer names them.
+    """
+    return Field(f'parts.{path}', title,
+                 read=lambda part: part.block(*keys) if part is not None
+                 else None,
+                 source='parts', spread=True, group='Readings, zone by zone',
+                 about=about)
+
+
+#: The keys Merit records the seals under. What they measure depends on the
+#: inspection: see domain.recorded.ANNUAL_SEALS and MAJOR_SEALS.
+SEAL_KEYS = ('innerSealDepth', 'innerSealWidth', 'outerSealDepth',
+             'outerSealWidth', 'innerThirdSeal1', 'innerThirdSeal2',
+             'outerThirdSeal1', 'outerThirdSeal2')
+
 #: One part of an inspection -- a row each once the rows are split into
-#: parts. What a part carries depends on the part: a choke line's seal
-#: depths, a kill line's thread condition, the riser hardware's grade and
-#: note. A field a part does not have is blank on its row. "Everything
-#: recorded" is the rest, zone by zone, whatever Merit sent.
+#: parts, End and Part saying where it is: a grade means nothing without
+#: them, since the box end and the pin end both have a choke line and the
+#: box end has its own part of the main tube.
+#:
+#: Only what Merit is seen to send has a field of its own here -- every
+#: key below is in a captured inspection in tests/fixtures/ (see
+#: test_report_part_fields_are_evidenced). What a part records differs by
+#: part, by the kind of inspection and by the connector; whatever else it
+#: sent is in "Everything else recorded", named from Merit's own keys.
 PART = _grouped(
     'The part',
     _field('parts', 'end', 'End', CHOICE,
            choices=('Box end', 'Main tube', 'Pin end'),
-           about='Which end of the joint: box end, main tube or pin end.'),
+           about='Which end of the joint the part is at: box end, main '
+                 'tube or pin end. The same part can be at more than one.'),
     _field('parts', 'name', 'Part',
-           about='The part inspected: Riser Hardware, Choke Line, Kill '
-                 'Line, Buoyancy Module, NDT and so on.'),
+           about='The part inspected, as Merit names it: Riser Hardware, '
+                 'Choke Line, Kill Line, Main Tube, Buoyancy Module, Weld A '
+                 'Pin-End, NDT.'),
     _field('parts', 'label', 'End › Part',
            about='The part with its end, in one column: "Box end › Choke '
-                 'Line".'),
+                 'Line", "Box end › Main Tube".'),
     _field('parts', 'grade_number', 'Grade', NUMBER,
-           about='The condition grade given, 1 (no damage) to 5; 0 is '
-                 'access not permitted; blank where nothing was recorded.'),
+           about='The grade this part was given at this end, 1 (no damage) '
+                 'to 5; 0 is access not permitted; blank where none was '
+                 'given.'),
     _field('parts', 'condition_name', 'Condition', CHOICE,
-           catalog='Conditions', about='The grade given, in words.'),
+           catalog='Conditions',
+           about='The grade this part was given at this end, in words.'),
     _field('parts', 'access_not_permitted', 'Access Not Permitted', FLAG,
-           about='Whether the part was recorded as unreachable.'),
+           about='Whether the part was graded as unreachable.'),
     _field('parts', 'notes', 'Part Notes',
            about='What the inspector wrote about the part.'),
-    _field('parts', 'inspected_by', 'Part Inspected By',
-           about='Who inspected the part, where Merit records it per part.'),
-    _field('parts', 'qualifications', 'Qualifications',
-           about='The inspector\'s qualifications, as recorded.'),
     _field('parts', 'photo_count', 'Photographs', NUMBER,
            about='How many photographs are attached to the part.'),
 ) + _grouped(
@@ -323,69 +387,65 @@ PART = _grouped(
     _field('parts', 'repair_notes', 'Repair Notes',
            about='What was done; blank where nothing was repaired.'),
 ) + _grouped(
-    'Thread, latch and seal conditions',
-    _reading('preRepairThreadCondition', 'Thread Condition', NUMBER),
-    _reading('preRepairBallCamCondition', 'Ball Cam Condition', NUMBER),
-    _reading('preRepairCamRing', 'Cam Ring', NUMBER),
-    _reading('preRepairLockingDogProfile', 'Locking Dog Profile', NUMBER),
-    _reading('preRepairMudSealCondition', 'Mud Seal Condition', NUMBER),
-    _reading('preRepairSecondaryLatch', 'Secondary Latch', NUMBER),
-    _reading('preRepairAlignmentKey', 'Alignment Key', NUMBER),
-) + _grouped(
-    'Seal dimensions',
-    _reading('innerSealDepth', 'Inner Seal Depth'),
-    _reading('innerSealWidth', 'Inner Seal Width'),
-    _reading('innerThirdSeal1', 'Inner Third Seal 1'),
-    _reading('innerThirdSeal2', 'Inner Third Seal 2'),
-    _reading('outerSealDepth', 'Outer Seal Depth'),
-    _reading('outerSealWidth', 'Outer Seal Width'),
-    _reading('outerThirdSeal1', 'Outer Third Seal 1'),
-    _reading('outerThirdSeal2', 'Outer Third Seal 2'),
-    _reading('sealGrooveDepth', 'Seal Groove Depth'),
-) + _grouped(
-    'Wall and bores',
-    _reading('wallThickness', 'Part Wall Thickness'),
-    _reading('throughBoreId', 'Through Bore'),
-    _reading('liftingToolId', 'Lifting Tool Bore'),
-    _reading('liftingToolProfile', 'Lifting Tool Profile', TEXT),
-) + _grouped(
-    'Seal change',
-    _reading('sealChanged', 'Seal Changed', FLAG),
-    _reading('sealChangedDate', 'Seal Changed On', TEXT),
-    _reading('sealPartNumber', 'Seal Part Number', TEXT),
-    _reading('sealSubRemoved', 'Seal Sub Removed', FLAG),
-) + _grouped(
-    'NDT and tests',
-    _reading('lP', 'Manual NDT (LP)', FLAG,
-             about='The manual NDT (LP) test: passed or failed.'),
-    _reading('ndtInspectionResult', 'NDT Result'),
-    _reading('technique', 'NDT Technique'),
-    _reading('visualInspection', 'Visual Inspection'),
-    _reading('threadGoNoGoInspection', 'Thread Go / No-Go'),
-    _reading('measuredHardness', 'Measured Hardness'),
-    _reading('actualLength', 'Actual Length'),
+    'Tests and seal',
+    _field('parts', 'manual_ndt', 'Manual NDT (LP)', CHOICE,
+           choices=('Passed', 'Failed'),
+           about='The manual NDT (LP) test on the part: passed or failed; '
+                 'blank where it was not done.'),
+    _reading('preRepairThreadCondition', 'Thread Condition', NUMBER,
+             about='The thread\'s condition as found, graded 1 to 5.'),
+    _reading('sealChanged', 'Seal Changed', FLAG,
+             about='Whether the seal was changed.'),
+    _reading('sealChangedDate', 'Seal Changed On', TEXT,
+             about='When the seal was changed, as recorded.'),
+    _reading('sealPartNumber', 'Seal Part Number', TEXT,
+             about='The part number of the seal fitted.'),
+    _reading('wallThickness', 'Part Wall Thickness', NUMBER,
+             about='The wall thickness recorded on the part; blank where '
+                   'Merit sent its zero for none.'),
+) + (
+    _block('wall_conditions', 'Wall Conditions', ('preRepair',),
+           'The wall\'s condition as found, zone by zone (A, B1, B2, C …), '
+           'graded 1 to 5 -- a column per zone.'),
+    _block('surface_finish', 'Surface Finish', ('preRepairSurfaceFinish',),
+           'Surface finish as found, graded zone by zone -- a column per '
+           'zone. On an annual the rows are pitting and scoring; on a major '
+           'or ad hoc Merit records the seal groove and the through bore '
+           'under the same keys, and they are named so.'),
+    _block('dimensions', 'Dimensions', ('preRepairReading',),
+           'Dimensions as found at 0 and 90 degrees, zone by zone. On a '
+           'major or ad hoc this is the wall ID, named "Wall ID '
+           'Dimensions".'),
+    _block('seals', 'Seal Readings', SEAL_KEYS,
+           'On an annual, each seal\'s depth and width and the third seal '
+           'readings; on a major or ad hoc, each seal groove\'s ID at 0 and '
+           '90 degrees -- Merit uses the same keys for both, so each is '
+           'named for what it is, a column each.'),
+    _block('through_bore', 'Through Bore', ('throughBoreId',),
+           'The through bore\'s ID at 0 and 90 degrees, zone by zone.'),
+    _block('lifting_tool_bore', 'Lifting Tool Bore', ('liftingToolId',),
+           'The lifting tool bore at 0 and 90 degrees, zone by zone.'),
 )
 
-#: The recorded keys a part field above already names -- its readings, and
-#: the repair and inspector it is said with -- which "everything else" so
-#: leaves out: with every named field chosen as well, each value is in the
-#: sheet once.
+#: The recorded keys a part field above already names, which "everything
+#: else" so leaves out: with every named field chosen as well, each value
+#: is in the sheet once.
 NAMED_ON_PART = frozenset(
     {one.path.partition('.')[2] for one in PART
      if one.path.startswith('readings.')}
-    | {'repairPerformed', 'postRepairCondition', 'repairNotes', 'inspector'})
+    | {'repairPerformed', 'postRepairCondition', 'repairNotes', 'lP',
+       'preRepair', 'preRepairSurfaceFinish', 'preRepairReading',
+       'throughBoreId', 'liftingToolId'} | set(SEAL_KEYS))
 
 PART += (
     Field('parts.everything', 'Everything else recorded on the part',
-          read=lambda part: part.everything_but(NAMED_ON_PART)
+          read=lambda part: part.rest(NAMED_ON_PART)
           if part is not None else None,
           source='parts', spread=True, group='Everything recorded',
-          about='A column for each other thing recorded on any part in the '
-                'run, named as the inspection viewer names it -- wall '
-                'conditions zone by zone, surface finish by pitting and '
-                'scoring, dimensions at 0 and 90 degrees -- whatever Merit '
-                'sent beyond the fields above, including any no list here '
-                'names yet.'),
+          about='A column for each other thing Merit recorded on any part '
+                'in the run, named from Merit\'s own keys -- after-repair '
+                'readings, a connector\'s cam ring and locking dogs, '
+                'whatever a part carries that has no field above.'),
 )
 
 # ---------------------------------------------------------------- the wells
@@ -708,11 +768,7 @@ GROUPS = {
     'The inspection': ('inspections.date', 'inspections.type',
                        'inspections.status', 'inspections.created_by',
                        'inspections.confirmed_by', 'inspections.preserved'),
-    'What was found': ('inspections.worst_condition',
-                       'inspections.worst_grade', 'inspections.parts_graded',
-                       'inspections.parts_moderate_or_worse',
-                       'inspections.parts_not_reachable',
-                       'inspections.repairs'),
+
 }
 
 
@@ -769,8 +825,8 @@ ANY_LINE = _parts('anomalies', LINE)
 ANY_WELD = _parts('welds', WELD)
 #: "A part's grade is at least 4": an inspection that found anything that bad.
 ANY_PART = _parts('parts', [one for one in PART if one.group in (
-    'The part', 'Repair', 'Thread, latch and seal conditions', 'NDT and tests')
-    and one.path], source='inspections')
+    'The part', 'Repair', 'Tests and seal') and one.path],
+    source='inspections')
 
 CONDITION_ONLY: Dict[str, Field] = {one.key: one
                                     for one in ANY_LINE + ANY_WELD + ANY_PART}
@@ -799,6 +855,12 @@ def is_detail(source: str, path: str) -> bool:
 #: Keys the first version used that are not a plain rename.
 _RENAMED = {
     'assessments.worst_anomaly': 'assessments.worst_anomaly.part',
+    # An inspection part's readings, which were briefly one column a key,
+    # are now a block each, named for what each measures.
+    **{f'parts.readings.{key}': 'parts.seals' for key in SEAL_KEYS},
+    'parts.readings.throughBoreId': 'parts.through_bore',
+    'parts.readings.liftingToolId': 'parts.lifting_tool_bore',
+    'parts.readings.lP': 'parts.manual_ndt',
     'lines.worst': 'lines.severity',
     'lines.box': 'lines.box_severity',
     'lines.pin': 'lines.pin_severity',
@@ -818,6 +880,8 @@ def migrate(key: str, spine: str, attached: str = '',
     """
     if key in FIELDS:
         return key
+    if _RENAMED.get(key) in FIELDS:
+        return _RENAMED[key]
     if key in ('match.exists', 'match.count'):
         made = f'{attached}.{"found" if key.endswith("exists") else "count"}'
         return made if made in FIELDS else None

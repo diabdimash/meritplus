@@ -330,6 +330,37 @@ def _as_number(value) -> Optional[float]:
         return None
 
 
+def all_hold(rules: Sequence[Narrow], record,
+             now: Optional[datetime] = None) -> bool:
+    """
+    Whether a record passes every condition, the conditions on one list of
+    its parts asked of one part together.
+
+    "A part's end is Box end and its grade is at least 4" is a box-end part
+    graded 4 or worse. Asked one condition at a time of any part, a box-end
+    part graded 1 beside a pin-end part graded 4 would pass it, and a grade
+    would be read off an end nobody asked about. A line's name and its
+    remaining life are the same: one line has to have both. A condition
+    with "not" is asked of that part too -- "a part whose grade is not 5".
+    """
+    from dataclasses import replace
+    together: Dict[str, List[Narrow]] = {}
+    for rule in rules:
+        head, dot, _ = rule.field.partition('.')
+        if dot and head in PART_LISTS:
+            together.setdefault(head, []).append(rule)
+        elif not rule.holds(record, now):
+            return False
+    for head, asked in together.items():
+        inner = [replace(rule, field=rule.field.partition('.')[2])
+                 for rule in asked]
+        parts = _get(head)(record) or ()
+        if not any(all(rule.holds(part, now) for rule in inner)
+                   for part in parts if part is not None):
+            return False
+    return True
+
+
 # ---------------------------------------------------------------- the report
 
 @dataclass(frozen=True)
@@ -367,7 +398,7 @@ class Attach:
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
-                if all(rule.holds(r) for rule in self.record_rules)]
+                if all_hold(self.record_rules, r)]
 
     @property
     def record_rules(self) -> Tuple['Narrow', ...]:
@@ -526,7 +557,7 @@ class Report:
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
-                if all(rule.holds(r) for rule in self.where)]
+                if all_hold(self.where, r)]
 
     def link(self, source: str) -> Optional[Attach]:
         return next((one for one in self.links if one.source == source), None)
@@ -796,7 +827,9 @@ def spread_labels(report: Report, rows: Sequence[Row],
                   catalogue: Dict[str, Field]) -> Dict[str, List[str]]:
     """
     For each spreading column, every label its records carry across these
-    rows, in the order they are first met -- the columns it becomes.
+    rows, in the order they are first met -- the columns it becomes. One
+    that finds nothing stays one empty column under its own title, so the
+    sheet still shows it was asked for, and nothing beside it moves.
     """
     out: Dict[str, List[str]] = {}
     for key in report.columns:
@@ -809,7 +842,7 @@ def spread_labels(report: Report, rows: Sequence[Row],
             values = found.read(row.of(where)) if where else None
             for label in values or {}:
                 seen.setdefault(label, None)
-        out[key] = list(seen)
+        out[key] = list(seen) or [found.title]
     return out
 
 

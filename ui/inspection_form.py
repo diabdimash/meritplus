@@ -483,11 +483,7 @@ def _in_order(keys, major: bool):
 
 SPLIT_MATRICES = ('preRepairSurfaceFinish', 'postRepairSurfaceFinish')
 
-MAJOR_WORDS = {
-    'preRepairReading': 'Wall ID Dimensions',
-    'pitting': 'Seal groove',
-    'scoring': 'Through bore',
-}
+MAJOR_WORDS = recorded.MAJOR_WORDS
 
 
 def _field_words(key: str, major: bool = False) -> str:

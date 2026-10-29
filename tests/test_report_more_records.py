@@ -264,13 +264,18 @@ def test_an_inspection_s_grades_come_from_its_detail():
     from dataclasses import replace
     report = replace(page.starting('inspections', 'x'), columns=(
         'risers.joint_number', 'inspections.confirmed_by',
-        'inspections.worst_grade', 'inspections.parts_moderate_or_worse'))
+        'inspections.worst_grade', 'inspections.worst_parts',
+        'inspections.box_worst_grade', 'inspections.pin_worst_grade',
+        'inspections.parts_moderate_or_worse'))
     merit = Inspected()
     rows = gather.run(merit, report, ['s-1'], FIELDS)
     out = cells(report, rows, FIELDS)
     assert out[0]['Confirmed By'] == 'J'
-    assert out[0]['Worst Grade'] == 4
-    assert out[0]['Parts Graded 3 Or Worse'] == 4
+    assert out[0]['Worst Grade, Whole Joint'] == 4
+    assert out[0]['Where The Worst Grade Is'] == 'Box end › Choke Line'
+    assert out[0]['Box End Worst Grade'] == 4
+    assert out[0]['Pin End Worst Grade'] == 3, 'each end has its own'
+    assert out[0]['Parts Graded 3 Or Worse, Whole Joint'] == 4
     assert out[0]['Joint Number'] == 'J1', 'the search row survives the merge'
 
 

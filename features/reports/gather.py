@@ -416,7 +416,7 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
         def one(key, link=link, slow=slow, fast=fast, grouped=grouped,
                 call=call, parse=parse, per_line=per_line, wanted=wanted):
             candidates = [record for record in grouped[key]
-                          if all(rule.holds(record) for rule in fast)]
+                          if reporting.all_hold(fast, record)]
             if per_line and link.reduce in ('latest', 'first'):
                 # A record per line: read on, in order, until every wanted
                 # line has passed its condition in one of them.
@@ -428,7 +428,7 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
                 kept, covered = [], set()
                 for record in ordered[:MOST_PER_JOINT]:
                     whole = _read_cached(api, record, call, parse, cache)
-                    if not all(rule.holds(whole) for rule in slow):
+                    if not reporting.all_hold(slow, whole):
                         continue
                     kept.append(whole)
                     covered |= {expand.name_of(part) for part
@@ -445,13 +445,13 @@ def _chosen_by_detail(api, report: reporting.Report, spine: Sequence,
                     ordered.reverse()
                 for record in ordered[:MOST_PER_JOINT]:
                     whole = _read_cached(api, record, call, parse, cache)
-                    if all(rule.holds(whole) for rule in slow):
+                    if reporting.all_hold(slow, whole):
                         return [whole]
                 return []
             kept = []
             for record in candidates:
                 whole = _read_cached(api, record, call, parse, cache)
-                if all(rule.holds(whole) for rule in slow):
+                if reporting.all_hold(slow, whole):
                     kept.append(whole)
             return kept
 

@@ -14,7 +14,7 @@ independently is how a report ends up printing "Unknown".
 Nothing in this module touches the network or the filesystem.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -141,6 +141,10 @@ class SubComponent:
     #: has never heard of -- and because parsing only the known fields is how
     #: everything else came to be silently dropped.
     recorded: Dict = field(default_factory=dict)
+    #: Whether its inspection was an annual, which records some readings
+    #: under the same keys as a major but means something else by them --
+    #: see domain.recorded.MAJOR_WORDS. Set by the inspection it is in.
+    annual: bool = True
 
     IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 
@@ -247,6 +251,13 @@ class SubComponent:
         return recorded_values.Readings(self.recorded)
 
     @property
+    def manual_ndt(self) -> str:
+        """The manual NDT (LP) test, Passed or Failed; blank where not done."""
+        held = self.recorded.get('lP')
+        return ('Passed' if held else 'Failed') if isinstance(held, bool) \
+            else ''
+
+    @property
     def everything(self) -> Dict[str, Any]:
         """
         Every value recorded on it, one path a value -- the column that
@@ -258,19 +269,30 @@ class SubComponent:
             out['Condition'] = self.condition.grade
         if self.notes:
             out['Notes'] = self.notes
-        out.update(recorded_values.flat(self.recorded, bool(self.repaired)))
+        out.update(self._laid_flat(self.recorded))
         return out
 
-    def everything_but(self, named) -> Dict[str, Any]:
+    def block(self, *keys: str) -> Dict[str, Any]:
         """
-        What `everything` holds beyond the grade, the notes and the recorded
-        keys in `named` -- the rest, for a report that already has columns
-        of their own for those, so that no value is in it twice.
+        One block of readings laid flat, "Surface finish › Pitting › A" --
+        the recorded keys named, and nothing else.
+        """
+        return self._laid_flat({key: self.recorded[key] for key in keys
+                                if key in self.recorded})
+
+    def rest(self, named) -> Dict[str, Any]:
+        """
+        What is recorded beyond the keys in `named` -- the ones a report
+        already has columns of their own for -- so that no value is in a
+        sheet twice.
         """
         named = set(named)
-        return recorded_values.flat(
-            {key: value for key, value in self.recorded.items()
-             if key not in named}, bool(self.repaired))
+        return self._laid_flat({key: value for key, value
+                                in self.recorded.items() if key not in named})
+
+    def _laid_flat(self, recorded: Dict) -> Dict[str, Any]:
+        return recorded_values.flat(recorded, bool(self.repaired),
+                                    annual=self.annual)
 
     @property
     def photographs(self) -> List[Dict]:
@@ -435,6 +457,10 @@ class Inspection:
     confirmed_by: str = ''
     #: Whether the riser was inspected in preservation. The detail's.
     preserved: Optional[bool] = None
+    #: Why it was rejected, in Merit's words, and what the rejection said.
+    #: The detail's; blank on a record nobody rejected.
+    rejection_reason: str = ''
+    rejection_notes: str = ''
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
     #: ISO strings. Ported from the working filter in the HMH report.
@@ -464,8 +490,13 @@ class Inspection:
             confirmed_by=str(body.get('confirmedBy') or '').strip(),
             preserved=body.get('preserved') if isinstance(
                 body.get('preserved'), bool) else None,
+            rejection_reason=_named(body.get('rejectionReason')),
+            rejection_notes=str(body.get('rejectionNotes') or '').strip(),
             date=cls._date(body),
-            sub_components=cls._sub_components(body.get('components') or {}),
+            sub_components=cls._sub_components(
+                body.get('components') or {},
+                annual=InspectionType.of(_named(body.get('type')))
+                == InspectionType.ANNUAL),
         )
 
     @classmethod
@@ -484,7 +515,8 @@ class Inspection:
         return None
 
     @staticmethod
-    def _sub_components(components: Dict[str, Any]) -> List[SubComponent]:
+    def _sub_components(components: Dict[str, Any],
+                        annual: bool = True) -> List[SubComponent]:
         """
         Flatten components into their sub-components.
 
@@ -497,7 +529,9 @@ class Inspection:
             component = component or {}
             component_name = str(component.get('name') or component_key)
             for sub_key, sub in (component.get('subComponents') or {}).items():
-                found.append(SubComponent.from_merit(component_name, sub_key, sub or {}))
+                found.append(replace(
+                    SubComponent.from_merit(component_name, sub_key, sub or {}),
+                    annual=annual))
         return found
 
     @property
@@ -532,6 +566,44 @@ class Inspection:
             for label, value in part.everything.items():
                 out[f'{part.label}{recorded_values.STEP}{label}'] = value
         return out
+
+    @property
+    def part_grades(self) -> Dict[str, Any]:
+        """
+        Each graded part's grade by where it is, "Box end › Choke Line" --
+        for one row an inspection, a column per part rather than one grade
+        that could be any end's.
+        """
+        return {part.label: part.grade for part in self.parts
+                if part.was_graded}
+
+    def worst_at(self, end: str) -> Optional[int]:
+        """The worst grade at one end -- Box end, Main tube, Pin end."""
+        grades = [s.grade for s in self.graded
+                  if s.end == end and not s.access_not_permitted]
+        return max(grades) if grades else None
+
+    @property
+    def box_worst_grade(self) -> Optional[int]:
+        return self.worst_at('Box end')
+
+    @property
+    def main_tube_worst_grade(self) -> Optional[int]:
+        return self.worst_at('Main tube')
+
+    @property
+    def pin_worst_grade(self) -> Optional[int]:
+        return self.worst_at('Pin end')
+
+    @property
+    def worst_parts(self) -> str:
+        """Where the worst grade was found: "Box end › Choke Line"."""
+        worst = self.worst_grade
+        if worst is None:
+            return ''
+        return '; '.join(part.label for part in self.parts
+                         if part.was_graded and part.grade == worst
+                         and not part.access_not_permitted)
 
     @property
     def graded(self) -> List[SubComponent]:

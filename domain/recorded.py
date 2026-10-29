@@ -67,18 +67,6 @@ FIELD_WORDS = {
     # beside the words because LP is what it is called on the rig and in
     # Merit, and dropping it would make this row hard to tie back.
     'lP': 'Manual NDT (LP)',
-    'ndtInspectionResult': 'NDT result',
-    'technique': 'NDT technique',
-    'visualInspection': 'Visual inspection',
-    'threadGoNoGoInspection': 'Thread go / no-go',
-    'measuredHardness': 'Measured hardness',
-    'actualLength': 'Actual length',
-    'result': 'Result',
-    'resultsOne': 'Result 1',
-    'resultsTwo': 'Result 2',
-    'inspector': 'Inspector',
-    'inspectedBy': 'Inspected by',
-    'qualifications': 'Qualifications',
     # Merit's own row keys inside a reading, which read as code otherwise.
     'degree0': 'At 0 deg',
     'degree90': 'At 90 deg',
@@ -95,6 +83,71 @@ AFTER_REPAIR = ('postRepairReading', 'postRepairSurfaceFinish',
 
 #: Said between the levels of a flattened path.
 STEP = ' › '
+
+# -- as columns ---------------------------------------------------------------
+#
+# A report names a block of readings the way the viewer does, with two
+# differences a column needs. A column's name cannot change with the row,
+# so "before repair" is not dropped on a part nothing was repaired on the
+# way the viewer drops it: the as-found readings are called plainly, and
+# the after-repair ones say so. And a major (or ad hoc) records some blocks
+# under the same keys as an annual but measures something else with them --
+# the viewer reads them so, and a column must not put the two under one
+# heading.
+
+#: Major and ad hoc words for what an annual calls otherwise. The viewer's.
+MAJOR_WORDS = {
+    'preRepairReading': 'Wall ID Dimensions',
+    'pitting': 'Seal groove',
+    'scoring': 'Through bore',
+}
+
+#: The blocks whose rows a major names by MAJOR_WORDS.
+SURFACE_FINISHES = ('preRepairSurfaceFinish', 'postRepairSurfaceFinish')
+
+#: The seal readings an annual takes, laid out as the viewer lays them:
+#: (table, row, column) for each of Merit's keys.
+ANNUAL_SEALS = {
+    'innerSealDepth': ('Seal dimensions', 'Inner seal', 'Depth'),
+    'innerSealWidth': ('Seal dimensions', 'Inner seal', 'Width'),
+    'outerSealDepth': ('Seal dimensions', 'Outer seal', 'Depth'),
+    'outerSealWidth': ('Seal dimensions', 'Outer seal', 'Width'),
+    'innerThirdSeal1': ('Third seal', 'Inner', 'Reading 1'),
+    'innerThirdSeal2': ('Third seal', 'Inner', 'Reading 2'),
+    'outerThirdSeal1': ('Third seal', 'Outer', 'Reading 1'),
+    'outerThirdSeal2': ('Third seal', 'Outer', 'Reading 2'),
+}
+
+#: The same keys on a major: each groove's inside diameter at 0 and 90.
+MAJOR_SEALS = {
+    'innerSealDepth': ('Seal groove ID', 'Primary', 'At 0 deg'),
+    'innerSealWidth': ('Seal groove ID', 'Primary', 'At 90 deg'),
+    'outerSealDepth': ('Seal groove ID', 'Secondary', 'At 0 deg'),
+    'outerSealWidth': ('Seal groove ID', 'Secondary', 'At 90 deg'),
+    'innerThirdSeal1': ('Seal groove ID', 'Tertiary 1', 'At 0 deg'),
+    'outerThirdSeal1': ('Seal groove ID', 'Tertiary 1', 'At 90 deg'),
+    'innerThirdSeal2': ('Seal groove ID', 'Tertiary 2', 'At 0 deg'),
+    'outerThirdSeal2': ('Seal groove ID', 'Tertiary 2', 'At 90 deg'),
+}
+
+#: What a block of readings is called as a column. Plain where the viewer
+#: says "before repair", since that is what was found.
+COLUMN_WORDS = {
+    'preRepair': 'Wall conditions',
+    'preRepairSurfaceFinish': 'Surface finish',
+    'preRepairReading': 'Dimensions',
+    'postRepairSurfaceFinish': 'Surface finish after repair',
+    'postRepairReading': 'Dimensions after repair',
+    'postRemovedReading': 'Dimensions with seal sub removed',
+}
+
+#: Readings that are measurements -- Merit sends them as text, "6.500" --
+#: and belong in a sheet as numbers, so they sort and sum. Anything else
+#: that looks like a number (a seal part number) is left as sent.
+MEASURED = frozenset(
+    ('preRepairReading', 'postRepairReading', 'postRemovedReading',
+     'throughBoreId', 'liftingToolId', 'wallThickness')
+    + tuple(ANNUAL_SEALS))
 
 
 def words_for(key: str) -> str:
@@ -144,38 +197,63 @@ def worth_having(value) -> bool:
         return True
 
 
-def flat(recorded: Dict, repaired: bool = False) -> Dict[str, Any]:
+def as_number(value):
+    """A measurement Merit sent as text, "6.500", as the number it is."""
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return value
+    return value
+
+
+def flat(recorded: Dict, repaired: bool = False,
+         annual: bool = True) -> Dict[str, Any]:
     """
     Everything recorded on a part, one value a path, in the order Merit
-    sent it.
+    sent it, each path named as a column: "Surface finish › Pitting › A".
 
-    The after-repair family is left out where no repair was done, and
-    values that say nothing -- see `worth_having` -- are left out too.
-    Lists (photographs, files) are not readings and are left to whoever
-    shows them.
+    `annual` is which way to read it -- see MAJOR_WORDS. The after-repair
+    family is left out where no repair was done, and values that say
+    nothing -- see `worth_having` -- are left out too. Lists (photographs,
+    files) are not readings and are left to whoever shows them.
     """
     out: Dict[str, Any] = {}
+    seals = ANNUAL_SEALS if annual else MAJOR_SEALS
 
-    def walk(prefix: str, key: str, value):
+    def words(key: str, top: str, depth: int) -> str:
+        if depth == 0:
+            if key in seals:
+                return STEP.join(seals[key])
+            if not annual and key in MAJOR_WORDS:
+                return MAJOR_WORDS[key]
+            return COLUMN_WORDS.get(key) or words_for(key)
+        if not annual and top in SURFACE_FINISHES and key in MAJOR_WORDS:
+            return MAJOR_WORDS[key]
+        return words_for(key)
+
+    def walk(prefix: str, key: str, value, top: str, depth: int):
         if key in ('attachments', 'filesToSave'):
             return
         if not repaired and key in AFTER_REPAIR:
             return
-        label = words_for(key) if not prefix else \
-            f'{prefix}{STEP}{words_for(key)}'
+        said = words(key, top, depth)
+        label = f'{prefix}{STEP}{said}' if prefix else said
         value = grade_of(value)
         if isinstance(value, dict):
             for inner, held in value.items():
-                walk(label, inner, held)
+                walk(label, inner, held, top, depth + 1)
             return
         if isinstance(value, list):
             return
+        if top in MEASURED:
+            value = as_number(value)
         if key == 'condition' or worth_having(value):
             if value is not None and value != '':
                 out[label] = value
 
     for key, value in (recorded or {}).items():
-        walk('', key, value)
+        walk('', key, value, key, 0)
     return out
 
 
@@ -194,7 +272,8 @@ class Readings:
                 self._held[key] = grade_of(value)
             elif not isinstance(value, (dict, list)) and worth_having(value):
                 # A reading: Merit's zero filling an unused field is not one.
-                self._held[key] = value
+                self._held[key] = as_number(value) if key in MEASURED \
+                    else value
 
     def __getattr__(self, name):
         if name.startswith('_'):

@@ -19,7 +19,7 @@ catalogue shouts them.
 """
 
 import re
-from typing import Sequence
+from typing import List, Sequence
 
 from domain.report_fields import by_path
 from domain.reporting import (PART_LISTS, PART_SOURCE, Narrow, Report,
@@ -190,7 +190,7 @@ def a_rule(rule: Narrow, source: str = '') -> str:
 
 
 def rules(items: Sequence[Narrow], source: str = '') -> str:
-    said = [a_condition(one, source) for one in items]
+    said = conditions(items, source)
     if not said:
         return ''
     if len(said) == 1:
@@ -255,7 +255,8 @@ def a_part_rule(rule: Narrow, which: str) -> str:
     head, _, path = rule.field.partition('.')
     noun = {'welds': 'weld', 'parts': 'part'}.get(head, 'line')
     inner = Narrow(**{**vars(rule), 'field': path})
-    clause = a_rule(inner, 'welds' if noun == 'weld' else 'lines')
+    clause = a_rule(inner, {'weld': 'welds', 'part': 'parts'}.get(
+        noun, 'lines'))
     if clause.startswith('it has'):
         return f'{which} {noun} has' + clause[len('it has'):]
     if clause.startswith('the '):
@@ -273,6 +274,46 @@ def a_condition(rule: Narrow, source: str, own: bool = False) -> str:
     return a_rule(rule, source)
 
 
+def conditions(items: Sequence[Narrow], source: str,
+               own: bool = False) -> List[str]:
+    """
+    The conditions as clauses, those on one list of parts said as one:
+    "a part where the end is Box end and the grade is at least 4". That is
+    how they are asked -- of one part together (reporting.all_hold) -- and
+    two clauses each saying "any part" would read as two parts. With `own`
+    they are about the row's own part, one clause each.
+    """
+    together: dict = {}
+    for one in items:
+        head = one.field.split('.')[0]
+        if not own and head in PART_LISTS:
+            together.setdefault(head, []).append(one)
+    out, said = [], set()
+    for one in items:
+        head = one.field.split('.')[0]
+        asked = together.get(head)
+        if not asked or len(asked) == 1:
+            out.append(a_condition(one, source, own))
+        elif head not in said:
+            said.add(head)
+            noun = {'welds': 'weld', 'parts': 'part'}.get(head, 'line')
+            inner = [a_rule(Narrow(**{**vars(rule), 'field':
+                                      rule.field.partition('.')[2]}),
+                            {'weld': 'welds', 'part': 'parts'}.get(
+                                noun, 'lines'))
+                     for rule in asked]
+            # "one part's end is Box end and its grade is at least 4": the
+            # first says which part, the rest say it of that one.
+            inner = [(f"one {noun}'s " if at == 0 else 'its ') + said_[4:]
+                     if said_.startswith('the ') else
+                     (f'one {noun} has' if at == 0 else 'it has')
+                     + said_[len('it has'):]
+                     if said_.startswith('it has') else said_
+                     for at, said_ in enumerate(inner)]
+            out.append(', '.join(inner[:-1]) + ' and ' + inner[-1])
+    return out
+
+
 def a_link(link, row: str) -> str:
     """One linked collection, as the clause the sentence reads it in."""
     what = ATTACHED.get(link.source, link.source)
@@ -285,8 +326,7 @@ def a_link(link, row: str) -> str:
         how = 'the current'
     said = f'{how} {what}'
     if link.where:
-        clauses = [a_condition(one, link.source, link.per_part)
-                   for one in link.where]
+        clauses = conditions(link.where, link.source, link.per_part)
         said += ' where ' + (clauses[0] if len(clauses) == 1 else
                              ', '.join(clauses[:-1]) + ' and ' + clauses[-1])
     if link.required:
