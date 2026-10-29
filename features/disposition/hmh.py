@@ -13,6 +13,7 @@ from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
 from core.files import reserve_unique_path
+from features.disposition import reading
 from features.disposition.statistics import ReportStatistics, components_of
 from openpyxl.cell.text import InlineFont
 from openpyxl.cell.rich_text import TextBlock, CellRichText
@@ -121,30 +122,32 @@ class HMHDispositionModule:
             for kept in inspections:
                 stats.add_inspection(kept)
 
-            for idx, insp in enumerate(inspections):
-                detail = self.api.get_inspection_detail(insp['id'])
+            def fetched(done, total):
+                job.progress.update(30 + int((done / total) * 40), 100,
+                                    f"Fetched {done}/{total}")
+
+            # Several at once, answers in the order asked, so the rows reach
+            # the workbook in the order they always did.
+            found = reading.details(self.api, [insp['id'] for insp in inspections],
+                                    fetched)
+            for insp, detail in zip(inspections, found):
                 if detail:
                     inspection_details.append({
                         'meta': insp,
                         'detail': detail
                     })
                     stats.add_components(components_of(detail))
-                
-                if idx % 10 == 0:
-                    progress = 30 + int((idx / len(inspections)) * 40)
-                    job.progress.update(progress, 100, f"Fetched {idx}/{len(inspections)}")
-            
+
             logger.info(f"Fetched {len(inspection_details)} detailed inspections")
-            
-            # Step 3: Fetch buoyancy data
+
+            # Step 3: Fetch buoyancy data. Each riser once, several at once.
             job.progress.update(70, 100, "Fetching buoyancy info...")
             buoyancy_data = {}
-            for insp_data in inspection_details:
-                riser_id = insp_data['meta'].get('riser', {}).get('id')
-                if riser_id and riser_id not in buoyancy_data:
-                    riser_info = self.api.get_riser_info(riser_id)
-                    if riser_info:
-                        buoyancy_data[riser_id] = self._get_buoyancy_display(riser_info)
+            named = (insp_data['meta'].get('riser', {}).get('id')
+                     for insp_data in inspection_details)
+            for riser_id, riser_info in reading.risers(self.api, named).items():
+                if riser_info:
+                    buoyancy_data[riser_id] = self._get_buoyancy_display(riser_info)
             
             # Step 4: Group by inspection type
             job.progress.update(75, 100, "Grouping by inspection type...")
