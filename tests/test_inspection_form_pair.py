@@ -545,9 +545,9 @@ def test_the_thumbnail_goes_up_while_the_full_one_is_fetched():
     from ui import photos
     for name in ('_photo_viewer', 'photo_compare'):
         body = inspect.getsource(getattr(photos, name))
-        assert 'small = held_token(shot)' in body, name
+        assert 'small = held_token(shot, api=api)' in body, name
         assert 'PV.show' in body
-        assert body.index('small = held_token(shot)') < body.index(
+        assert body.index('small = held_token(shot, api=api)') < body.index(
             'await photo_token(api, shot, thumb=False)'), name
 
 

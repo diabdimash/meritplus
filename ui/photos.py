@@ -15,7 +15,10 @@ import html
 import io
 import json
 import re
+import threading
 import uuid
+import weakref
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 
@@ -33,9 +36,103 @@ from ui import palette
 from ui.tasks import step_task
 
 
-_PHOTOS: Dict[str, tuple] = {}
+#: Every photograph being served, by token, least recently used first.
+#:
+#: Each is (kind, body, owner, key). `owner` is a weak reference to the
+#: AuthManager whose Merit session fetched it, and only a browser signed in on
+#: that same session is served it: Merit decided that session may see the
+#: photograph, and it decided nothing about anybody else's. Weak, so a cache
+#: entry does not keep a signed-out session's cookies alive.
+_PHOTOS: "OrderedDict[str, tuple]" = OrderedDict()
 
+#: (owner, file id or file id + ':thumb') to the token it is served under.
+_PHOTO_IDS: Dict[tuple, str] = {}
+
+#: A count cap as well as a size one, so a page of tiny thumbnails cannot
+#: grow the index without end.
 PHOTO_CACHE = 400
+
+_cache_lock = threading.RLock()
+
+
+def _cache_bytes() -> int:
+    """
+    The most photograph the process holds, in bytes. A setting.
+
+    Four hundred photographs was the only cap, and a full one averages six
+    megabytes: two and a half gigabytes, reached by somebody stepping through
+    a few components in the viewer, which fetches the neighbours at full size.
+    """
+    return max(1, int(settings.PHOTO_CACHE_MB)) * 1024 * 1024
+
+
+def _owner(api):
+    """Whose Merit session a fetch was made with: the api's AuthManager."""
+    return getattr(api, 'auth', None)
+
+
+def _ref(owner):
+    try:
+        return weakref.ref(owner)
+    except TypeError:                   # not weakly referenceable
+        return lambda: owner
+
+
+def _theirs(token: Optional[str], owner) -> Optional[str]:
+    """The token, if it is still held and was fetched by `owner`; else None."""
+    if not token or owner is None:
+        return None
+    with _cache_lock:
+        held = _PHOTOS.get(token)
+        if held is None or held[2]() is not owner:
+            return None
+        _PHOTOS.move_to_end(token)
+        return token
+
+
+def _keep(owner, key: str, kind: str, body: bytes) -> str:
+    """
+    Hold one image under a fresh token and let the least recently used go.
+
+    By size as well as by count. The newest is always kept, even alone over
+    the cap, because it is the one somebody is waiting to see.
+    """
+    token = uuid.uuid4().hex
+    index = (id(owner), key)
+    with _cache_lock:
+        _PHOTOS[token] = (kind, body, _ref(owner), index)
+        _PHOTO_IDS[index] = token
+        held = sum(len(entry[1]) for entry in _PHOTOS.values())
+        cap = _cache_bytes()
+        while len(_PHOTOS) > 1 and (len(_PHOTOS) > PHOTO_CACHE or held > cap):
+            oldest, entry = _PHOTOS.popitem(last=False)
+            held -= len(entry[1])
+            if _PHOTO_IDS.get(entry[3]) == oldest:
+                _PHOTO_IDS.pop(entry[3], None)
+    return token
+
+
+def _serve_photo(token: str):
+    """
+    One photograph, to the browser asking for it, or a refusal.
+
+    The address is a token, and a token is not a key: it goes into page
+    source, into a download link, into a browser's history. So the browser
+    has to be signed in, and signed in on the session that fetched the
+    photograph, which is the one Merit agreed may see it.
+    """
+    try:
+        mine = session.current().auth
+        signed_in = mine.is_authenticated()
+    except Exception:                                         # noqa: BLE001
+        signed_in = False
+    if not signed_in:
+        return Response(status_code=401)
+    if _theirs(token, mine) is None:
+        return Response(status_code=404)
+    kind, body = _PHOTOS[token][:2]
+    return Response(content=body, media_type=kind,
+                    headers={'Cache-Control': 'private, max-age=600'})
 
 
 def photo_route():
@@ -44,14 +141,11 @@ def photo_route():
         return
     photo_route.done = True
 
+    # Async, so it runs on the event loop with the request's session to hand,
+    # as the NDT upload route does.
     @nicegui_app.get('/riser-photo/{token}')
-    def _serve(token: str):
-        held = _PHOTOS.get(token)
-        if held is None:
-            return Response(status_code=404)
-        kind, body = held
-        return Response(content=body, media_type=kind,
-                        headers={'Cache-Control': 'private, max-age=600'})
+    async def _serve(token: str):
+        return _serve_photo(token)
 
 
 THUMB_PX = 176
@@ -74,20 +168,6 @@ def _thumb_names(attachment: dict):
         # asks for carries no extension.
         names.append(('generated', generated.rsplit('.', 1)[0]))
     return [(how, name) for how, name in names if name]
-
-
-def _keep(key: str, kind: str, body: bytes) -> str:
-    """Hold one image under a fresh token and let the oldest ones go."""
-    token = uuid.uuid4().hex
-    _PHOTOS[token] = (kind, body)
-    _PHOTO_IDS[key] = token
-    while len(_PHOTOS) > PHOTO_CACHE:
-        oldest = next(iter(_PHOTOS))
-        _PHOTOS.pop(oldest, None)
-        for held, tok in list(_PHOTO_IDS.items()):
-            if tok == oldest:
-                _PHOTO_IDS.pop(held, None)
-    return token
 
 
 def shrink(body: bytes) -> Optional[bytes]:
@@ -150,23 +230,26 @@ async def photo_token(api, attachment: dict, thumb: bool = False
     if not file_id:
         return None
 
+    # Held per session. Another browser having fetched this photograph is not
+    # Merit agreeing this one may see it, so it is asked for again.
+    owner = _owner(api)
     wanted = file_id + (':thumb' if thumb else '')
-    seen = _PHOTO_IDS.get(wanted)
+    seen = _theirs(_PHOTO_IDS.get((id(owner), wanted)), owner)
     if seen:
         return seen
 
     if thumb:
         small = await merit_thumb(api, attachment)
         if small:
-            return _keep(wanted, _kind_of(attachment), small)
+            return _keep(owner, wanted, _kind_of(attachment), small)
 
-    full = _PHOTO_IDS.get(file_id)
-    body = _PHOTOS[full][1] if full in _PHOTOS else None
+    full = _theirs(_PHOTO_IDS.get((id(owner), file_id)), owner)
+    body = _PHOTOS[full][1] if full else None
     if body is None:
         body = await asyncio.to_thread(api.fetch_file, file_id)
         if not body:
             return None
-        full = _keep(file_id, _kind_of(attachment), body)
+        full = _keep(owner, file_id, _kind_of(attachment), body)
 
     if not thumb:
         return full
@@ -174,13 +257,11 @@ async def photo_token(api, attachment: dict, thumb: bool = False
     # Merit had no thumbnail, so one is made here rather than putting five
     # megabytes into an eighty-eight pixel box.
     made = await asyncio.to_thread(shrink, body)
-    return _keep(wanted, 'image/jpeg', made) if made else full
+    return _keep(owner, wanted, 'image/jpeg', made) if made else full
 
 
-_PHOTO_IDS: Dict[str, str] = {}
-
-
-def held_token(attachment: dict, thumb: bool = True) -> Optional[str]:
+def held_token(attachment: dict, thumb: bool = True,
+               api=None) -> Optional[str]:
     """
     The address one photograph is already being served at, or None.
 
@@ -188,11 +269,16 @@ def held_token(attachment: dict, thumb: bool = True) -> Optional[str]:
     the viewer can put it up at once and let the full one arrive over it --
     which is the difference between a window that appears and a window
     somebody waits several seconds in front of.
+
+    Only one this session fetched, which is why it is told the api: without
+    one there is nobody to have fetched it, and the answer is None.
     """
     file_id = str(attachment.get('id') or '')
-    if not file_id:
+    owner = _owner(api)
+    if not file_id or owner is None:
         return None
-    return _PHOTO_IDS.get(file_id + (':thumb' if thumb else ''))
+    return _theirs(_PHOTO_IDS.get(
+        (id(owner), file_id + (':thumb' if thumb else ''))), owner)
 
 
 def warm(api, attachments, at: int, reach: int = 1):
@@ -353,7 +439,7 @@ async def _photo_viewer(thumbs, at: int, api):
             # window has a picture in it while the full one is fetched.
             # Merit sends the real thing at several megabytes and it used
             # to be several seconds of an empty stage.
-            small = held_token(shot)
+            small = held_token(shot, api=api)
             if small:
                 ui.run_javascript(f'PV.show("/riser-photo/{small}")')
             else:
@@ -702,7 +788,7 @@ async def photo_compare(sides, api, at: int = 0):
             captions[suffix].text = (
                 f"{shot.get('originalFilename') or 'photograph'}"
                 f"   {held[suffix] + 1} of {len(mine)}")
-            small = held_token(shot)
+            small = held_token(shot, api=api)
             if small:
                 ui.run_javascript(
                     f'PV.show("/riser-photo/{small}", "{suffix}")')

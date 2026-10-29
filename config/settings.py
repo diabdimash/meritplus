@@ -150,7 +150,13 @@ class Settings:
     IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif'}
     IMAGE_DISPLAY_WIDTH = 100
     IMAGE_DISPLAY_HEIGHT = 100
-    
+
+    # Megabytes of inspection photographs held in memory to serve to the
+    # browser (ui/photos.py). A full photograph is about six megabytes, so a
+    # cap by count alone -- four hundred -- could hold two and a half
+    # gigabytes in a container with a fraction of that.
+    PHOTO_CACHE_MB = int(os.environ.get('PHOTO_CACHE_MB') or 150)
+
     def __init__(self):
         """Initialize settings and create directories"""
         self._create_directories()
