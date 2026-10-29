@@ -152,15 +152,24 @@ class SubComponent:
     #: under the same keys as a major but means something else by them --
     #: see domain.recorded.MAJOR_WORDS. Set by the inspection it is in.
     annual: bool = True
+    #: Merit's keys for it and its component -- `zndt` under `mainTube` --
+    #: beside the names above, which are what a person reads ("NDT",
+    #: "Main-Tube"). A tool that writes back to one place on the record
+    #: finds it by these, because they are what the record is keyed by.
+    key: str = ''
+    component_key: str = ''
 
     IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.bmp', '.gif')
 
     @classmethod
-    def from_merit(cls, component: str, key: str, source: Dict) -> 'SubComponent':
+    def from_merit(cls, component: str, key: str, source: Dict,
+                   component_key: str = '') -> 'SubComponent':
         # Merit sends the grade under either key, depending on the inspection.
         condition = (Condition.from_merit(source.get('generalCondition'))
                      or Condition.from_merit(source.get('condition')))
         return cls(
+            key=str(key or ''),
+            component_key=str(component_key or ''),
             # "Riser Hardware" rather than the key "ariserHardware".
             name=str(source.get('name') or key),
             component=component,
@@ -524,6 +533,10 @@ class Inspection:
     #: The detail's; blank on a record nobody rejected.
     rejection_reason: str = ''
     rejection_notes: str = ''
+    #: The type as Merit's code -- 1 Major, 2 Annual, 3 Ad hoc -- sent as
+    #: ``{"id": 3, "name": "Ad Hoc"}`` or bare. `type` above is read from
+    #: the name; this is for a caller that has to send the code back.
+    type_code: Optional[int] = None
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
     #: ISO strings. Ported from the working filter in the HMH report;
@@ -548,9 +561,10 @@ class Inspection:
             body = body['inspection']
 
         return cls(
-            id=str(body.get('id', '')),
+            id=str(body.get('id') or ''),
             riser=Riser.from_merit(body.get('riser')),
             type=InspectionType.of(_named(body.get('type'))),
+            type_code=_code(body.get('type')),
             status=_named(body.get('status')).upper(),
             created_by=str(body.get('createdBy') or '').strip(),
             confirmed_by=str(body.get('confirmedBy') or '').strip(),
@@ -590,12 +604,23 @@ class Inspection:
         belongs in a report, so the key is only a fallback.
         """
         found = []
+        if not isinstance(components, dict):
+            return found
         for component_key, component in components.items():
             component = component or {}
+            if not isinstance(component, dict):
+                continue
             component_name = str(component.get('name') or component_key)
-            for sub_key, sub in (component.get('subComponents') or {}).items():
+            subs = component.get('subComponents') or {}
+            if not isinstance(subs, dict):
+                continue
+            for sub_key, sub in subs.items():
+                sub = sub or {}
+                if not isinstance(sub, dict):
+                    continue
                 found.append(replace(
-                    SubComponent.from_merit(component_name, sub_key, sub or {}),
+                    SubComponent.from_merit(component_name, sub_key, sub,
+                                            component_key=component_key),
                     annual=annual))
         return found
 

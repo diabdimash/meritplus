@@ -22,7 +22,10 @@ patch. Anything left out of what is sent is left out of the inspection. So
 the payload here is the one Merit gave us with the attachments added to it
 and nothing else touched, and it is built by mutating a copy rather than by
 assembling a new one from the fields we happen to know about. A field this
-module has never heard of has to survive a round trip through it.
+module has never heard of has to survive a round trip through it. That half
+lives in payload.py, the one place this feature handles Merit's shape; what
+is read here -- which inspections are on offer, what they already hold -- is
+read through domain.model like everywhere else.
 
 Where the files go: all of them onto the main tube's NDT sub-component. The
 girth welds could be split across box, main tube and pin by where they were
@@ -34,19 +37,15 @@ belong.
 Only ad hoc and major inspections take NDT files. An annual is never offered.
 """
 
-import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from domain.model import Inspection
+from domain.model import Inspection, SubComponent
 from features.ndt import gather
-
-#: The component every scan is filed against, and the sub-component within it.
-#: Merit calls the three components box, mainTube and pin; `zndt` is the NDT
-#: sub-component each of them carries.
-COMPONENT = 'mainTube'
-NDT = 'zndt'
+# The write half, re-exported so callers keep asking this module for it.
+from features.ndt.payload import (  # noqa: F401
+    COMPONENT, NDT, attachment, with_attachments, without_attachments)
 
 #: Merit's own numbering. Repeated from the catalog rather than imported so
 #: that this module can be read on its own, and pinned by a test against the
@@ -159,36 +158,55 @@ def candidates(rows: List[Dict], riser_id: str = '') -> List[Candidate]:
 
 
 def _candidate(row: Dict) -> Optional[Candidate]:
-    ident = str(row.get('id') or '')
-    if not ident:
+    held = _read(row)
+    if not held.id or held.type_code is None:
         return None
-    kind = row.get('type')
-    if isinstance(kind, dict):
-        kind = kind.get('id')
-    try:
-        kind = int(kind)
-    except (TypeError, ValueError):
-        return None
-    status = row.get('status')
-    status = status.get('name') if isinstance(status, dict) else status
-    riser = row.get('riser')
-    riser_id = str(riser.get('id') or '') if isinstance(riser, dict) else ''
-    return Candidate(id=ident, kind=kind, status=str(status or '').upper(),
-                     when=Inspection.date_of(row), riser_id=riser_id,
-                     already=count_attachments(row),
-                     already_here=count_here(row))
+    return Candidate(id=held.id, kind=held.type_code, status=held.status,
+                     when=held.date,
+                     riser_id=held.riser.id if held.riser else '',
+                     already=_count(held), already_here=_count_here(held))
+
+
+def _read(inspection: Dict) -> Inspection:
+    """
+    An inspection, search row or detail, as the domain reads it.
+
+    Whichever envelope Merit used, and whichever key it put a grade under,
+    is the domain's to know; this module asks which parts are NDT parts.
+    """
+    return Inspection.from_merit(inspection if isinstance(inspection, dict)
+                                 else {})
+
+
+def _ndt_parts(held: Inspection) -> List[SubComponent]:
+    """Every NDT sub-component on the record, under whichever component."""
+    return [part for part in held.sub_components if part.key == NDT]
+
+
+def _here(held: Inspection) -> Optional[SubComponent]:
+    """The main tube's NDT, which is the one place this tool writes to."""
+    return next((part for part in _ndt_parts(held)
+                 if part.component_key == COMPONENT), None)
+
+
+def _count(held: Inspection) -> int:
+    return sum(len(part.attachments) for part in _ndt_parts(held))
+
+
+def _count_here(held: Inspection) -> int:
+    part = _here(held)
+    return len(part.attachments) if part else 0
+
+
+def _files_here(held: Inspection) -> List[Dict]:
+    part = _here(held)
+    return [a for a in part.attachments if isinstance(a, dict)] \
+        if part else []
 
 
 def count_attachments(inspection: Dict) -> int:
     """How many NDT files an inspection already holds, across every component."""
-    total = 0
-    for part in (_body(inspection).get('components') or {}).values():
-        if not isinstance(part, dict):
-            continue
-        ndt = (part.get('subComponents') or {}).get(NDT)
-        if isinstance(ndt, dict):
-            total += len(ndt.get('attachments') or [])
-    return total
+    return _count(_read(inspection))
 
 
 def count_here(inspection: Dict) -> int:
@@ -199,13 +217,7 @@ def count_here(inspection: Dict) -> int:
     components answers a different question: a scan under the box end was put
     there by somebody working differently and is not about to be joined.
     """
-    part = (_body(inspection).get('components') or {}).get(COMPONENT)
-    if not isinstance(part, dict):
-        return 0
-    ndt = (part.get('subComponents') or {}).get(NDT)
-    if not isinstance(ndt, dict):
-        return 0
-    return len(ndt.get('attachments') or [])
+    return _count_here(_read(inspection))
 
 
 def names_here(inspection: Dict) -> List[str]:
@@ -216,14 +228,8 @@ def names_here(inspection: Dict) -> List[str]:
     "AMS-001-MW.scn already" is an answer: it says at a glance whether this
     is the same campaign going up twice or a different one being joined.
     """
-    part = (_body(inspection).get('components') or {}).get(COMPONENT)
-    if not isinstance(part, dict):
-        return []
-    ndt = (part.get('subComponents') or {}).get(NDT)
-    if not isinstance(ndt, dict):
-        return []
     return [str(a.get('originalFilename') or a.get('generatedFilename') or '')
-            for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
+            for a in _files_here(_read(inspection))]
 
 
 def to_file(joint: gather.Joint, inspection_id: str,
@@ -284,137 +290,6 @@ def _leaf(path: str) -> str:
     return str(path or '').replace(chr(92), '/').rpartition('/')[2]
 
 
-def _body(inspection: Dict) -> Dict:
-    """
-    The inspection itself, out of whichever envelope Merit used.
-
-    getInspection answers `{"data": {"inspection": {...}}}` on some calls and
-    `{"inspection": {...}}` on others, and a search row is bare.
-    """
-    body = inspection if isinstance(inspection, dict) else {}
-    if isinstance(body.get('data'), dict):
-        body = body['data']
-    if isinstance(body.get('inspection'), dict):
-        body = body['inspection']
-    return body
-
-
-def with_attachments(inspection: Dict, stored: List[Dict]) -> Dict:
-    """
-    The inspection Merit gave us, with these files added to it.
-
-    A deep copy, mutated. Not rebuilt: saveInspection takes a record rather
-    than a patch, so a field this module has never heard of has to survive a
-    round trip through it, and the only way to be sure of that is to keep the
-    original and change the one thing.
-
-    Added to what is already there rather than replacing it. An inspection
-    that already holds a photograph must not lose it because a scan arrived.
-
-    `filesToSave` is what Merit reads to know which attachments are new; the
-    same entries go in both, which is what its own screen sends.
-    """
-    out = copy.deepcopy(_body(inspection))
-    components = out.setdefault('components', {})
-    part = components.setdefault(COMPONENT, {})
-    part.setdefault('name', 'Main-Tube')
-    subs = part.setdefault('subComponents', {})
-    ndt = subs.setdefault(NDT, {})
-    ndt.setdefault('name', 'NDT')
-    ndt.setdefault('notes', '')
-
-    have = ndt.setdefault('attachments', [])
-    if not isinstance(have, list):
-        have = ndt['attachments'] = []
-    # Merit keys an attachment by the name it stored it under, so the same
-    # stored name twice is the same file twice. Sending it twice is how an
-    # inspection ends up listing one scan four times after four retries.
-    known = {a.get('generatedFilename') for a in have if isinstance(a, dict)}
-    fresh = [a for a in stored if a.get('generatedFilename') not in known]
-    have.extend(fresh)
-    ndt['filesToSave'] = list(fresh)
-
-    out['action'] = 'update'
-    return out
-
-
-def without_attachments(inspection: Dict,
-                        stored: Optional[List[str]] = None) -> Dict:
-    """
-    The inspection with NDT files taken off it, by the name Merit stored them
-    under.
-
-    `stored` names which to remove. Given none, every file in the NDT section
-    goes -- which is a different and much larger thing, and the screen makes
-    somebody say which they mean rather than defaulting to the wide one.
-
-    Only the main tube's NDT is touched, because that is the only place this
-    tool ever writes. A scan under the box or pin end was put there by
-    somebody working differently and is none of this tool's business to
-    remove.
-
-    Built the same way as the adding: a deep copy of what Merit gave us with
-    one node changed, so nothing else on the record is disturbed by the
-    round trip.
-
-    Two things are said, because Merit's own screen says both. The
-    attachment comes out of the component's list, which is what stops it
-    being shown; and its id goes into `attachmentsToDelete` at the top of the
-    record, which is what actually deletes it. Dropping it from the list
-    alone leaves the file in Merit -- the inspection stops pointing at it and
-    nothing removes it, which is not what anybody pressing "remove" means.
-    """
-    out = copy.deepcopy(_body(inspection))
-    part = (out.get('components') or {}).get(COMPONENT)
-    if not isinstance(part, dict):
-        return _as_update(out)
-    ndt = (part.get('subComponents') or {}).get(NDT)
-    if not isinstance(ndt, dict):
-        return _as_update(out)
-
-    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
-    if stored is None:
-        keep, going = [], list(have)
-    else:
-        named = set(stored)
-        keep = [a for a in have if a.get('generatedFilename') not in named]
-        going = [a for a in have if a.get('generatedFilename') in named]
-    ndt['attachments'] = keep
-    # Nothing is being added, and Merit reads this as what is new.
-    ndt['filesToSave'] = []
-    _also_delete(out, going)
-    return _as_update(out)
-
-
-def _also_delete(body: Dict, going: List[Dict]) -> None:
-    """
-    Ask Merit to delete these attachments, by the id it knows them by.
-
-    A list at the top of the record rather than per component: that is where
-    Merit's own screen puts it, and it is flat across the whole inspection.
-    Anything already on it is kept -- it would be somebody else's deletion
-    read off the record we were handed, and dropping it would quietly undo
-    their work.
-
-    An attachment with no id cannot be asked for. It still comes out of the
-    component's list, so it stops being shown, and the caller is not told a
-    file was deleted when only the pointer to it was.
-    """
-    asked = [a for a in (body.get('attachmentsToDelete') or [])
-             if isinstance(a, str)]
-    for one in going:
-        ident = one.get('id')
-        if isinstance(ident, str) and ident and ident not in asked:
-            asked.append(ident)
-    if asked:
-        body['attachmentsToDelete'] = asked
-
-
-def _as_update(body: Dict) -> Dict:
-    body['action'] = 'update'
-    return body
-
-
 def would_go(inspection: Dict,
              stored: Optional[List[str]] = None) -> List[Dict]:
     """
@@ -423,25 +298,12 @@ def would_go(inspection: Dict,
     Worked out before anything is sent, so the screen can show exactly what
     is about to be lost. A count is not enough for this: taking a file off
     somebody's inspection is not undone by pressing something else.
+
+    Read through the domain, from the same place payload.without_attachments
+    takes them off: the main tube's NDT and nowhere else.
     """
-    part = (_body(inspection).get('components') or {}).get(COMPONENT)
-    if not isinstance(part, dict):
-        return []
-    ndt = (part.get('subComponents') or {}).get(NDT)
-    if not isinstance(ndt, dict):
-        return []
-    have = [a for a in (ndt.get('attachments') or []) if isinstance(a, dict)]
+    have = _files_here(_read(inspection))
     if stored is None:
         return have
     going = set(stored)
     return [a for a in have if a.get('generatedFilename') in going]
-
-
-def attachment(original: str, generated: str, size: int) -> Dict:
-    """One attachment, in the shape Merit's own screen sends."""
-    return {
-        'originalFilename': original,
-        'generatedFilename': generated,
-        'generatedThumbnailFilename': None,
-        'sizeInBytes': int(size or 0),
-    }
