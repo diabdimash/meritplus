@@ -23,6 +23,7 @@ from domain.recorded import as_number
 from domain.report_fields import FIELDS
 from domain.reporting import Narrow, Report
 from features.reports import bits, builder, library, page, rules, saved, wording
+from features.reports.pagestate import PageState
 
 AWKWARD = ['Rigs \\N and more', 'Ends in a backslash \\', 'Quote " here',
            "Apostrophe ' here", 'Brace {x} and \\x41']
@@ -45,7 +46,7 @@ def labels(elements):
 @pytest.mark.parametrize('name', AWKWARD)
 def test_the_list_draws_a_report_whatever_it_is_called(name):
     report = Report(name, 'risers', ('risers.joint_number',), id='x')
-    state = {'chosen': None, 'view': 'edit'}
+    state = PageState()
     made = drawn(lambda: library._library_item(state, report))
     assert f'Actions for {name}' in labels(made), 'the name exactly'
     assert any(e.props.get('title') == wording.sentence(report)
@@ -55,7 +56,7 @@ def test_the_list_draws_a_report_whatever_it_is_called(name):
 @pytest.mark.parametrize('name', AWKWARD)
 def test_a_template_copy_button_says_its_name_exactly(name, monkeypatch):
     report = Report(name, 'risers', ('risers.joint_number',))
-    state = {'chosen': None, 'view': 'edit'}
+    state = PageState()
     monkeypatch.setattr(saved, 'is_built_in', lambda _: True)
     made = drawn(lambda: library._library_item(state, report))
     assert f'Copy {name} to make it yours' in labels(made)
@@ -64,7 +65,7 @@ def test_a_template_copy_button_says_its_name_exactly(name, monkeypatch):
 def test_a_condition_on_a_merit_value_with_a_backslash_draws():
     report = Report('x', 'assessments', ('assessments.assessor',),
                     where=(Narrow('assessor', contains='C:\\N\\'),))
-    state = {'chosen': report, 'view': 'edit', 'dialogs': None}
+    state = PageState(chosen=report)
     made = drawn(lambda: builder._condition_chip(
         state, report, rules.ON_ROWS, 0, report.where[0], '', False))
     assert any('C:\\N\\' in said for said in labels(made))

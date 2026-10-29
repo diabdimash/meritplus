@@ -8,7 +8,7 @@ template, a fresh start -- ends with it saved under a free name and open.
 
 from dataclasses import replace
 from html import escape
-from typing import Dict, Optional, Sequence
+from typing import Optional, Sequence
 
 from nicegui import ui
 
@@ -16,16 +16,16 @@ from core.logger import logger
 from domain.reporting import Report
 from features.reports import changes, library, look, saved, wording
 from features.reports.bits import alive, option_item
-from features.reports.pagestate import is_locked
+from features.reports.pagestate import PageState, is_locked
 from features.reports.rules import Option
 
 
-def draw(state: Dict):
-    spot = state.get('head')
+def draw(state: PageState):
+    spot = state.head
     if not alive(spot):
         return
     spot.clear()
-    report = state['chosen']
+    report = state.chosen
     # The page's own heading is the shell's, as on every other page; this is
     # the open report's bar, a card like the rest of what is under it.
     with spot, ui.element('section').classes('rp-card rp-head') \
@@ -39,11 +39,11 @@ def draw(state: Dict):
                     return
                 # The name is text, as long as it is; a box only to rename.
                 # An input sized to its own text cut the last letters off.
-                if state['renaming'] and not is_locked(state):
+                if state.renaming and not is_locked(state):
                     title = ui.input(value=report.name) \
                         .props('outlined dense hide-bottom-space autofocus '
                                'aria-label="Report name"').classes('rp-title')
-                    state['title'] = title
+                    state.title = title
                     title.on('blur', lambda: _rename(state, title.value))
                     title.on('keydown.enter',
                              lambda: _rename(state, title.value))
@@ -60,10 +60,10 @@ def draw(state: Dict):
                                    'aria-label="Rename report"') \
                             .classes('rp-title-pen').tooltip('Rename')
                 kind, words = ('quiet', 'Template · read-only') \
-                    if is_locked(state) else state['note']
+                    if is_locked(state) else state.note
                 icon = {'saved': 'check', 'quiet': 'lock',
                         'bad': 'error_outline'}[kind]
-                if not state['renaming']:
+                if not state.renaming:
                     with ui.element('span').classes(f'rp-state {kind}'):
                         ui.icon(icon)
                         ui.html(escape(words), tag='span')
@@ -102,12 +102,12 @@ def draw(state: Dict):
                         False, lambda _: confirm_delete(state))
 
 
-def _rename(state: Dict, wanted: str):
+def _rename(state: PageState, wanted: str):
     # Enter saves, and the box going then blurs it: the second is a no-op.
-    if not state['renaming']:
+    if not state.renaming:
         return
-    state['renaming'] = False
-    report = state['chosen']
+    state.renaming = False
+    report = state.chosen
     wanted = (wanted or '').strip()
     if report is None or not wanted or wanted == report.name:
         draw(state)
@@ -119,7 +119,7 @@ def _rename(state: Dict, wanted: str):
         return
     # A first look at the list this page has; the file, which may hold a
     # name somebody else has saved since, is asked as it saves.
-    taken = {r.name for r in state['reports'] if r.name != report.name}
+    taken = {r.name for r in state.reports if r.name != report.name}
     if wanted in taken:
         ui.notify(f'There is already a report called {wanted}',
                   type='warning')
@@ -128,29 +128,29 @@ def _rename(state: Dict, wanted: str):
     changes.change(state, replace(report, name=wanted))
 
 
-def start_rename(state: Dict):
+def start_rename(state: PageState):
     """Turn the name into a box, all of it selected."""
-    if state['chosen'] is None or is_locked(state):
+    if state.chosen is None or is_locked(state):
         return
-    state['renaming'] = True
+    state.renaming = True
     draw(state)
-    title = state.get('title')
+    title = state.title
     if alive(title):
         title.run_method('select')
 
 
-def _stop_rename(state: Dict):
-    state['renaming'] = False
+def _stop_rename(state: PageState):
+    state.renaming = False
     draw(state)
 
 
-def duplicate(state: Dict, report: Optional[Report] = None):
-    report = report or state['chosen']
-    made = saved.copy_of(report, {r.name for r in state['reports']})
+def duplicate(state: PageState, report: Optional[Report] = None):
+    report = report or state.chosen
+    made = saved.copy_of(report, {r.name for r in state.reports})
     keep_new(state, made)
 
 
-def keep_new(state: Dict, made: Report):
+def keep_new(state: PageState, made: Report):
     """
     Save a new report under its name or the next one free in the file --
     somebody else may have taken it since this page read the list -- and
@@ -163,8 +163,8 @@ def keep_new(state: Dict, made: Report):
         ui.notify(not_saved(exc, 'That report could not be saved'),
                   type='negative', multi_line=True)
         return
-    state['reports'] = saved.mine()
-    library.choose(state, same_report(state['reports'], made) or made)
+    state.reports = saved.mine()
+    library.choose(state, same_report(state.reports, made) or made)
 
 
 def same_report(reports: Sequence[Report],
@@ -186,9 +186,9 @@ def not_saved(exc: Exception, words: str) -> str:
     return words
 
 
-def confirm_delete(state: Dict, report: Optional[Report] = None):
-    report = report or state['chosen']
-    with state['dialogs'], ui.dialog() as dialog, \
+def confirm_delete(state: PageState, report: Optional[Report] = None):
+    report = report or state.chosen
+    with state.dialogs, ui.dialog() as dialog, \
             ui.card().classes('rp-dlg'):
         dialog.on('hide', dialog.delete)
         ui.html(f'<div class="rp-dlg-title">Delete {escape(report.name)}?'
@@ -205,8 +205,8 @@ def confirm_delete(state: Dict, report: Optional[Report] = None):
     dialog.open()
 
 
-def _delete(state: Dict, report: Optional[Report] = None):
-    report = report or state['chosen']
+def _delete(state: PageState, report: Optional[Report] = None):
+    report = report or state.chosen
     try:
         saved.drop(report.name, report.id)
     except Exception as exc:
@@ -214,9 +214,9 @@ def _delete(state: Dict, report: Optional[Report] = None):
         ui.notify(not_saved(exc, 'That report could not be deleted'),
                   type='negative', multi_line=True)
         return
-    state['reports'] = saved.mine()
-    chosen = state['chosen']
+    state.reports = saved.mine()
+    chosen = state.chosen
     if chosen is None or saved.identity(chosen) == saved.identity(report):
-        library.choose(state, state['reports'][0])
+        library.choose(state, state.reports[0])
     else:
         library.draw_shelves(state)

@@ -6,25 +6,25 @@ row, and the built-in reports to copy.
 """
 
 from html import escape
-from typing import Dict
 
 from nicegui import ui
 
 from features.reports import head, rules, saved, wording
 from features.reports.bits import alive
 from features.reports.edits import starting
+from features.reports.pagestate import PageState
 
 
 #: The built-in offered first on the start screen.
 QUICK_START = 'Latest remaining life per line'
 
 
-def draw(state: Dict):
-    spot = state.get('start')
+def draw(state: PageState):
+    spot = state.start
     if not alive(spot):
         return
     spot.clear()
-    if state['view'] != 'start':
+    if state.view != 'start':
         return
     with spot, ui.element('section').classes('rp-card rp-start') \
             .props('aria-labelledby="start-q"'):
@@ -40,7 +40,7 @@ def draw(state: Dict):
             card = ui.element('button').classes('rp-quick') \
                 .props('type=button')
             card.on('click', lambda: head.keep_new(state, saved.copy_of(
-                quick, {x.name for x in state['reports']})))
+                quick, {x.name for x in state.reports})))
             with card:
                 ui.html('<span class="rp-quick-tag">Most asked</span>'
                         f'<span class="rp-quick-name">{escape(QUICK_START)}'
@@ -71,11 +71,11 @@ def draw(state: Dict):
                     ui.button(report.name,
                               on_click=lambda r=report: head.keep_new(
                                   state, saved.copy_of(
-                                      r, {x.name for x in state['reports']}))) \
+                                      r, {x.name for x in state.reports}))) \
                         .props('flat no-caps dense').classes('rp-copy')
 
 
-def _begin(state: Dict, spine: str):
+def _begin(state: PageState, spine: str):
     row = wording.ONE_ROW.get(spine, spine)
-    name = saved.untaken(f'Every {row}', {r.name for r in state['reports']})
+    name = saved.untaken(f'Every {row}', {r.name for r in state.reports})
     head.keep_new(state, starting(spine, name))

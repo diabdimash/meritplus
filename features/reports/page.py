@@ -51,12 +51,11 @@ with what the controls do to a report in edits.py, the preview's shape in
 preview.py, and what the page holds in pagestate.py.
 """
 
-from typing import Dict
-
 from nicegui import ui
 
 from core import session, sites
 from features.reports import changes, look, running, saved, sheet_view
+from features.reports.pagestate import PageState
 from features.reports.sheet_view import DRAG_JS
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
@@ -90,45 +89,26 @@ def create_reports_page():
     ui.add_body_html(sitepicker.JS)
     ui.add_body_html(DRAG_JS)
 
-    state: Dict = {
-        'reports': saved.mine(),
-        'chosen': None,
-        'view': 'edit',
-        'find': '',
-        'sites': [],
-        'owner': session.current().id,
-        'job': None,
-        'made': None,         # what the last run produced, for `made_for`
-        'made_for': '',       # which report: saved.identity, not its name
-        'made_as': '',        # what it asked then: saved.definition
-        'failed': '',
-        'cancelled': False,
-        'stale': False,       # it finished, but the report had changed
-        'editing': False,
-        'renaming': False,
-        'tab': '',
-        'note': ('saved', 'Saved'),
-        'seen': None,
-    }
-    state['chosen'] = state['reports'][0] if state['reports'] else None
+    state = PageState(reports=saved.mine(), owner=session.current().id)
+    state.chosen = state.reports[0] if state.reports else None
     running.restore(state)
 
     with ui.element('div').classes('rp-shell page-width'):
-        state['library'] = ui.element('section') \
+        state.library = ui.element('section') \
             .classes('rp-card rp-lib-card').props('aria-label="Reports"')
         with ui.element('div').classes('rp-main'):
-            state['head'] = ui.element('div')
-            state['start'] = ui.element('div')
-            state['builder'] = ui.element('div')
-            state['status'] = ui.element('div')
-            state['sheet'] = ui.element('div')
-            state['runbar'] = ui.element('section').classes('rp-runbar') \
+            state.head = ui.element('div')
+            state.start = ui.element('div')
+            state.builder = ui.element('div')
+            state.status = ui.element('div')
+            state.sheet = ui.element('div')
+            state.runbar = ui.element('section').classes('rp-runbar') \
                 .props('aria-label="Run on"')
-            with state['runbar']:
+            with state.runbar:
                 with ui.element('div').classes('rp-runbar-row'):
                     ui.html('<h2 class="rp-h">Run on</h2>')
-                    state['picker'] = sitepicker.Picker(
-                        roster=sites.options(), chosen=list(state['sites']),
+                    state.picker = sitepicker.Picker(
+                        roster=sites.options(), chosen=list(state.sites),
                         on_change=lambda chosen: running.resite(state,
                                                                 chosen),
                         add_label='Add rig',
@@ -136,15 +116,15 @@ def create_reports_page():
                     # The rigs the picker shows, which leave out any the
                     # roster no longer has -- so a run cannot include a rig
                     # that is on nobody's screen.
-                    state['sites'] = list(state['picker'].chosen)
-                    state['picker'].draw()
-                    state['run'] = ui.element('div') \
+                    state.sites = list(state.picker.chosen)
+                    state.picker.draw()
+                    state.run = ui.element('div') \
                         .classes('rp-runbar-row')
-                state['blockers'] = ui.element('div')
+                state.blockers = ui.element('div')
 
     # Where dialogs are made. Made inside the menu that asked for one, a
     # dialog went with the menu as it closed, and never opened.
-    state['dialogs'] = ui.element('div')
+    state.dialogs = ui.element('div')
     ui.on('rp_move', lambda e: sheet_view.dropped(state,
                                                   getattr(e, 'args', None)))
     ui.on('rp_step', lambda e: sheet_view.stepped(state,

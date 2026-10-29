@@ -19,7 +19,7 @@ from domain.reporting import NUMBER, Report
 from features.reports import changes, condition, look, rules, running
 from features.reports.bits import alive, attrs, option_item
 from features.reports.edits import add_columns, moved, place_of_column, placed
-from features.reports.pagestate import current_result, is_locked
+from features.reports.pagestate import PageState, current_result, is_locked
 from features.reports.preview import (ghost, merged_keys, rows_html, spans,
                                       workbook_sheets)
 from features.reports.rules import Option
@@ -84,13 +84,13 @@ DRAG_JS = """<script>
 </script>"""
 
 
-def draw(state: Dict):
-    spot = state.get('sheet')
+def draw(state: PageState):
+    spot = state.sheet
     if not alive(spot):
         return
     spot.clear()
-    report = state['chosen']
-    if report is None or state['view'] != 'edit':
+    report = state.chosen
+    if report is None or state.view != 'edit':
         return
     made = current_result(state)
     problems = rules.column_problems(report)
@@ -120,7 +120,7 @@ def draw(state: Dict):
 
         if made is not None and made['rows']:
             _sheet_tabs(state, made)
-        if made is not None and made['rows'] and state['tab'] == 'Summary':
+        if made is not None and made['rows'] and state.tab == 'Summary':
             _summary(made)
         else:
             _table(state, report, made, problems)
@@ -131,38 +131,38 @@ def draw(state: Dict):
                         'rows.</span>')
             else:
                 ui.html(f'<span>{escape(preview_said(state, made))}</span>')
-            state['sheets_line'] = ui.html(sheets_line(state))
+            state.sheets_line = ui.html(sheets_line(state))
 
 
-def preview_said(state: Dict, made: Dict) -> str:
+def preview_said(state: PageState, made: Dict) -> str:
     """How much of the tab in hand the page shows, and that the file has all."""
     shown_now = len(_tab_rows(state, made))
-    total = made['per_rig'].get(state['tab'], made['rows']) \
-        if state['tab'] in made['per_rig'] else made['rows']
+    total = made['per_rig'].get(state.tab, made['rows']) \
+        if state.tab in made['per_rig'] else made['rows']
     if shown_now < total:
         return (f'Showing the first {shown_now:,} of {total:,} rows — the '
                 f'download has them all.')
     return f'All {total:,} rows shown, as in the file.'
 
 
-def sheets_line(state: Dict) -> str:
+def sheets_line(state: PageState) -> str:
     """The sheets the next run's file will have, which follow the rigs."""
-    report = state['chosen']
+    report = state.chosen
     has_rig = any(FIELDS.get(k) is not None and FIELDS[k].title == 'Rig'
                   for k in report.columns)
     tabs = workbook_sheets(running.chosen_rigs(state), has_rig, report.name)
     return f'<span>Sheets: {escape(", ".join(tabs))}</span>'
 
 
-def _sheet_tabs(state: Dict, made: Dict):
+def _sheet_tabs(state: PageState, made: Dict):
     tabs = ['Summary'] + list(made['per_rig'])
     if len(made['per_rig']) > 1:
         tabs.append('All Rigs')
-    if state['tab'] not in tabs:
-        state['tab'] = tabs[1] if len(tabs) > 1 else 'Summary'
+    if state.tab not in tabs:
+        state.tab = tabs[1] if len(tabs) > 1 else 'Summary'
     with ui.element('div').classes('rp-tabs').props('role=tablist'):
         for tab in tabs:
-            on = tab == state['tab']
+            on = tab == state.tab
             button = ui.element('button').classes(f'rp-tab{" on" if on else ""}') \
                 .props(f'type=button role=tab aria-selected={str(on).lower()}')
             button.on('click', lambda t=tab: _pick_tab(state, t))
@@ -170,12 +170,12 @@ def _sheet_tabs(state: Dict, made: Dict):
                 ui.html(escape(tab or 'Report'), tag='span')
 
 
-def _pick_tab(state: Dict, tab: str):
-    state['tab'] = tab
+def _pick_tab(state: PageState, tab: str):
+    state.tab = tab
     draw(state)
 
 
-def _tab_rows(state: Dict, made: Dict) -> List[Dict]:
+def _tab_rows(state: PageState, made: Dict) -> List[Dict]:
     """
     The rows kept to show for the tab in hand: of them all, or of one rig.
 
@@ -183,7 +183,7 @@ def _tab_rows(state: Dict, made: Dict) -> List[Dict]:
     workbook. Their tab was '' -- which is also what "every row" is -- and
     showed every row of the report under it.
     """
-    tab = state['tab']
+    tab = state.tab
     if tab in ('', 'All Rigs', 'Summary') or not made.get('rig_title') \
             or len(made['per_rig']) < 2:
         return made['first']
@@ -199,7 +199,7 @@ def _summary(made: Dict):
                 f'<tbody>{body}</tbody></table>')
 
 
-def _table(state: Dict, report: Report, made: Optional[Dict],
+def _table(state: PageState, report: Report, made: Optional[Dict],
            problems: Dict[str, str]):
     locked = is_locked(state)
     with ui.element('div').classes('rp-sheet-wrap'):
@@ -243,7 +243,7 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
                     _ghost_rows(report)
 
 
-def _header(state: Dict, report: Report, key: str, problem: str,
+def _header(state: PageState, report: Report, key: str, problem: str,
             locked: bool, wide: int = 0, tall: str = ''):
     found = FIELDS.get(key)
     title = found.title if found else key
@@ -301,9 +301,9 @@ def _header(state: Dict, report: Report, key: str, problem: str,
                                      if k != key))))
 
 
-def dropped(state: Dict, args):
+def dropped(state: PageState, args):
     """A header dragged onto another: put it before or after that one."""
-    report = state['chosen']
+    report = state.chosen
     if report is None or is_locked(state) or not isinstance(args, dict):
         return
     changes.change(state, replace(report, columns=placed(
@@ -311,9 +311,9 @@ def dropped(state: Dict, args):
         bool(args.get('after')))))
 
 
-def stepped(state: Dict, args):
+def stepped(state: PageState, args):
     """A header's grip moved with an arrow key."""
-    report = state['chosen']
+    report = state.chosen
     if report is None or is_locked(state) or not isinstance(args, dict):
         return
     key = str(args.get('key'))
@@ -330,9 +330,9 @@ def stepped(state: Dict, args):
         '{ if (g.getAttribute("data-rp-grip") === k) g.focus(); }); }, 80)')
 
 
-def _condition_on(state: Dict, key: str):
+def _condition_on(state: PageState, key: str):
     """The condition editor, opened on a new condition on this column."""
-    report = state['chosen']
+    report = state.chosen
     place = place_of_column(report, key)
     if place is None:
         return
@@ -342,7 +342,7 @@ def _condition_on(state: Dict, key: str):
         condition.edit(state, place, starting_on=path)
 
 
-def _column_chooser(state: Dict, report: Report, locked: bool):
+def _column_chooser(state: PageState, report: Report, locked: bool):
     button = ui.button('Add column', icon='add') \
         .props('flat no-caps dense aria-haspopup=menu').classes('rp-add')
     if locked:

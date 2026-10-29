@@ -10,7 +10,6 @@ it, and a change that strands something already chosen marks it in red.
 
 from dataclasses import replace
 from html import escape
-from typing import Dict
 
 from nicegui import ui
 
@@ -22,21 +21,21 @@ from features.reports.bits import (add_menu, alive, attrs, remove_button,
 from features.reports.edits import (conditions_in, linked, per_parted, reduced,
                                     relinked, required, split, unlinked,
                                     with_rule, without_rule)
-from features.reports.pagestate import current_result, is_locked
+from features.reports.pagestate import PageState, current_result, is_locked
 from features.reports.rules import ON_PARTS, ON_ROWS, on_link
 
 
-def draw(state: Dict):
-    spot = state.get('builder')
+def draw(state: PageState):
+    spot = state.builder
     if not alive(spot):
         return
     spot.clear()
-    report = state['chosen']
-    if report is None or state['view'] != 'edit':
+    report = state.chosen
+    if report is None or state.view != 'edit':
         return
     with spot:
         # A template says so in the bar above, with Copy to edit beside it.
-        if current_result(state) is not None and not state['editing']:
+        if current_result(state) is not None and not state.editing:
             _draw_fold(state, report)
             return
         with ui.element('section').classes('rp-card') \
@@ -66,7 +65,7 @@ def draw(state: Dict):
                         _clause_conditions(state, report, ON_PARTS)
 
 
-def _draw_fold(state: Dict, report: Report):
+def _draw_fold(state: PageState, report: Report):
     """After a run: what was asked, in one line, with the way back in."""
     with ui.element('section').classes('rp-card rp-fold'):
         ui.html('<span class="rp-h">The report</span>') \
@@ -79,8 +78,8 @@ def _draw_fold(state: Dict, report: Report):
                 .props('flat no-caps dense').classes('rp-quiet-btn')
 
 
-def edit_again(state: Dict):
-    state['editing'] = True
+def edit_again(state: PageState):
+    state.editing = True
     draw(state)
 
 
@@ -100,7 +99,7 @@ def _hint(text: str):
         ui.html(f'<span class="rp-hint">{escape(text)}</span>')
 
 
-def _clause_spine(state: Dict, report: Report):
+def _clause_spine(state: PageState, report: Report):
     what, _ = _clause('One row per')
     locked = is_locked(state)
     options = rules.spine_options()
@@ -119,7 +118,7 @@ def _clause_spine(state: Dict, report: Report):
                 .classes('rp-tick-box')
 
 
-def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
+def _clause_link(state: PageState, report: Report, link: Attach, first: bool):
     locked = is_locked(state)
     problem = rules.link_problem(report, link)
     what, end = _clause('with' if first else 'and', bad=bool(problem))
@@ -168,7 +167,7 @@ def _clause_link(state: Dict, report: Report, link: Attach, first: bool):
     _clause_required(state, report, link)
 
 
-def _clause_parts(state: Dict, report: Report, link: Attach):
+def _clause_parts(state: PageState, report: Report, link: Attach):
     """
     Where the rows are split into this record's parts: whether they all
     come from one record -- the default -- or each from its own. One flag
@@ -194,7 +193,7 @@ def _clause_parts(state: Dict, report: Report, link: Attach):
             _hint('one date for the whole joint')
 
 
-def _clause_required(state: Dict, report: Report, link: Attach):
+def _clause_required(state: PageState, report: Report, link: Attach):
     what, _ = _clause('', sub=True)
     row = wording.ONE_ROW.get(report.spine, report.spine)
     thing = wording.ATTACHED.get(link.source, 'record')
@@ -209,7 +208,7 @@ def _clause_required(state: Dict, report: Report, link: Attach):
             .classes('rp-tick-box')
 
 
-def _clause_add_link(state: Dict, report: Report):
+def _clause_add_link(state: PageState, report: Report):
     options = rules.link_options(report)
     if not options:
         return
@@ -228,7 +227,7 @@ def _clause_add_link(state: Dict, report: Report):
             _hint('optional — its latest, every one, or a count of them')
 
 
-def _clause_split(state: Dict, report: Report):
+def _clause_split(state: PageState, report: Report):
     locked = is_locked(state)
     problem = rules.split_problem(report)
     options = rules.split_options(report)
@@ -264,7 +263,7 @@ def _clause_split(state: Dict, report: Report):
                           lambda: changes.change(state, split(report, '')))
 
 
-def _clause_conditions(state: Dict, report: Report, place: str):
+def _clause_conditions(state: PageState, report: Report, place: str):
     locked = is_locked(state)
     items = conditions_in(report, place)
     problems = rules.condition_problems(report)
@@ -294,7 +293,7 @@ def _clause_conditions(state: Dict, report: Report, place: str):
                        f' count'))
 
 
-def _condition_chip(state: Dict, report: Report, place: str, at: int,
+def _condition_chip(state: PageState, report: Report, place: str, at: int,
                     rule: Narrow, problem: str, locked: bool):
     found = rules.field_for(report, place, rule.field)
     title = found.title if found else wording.plainly(rule.field)

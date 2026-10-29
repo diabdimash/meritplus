@@ -17,6 +17,7 @@ from domain.reporting import CHOICE, DATE, NUMBER, Report
 from features.reports import changes, rules, wording
 from features.reports.bits import option_item
 from features.reports.edits import conditions_in, with_rule
+from features.reports.pagestate import PageState
 from features.reports.preview import part_source
 from features.reports.rules import ON_PARTS, ON_ROWS, Option
 
@@ -25,7 +26,7 @@ from features.reports.rules import ON_PARTS, ON_ROWS, Option
 FIND_FROM = 8
 
 
-def edit(state: Dict, place: str, at: Optional[int] = None,
+def edit(state: PageState, place: str, at: Optional[int] = None,
          starting_on: str = ''):
     """
     One condition, asked in the terms of the field it is on.
@@ -40,7 +41,7 @@ def edit(state: Dict, place: str, at: Optional[int] = None,
     lines from one assessment", or "each line from its own" -- once for
     all its conditions, not condition by condition.
     """
-    report = state['chosen']
+    report = state.chosen
     fields = rules.condition_fields(report, place)
     if not fields:
         return
@@ -79,7 +80,7 @@ def edit(state: Dict, place: str, at: Optional[int] = None,
         place, f'Only '
                f'{wording.plural(wording.ATTACHED.get(source, "record"))} where')
 
-    with state['dialogs'], ui.dialog() as dialog, \
+    with state.dialogs, ui.dialog() as dialog, \
             ui.card().classes('rp-dlg'):
         ui.html(f'<div class="rp-dlg-title">{escape(where)}</div>')
         # Gone once closed, so dialogs do not pile up in the page.
@@ -285,9 +286,9 @@ def _checklist(held: Dict, field, report: Report):
             'for any of them.</div>')
 
 
-def _apply_condition(state: Dict, place: str, at: Optional[int],
+def _apply_condition(state: PageState, place: str, at: Optional[int],
                      held: Dict, dialog, error):
-    report = state['chosen']
+    report = state.chosen
 
     def when(text: str) -> Optional[datetime]:
         return datetime.fromisoformat(text) if text else None

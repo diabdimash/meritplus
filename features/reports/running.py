@@ -26,53 +26,53 @@ from domain.reporting import Report
 from features.reports import (changes, gather, rules, saved, sheet, sheet_view,
                               status)
 from features.reports.bits import alive, attrs
-from features.reports.pagestate import KIND, is_locked, report_of
+from features.reports.pagestate import KIND, PageState, is_locked, report_of
 from features.reports.preview import (PREVIEW, PREVIEW_PER_RIG, blocks_of,
                                       gaps_in, head_of, merged_titles, rig_of)
 
 
-def restore(state: Dict):
+def restore(state: PageState):
     """
     Pick up a run this person started before reloading or leaving.
 
     The file waits on the server; the page used to forget it the moment it
     was reloaded, and the report had to be run again to be downloaded.
     """
-    jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
+    jobs = job_manager.get_jobs_for(state.owner, kind=KIND)
     if not jobs:
         return
     latest = max(jobs, key=lambda j: j.created_at)
     found = report_of(state, latest.payload)
     if found is None:
         return
-    state['chosen'] = found
-    state['sites'] = list(latest.payload.get('sites', []))
+    state.chosen = found
+    state.sites = list(latest.payload.get('sites', []))
     if latest.status in (JobStatus.QUEUED, JobStatus.RUNNING):
-        state['job'] = latest.id
+        state.job = latest.id
     else:
         _finished(state, latest)
 
 
-def draw(state: Dict):
-    spot = state.get('run')
-    stop = state.get('blockers')
+def draw(state: PageState):
+    spot = state.run
+    stop = state.blockers
     if not alive(spot) or not alive(stop):
         return
     spot.clear()
     stop.clear()
-    report = state['chosen']
-    if report is None or state['view'] != 'edit':
+    report = state.chosen
+    if report is None or state.view != 'edit':
         return
-    blockers = rules.run_blockers(report, len(state['sites']))
-    busy = bool(state['job'])
+    blockers = rules.run_blockers(report, len(state.sites))
+    busy = bool(state.job)
     with spot:
         slow = reporting.needs_detail(report, FIELDS)
         with ui.element('span').classes(
-                f'rp-cost{" slow" if slow and state["sites"] else ""}'):
-            if state['sites']:
+                f'rp-cost{" slow" if slow and state.sites else ""}'):
+            if state.sites:
                 ui.icon('bolt' if slow else 'sync_alt')
                 said = gather.estimate(report, FIELDS,
-                                       rigs=len(state['sites']))
+                                       rigs=len(state.sites))
                 # One line in the bar; the whole of it on hover.
                 attrs(ui.html(escape(said), tag='span'), title=said)
             else:
@@ -106,23 +106,23 @@ def draw(state: Dict):
                 .props('flat no-caps dense').classes('rp-tidy')
 
 
-def resite(state: Dict, chosen: List[str]):
+def resite(state: PageState, chosen: List[str]):
     """
     A rig added or taken away. The run bar follows, and the one line under
     the spreadsheet that names the sheets the file will have; the rest of
     the spreadsheet does not depend on the rigs, and redrawing it -- every
     row of a run's preview -- for each chip was the slow part of the page.
     """
-    state['sites'] = list(chosen)
+    state.sites = list(chosen)
     changes.redraw(state, 'run')
-    line = state.get('sheets_line')
-    if alive(line) and state['chosen'] is not None:
+    line = state.sheets_line
+    if alive(line) and state.chosen is not None:
         line.set_content(sheet_view.sheets_line(state))
 
 
-def chosen_rigs(state: Dict) -> List[str]:
+def chosen_rigs(state: PageState) -> List[str]:
     roster = sites.options()
-    return [roster.get(site, site) for site in state['sites']]
+    return [roster.get(site, site) for site in state.sites]
 
 
 class _Counted:
@@ -143,20 +143,20 @@ class _Counted:
         return counted
 
 
-def run_report(state: Dict):
-    report = state['chosen']
-    if report is None or state['job']:
+def run_report(state: PageState):
+    report = state.chosen
+    if report is None or state.job:
         return
-    blockers = rules.run_blockers(report, len(state['sites']))
+    blockers = rules.run_blockers(report, len(state.sites))
     if blockers:
         ui.notify(blockers[0], type='warning')
         return
-    site_ids = list(state['sites'])
+    site_ids = list(state.sites)
     rig_names = chosen_rigs(state)
     running = saved.for_running(report, datetime.now().year)
     auth = session.get_auth()
 
-    job = job_manager.create_job(report.name, owner=state['owner'], kind=KIND)
+    job = job_manager.create_job(report.name, owner=state.owner, kind=KIND)
     # Which report, and what it asked, as well as its name: the builder
     # stays open while it runs, and the report may be renamed or changed
     # before it ends.
@@ -179,14 +179,14 @@ def run_report(state: Dict):
         return answered(running, rows, rig_names, current.id,
                         reads=lambda: api.calls)
 
-    state['job'] = job.id
-    state['made'] = None
-    state['made_for'] = saved.identity(report)
-    state['made_as'] = ''
-    state['failed'] = ''
-    state['cancelled'] = False
-    state['stale'] = False
-    state['seen'] = None
+    state.job = job.id
+    state.made = None
+    state.made_for = saved.identity(report)
+    state.made_as = ''
+    state.failed = ''
+    state.cancelled = False
+    state.stale = False
+    state.seen = None
     changes.redraw(state, 'status', 'run', 'builder', 'sheet')
     asyncio.create_task(_submit(job, work))
 
@@ -200,9 +200,9 @@ async def _submit(job, work):
         job.error = str(exc)
 
 
-def cancel(state: Dict):
-    if state['job']:
-        job_manager.cancel_job(state['job'])
+def cancel(state: PageState):
+    if state.job:
+        job_manager.cancel_job(state.job)
     tick(state)
 
 
@@ -257,7 +257,7 @@ def answered(report: Report, rows: Sequence[reporting.Row],
     }
 
 
-def _finished(state: Dict, job):
+def _finished(state: PageState, job):
     """
     What a run that has ended leaves on the page -- its rows, or why there
     are none -- for the report it was of, found by which report that is,
@@ -269,48 +269,48 @@ def _finished(state: Dict, job):
     """
     payload = job.payload
     report = report_of(state, payload)
-    state['made_for'] = payload.get('id') or \
+    state.made_for = payload.get('id') or \
         (saved.identity(report) if report is not None else '')
-    state['made'] = None
-    state['made_as'] = ''
-    state['failed'] = ''
-    state['cancelled'] = False
-    state['stale'] = False
+    state.made = None
+    state.made_as = ''
+    state.failed = ''
+    state.cancelled = False
+    state.stale = False
     if job.status == JobStatus.COMPLETED and isinstance(job.result, dict):
         asked = payload.get('definition', '')
         now = saved.definition(report) if report is not None else asked
         if asked and asked != now:
-            state['stale'] = True
+            state.stale = True
             return
-        state['made'] = job.result
-        state['made_as'] = now
-        state['editing'] = False
-        state['tab'] = ''
+        state.made = job.result
+        state.made_as = now
+        state.editing = False
+        state.tab = ''
     elif job.status == JobStatus.CANCELLED:
-        state['cancelled'] = True
+        state.cancelled = True
     else:
-        state['failed'] = _plainly(job.error)
+        state.failed = _plainly(job.error)
 
 
-def tick(state: Dict):
+def tick(state: PageState):
     """Follow the run in hand, and redraw only what it changed."""
-    if not state['job']:
+    if not state.job:
         return
-    job = job_manager.get_job(state['job'])
+    job = job_manager.get_job(state.job)
     if job is None:
-        state['job'] = None
+        state.job = None
         changes.redraw(state, 'status', 'run')
         return
     mark = (job.status, job.progress.current, job.progress.total,
             job.progress.message)
-    if mark == state['seen']:
+    if mark == state.seen:
         return
-    state['seen'] = mark
+    state.seen = mark
     if job.status in (JobStatus.QUEUED, JobStatus.RUNNING):
         status.draw(state)
         return
 
-    state['job'] = None
+    state.job = None
     _finished(state, job)
     changes.redraw(state, 'status', 'builder', 'sheet', 'run')
 

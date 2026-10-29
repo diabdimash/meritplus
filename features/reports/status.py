@@ -14,31 +14,31 @@ from nicegui import ui
 from core.job_manager import job_manager
 from features.reports import builder, running, wording
 from features.reports.bits import alive
-from features.reports.pagestate import current_result, is_mine
+from features.reports.pagestate import PageState, current_result, is_mine
 
 
-def draw(state: Dict):
-    spot = state.get('status')
+def draw(state: PageState):
+    spot = state.status
     if not alive(spot):
         return
     spot.clear()
-    report = state['chosen']
-    if report is None or state['view'] != 'edit':
+    report = state.chosen
+    if report is None or state.view != 'edit':
         return
     with spot:
-        if state['job']:
+        if state.job:
             _status_running(state)
-        elif is_mine(state) and state['failed']:
+        elif is_mine(state) and state.failed:
             _status_card('fail', 'error_outline', "The report didn't finish",
-                         f'{state["failed"]} Nothing was downloaded.',
+                         f'{state.failed} Nothing was downloaded.',
                          [('Try again', 'refresh', True,
                            lambda: running.run_report(state))])
-        elif is_mine(state) and state['cancelled']:
+        elif is_mine(state) and state.cancelled:
             _status_card('empty', 'block', 'Stopped',
                          'Nothing was downloaded. The definition is as you '
                          'left it.', [('Run again', 'play_arrow', True,
                                        lambda: running.run_report(state))])
-        elif is_mine(state) and state['stale']:
+        elif is_mine(state) and state.stale:
             # Shown as this report's, the rows would be the answer to what
             # it asked before the edit, under what it asks now.
             _status_card('empty', 'update',
@@ -82,8 +82,8 @@ def _status_card(kind: str, icon: str, big: str, small: str, buttons,
                 .classes('rp-small-btn' if primary else 'rp-quiet-btn')
 
 
-def _status_running(state: Dict):
-    job = job_manager.get_job(state['job'])
+def _status_running(state: PageState):
+    job = job_manager.get_job(state.job)
     progress = job.progress if job else None
     what = (progress.message if progress and progress.message
             else 'Starting')
@@ -103,7 +103,7 @@ def _status_running(state: Dict):
                  extra=bar)
 
 
-def _status_done(state: Dict, made: Dict):
+def _status_done(state: PageState, made: Dict):
     rigs = made.get('rigs') or []
     on = rigs[0] if len(rigs) == 1 else f'{len(rigs)} rigs'
     at = made.get('at')
@@ -112,7 +112,7 @@ def _status_done(state: Dict, made: Dict):
         (f'Run {at:%d %b at %H:%M}' if isinstance(at, datetime) else 'Run')
     reads = made.get('reads', 0)
     bits = [when, f'{reads} read{"" if reads == 1 else "s"} from Merit']
-    report = state['chosen']
+    report = state.chosen
     row = wording.ONE_ROW.get(report.spine, report.spine)
     for source, gaps in (made.get('gaps') or {}).items():
         link = report.link(source)
@@ -150,7 +150,7 @@ def _file_gone(made: Dict) -> bool:
     return not made.get('path') or not Path(made['path']).is_file()
 
 
-def _download(state: Dict, made: Dict):
+def _download(state: PageState, made: Dict):
     """
     The run's workbook, read from where the run wrote it. The sweep that
     keeps the server's disk from filling may have taken it since.

@@ -19,6 +19,7 @@ from domain.model import Riser
 from domain.reporting import Report
 from features.reports import (changes, gather, head, page, pagestate, running,
                               saved, sheet, sheet_view, status)
+from features.reports.pagestate import PageState
 from ui import sitepicker
 
 
@@ -31,12 +32,8 @@ def data(tmp_path, monkeypatch):
 
 def a_state():
     """The page's state, as create_reports_page makes it, with nothing drawn."""
-    return {'reports': saved.mine(), 'chosen': None, 'view': 'edit',
-            'find': '', 'sites': [], 'owner': f'test-{uuid.uuid4().hex}',
-            'job': None, 'made': None, 'made_for': '', 'made_as': '',
-            'failed': '', 'cancelled': False, 'stale': False,
-            'editing': False, 'renaming': False, 'tab': '',
-            'note': ('saved', 'Saved'), 'seen': None}
+    return PageState(reports=saved.mine(),
+                     owner=f'test-{uuid.uuid4().hex}')
 
 
 MONTHLY = Report('Monthly', 'risers', ('risers.site_name',
@@ -45,15 +42,15 @@ MONTHLY = Report('Monthly', 'risers', ('risers.site_name',
 
 def started(state):
     """What _run leaves behind, without a thread or Merit."""
-    report = state['chosen']
-    job = job_manager.create_job(report.name, owner=state['owner'],
+    report = state.chosen
+    job = job_manager.create_job(report.name, owner=state.owner,
                                  kind=page.KIND)
     job.payload.update({'report': report.name, 'sites': ['s1'],
                         'id': saved.identity(report),
                         'definition': saved.definition(report)})
     job.status = JobStatus.RUNNING
-    state['job'] = job.id
-    state['made_for'] = saved.identity(report)
+    state.job = job.id
+    state.made_for = saved.identity(report)
     return job
 
 
@@ -67,8 +64,8 @@ def finished(job):
 
 
 def opened_on(state, name):
-    state['chosen'] = next(r for r in state['reports'] if r.name == name)
-    return state['chosen']
+    state.chosen = next(r for r in state.reports if r.name == name)
+    return state.chosen
 
 
 # -- a run, and the report changing under it --------------------------------
@@ -83,7 +80,7 @@ def test_a_report_edited_while_it_ran_is_not_shown_the_old_answer(data):
     finished(job)
     running.tick(state)
     assert pagestate.current_result(state) is None
-    assert state['stale'], 'says it changed while it ran'
+    assert state.stale, 'says it changed while it ran'
 
 
 def test_a_report_renamed_while_it_ran_keeps_its_answer(data):
@@ -91,17 +88,17 @@ def test_a_report_renamed_while_it_ran_keeps_its_answer(data):
     state = a_state()
     opened_on(state, 'Monthly')
     job = started(state)
-    state['renaming'] = True
+    state.renaming = True
     head._rename(state, 'Monthly v2')
     finished(job)
     running.tick(state)
-    assert state['chosen'].name == 'Monthly v2'
+    assert state.chosen.name == 'Monthly v2'
     assert pagestate.current_result(state) is job.result
 
     again = a_state()
-    again['owner'] = state['owner']
+    again.owner = state.owner
     running.restore(again)
-    assert again['chosen'].name == 'Monthly v2'
+    assert again.chosen.name == 'Monthly v2'
     assert pagestate.current_result(again) is job.result, 'and after a reload'
 
 
@@ -112,12 +109,12 @@ def test_a_rename_after_a_run_keeps_the_result_and_an_edit_does_not(data):
     job = started(state)
     finished(job)
     running.tick(state)
-    state['renaming'] = True
+    state.renaming = True
     head._rename(state, 'Renamed')
     assert pagestate.current_result(state) is job.result
-    changes.change(state, replace(state['chosen'], columns=('risers.length',)))
+    changes.change(state, replace(state.chosen, columns=('risers.length',)))
     assert pagestate.current_result(state) is None
-    assert not state['stale'], 'an edit after the run is just an edit'
+    assert not state.stale, 'an edit after the run is just an edit'
 
 
 # -- names, checked against the file ----------------------------------------
@@ -130,8 +127,8 @@ def test_a_duplicate_gets_a_name_free_in_the_file_not_just_on_this_page(
     head.duplicate(state, opened_on(state, 'Monthly'))
     names = [r.name for r in saved.own(saved.mine())]
     assert names == ['Monthly', 'Monthly (copy)', 'Monthly (copy) 2']
-    assert state['chosen'].name == 'Monthly (copy) 2'
-    assert [r.name for r in saved.own(state['reports'])] == names
+    assert state.chosen.name == 'Monthly (copy) 2'
+    assert [r.name for r in saved.own(state.reports)] == names
 
 
 def test_a_change_refreshes_the_list_from_the_file(data):
@@ -140,7 +137,7 @@ def test_a_change_refreshes_the_list_from_the_file(data):
     report = opened_on(state, 'Monthly')
     saved.keep_new(Report('Theirs', 'risers', ()))
     changes.change(state, replace(report, columns=('risers.length',)))
-    assert 'Theirs' in [r.name for r in state['reports']]
+    assert 'Theirs' in [r.name for r in state.reports]
 
 
 # -- what a run keeps -----------------------------------------------------------
@@ -171,7 +168,7 @@ def test_a_run_keeps_the_file_on_disk_and_a_preview_not_every_row(data):
 def test_the_page_draws_at_most_the_preview_and_says_there_are_more(data):
     rows = reporting.build(REPORT, joints(*['A'] * 700))
     made = page.answered(REPORT, rows, ['A'], 'job-2')
-    state = {'tab': 'A'}
+    state = PageState(tab='A')
     assert page.rows_html(made, sheet_view._tab_rows(state, made)) \
         .count('<tr>') == page.PREVIEW
     assert page.preview_said(state, made) == \
@@ -182,8 +179,8 @@ def test_rows_with_no_rig_have_a_tab_of_their_own(data):
     rows = reporting.build(REPORT, joints('A', 'A', ''))
     made = page.answered(REPORT, rows, ['A'], 'job-3')
     assert made['per_rig'] == {'A': 2, sheet.NO_RIG: 1}
-    assert len(sheet_view._tab_rows({'tab': sheet.NO_RIG}, made)) == 1
-    assert len(sheet_view._tab_rows({'tab': 'All Rigs'}, made)) == 3
+    assert len(sheet_view._tab_rows(PageState(tab=sheet.NO_RIG), made)) == 1
+    assert len(sheet_view._tab_rows(PageState(tab='All Rigs'), made)) == 3
     assert made['rigs'] == ['A']
 
 
@@ -212,7 +209,7 @@ def test_the_page_runs_on_the_rigs_the_picker_shows():
     picker = sitepicker.Picker({'s1': 'Rig A'}, ['s1', 'gone'], lambda _: 0)
     assert picker.chosen == ['s1']
     body = inspect.getsource(page.create_reports_page)
-    assert "state['sites'] = list(state['picker'].chosen)" in body
+    assert "state.sites = list(state.picker.chosen)" in body
 
 
 # -- reading the risers -------------------------------------------------------
