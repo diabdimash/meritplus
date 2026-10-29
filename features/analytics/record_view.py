@@ -355,7 +355,7 @@ def _back_to_inspection(state: dict, record, held):
     when = getattr(latest, 'date', None)
     link = ui.html(
         f'<a class="rec-link">Open the {html.escape(words)} inspection'
-        + (f' of {long_date(when)}' if when else '') + '</a>')
+        + (f' of {html.escape(long_date(when))}' if when else '') + '</a>')
 
     async def go(_event=None):
         await show_record(state, _as_record(latest, record))

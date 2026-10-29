@@ -155,20 +155,26 @@ def flange(one, selected: bool, pup: bool = False,
     # collar is the difference somebody is actually looking for.
     mark = ''
 
+    # The joint number and the riser id are Merit's, and a joint number is
+    # whatever somebody typed into Merit. Both are escaped for where they
+    # land: the id as a JavaScript string inside an attribute, the label as
+    # attribute text and as SVG text.
+    said = html.escape(f'{one.label} - {stages.WORDS[one.stage]}'
+                       f' - condition {condition if condition is not None else "?"}'
+                       f'{" - pup joint, no buoyancy" if pup else ""}', quote=True)
+    shown = html.escape(str(condition) if condition is not None else '?')
     return (
         f'<div class="jt{" sel" if selected else ""}" '
-        f"""onclick="emitEvent('proto_pick','{one.joint.riser_id}')" """
-        f'title="{one.label} - {stages.WORDS[one.stage]}'
-        f' - condition {condition if condition is not None else "?"}'
-        f'{" - pup joint, no buoyancy" if pup else ""}">'
+        f'''onclick="emitEvent('proto_pick',{_js_arg(one.joint.riser_id)})" '''
+        f'title="{said}">'
         f'<svg viewBox="0 0 54 72" width="54" height="72">'
         f'{body}{unfit}{mark}'
         f'<text x="27" y="32" text-anchor="middle" font-size="15" '
         f'font-weight="700" fill="{tint}">'
-        f'{condition if condition is not None else "?"}</text>'
+        f'{shown}</text>'
         f'<text x="27" y="65" text-anchor="middle" font-size="11" '
         f'font-weight="640" fill="var(--text-muted, #666)">'
-        f'{short(one.label)}</text>'
+        f'{html.escape(short(one.label))}</text>'
         f'</svg></div>')
 
 
@@ -224,7 +230,7 @@ def big_flange(state: dict, found):
                     if years is not None else '·')
         else:
             grade = grade_of(lines.get(part), side)
-            text = str(grade) if grade is not None else ''
+            text = html.escape(str(grade)) if grade is not None else ''
         labels.append(
             f'<text x="{lx:.1f}" y="{ly + 4:.1f}" text-anchor="middle" '
             f'font-size="12" font-weight="700" fill="#fff">{text}</text>')
@@ -235,7 +241,7 @@ def big_flange(state: dict, found):
                   f'<tspan font-size="15" font-weight="600">yr</tspan>'
                   if centre_life is not None else '·')
     else:
-        centre = str(middle) if middle is not None else '?'
+        centre = html.escape(str(middle)) if middle is not None else '?'
 
     letters, (bl, br, bt, bb) = arm_labels(
         75, 75, 38, 1.92,
@@ -280,6 +286,17 @@ def big_flange(state: dict, found):
             ui.label('Never scanned: ' + ', '.join(missing)).style(
                 'font-size: 0.66rem; color: var(--text-faint);'
                 'text-align: center; display: block; padding-bottom: 2px;')
+
+
+def _js_arg(value) -> str:
+    """
+    A value as a JavaScript string, safe inside a double-quoted attribute.
+
+    Both escapes, in that order. The browser decodes the attribute before the
+    handler is run, so HTML escaping alone hands the script whatever quote it
+    undid; and a JSON string alone has double quotes, which end the attribute.
+    """
+    return html.escape(json.dumps(str(value)), quote=True)
 
 
 def _hit(cx: float, cy: float, r: float, part: str, life: bool) -> str:

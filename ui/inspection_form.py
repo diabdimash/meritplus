@@ -136,7 +136,12 @@ def grade_chip_html(grade, big: bool = False) -> str:
     size = ' gr-big' if big else ''
     if grade in (None, 0) or grade is False:
         return f'<span class="gr gr-absent{size}">-</span>'
-    return f'<span class="gr g{grade}{size}">{html.escape(str(grade))}</span>'
+    # Escaped in the attribute as well as the text. A grade is an int by the
+    # time the domain model has it, but this is also handed values straight
+    # from a record -- a weld's condition, an anomaly's box and pin -- and a
+    # class attribute is somewhere a quote ends the attribute.
+    shown = html.escape(str(grade), quote=True)
+    return f'<span class="gr g{shown}{size}">{shown}</span>'
 
 
 def grade_chip(grade, big: bool = False):
