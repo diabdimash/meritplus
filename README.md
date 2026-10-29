@@ -99,8 +99,12 @@ than the one you opened first.
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt
 python -m pytest -q
 ```
+
+`requirements-dev.txt` is `requirements.txt` plus pytest and what the tests
+use to make their fixtures; the image installs only `requirements.txt`.
 
 Around 2,500 of them, and they are the specification in practice. Several
 guard the architecture rather than the behaviour:

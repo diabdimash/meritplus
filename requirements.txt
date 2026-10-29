@@ -20,8 +20,9 @@ pypdf==6.14.2
 
 # Driving Microsoft Word to make a PDF. Windows only, and marked so: there is
 # no Word in a Linux container, where LibreOffice does the same job instead.
-# See features/cos/convert.py and the Dockerfile.
-pywin32>=306; sys_platform == "win32"
+# See features/cos/convert.py and the Dockerfile. Pinned like everything
+# else here: a floor let any later release in, untested.
+pywin32==310; sys_platform == "win32"
 
 # Image Processing
 pillow==11.2.1
@@ -35,8 +36,5 @@ aiofiles==24.1.0
 # Environment variable support
 python-dotenv==1.1.0
 
-# Development / tests only
-pytest==9.1.1
-pytest-cov==7.1.0
-# Writes the sample PDFs the data book matching tests read back
-reportlab==4.4.10
+# The test tools are in requirements-dev.txt. Nothing in the app imports
+# them, and the image installs this file only.

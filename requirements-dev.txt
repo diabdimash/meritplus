@@ -1,0 +1,12 @@
+# What running the tests needs, on top of what running the app does.
+#
+# Kept out of requirements.txt, which is what the image installs: a test
+# runner in a production container is code that is never run there and
+# still has to be patched.
+-r requirements.txt
+
+pytest==9.1.1
+pytest-cov==7.1.0
+# Writes the sample PDFs the data book matching tests read back. Nothing in
+# the app imports it.
+reportlab==4.4.10
