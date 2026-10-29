@@ -1,30 +1,73 @@
 # Nothing here belongs in the image.
+#
+# The Dockerfile copies the whole build context (COPY . .), so anything not
+# named here goes into the image -- and a build run on somebody's own machine
+# has their working state beside the source: the codes they edited, the site
+# roster, their browser storage, their logs. A pattern without **/ matches at
+# the top of the context only, which is why most of these carry one.
 
 .git
 .gitignore
-__pycache__/
-*.py[cod]
+.dockerignore
+**/__pycache__/
+**/*.py[cod]
 .pytest_cache/
 .coverage
 htmlcov/
 
+# Agent worktrees and settings. Each worktree is a whole second copy of the
+# repository, with whatever it was working on.
+.claude/
+
+# Editors and virtual environments.
+.vscode/
+.idea/
+venv/
+.venv/
+env/
+
 # Somebody's own configuration and Merit session. The image must never carry
 # these: they are per person and per environment, and credentials least of all.
+#
+# Everything in config/ except its Python. settings.py and __init__.py are the
+# only files git tracks there; the rest is written at runtime -- credentials,
+# sites.json, cos_codes.json, reports.json, riser_shapes.json,
+# hidden_templates.json, cos_templates/ -- and in a container it lives under
+# DATA_DIR (/data), not in the image. A list of the files to leave out had to
+# grow with every feature that saved something, and missed reports.json and
+# riser_shapes.json when it did not.
+config/*
+!config/__init__.py
+!config/settings.py
 .env
-config/credentials.json
-config/sites.json
-config/cos_codes.json
-config/hidden_templates.json
-config/cos_templates/
+.env.*
+**/*.key
+**/*.pem
+
+# NiceGUI's browser storage: one file per browser, holding remembered email
+# addresses.
+.nicegui/
+**/.nicegui/
+
+# Logs, wherever they were written.
+**/*.log
+logs/
 
 # Generated. 1.7 GB of it at the last count, and none of it belongs to a build.
+# The Dockerfile makes /app/outputs itself.
 outputs/
 temp_databooks/
+**/downloaded_images/
+temp/
+tmp/
+**/*.tmp
 
-# Working files that live beside the templates
-cos_templates/~$*
-templates/~$*
-*.xlsm
+# Working files that live beside the templates. The two report templates
+# (settings.TEMPLATE_FILE, settings.HMH_TEMPLATE_FILE) are .xlsx files in
+# templates/ and must stay in; nothing else in the image is a workbook.
+**/~$*
+**/*.xlsm
+**/*.xls
 cos_templates/Test1.xlsx
 
 tests/
