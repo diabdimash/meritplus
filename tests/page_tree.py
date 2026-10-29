@@ -20,6 +20,7 @@ beside a click can be watched to finish.
 
 import asyncio
 import inspect
+from contextlib import contextmanager
 from unittest import mock
 
 from nicegui import background_tasks, ui
@@ -82,6 +83,17 @@ class Drawn:
         """The markup handed to `ui.html` under an element, joined."""
         return ''.join(one.content for one in self.all(under)
                        if isinstance(getattr(one, 'content', None), str))
+
+    @contextmanager
+    def inside(self):
+        """
+        Back inside the drawing's client, with background work caught as it
+        was while drawing -- for a click made after `drawn` has returned.
+        """
+        with mock.patch.object(background_tasks, 'create', self.caught):
+            with self.client:
+                with self.root:
+                    yield self
 
     # -- background work ---------------------------------------------------
 
@@ -146,7 +158,43 @@ def drawn(draw) -> Drawn:
         with client:
             with ui.element('div') as root:
                 draw()
-    return Drawn(root, ran, started, client)
+    made = Drawn(root, ran, started, client)
+    made.caught = caught
+    return made
+
+
+def drawn_page(monkeypatch, module, create, roster=None):
+    """
+    A whole page drawn, with what a test has none of stood in for: signing
+    in, the shell around the page, the session and the rig roster.
+
+    Returns the drawing, with what was put in the page's head and body and
+    what `ui.on` was handed beside it, by event name.
+    """
+    from types import SimpleNamespace
+
+    from core import session, sites
+
+    head, body, listened = [], [], {}
+    roster = dict(roster or {'site-a': 'Rig A'})
+    monkeypatch.setattr(module, 'require_sign_in', lambda: True)
+    monkeypatch.setattr(module, 'app_shell', lambda *a, **k: None)
+    monkeypatch.setattr(sites, 'options', lambda: dict(roster))
+    monkeypatch.setattr(sites, 'roster', lambda: [
+        {'id': key, 'name': name} for key, name in roster.items()])
+    monkeypatch.setattr(session, 'current',
+                        lambda: SimpleNamespace(id='a-browser', auth=None))
+    monkeypatch.setattr(ui, 'add_head_html',
+                        lambda h, *a, **k: head.append(h))
+    monkeypatch.setattr(ui, 'add_body_html',
+                        lambda h, *a, **k: body.append(h))
+    monkeypatch.setattr(ui, 'on', lambda name, handler, *a, **k:
+                        listened.setdefault(name, []).append(handler))
+    made = drawn(create)
+    made.head = ''.join(head)
+    made.body = ''.join(body)
+    made.listened = listened
+    return made
 
 
 def drawn_async(draw) -> Drawn:
