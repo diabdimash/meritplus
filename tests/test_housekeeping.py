@@ -113,6 +113,42 @@ def test_certificates_are_swept_on_the_same_terms(outputs):
     assert not ancient.exists()
 
 
+def test_analytics_exports_are_swept_on_the_same_terms(outputs):
+    """Written by every analytics export, and once kept for ever."""
+    recent = aged(outputs / 'analytics' / 'recent.xlsx', 2 * DAY)
+    ancient = aged(outputs / 'analytics' / 'ancient.xlsx', 40 * DAY)
+    nested = aged(outputs / 'some_new_feature' / 'deep' / 'old.pdf', 40 * DAY)
+    housekeeping.prune_files()
+    assert recent.exists()
+    assert not ancient.exists() and not nested.exists()
+
+
+def test_working_files_keep_their_own_retention_inside_outputs(outputs, monkeypatch):
+    """temp is below outputs, and is not swept on the outputs' terms."""
+    monkeypatch.setattr(settings, 'TEMP_RETENTION_HOURS', 0)
+    working = aged(outputs / 'temp' / 'upload.xlsx', 40 * DAY)
+    report = aged(outputs / 'old_report.xlsx', 40 * DAY)
+    housekeeping.prune_files()
+    assert working.exists()
+    assert not report.exists()
+
+
+def test_an_empty_upload_folder_of_a_session_long_gone_goes(outputs):
+    import os
+    holder = outputs / 'temp' / 'cos_uploads'
+    old, busy, new = holder / ('a' * 32), holder / ('b' * 32), holder / ('c' * 32)
+    for folder in (old, busy, new):
+        folder.mkdir(parents=True)
+    aged(busy / 'COS Letter_x.pdf', 1 * HOUR)
+    when = (datetime.now() - 3 * DAY).timestamp()
+    os.utime(old, (when, when))
+
+    housekeeping.prune_files()
+
+    assert not old.exists()
+    assert busy.exists() and new.exists()
+
+
 # -- what is never touched -------------------------------------------------
 
 def test_logs_are_never_swept(outputs):

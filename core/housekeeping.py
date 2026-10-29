@@ -71,17 +71,24 @@ def storage_retention() -> Optional[timedelta]:
     return _retention(settings.USER_STORAGE_RETENTION_HOURS)
 
 #: Swept, with what they hold and how long it lives.
-#:   - outputs/          disposition reports, written to the root
-#:   - outputs/cos_exports  certificates and spreadsheets
-#:   - outputs/temp      working files, including downloaded images below it
+#:   - outputs/ and everything below it: what somebody asked for --
+#:     disposition reports at the root, certificates and spreadsheets in
+#:     cos_exports, analytics exports in analytics, and whatever folder the
+#:     next feature writes into
+#:   - outputs/temp      working files, including downloaded images below it,
+#:                       on a retention of their own
+#: The whole of outputs rather than a list of its folders. The list was
+#: cos_exports and the root, and outputs/analytics -- written by every
+#: analytics export -- was on it for no one, so it was kept for ever.
+#:
 #: outputs/logs is deliberately absent. Deleting the record of what happened
-#: is not housekeeping, and the logger rotates its own files.
+#: is not housekeeping; the logger keeps two weeks of it and removes the rest
+#: itself (core/logger.py, LOG_DAYS_KEPT).
 def _swept() -> List[tuple]:
     outputs, temp = output_retention(), temp_retention()
     folders = []
     if outputs:
-        folders.append((settings.OUTPUTS_DIR, outputs, False))
-        folders.append((settings.OUTPUTS_DIR / 'cos_exports', outputs, True))
+        folders.append((settings.OUTPUTS_DIR, outputs, True))
     if temp:
         folders.append((settings.TEMP_DIR, temp, True))
     return folders
@@ -90,6 +97,45 @@ def _swept() -> List[tuple]:
 def _protected() -> List[Path]:
     """Directories never swept, whatever is above them."""
     return [settings.OUTPUTS_DIR / 'logs']
+
+
+def _swept_on_other_terms(folder: Path) -> List[Path]:
+    """
+    Directories below `folder` that another entry of `_swept` answers for.
+
+    outputs/temp is inside outputs, and working files are kept on their own
+    retention: six hours where a deliverable is kept a day, or swept while
+    deliverables are kept for ever. Reached by the outputs sweep as well, they
+    would go on whichever came first.
+    """
+    if folder == settings.OUTPUTS_DIR:
+        return [settings.TEMP_DIR]
+    return []
+
+
+#: Below outputs/temp, a folder per session holding its dropped certificates.
+#: The files in them go with the rest of temp; the folders, once empty and as
+#: old as the files would be, go too, or one is left behind for every session
+#: there has ever been.
+_SESSION_FOLDERS = ('cos_uploads',)
+
+
+def _prune_empty_session_folders(cutoff: datetime) -> int:
+    gone = 0
+    for parent in _SESSION_FOLDERS:
+        holder = settings.TEMP_DIR / parent
+        if not holder.is_dir():
+            continue
+        for folder in holder.iterdir():
+            try:
+                if (folder.is_dir() and not any(folder.iterdir())
+                        and datetime.fromtimestamp(folder.stat().st_mtime) < cutoff):
+                    folder.rmdir()
+                    gone += 1
+            except OSError as exc:
+                # Written into since the listing. It is in use; leave it.
+                logger.debug(f"Left {folder.name} where it was: {exc}")
+    return gone
 
 
 def _check_retention_outlives_jobs():
@@ -115,7 +161,10 @@ def prune_files(now: datetime = None) -> Dict[str, int]:
 
     Directories are left where they are: they cost nothing, they are recreated
     at startup anyway, and removing one that a run is about to write into is a
-    way to break a job to save an inode.
+    way to break a job to save an inode. The one exception is a per-session
+    upload folder that is empty and has been for as long as its files would
+    have lived: there is one for every session there has ever been, and the
+    session it belonged to is long gone.
     """
     _check_retention_outlives_jobs()
     now = now or datetime.now()
@@ -127,13 +176,14 @@ def prune_files(now: datetime = None) -> Dict[str, int]:
             continue
         cutoff = now - retention
         gone = 0
+        elsewhere = protected + [p.resolve() for p in _swept_on_other_terms(folder)]
         candidates = folder.rglob('*') if recursive else folder.glob('*')
         for path in candidates:
             try:
                 if not path.is_file():
                     continue
                 resolved = path.resolve()
-                if any(resolved == p or p in resolved.parents for p in protected):
+                if any(resolved == p or p in resolved.parents for p in elsewhere):
                     continue
                 if datetime.fromtimestamp(path.stat().st_mtime) >= cutoff:
                     continue
@@ -148,6 +198,13 @@ def prune_files(now: datetime = None) -> Dict[str, int]:
         if gone:
             removed[folder.name] = gone
             logger.info(f"Removed {gone} file(s) from {folder.name}")
+
+    temp = temp_retention()
+    if temp:
+        try:
+            _prune_empty_session_folders(now - temp)
+        except Exception as exc:
+            logger.warning(f"Could not tidy the per-session upload folders: {exc}")
     return removed
 
 
