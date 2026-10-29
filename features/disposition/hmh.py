@@ -4,10 +4,9 @@ Generates tabular disposition reports grouped by inspection type
 """
 
 from typing import List, Dict
-from pathlib import Path
 from datetime import datetime
 import openpyxl
-from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+from openpyxl.styles import Font, Alignment, PatternFill
 from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.job_manager import Job
@@ -200,43 +199,7 @@ class HMHDispositionModule:
         
         logger.info(f"Grouped: Adhoc={len(grouped['Adhoc'])}, Annual={len(grouped['Annual'])}, Major={len(grouped['Major'])}")
         return grouped
-    
-    def _filter_by_date_range(self, inspections: List[Dict], start_date: datetime, end_date: datetime) -> List[Dict]:
-        """Filter inspections by date range"""
-        filtered = []
-        
-        for inspection in inspections:
-            # Try multiple date fields
-            date_fields = ['dateCreated', 'date', 'createdAt', 'inspectionDate']
-            inspection_date = None
-            
-            for field in date_fields:
-                if field in inspection:
-                    try:
-                        # Handle timestamp (SECONDS, not milliseconds)
-                        if isinstance(inspection[field], (int, float)):
-                            inspection_date = datetime.fromtimestamp(inspection[field])  #Removed / 1000
-                        # Handle string date
-                        elif isinstance(inspection[field], str):
-                            inspection_date = datetime.fromisoformat(inspection[field].replace('Z', '+00:00'))
-                        break
-                    except Exception as e:
-                        logger.warning(f"Failed to parse date from field '{field}': {e}")
-                        continue
-            
-            if inspection_date:
-                # Check if date is within range (inclusive, end of day for end_date)
-                end_of_day = end_date.replace(hour=23, minute=59, second=59)
-                if start_date <= inspection_date <= end_of_day:
-                    filtered.append(inspection)
-            else:
-                # If no date found, include it (to be safe)
-                logger.warning(f"No date found for inspection {inspection.get('id', 'unknown')}, including it")
-                filtered.append(inspection)
-        
-        logger.info(f"Filtered {len(filtered)} inspections in date range {start_date.date()} to {end_date.date()}")
-        return filtered
-    
+
     def _get_buoyancy_display(self, riser_info: Dict) -> str:
         """Get buoyancy display value - returns depth for color coding"""
         # API returns riser object directly, not nested in data.riser
@@ -268,40 +231,6 @@ class HMHDispositionModule:
                 return str(water_depth)
         
         return 'Buoyant'
-    
-    def parse_hmh_inspection(self, data: Dict, min_condition: int = 1) -> Dict:
-        """Parse HMH inspection data with condition filtering
-        
-        Args:
-            data: Raw inspection JSON data
-            min_condition: Minimum condition level to include (1-5). Default 1 (no filtering)
-                        Components below this level are excluded entirely
-        
-        Returns:
-            Parsed inspection data dictionary
-        """
-        inspection = data.get('data', {}).get('inspection', {})
-        components = inspection.get('components', {})
-        riser = inspection.get('riser', {})
-        
-        # Extract basic info
-        serial_number = riser.get('serialnumber', 'Unknown')
-        site_name = riser.get('site', {}).get('name', 'Unknown')
-        
-        # Determine overall condition (checks ALL components, ignoring filter)
-        overall_condition = self._determine_overall_condition(components)
-        
-        # Extract detailed conditions with filtering
-        detailed_conditions = self._extract_detailed_conditions(components, min_condition)
-        
-        return {
-            'serial_number': serial_number,
-            'site': site_name,
-            'overall_condition': overall_condition,
-            'detailed_conditions': detailed_conditions,
-            'inspection_date': inspection.get('dateCreated'),
-            'created_by': inspection.get('createdBy')
-        }
 
     def _determine_overall_condition(self, components: Dict) -> str:
         """Determine overall condition status (Good/Moderate/Significant/Severe)"""
@@ -980,159 +909,6 @@ class HMHDispositionModule:
             return int(condition_id)
         except:
             return 0
-
-    def _extract_all_condition_fields(self, sub_val: Dict) -> List[Dict]:
-        """Extract all condition-related fields WITHOUT mismatch checking"""
-        conditions = []
-        
-        # 1. NDT Testing (CRITICAL)
-        ndt_testing = sub_val.get('ndtTesting')
-        if ndt_testing and ndt_testing != '0':
-            conditions.append({
-                'field': 'ndtTesting',
-                'value': str(ndt_testing),
-                'critical': ndt_testing == '5'
-            })
-        
-        # 2. Sub-assembly conditions
-        sub_assembly_paths = [
-            'camRingCondition.subAssemblyCondition',
-            'camRingCondition.visual',
-            'camRingAssemblyHardware.subAssemblyCondition',
-            'dogRingFastenersAndRemainingAssembly.subAssemblyCondition',
-            'dogSegmentSubAssemblyHardware.subAssemblyCondition',
-            'lockingDogWearPlate.subAssemblyCondition',
-            'secondaryLatchPlateAssembly.subAssemblyCondition',
-            'miscHardware.id',
-            'lockingDogSegment.lockingDogSetCondition'
-        ]
-        
-        for path in sub_assembly_paths:
-            value = self._get_nested_value(sub_val, path)
-            if value and value != '0':
-                conditions.append({
-                    'field': path,
-                    'value': str(value),
-                    'critical': False
-                })
-        
-        # 3. Thread conditions
-        thread_condition = sub_val.get('pinEndConnectionThreadCondition')
-        if thread_condition and thread_condition != '0':
-            conditions.append({
-                'field': 'pinEndConnectionThreadCondition',
-                'value': str(thread_condition),
-                'critical': False
-            })
-        
-        # 4. Surface finish conditions
-        surface_finish = sub_val.get('initialSurfaceFinish', {})
-        for finish_type in ['pitting', 'scoring']:
-            type_data = surface_finish.get(finish_type, {})
-            for zone in ['A', 'B', 'C']:
-                zone_data = type_data.get(zone, {})
-                zone_id = zone_data.get('id')
-                if zone_id and zone_id != '0':
-                    conditions.append({
-                        'field': f'surface.{finish_type}.{zone}',
-                        'value': str(zone_id),
-                        'critical': False
-                    })
-        
-        # 5. Seal groove surface finish
-        seal_grooves = sub_val.get('initialSurfaceFinishofSealGrooves', {})
-        for finish_type in ['pitting', 'scoring']:
-            type_data = seal_grooves.get(finish_type, {})
-            for zone in ['A', 'B']:
-                zone_data = type_data.get(zone, {})
-                zone_id = zone_data.get('id')
-                if zone_id and zone_id != '0':
-                    conditions.append({
-                        'field': f'sealGroove.{finish_type}.{zone}',
-                        'value': str(zone_id),
-                        'critical': False
-                    })
-        
-        # 6. Dog windows (Main Tube Box)
-        if 'dogWindow' in sub_val:
-            dog_window = sub_val['dogWindow']
-            dog_window_condition = dog_window.get('dogWindowCondition')
-            if dog_window_condition and dog_window_condition != '0':
-                conditions.append({
-                    'field': 'dogWindow.overall',
-                    'value': str(dog_window_condition),
-                    'critical': False
-                })
-            
-            for i in range(1, 7):
-                dog_key = f'dogWindowDog{i}'
-                dog_data = dog_window.get(dog_key, {})
-                
-                dog_surface = dog_data.get('surfaceCondition')
-                if dog_surface and dog_surface != '0':
-                    conditions.append({
-                        'field': f'dogWindow.dog{i}.surface',
-                        'value': str(dog_surface),
-                        'critical': False
-                    })
-                
-                dog_ndt = dog_data.get('ndtTesting')
-                if dog_ndt == '5':
-                    conditions.append({
-                        'field': f'dogWindow.dog{i}.ndtTesting',
-                        'value': '5',
-                        'critical': True
-                    })
-        
-        # 7. Locking dog segments
-        if 'lockingDogSegment' in sub_val:
-            locking_dog = sub_val['lockingDogSegment']
-            set_condition = locking_dog.get('lockingDogSetCondition')
-            if set_condition and set_condition != '0':
-                conditions.append({
-                    'field': 'lockingDogSet.overall',
-                    'value': str(set_condition),
-                    'critical': False
-                })
-            
-            for i in range(1, 7):
-                dog_key = f'lockingDogSegmentDog{i}'
-                dog_data = locking_dog.get(dog_key, {})
-                
-                back_surface = dog_data.get('backSurface')
-                if back_surface and back_surface != '0':
-                    conditions.append({
-                        'field': f'lockingDog{i}.backSurface',
-                        'value': str(back_surface),
-                        'critical': False
-                    })
-                
-                tooth_surface = dog_data.get('toothSurface')
-                if tooth_surface and tooth_surface != '0':
-                    conditions.append({
-                        'field': f'lockingDog{i}.toothSurface',
-                        'value': str(tooth_surface),
-                        'critical': False
-                    })
-        
-        # 8. Other specific conditions
-        other_conditions = [
-            'alignmentKeyCondition',
-            'loadRingODCondition',
-            'pinSealSurfaceCondition',
-            'centralizationOfPin'
-        ]
-        
-        for cond_field in other_conditions:
-            value = sub_val.get(cond_field)
-            if value and value != '0':
-                conditions.append({
-                    'field': cond_field,
-                    'value': str(value),
-                    'critical': False
-                })
-        
-        return conditions
 
     def _get_nested_value(self, data: Dict, path: str):
         """Get value from nested dict using dot notation"""

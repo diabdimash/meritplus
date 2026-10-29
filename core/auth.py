@@ -3,11 +3,9 @@ Authentication module for Merit system
 Handles login, session management, and credential storage
 """
 
-import json
 import time
 import requests
 from typing import Optional, Dict, List
-from pathlib import Path
 from core.logger import logger, who
 from config.settings import settings
 
@@ -26,15 +24,7 @@ class AuthManager:
     def is_authenticated(self) -> bool:
         """Check if user is authenticated"""
         return self._is_authenticated
-    
-    def is_logged_in(self) -> bool:
-        """Alias for is_authenticated"""
-        return self._is_authenticated
-    
-    def get_cookies(self) -> Dict[str, str]:
-        """Get session cookies for API requests"""
-        return self.cookies.copy()
-    
+
     def get_user_email(self) -> Optional[str]:
         """Get logged in user email"""
         return self._user_email
@@ -281,24 +271,6 @@ class AuthManager:
         except Exception as e:
             logger.error(f"Error fetching sites: {e}")
             return []
-    
-    def search_sites(self, search_term: str = "") -> List[Dict]:
-        """
-        Search sites by name
-        
-        Args:
-            search_term: Text to search for in site names
-        
-        Returns:
-            Filtered list of sites matching the search term
-        """
-        sites = self.get_sites()
-        
-        if not search_term:
-            return sites
-        
-        search_lower = search_term.lower()
-        return [s for s in sites if search_lower in s['name'].lower()]
 
 # No module-level instance: an AuthManager holds one person's Merit cookies, so
 # a shared one means a shared login. Instances are created per browser session

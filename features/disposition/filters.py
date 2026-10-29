@@ -41,65 +41,6 @@ def sort_joints_naturally(inspections: List[Dict]) -> List[Dict]:
     ))
 
 
-def timestamp_to_datetime(timestamp: float) -> datetime:
-    """
-    Convert Unix timestamp to datetime object
-    
-    Args:
-        timestamp: Unix timestamp (seconds or milliseconds)
-    
-    Returns:
-        Datetime object
-    """
-    try:
-        # Handle both seconds and milliseconds timestamps
-        if timestamp > 1e10:  # If timestamp is in milliseconds
-            timestamp = timestamp / 1000
-        
-        return datetime.fromtimestamp(timestamp)
-    except (ValueError, OSError) as e:
-        logger.error(f"Error converting timestamp {timestamp}: {e}")
-        return None
-
-
-def filter_by_year(inspections: List[Dict], target_year: int) -> List[Dict]:
-    """
-    Filter inspections to only include those from the target year
-    
-    Args:
-        inspections: List of inspection dictionaries
-        target_year: Target year to filter by
-    
-    Returns:
-        Filtered list of inspections
-    """
-    filtered = []
-    
-    logger.info(f"Filtering inspections by year {target_year}")
-    
-    for inspection in inspections:
-        # Try multiple date fields
-        date_fields = ['dateCreated', 'date', 'createdAt', 'inspectionDate']
-        inspection_date = None
-        
-        for field in date_fields:
-            date_value = inspection.get(field)
-            if date_value:
-                inspection_date = timestamp_to_datetime(date_value)
-                if inspection_date:
-                    break
-        
-        if not inspection_date:
-            logger.warning(f"No valid date found for inspection {inspection.get('id', 'Unknown')}")
-            continue
-        
-        if inspection_date.year == target_year:
-            filtered.append(inspection)
-    
-    logger.info(f"Filtered from {len(inspections)} to {len(filtered)} inspections")
-    return filtered
-
-
 def filter_by_riser_condition(inspections: List[Dict], min_condition: int) -> List[Dict]:
     """
     Filter inspections based on riser condition status

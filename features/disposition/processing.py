@@ -4,7 +4,6 @@ Processes inspection data and extracts conditions
 """
 
 from typing import Dict, List, Tuple
-from core.logger import logger
 
 
 class DataProcessor:
@@ -161,24 +160,7 @@ class DataProcessor:
                     qualifying.append((comp_key, sub_key, sub_val, detailed_conditions))
         
         return qualifying
-    
-    @staticmethod
-    def get_wall_attachments(components: Dict) -> List[Dict]:
-        """
-        Get wall subcomponent attachments from components
-        
-        Args:
-            components: Components dictionary
-        
-        Returns:
-            List of wall attachments
-        """
-        for comp_key, comp_val in components.items():
-            sub_components = comp_val.get('subComponents', {})
-            if 'wall' in sub_components:
-                return sub_components['wall'].get('attachments', [])
-        return []
-    
+
     @staticmethod
     def get_buoyancy_display_value(buoyancy_info: Dict) -> str:
         """

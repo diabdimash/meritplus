@@ -61,10 +61,6 @@ class CertificateNumber:
         return (f'{self.customer}-{self.rig}-{self.joint}-'
                 f'{self.serial}-{self.year}-{self.revision}')
 
-    @property
-    def filename_stem(self) -> str:
-        return f'{FILE_PREFIX}{self}'
-
 
 def build(customer_code: str, rig_code: str, joint, serial,
           year=None, revision: int = 1) -> str:

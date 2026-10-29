@@ -30,7 +30,7 @@ and "no assessments are due" is the most expensive wrong answer this page can
 give.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -43,9 +43,6 @@ from core.logger import logger
 #: its catalogue, which holds only 1..4. Merit asks for [0, 1] to count new and
 #: draft together, so a record in it plainly exists.
 NEW, DRAFT, PENDING, CONFIRMED, REJECTED = 0, 1, 2, 3, 4
-
-STATUS_WORDS = {NEW: 'New', DRAFT: 'Draft', PENDING: 'Pending',
-                CONFIRMED: 'Confirmed', REJECTED: 'Rejected'}
 
 #: Riser lifecycle state.
 STATE_WORDS = {0: 'Unknown', 1: 'Preserved', 2: 'In Repair', 3: 'Active',
@@ -169,12 +166,6 @@ ASKS: Tuple[Ask, ...] = (
 )
 
 BY_KEY = {ask.key: ask for ask in ASKS}
-
-#: The two halves, for drawing them apart.
-ASSESSMENT_KEYS = ('assessments_new_draft', 'assessments_pending',
-                   'assessments_due')
-INSPECTION_KEYS = ('inspections_draft', 'inspections_pending',
-                   'inspections_due')
 
 
 def _record_filters(ask: Ask, filters: Filters) -> Dict:
@@ -460,7 +451,3 @@ def narrowed(filters: Filters) -> List[str]:
 def default_filters() -> Filters:
     """Merit's own, so untouched the page asks what Merit's dashboard asks."""
     return Filters()
-
-
-def with_states(filters: Filters, states: Sequence[int]) -> Filters:
-    return replace(filters, states=tuple(states))

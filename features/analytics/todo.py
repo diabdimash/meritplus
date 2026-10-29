@@ -266,20 +266,6 @@ def gather(rigs: Sequence, records: Sequence = (),
     return found
 
 
-def shown_kinds(tally: Dict[str, int]) -> tuple:
-    """
-    Which kinds to draw.
-
-    The untyped inspection tile is a fallback for a riser row that does not say
-    which of the two is due -- a gap in the data rather than a step in anybody's
-    workflow -- so it appears only when something is in it. The real kinds are
-    named at nought, because a step missing from a count reads as one that does
-    not exist rather than one nothing is sitting at.
-    """
-    return tuple(kind for kind in KINDS
-                 if kind != INSPECT or tally.get(kind))
-
-
 def counts(items: Sequence[Item]) -> Dict[str, int]:
     """How much of each kind of work there is."""
     tally: Counter = Counter()

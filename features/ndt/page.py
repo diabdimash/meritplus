@@ -49,7 +49,7 @@ from features.ndt import edits as corrections
 from features.ndt import route as file_route
 from features.ndt import sheet
 from features.ndt import tofile
-from ui.controls import group, hint, row, section
+from ui.controls import hint, row
 from ui.layout import app_shell, require_sign_in
 
 
@@ -808,11 +808,6 @@ def _shape(state: dict):
          ui.label(f'{hits} of {len(names)} files carry a label like that. '
                   f'The other {missed} are set aside, where they can be read.')
          .classes('text-xs').style('color: #9c6329;'))
-
-
-def _set_shape(state: dict, value):
-    state['plan'].joint_shape = str(value or '').strip()
-    _rematch(state)
 
 
 def _use_shape(state: dict, shape: str):
@@ -1744,11 +1739,6 @@ def _looked_for(state: dict, matches):
         return any(look in str(b).upper() for b in bits if b)
 
     return [m for m in matches if hit(m)]
-
-
-def _set(state: dict, key: str, value):
-    state[key] = value
-    _draw(state)
 
 
 def _noted(state: dict, key: str, value):
@@ -3199,4 +3189,3 @@ def _type_choices() -> Dict[str, str]:
     out = {w: naming.LINES[w] for w in gather.OWED}
     out[naming.WELD] = 'Girth weld'
     return out
-

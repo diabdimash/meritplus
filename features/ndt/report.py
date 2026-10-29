@@ -870,12 +870,6 @@ def _esc(text) -> str:
     return html_lib.escape(str(text or ''))
 
 
-#: Whether the rig has to be named beside a joint number. Set once per draw
-#: rather than worked out per row: it is a fact about the whole answer, not
-#: about any one joint, and asking it 240 times would be asking it 240 times.
-_several_rigs = False
-
-
 def counts(matches: List, found: gather.Gathering) -> Dict[str, int]:
     """
     The numbers worth putting at the top, counted once here.

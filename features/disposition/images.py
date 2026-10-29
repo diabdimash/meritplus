@@ -104,22 +104,3 @@ class ImageHandler:
                 logger.info(f"Cleaned up {self.output_dir.name}")
         except Exception as e:
             logger.error(f"Error cleaning up images: {str(e)}")
-    
-    def has_image_attachments(self, sub_component: Dict) -> bool:
-        """
-        Check if sub-component has any image attachments
-        
-        Args:
-            sub_component: Sub-component dictionary
-        
-        Returns:
-            True if has images, False otherwise
-        """
-        attachments = sub_component.get('attachments', [])
-        for att in attachments:
-            filename = att.get('originalFilename', '')
-            if filename:
-                ext = os.path.splitext(filename)[1].lower()
-                if ext in settings.IMAGE_EXTENSIONS:
-                    return True
-        return False

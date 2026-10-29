@@ -216,12 +216,6 @@ def _draw_over(state: Dict):
                     'data-bi-reset>Start over</button>')
 
 
-def _running(state: Dict) -> bool:
-    """Whether either half is part-way through writing to Merit."""
-    return bool(state.get('busy') == 'deleting'
-                or (state.get('assets') or {}).get('busy') == 'applying')
-
-
 def _mode(state: Dict, which):
     which = str(which or '')
     if which not in dict(MODES):
