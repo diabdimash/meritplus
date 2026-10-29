@@ -92,7 +92,17 @@ def create_reports_page():
     state = PageState(reports=saved.mine(), owner=session.current().id)
     state.chosen = state.reports[0] if state.reports else None
     running.restore(state)
+    lay_out(state)
+    ui.on('rp_move', lambda e: sheet_view.dropped(state,
+                                                  getattr(e, 'args', None)))
+    ui.on('rp_step', lambda e: sheet_view.stepped(state,
+                                                  getattr(e, 'args', None)))
+    changes.redraw(state)
+    ui.timer(0.7, lambda: running.tick(state))
 
+
+def lay_out(state: PageState):
+    """Make the places each part is drawn in, empty, and the rig picker."""
     with ui.element('div').classes('rp-shell page-width'):
         state.library = ui.element('section') \
             .classes('rp-card rp-lib-card').props('aria-label="Reports"')
@@ -125,9 +135,3 @@ def create_reports_page():
     # Where dialogs are made. Made inside the menu that asked for one, a
     # dialog went with the menu as it closed, and never opened.
     state.dialogs = ui.element('div')
-    ui.on('rp_move', lambda e: sheet_view.dropped(state,
-                                                  getattr(e, 'args', None)))
-    ui.on('rp_step', lambda e: sheet_view.stepped(state,
-                                                  getattr(e, 'args', None)))
-    changes.redraw(state)
-    ui.timer(0.7, lambda: running.tick(state))
