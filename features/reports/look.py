@@ -40,6 +40,13 @@ CSS = """
             line-height: 1.45; color: var(--text); }
 @media (max-width: 960px) { .rp-shell { grid-template-columns: 1fr; } }
 .rp-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* 16px between any two cards, as on every other page. Each part of the page
+   is a slot that may be empty; an empty one took a gap of its own and set
+   its neighbours twice as far apart. A slot holding two cards spaces them
+   the same way. */
+.rp-main > div:empty { display: none; }
+.rp-main > div { display: flex; flex-direction: column; gap: 16px;
+                 min-width: 0; }
 
 .rp-card { background: var(--surface); border: 1px solid var(--border);
            border-radius: 8px; }
