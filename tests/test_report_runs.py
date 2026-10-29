@@ -17,14 +17,15 @@ from core.job_manager import JobStatus, job_manager
 from domain import reporting
 from domain.model import Riser
 from domain.reporting import Report
-from features.reports import gather, page, saved, sheet
+from features.reports import (changes, gather, head, page, pagestate, running,
+                              saved, sheet, sheet_view, status)
 from ui import sitepicker
 
 
 @pytest.fixture
 def data(tmp_path, monkeypatch):
     monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
-    monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path / 'outputs')
+    monkeypatch.setattr(running.settings, 'OUTPUTS_DIR', tmp_path / 'outputs')
     return tmp_path
 
 
@@ -77,11 +78,11 @@ def test_a_report_edited_while_it_ran_is_not_shown_the_old_answer(data):
     state = a_state()
     report = opened_on(state, 'Monthly')
     job = started(state)
-    page._change(state, replace(report, columns=report.columns
+    changes.change(state, replace(report, columns=report.columns
                                 + ('risers.serial_number',)))
     finished(job)
-    page._tick(state)
-    assert page._result(state) is None
+    running.tick(state)
+    assert pagestate.current_result(state) is None
     assert state['stale'], 'says it changed while it ran'
 
 
@@ -91,17 +92,17 @@ def test_a_report_renamed_while_it_ran_keeps_its_answer(data):
     opened_on(state, 'Monthly')
     job = started(state)
     state['renaming'] = True
-    page._rename(state, 'Monthly v2')
+    head._rename(state, 'Monthly v2')
     finished(job)
-    page._tick(state)
+    running.tick(state)
     assert state['chosen'].name == 'Monthly v2'
-    assert page._result(state) is job.result
+    assert pagestate.current_result(state) is job.result
 
     again = a_state()
     again['owner'] = state['owner']
-    page._restore(again)
+    running.restore(again)
     assert again['chosen'].name == 'Monthly v2'
-    assert page._result(again) is job.result, 'and after a reload'
+    assert pagestate.current_result(again) is job.result, 'and after a reload'
 
 
 def test_a_rename_after_a_run_keeps_the_result_and_an_edit_does_not(data):
@@ -110,12 +111,12 @@ def test_a_rename_after_a_run_keeps_the_result_and_an_edit_does_not(data):
     opened_on(state, 'Monthly')
     job = started(state)
     finished(job)
-    page._tick(state)
+    running.tick(state)
     state['renaming'] = True
-    page._rename(state, 'Renamed')
-    assert page._result(state) is job.result
-    page._change(state, replace(state['chosen'], columns=('risers.length',)))
-    assert page._result(state) is None
+    head._rename(state, 'Renamed')
+    assert pagestate.current_result(state) is job.result
+    changes.change(state, replace(state['chosen'], columns=('risers.length',)))
+    assert pagestate.current_result(state) is None
     assert not state['stale'], 'an edit after the run is just an edit'
 
 
@@ -126,7 +127,7 @@ def test_a_duplicate_gets_a_name_free_in_the_file_not_just_on_this_page(
     saved.keep_new(MONTHLY)
     state = a_state()                         # this page reads the list
     saved.keep_new(Report('Monthly (copy)', 'risers', ()))  # somebody else
-    page._duplicate(state, opened_on(state, 'Monthly'))
+    head.duplicate(state, opened_on(state, 'Monthly'))
     names = [r.name for r in saved.own(saved.mine())]
     assert names == ['Monthly', 'Monthly (copy)', 'Monthly (copy) 2']
     assert state['chosen'].name == 'Monthly (copy) 2'
@@ -138,7 +139,7 @@ def test_a_change_refreshes_the_list_from_the_file(data):
     state = a_state()
     report = opened_on(state, 'Monthly')
     saved.keep_new(Report('Theirs', 'risers', ()))
-    page._change(state, replace(report, columns=('risers.length',)))
+    changes.change(state, replace(report, columns=('risers.length',)))
     assert 'Theirs' in [r.name for r in state['reports']]
 
 
@@ -162,16 +163,16 @@ def test_a_run_keeps_the_file_on_disk_and_a_preview_not_every_row(data):
     assert len(made['first']) == page.PREVIEW
     assert len(made['by_rig']['A']) == page.PREVIEW_PER_RIG
     assert len(made['by_rig']['B']) == 50
-    assert not page._file_gone(made)
+    assert not status._file_gone(made)
     (data / 'outputs' / 'report-job-1.xlsx').unlink()
-    assert page._file_gone(made), 'swept: the page says so'
+    assert status._file_gone(made), 'swept: the page says so'
 
 
 def test_the_page_draws_at_most_the_preview_and_says_there_are_more(data):
     rows = reporting.build(REPORT, joints(*['A'] * 700))
     made = page.answered(REPORT, rows, ['A'], 'job-2')
     state = {'tab': 'A'}
-    assert page.rows_html(made, page._tab_rows(state, made)) \
+    assert page.rows_html(made, sheet_view._tab_rows(state, made)) \
         .count('<tr>') == page.PREVIEW
     assert page.preview_said(state, made) == \
         'Showing the first 500 of 700 rows — the download has them all.'
@@ -181,8 +182,8 @@ def test_rows_with_no_rig_have_a_tab_of_their_own(data):
     rows = reporting.build(REPORT, joints('A', 'A', ''))
     made = page.answered(REPORT, rows, ['A'], 'job-3')
     assert made['per_rig'] == {'A': 2, sheet.NO_RIG: 1}
-    assert len(page._tab_rows({'tab': sheet.NO_RIG}, made)) == 1
-    assert len(page._tab_rows({'tab': 'All Rigs'}, made)) == 3
+    assert len(sheet_view._tab_rows({'tab': sheet.NO_RIG}, made)) == 1
+    assert len(sheet_view._tab_rows({'tab': 'All Rigs'}, made)) == 3
     assert made['rigs'] == ['A']
 
 
@@ -201,7 +202,7 @@ def test_two_rig_columns_still_split_the_file_by_rig(data):
 
 
 def test_choosing_a_rig_does_not_redraw_the_spreadsheet():
-    body = inspect.getsource(page._resite)
+    body = inspect.getsource(running.resite)
     assert "'sheet'" not in body
 
 
