@@ -7,35 +7,36 @@ changed before the run ends -- and the answer has to go to the report it
 answers, or say it answers nothing on screen. What a run keeps is the file
 on disk and a preview, not every row and the workbook in memory for a day.
 """
-import inspect
 import uuid
 from dataclasses import replace
 
 import pytest
+from nicegui import ui
+from nicegui.client import Client
+from nicegui.page import page as a_page
 
+from core import sites
 from core.job_manager import JobStatus, job_manager
 from domain import reporting
 from domain.model import Riser
 from domain.reporting import Report
-from features.reports import gather, page, saved, sheet
+from features.reports import (changes, gather, head, page, pagestate, running,
+                              saved, sheet, sheet_view, status)
+from features.reports.pagestate import PageState
 from ui import sitepicker
 
 
 @pytest.fixture
 def data(tmp_path, monkeypatch):
     monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
-    monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path / 'outputs')
+    monkeypatch.setattr(running.settings, 'OUTPUTS_DIR', tmp_path / 'outputs')
     return tmp_path
 
 
 def a_state():
     """The page's state, as create_reports_page makes it, with nothing drawn."""
-    return {'reports': saved.mine(), 'chosen': None, 'view': 'edit',
-            'find': '', 'sites': [], 'owner': f'test-{uuid.uuid4().hex}',
-            'job': None, 'made': None, 'made_for': '', 'made_as': '',
-            'failed': '', 'cancelled': False, 'stale': False,
-            'editing': False, 'renaming': False, 'tab': '',
-            'note': ('saved', 'Saved'), 'seen': None}
+    return PageState(reports=saved.mine(),
+                     owner=f'test-{uuid.uuid4().hex}')
 
 
 MONTHLY = Report('Monthly', 'risers', ('risers.site_name',
@@ -44,15 +45,15 @@ MONTHLY = Report('Monthly', 'risers', ('risers.site_name',
 
 def started(state):
     """What _run leaves behind, without a thread or Merit."""
-    report = state['chosen']
-    job = job_manager.create_job(report.name, owner=state['owner'],
+    report = state.chosen
+    job = job_manager.create_job(report.name, owner=state.owner,
                                  kind=page.KIND)
     job.payload.update({'report': report.name, 'sites': ['s1'],
                         'id': saved.identity(report),
                         'definition': saved.definition(report)})
     job.status = JobStatus.RUNNING
-    state['job'] = job.id
-    state['made_for'] = saved.identity(report)
+    state.job = job.id
+    state.made_for = saved.identity(report)
     return job
 
 
@@ -66,8 +67,8 @@ def finished(job):
 
 
 def opened_on(state, name):
-    state['chosen'] = next(r for r in state['reports'] if r.name == name)
-    return state['chosen']
+    state.chosen = next(r for r in state.reports if r.name == name)
+    return state.chosen
 
 
 # -- a run, and the report changing under it --------------------------------
@@ -77,12 +78,12 @@ def test_a_report_edited_while_it_ran_is_not_shown_the_old_answer(data):
     state = a_state()
     report = opened_on(state, 'Monthly')
     job = started(state)
-    page._change(state, replace(report, columns=report.columns
+    changes.change(state, replace(report, columns=report.columns
                                 + ('risers.serial_number',)))
     finished(job)
-    page._tick(state)
-    assert page._result(state) is None
-    assert state['stale'], 'says it changed while it ran'
+    running.tick(state)
+    assert pagestate.current_result(state) is None
+    assert state.stale, 'says it changed while it ran'
 
 
 def test_a_report_renamed_while_it_ran_keeps_its_answer(data):
@@ -90,18 +91,18 @@ def test_a_report_renamed_while_it_ran_keeps_its_answer(data):
     state = a_state()
     opened_on(state, 'Monthly')
     job = started(state)
-    state['renaming'] = True
-    page._rename(state, 'Monthly v2')
+    state.renaming = True
+    head._rename(state, 'Monthly v2')
     finished(job)
-    page._tick(state)
-    assert state['chosen'].name == 'Monthly v2'
-    assert page._result(state) is job.result
+    running.tick(state)
+    assert state.chosen.name == 'Monthly v2'
+    assert pagestate.current_result(state) is job.result
 
     again = a_state()
-    again['owner'] = state['owner']
-    page._restore(again)
-    assert again['chosen'].name == 'Monthly v2'
-    assert page._result(again) is job.result, 'and after a reload'
+    again.owner = state.owner
+    running.restore(again)
+    assert again.chosen.name == 'Monthly v2'
+    assert pagestate.current_result(again) is job.result, 'and after a reload'
 
 
 def test_a_rename_after_a_run_keeps_the_result_and_an_edit_does_not(data):
@@ -110,13 +111,13 @@ def test_a_rename_after_a_run_keeps_the_result_and_an_edit_does_not(data):
     opened_on(state, 'Monthly')
     job = started(state)
     finished(job)
-    page._tick(state)
-    state['renaming'] = True
-    page._rename(state, 'Renamed')
-    assert page._result(state) is job.result
-    page._change(state, replace(state['chosen'], columns=('risers.length',)))
-    assert page._result(state) is None
-    assert not state['stale'], 'an edit after the run is just an edit'
+    running.tick(state)
+    state.renaming = True
+    head._rename(state, 'Renamed')
+    assert pagestate.current_result(state) is job.result
+    changes.change(state, replace(state.chosen, columns=('risers.length',)))
+    assert pagestate.current_result(state) is None
+    assert not state.stale, 'an edit after the run is just an edit'
 
 
 # -- names, checked against the file ----------------------------------------
@@ -126,11 +127,11 @@ def test_a_duplicate_gets_a_name_free_in_the_file_not_just_on_this_page(
     saved.keep_new(MONTHLY)
     state = a_state()                         # this page reads the list
     saved.keep_new(Report('Monthly (copy)', 'risers', ()))  # somebody else
-    page._duplicate(state, opened_on(state, 'Monthly'))
+    head.duplicate(state, opened_on(state, 'Monthly'))
     names = [r.name for r in saved.own(saved.mine())]
     assert names == ['Monthly', 'Monthly (copy)', 'Monthly (copy) 2']
-    assert state['chosen'].name == 'Monthly (copy) 2'
-    assert [r.name for r in saved.own(state['reports'])] == names
+    assert state.chosen.name == 'Monthly (copy) 2'
+    assert [r.name for r in saved.own(state.reports)] == names
 
 
 def test_a_change_refreshes_the_list_from_the_file(data):
@@ -138,8 +139,8 @@ def test_a_change_refreshes_the_list_from_the_file(data):
     state = a_state()
     report = opened_on(state, 'Monthly')
     saved.keep_new(Report('Theirs', 'risers', ()))
-    page._change(state, replace(report, columns=('risers.length',)))
-    assert 'Theirs' in [r.name for r in state['reports']]
+    changes.change(state, replace(report, columns=('risers.length',)))
+    assert 'Theirs' in [r.name for r in state.reports]
 
 
 # -- what a run keeps -----------------------------------------------------------
@@ -162,16 +163,16 @@ def test_a_run_keeps_the_file_on_disk_and_a_preview_not_every_row(data):
     assert len(made['first']) == page.PREVIEW
     assert len(made['by_rig']['A']) == page.PREVIEW_PER_RIG
     assert len(made['by_rig']['B']) == 50
-    assert not page._file_gone(made)
+    assert not status._file_gone(made)
     (data / 'outputs' / 'report-job-1.xlsx').unlink()
-    assert page._file_gone(made), 'swept: the page says so'
+    assert status._file_gone(made), 'swept: the page says so'
 
 
 def test_the_page_draws_at_most_the_preview_and_says_there_are_more(data):
     rows = reporting.build(REPORT, joints(*['A'] * 700))
     made = page.answered(REPORT, rows, ['A'], 'job-2')
-    state = {'tab': 'A'}
-    assert page.rows_html(made, page._tab_rows(state, made)) \
+    state = PageState(tab='A')
+    assert page.rows_html(made, sheet_view._tab_rows(state, made)) \
         .count('<tr>') == page.PREVIEW
     assert page.preview_said(state, made) == \
         'Showing the first 500 of 700 rows — the download has them all.'
@@ -181,8 +182,8 @@ def test_rows_with_no_rig_have_a_tab_of_their_own(data):
     rows = reporting.build(REPORT, joints('A', 'A', ''))
     made = page.answered(REPORT, rows, ['A'], 'job-3')
     assert made['per_rig'] == {'A': 2, sheet.NO_RIG: 1}
-    assert len(page._tab_rows({'tab': sheet.NO_RIG}, made)) == 1
-    assert len(page._tab_rows({'tab': 'All Rigs'}, made)) == 3
+    assert len(sheet_view._tab_rows(PageState(tab=sheet.NO_RIG), made)) == 1
+    assert len(sheet_view._tab_rows(PageState(tab='All Rigs'), made)) == 3
     assert made['rigs'] == ['A']
 
 
@@ -200,18 +201,66 @@ def test_two_rig_columns_still_split_the_file_by_rig(data):
     assert made['per_rig'] == {'A': 1, 'B': 1}
 
 
-def test_choosing_a_rig_does_not_redraw_the_spreadsheet():
-    body = inspect.getsource(page._resite)
-    assert "'sheet'" not in body
+def a_client():
+    """A client of its own to draw in, nothing served."""
+    return Client(a_page(''), request=None)
+
+
+def test_choosing_a_rig_does_not_redraw_the_spreadsheet(monkeypatch):
+    """
+    The run bar follows the rigs, and the line naming the sheets the file
+    will have; the spreadsheet does not depend on them, and redrawing every
+    row of a run's preview for each chip was the slow part of the page.
+    """
+    monkeypatch.setattr(sites, 'options',
+                        lambda: {'s1': 'Rig A', 's2': 'Rig B'})
+    redrawn = []
+    monkeypatch.setattr(sheet_view, 'draw',
+                        lambda state: redrawn.append(state))
+    state = PageState(chosen=REPORT)
+    with a_client():
+        state.run = ui.element('div')
+        state.blockers = ui.element('div')
+        state.sheets_line = ui.html(sheet_view.sheets_line(state))
+        assert 'Rig A' not in state.sheets_line.content
+
+        running.resite(state, ['s1', 's2'])
+
+    assert state.sites == ['s1', 's2']
+    assert redrawn == [], 'the spreadsheet is left as it was'
+    assert 'Sheets: Summary, Rig A, Rig B, All Rigs' in \
+        state.sheets_line.content, 'the line naming the sheets follows'
+    assert state.run.default_slot.children, 'and the run bar is drawn again'
+
+
+def test_a_misspelt_field_of_the_page_is_an_error_not_a_new_key():
+    """
+    The state was a dict, where `made_fro` read as nothing and wrote a key
+    nobody read.
+    """
+    state = PageState()
+    with pytest.raises(AttributeError):
+        state.made_fro = 'x'
+    with pytest.raises(AttributeError):
+        state.made_fro
 
 
 # -- the rigs a run is on ----------------------------------------------------
 
-def test_the_page_runs_on_the_rigs_the_picker_shows():
+def test_the_page_runs_on_the_rigs_the_picker_shows(monkeypatch):
+    """
+    A rig picked before -- in a run picked up after a reload -- that the
+    roster no longer has is on nobody's screen, so the run leaves it out.
+    """
     picker = sitepicker.Picker({'s1': 'Rig A'}, ['s1', 'gone'], lambda _: 0)
     assert picker.chosen == ['s1']
-    body = inspect.getsource(page.create_reports_page)
-    assert "state['sites'] = list(state['picker'].chosen)" in body
+
+    monkeypatch.setattr(sites, 'options', lambda: {'s1': 'Rig A'})
+    state = PageState(sites=['s1', 'gone'])
+    with a_client():
+        page.lay_out(state)
+    assert state.picker.chosen == ['s1']
+    assert state.sites == ['s1'], 'the rigs the picker shows'
 
 
 # -- reading the risers -------------------------------------------------------
