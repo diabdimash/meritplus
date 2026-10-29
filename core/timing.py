@@ -21,7 +21,7 @@ bounded list, and no exception it raises can reach the read it is measuring.
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import perf_counter
 from typing import Dict, List, Optional
 

@@ -5,24 +5,12 @@ It counts jobs, not joints. A joint owing a certificate and an assessment owes
 two things and appears under both, so the segments add up to more than the
 fleet -- said on the line beside them so it is a fact rather than a puzzle.
 """
-import html
-import pathlib
-import re
-from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from core.logger import logger
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
+from features.analytics import todo
 from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
-from features.analytics.record_view import show_record
-from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
 from features.analytics.workspace.common import (NOTHING, _again, _html,
     _rigs_shown, _soon)
 

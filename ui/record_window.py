@@ -102,7 +102,7 @@ def long_date(when) -> str:
 def _waiting():
     with ui.column().classes('w-full items-center gap-2').style(
             'padding: 60px 0;'):
-        ui.spinner(size='lg').props(f'color=primary')
+        ui.spinner(size='lg').props('color=primary')
         ui.label('Asking Merit for this record...').style(
             'font-size: 0.8rem; color: var(--text-muted);')
 

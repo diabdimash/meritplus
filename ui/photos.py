@@ -10,28 +10,21 @@ somebody wants a closer look at is the thing they are pointing at. All of it
 in the browser: a wheel notch that costs a round trip is not a zoom.
 """
 import asyncio
-import contextlib
 import html
 import io
-import json
-import re
 import threading
 import uuid
 import weakref
 from collections import OrderedDict
-from datetime import datetime, timedelta
 from typing import Dict, Optional
 
 from PIL import Image
 from fastapi import Response
-from nicegui import app as nicegui_app, background_tasks, ui
+from nicegui import app as nicegui_app, ui
 
 from config.settings import settings
 from core import session
-from core.api_client import MeritAPIClient
 from core.logger import logger
-from domain.assessment import Assessment
-from domain.model import Inspection
 from ui import palette
 from ui.tasks import step_task
 

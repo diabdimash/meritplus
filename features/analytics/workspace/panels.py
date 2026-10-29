@@ -7,21 +7,13 @@ are the opposite -- they appear only when there is something to say.
 """
 import html
 import pathlib
-import re
-from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
+from features.analytics import merit, questions, reconcile, stages
 from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
-from features.analytics.record_view import show_record
-from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
+from features.analytics.joint_icon import AUX_LINES, ring
 from features.analytics.workspace.common import (KEY_CAP, _again, _caret,
     _chosen, _grade_badge, _html, _state_word)
 from features.analytics.workspace.controls import (_out_of_date)

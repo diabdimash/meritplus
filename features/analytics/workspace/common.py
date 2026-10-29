@@ -5,24 +5,14 @@ The pieces every part of the page uses.
 which is fatal inside a table and wrong inside a flex row, so everything here
 that emits markup goes through it and the wrapper is told to disappear.
 """
-import html
-import pathlib
 import re
-from dataclasses import replace
 from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
+from typing import List, Sequence
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from core.logger import logger
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
+from features.analytics import questions, stages
 from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
-from features.analytics.record_view import show_record
-from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
 
 
 def _asof(state: dict) -> datetime:

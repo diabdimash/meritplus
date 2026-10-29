@@ -27,7 +27,7 @@ report joining a daily report to an inspection must not mix the two.
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 # Read the way the rest of this app reads them: see domain/moments.py.
 from domain.moments import moment

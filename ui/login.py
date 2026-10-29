@@ -10,7 +10,6 @@ Only the address is remembered, per browser. Passwords are never stored.
 """
 
 import asyncio
-from typing import Optional
 
 from nicegui import ui
 

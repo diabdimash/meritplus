@@ -34,7 +34,7 @@ from typing import Optional
 # Both live in domain now: core matches serials when it files a document and
 # must not import a feature to do it. Re-exported here because the stripping
 # comes from how a certificate number is built, and this is where callers look.
-from domain.serials import same_serial, strip_dashes
+from domain.serials import same_serial, strip_dashes  # noqa: F401 -- re-exported
 
 #: What generate_bulk puts in front of the certificate number when naming a file.
 FILE_PREFIX = 'COS Letter_'

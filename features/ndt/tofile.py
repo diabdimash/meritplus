@@ -25,10 +25,9 @@ seventy gigabytes never sits in this process. What happens here is the
 choosing, the ordering and the reporting.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Dict, List, Optional
 
-from nicegui import ui
 
 from core import session
 from core.api_client import MeritAPIClient

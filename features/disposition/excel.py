@@ -4,13 +4,11 @@ Creates Excel reports with inspection data and images
 """
 
 import os
-import io
 from pathlib import Path
 from typing import Dict, List
 import openpyxl
 from openpyxl.drawing.image import Image
 from openpyxl.styles import Font
-from PIL import Image as PILImage
 from core import cells
 from core.logger import logger
 from config.settings import settings

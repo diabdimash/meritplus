@@ -15,37 +15,22 @@ Every component carries an anchor, so the drawing can open a record at the
 part somebody clicked rather than at the top of a page of eight.
 """
 import asyncio
-import contextlib
 import html
-import io
-import json
-import re
-import uuid
-from datetime import datetime, timedelta
-from typing import Dict, Optional
+from datetime import datetime
 
-from PIL import Image
-from fastapi import Response
-from nicegui import app as nicegui_app, background_tasks, ui
+from nicegui import ui
 
-from config.settings import settings
-from core import session
-from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain.assessment import Assessment
 from domain.model import Inspection
-from features.analytics import merit, questions, stages, todo, workflow
+from features.analytics import questions, workflow
 from features.analytics.riser_facts import date, shared_client
 from ui import palette
 # The inspection half of this window lives in ui/ now, because Gap Analysis
 # opens the same form. What stays here is the frame around it -- the dialog,
 # the bar, the head, the foot -- and the assessment page, which are this
 # page's own. The stylesheet dresses all three and comes from there too.
-from ui.inspection_form import (CSS, ONE_WIDE, PAIR_WIDE, PaneFacts,
-                                grade_chip, grade_chip_html,
-                                inspection_page, paired_pages, part_anchor,
-                                photo_api, worst_of)
-from ui.photos import photo_route
+from ui.inspection_form import (PaneFacts, grade_chip, grade_chip_html, part_anchor, photo_api)
 from ui.record_window import (Subject, long_date,
                               page_root, show as show_window)
 

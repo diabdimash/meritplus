@@ -183,7 +183,7 @@ class JobManager:
                 raise
         
         # Submit to executor
-        future = loop.run_in_executor(self.executor, wrapped_func)
+        loop.run_in_executor(self.executor, wrapped_func)
         
         return job.id
     

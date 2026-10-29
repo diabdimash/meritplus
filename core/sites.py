@@ -12,7 +12,7 @@ fixing it in one page leaves the other two exposed.
 """
 
 import json
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from nicegui import run
 

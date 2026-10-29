@@ -18,7 +18,7 @@ gaps closed.
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from openpyxl import load_workbook
 

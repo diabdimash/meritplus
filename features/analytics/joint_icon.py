@@ -11,27 +11,12 @@ dashed red ring means it is not fit to return to service.
 
 Reads what it draws from `riser_facts`, and knows nothing about records.
 """
-import asyncio
-import contextlib
 import html
-import io
 import json
-import re
-import uuid
-from datetime import datetime, timedelta
-from typing import Dict, Optional
 
-from PIL import Image
-from fastapi import Response
-from nicegui import app as nicegui_app, background_tasks, ui
+from nicegui import ui
 
-from config.settings import settings
-from core import session
-from core.api_client import MeritAPIClient
-from core.logger import logger
-from domain.assessment import Assessment
-from domain.model import Inspection
-from features.analytics import merit, questions, stages, todo, workflow
+from features.analytics import questions, stages
 from ui import palette
 from features.analytics.riser_facts import (buoyant, grade_of, is_pup,
     per_line, refresh, short)

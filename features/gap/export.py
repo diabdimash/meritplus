@@ -153,7 +153,7 @@ def _title(page, site: str, gaps: Sequence[Gap], lone: Sequence[Lone],
         f'· {figures[compare.BLOCKED]} parts not reached '
         f'· {len(lone)} could not be compared, at the foot of this '
         'sheet'
-        + (f' · confirmed inspections only'
+        + (' · confirmed inspections only'
            if confirmed_only else
            ' · confirmed, pending and draft inspections'),
     ]

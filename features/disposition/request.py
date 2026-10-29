@@ -19,7 +19,7 @@ noted per field rather than split into two types, since callers choose a
 report at runtime from one set of controls.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Dict, List, Optional, Sequence
 

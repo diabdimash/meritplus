@@ -284,10 +284,10 @@ class HMHDispositionModule:
                 condition_num = int(match.group(1))
                 logger.info(f"  Found 'Condition {condition_num}' in line: {line[:50]}...")
                 if condition_num < min_condition:
-                    logger.info(f"    SKIPPING (below threshold)")
+                    logger.info("    SKIPPING (below threshold)")
                     continue
                 else:
-                    logger.info(f"    KEEPING (meets threshold)")
+                    logger.info("    KEEPING (meets threshold)")
             
             filtered_lines.append(line)
         

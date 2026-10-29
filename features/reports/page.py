@@ -1288,7 +1288,7 @@ def _clause_parts(state: Dict, report: Report, link: Attach):
                   f'{wording.plural(wording.ATTACHED.get(link.source, "record"))}'
                   f' — the Assessed Date column shows which')
         else:
-            _hint(f'one date for the whole joint')
+            _hint('one date for the whole joint')
 
 
 def _clause_required(state: Dict, report: Report, link: Attach):

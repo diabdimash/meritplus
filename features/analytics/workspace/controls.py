@@ -6,23 +6,12 @@ change the question put to Merit and take effect on the next read; the
 condition chips and the horizon field narrow what is already on screen.
 """
 import html
-import pathlib
-import re
 from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from core.logger import logger
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
-from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
-from features.analytics.record_view import show_record
-from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
+from features.analytics import merit, questions
 from features.analytics.workspace.common import (_again, _any_filter,
     _caret, _chosen, _grade_face, _html, _rigs_shown, _roster, _soon)
 

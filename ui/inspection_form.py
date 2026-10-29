@@ -30,7 +30,7 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog, recorded
 from domain.comparison import is_skipped, plain
-from domain.model import Inspection, InspectionType
+from domain.model import InspectionType
 from ui import palette
 from ui import photos
 from ui.photos import photo_gallery, photo_route

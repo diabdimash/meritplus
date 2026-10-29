@@ -3,12 +3,12 @@ Disposition Module - Main Orchestrator
 Coordinates the entire disposition workflow
 """
 
-from typing import List, Dict, Optional
+from typing import List, Dict
 from pathlib import Path
 from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.auth import AuthManager
-from core.job_manager import Job, JobProgress
+from core.job_manager import Job
 from features.disposition import reading
 from features.disposition.filters import apply_filters
 from features.disposition.processing import DataProcessor

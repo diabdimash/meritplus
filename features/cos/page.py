@@ -40,11 +40,10 @@ from nicegui import app, events, ui
 
 from config.settings import settings
 from core import files, session, sites
-from core.api_client import ATTACHMENT_CERTIFICATE, MeritAPIClient
+from core.api_client import MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
-from features.cos import (codes, convert, filing, fill, naming, reader, sheet,
-                          source, templates)
+from features.cos import (codes, convert, filing, fill, reader, sheet, source, templates)
 from features.cos.generator import COSGenerator
 from ui.controls import ChoiceCards, group, hint, row, section, step_html
 from ui.layout import app_shell, panel, require_sign_in

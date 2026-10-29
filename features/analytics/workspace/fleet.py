@@ -6,20 +6,13 @@ The table is emitted as a single piece of markup with one delegated handler,
 because six hundred rows each carrying its own is how a page gets slow.
 """
 import html
-import pathlib
-import re
-from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
+from datetime import datetime
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from core.logger import logger
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
+from features.analytics import stages, workflow
 from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
+from features.analytics.joint_icon import flange
 from features.analytics.record_view import show_record
 from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
                                             is_pup, learn_shape, life_source)

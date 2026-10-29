@@ -1,22 +1,8 @@
 """The card itself: what is drawn, in what order."""
-import html
-import pathlib
-import re
-from dataclasses import replace
-from datetime import datetime, timedelta
-from types import SimpleNamespace
-from typing import Dict, List, Optional, Sequence
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
-from core.logger import logger
-from features.analytics import (
-    merit, questions, reconcile, stages, todo, workflow)
-from ui import palette
-from features.analytics.joint_icon import (AUX_LINES, big_flange, flange, ring)
-from features.analytics.record_view import show_record
-from features.analytics.riser_facts import (buoyant, date, fetch_assessment,
-                                            is_pup, learn_shape)
+from features.analytics import questions
 from features.analytics.workspace.fleet import (MONTHS, _columns, _fleet,
     _months, _when, _wire)
 from features.analytics.workspace.common import (_asof, _html, _read,

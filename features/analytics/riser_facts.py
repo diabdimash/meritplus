@@ -14,20 +14,11 @@ Nothing here draws anything. `joint_icon` and `record_view` both read from
 here, and neither reads from the other.
 """
 import asyncio
-import contextlib
-import html
-import io
 import json
-import re
 import threading
 import time
-import uuid
-from datetime import datetime, timedelta
-from typing import Dict, Optional
+from datetime import datetime
 
-from PIL import Image
-from fastapi import Response
-from nicegui import app as nicegui_app, background_tasks, ui
 
 from config.settings import settings
 from core import session
@@ -35,10 +26,8 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain.assessment import Assessment
 from domain.model import Inspection
-from features.analytics import merit, questions, stages, todo, workflow
-from ui import palette
+from features.analytics import workflow
 from ui.inspection_form import LOUD_GRADES, grade_rules  # noqa: F401
-from ui.tasks import step_task
 
 
 

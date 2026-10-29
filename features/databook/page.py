@@ -30,7 +30,7 @@ from features.databook.uploader import (DATA_BOOK_TYPES,
                                         DEFAULT_DATA_BOOK_TYPE,
                                         DataBookUploader)
 from ui.controls import group, hint, row, section, step_html
-from ui.layout import app_shell, panel, require_sign_in
+from ui.layout import app_shell, require_sign_in
 
 #: This tool's accent. features/registry.py reads it from here for the
 #: tool's card and sidebar entry, so the page and its card cannot disagree.

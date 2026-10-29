@@ -35,8 +35,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog, reporting
-from domain.report_fields import (ANY_LINE, ANY_PART, ANY_WELD, FIELDS,
-                                  SOURCE_TITLES, by_path, of_source)
+from domain.report_fields import (ANY_LINE, ANY_PART, ANY_WELD, FIELDS, SOURCE_TITLES, of_source)
 from domain.reporting import (CHOICE, DATE, FLAG, NUMBER, TEXT, THIS_YEAR,
                               Field, Narrow, Report)
 from features.reports import gather

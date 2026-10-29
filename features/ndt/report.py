@@ -23,7 +23,7 @@ from typing import Dict, List, Optional
 
 from nicegui import ui
 
-from features.ndt import gather, naming
+from features.ndt import gather
 from ui import blocks
 
 CSS = '<style>' + blocks.CSS + """
