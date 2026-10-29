@@ -151,6 +151,20 @@ JS = """<script>
                  site: off.dataset.spUnpick});
       return;
     }
+    /* A button that opens the list: the compact picker's own, and the
+       "+N more" that stands for the chips not shown. */
+    var open = t.closest('[data-sp-open]');
+    if (open) {
+      var owner = open.closest('[data-sp-picker]');
+      var shown = owner.querySelector('.ndt-rig-list');
+      if (shown) {
+        shown.hidden = open.classList.contains('ndt-rig-more')
+          ? false : !shown.hidden;
+        var find = owner.querySelector('[data-sp-filter]');
+        if (!shown.hidden && find) { find.focus(); }
+      }
+      return;
+    }
     var shut = t.closest('[data-sp-shut]');
     if (shut) {
       var list = shut.closest('[data-sp-picker]').querySelector('.ndt-rig-list');
@@ -210,7 +224,8 @@ class Picker:
                  on_change: Callable[[List[str]], None],
                  counts: Optional[Dict[str, int]] = None,
                  add_label: str = 'Add a site',
-                 empty_words: str = 'No site chosen. Nothing can be found.'):
+                 empty_words: str = 'No site chosen. Nothing can be found.',
+                 most: Optional[int] = None, compact: bool = False):
         Picker._made += 1
         #: This picker's name, sent with every pick.
         #:
@@ -226,6 +241,12 @@ class Picker:
         self.counts = dict(counts or {})
         self.add_label = add_label
         self.empty_words = empty_words
+        #: At most this many chips, then "+N more", so a bar that holds the
+        #: picker on one line keeps its size however many are chosen.
+        self.most = most
+        #: A button that opens the list, with the box to type in inside it,
+        #: rather than the box itself standing in the page.
+        self.compact = compact
         self.chips = None
 
     def draw(self):
@@ -279,12 +300,20 @@ class Picker:
         if not self.chosen:
             return (f'<span class="ndt-rig-empty">'
                     f'{html.escape(self.empty_words)}</span>')
-        return ''.join(
-            f'<span class="ndt-rig"><span>'
+        shown = self.chosen if self.most is None else self.chosen[:self.most]
+        chips = ''.join(
+            f'<span class="ndt-rig" title="'
+            f'{html.escape(self.roster.get(one, one))}"><span>'
             f'{html.escape(self.roster.get(one, one))}</span>'
-            f'<button type="button" aria-label="Remove" '
+            f'<button type="button" aria-label="Remove '
+            f'{html.escape(self.roster.get(one, one))}" '
             f'data-sp-unpick="{html.escape(one)}">&times;</button></span>'
-            for one in self.chosen)
+            for one in shown)
+        rest = len(self.chosen) - len(shown)
+        if rest:
+            chips += (f'<button type="button" class="ndt-rig-more" '
+                      f'data-sp-open>+{rest} more</button>')
+        return chips
 
     def _list_html(self) -> str:
         chosen = set(self.chosen)
@@ -299,10 +328,27 @@ class Picker:
             + '</span></button>'
             for rid, name in self.roster.items())
         n = len(self.roster)
+        box = (f'<input class="ndt-rig-in" type="text" '
+               f'placeholder="{html.escape(self.add_label)}" '
+               f'aria-label="{html.escape(self.add_label)}" data-sp-filter>')
+        if self.compact:
+            opener = (f'<button type="button" class="ndt-rig-add" '
+                      f'data-sp-open><span aria-hidden="true">+</span>'
+                      f'{html.escape(self.add_label)}</button>')
+            box = box.replace(
+                html.escape(self.add_label), 'Find by name', 2)
+            return (
+                f'{opener}<div class="ndt-rig-list" hidden>'
+                f'<div class="ndt-rig-search">{box}</div>'
+                f'<div class="ndt-rig-scroll">'
+                f'{options}<div class="ndt-rig-none" hidden>No site matches '
+                f'that.</div></div><div class="ndt-rig-foot">'
+                f'<span data-sp-count>{len(chosen)} chosen of {n} site'
+                f'{"" if n == 1 else "s"}</span>'
+                f'<button type="button" data-sp-shut>Done</button>'
+                f'</div></div>')
         return (
-            f'<input class="ndt-rig-in" type="text" '
-            f'placeholder="{html.escape(self.add_label)}" '
-            f'aria-label="{html.escape(self.add_label)}" data-sp-filter>'
+            f'{box}'
             f'<div class="ndt-rig-list" hidden><div class="ndt-rig-scroll">'
             f'{options}<div class="ndt-rig-none" hidden>No site matches that.'
             f'</div></div><div class="ndt-rig-foot">'

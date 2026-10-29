@@ -605,8 +605,8 @@ def create_reports_page():
                     state['picker'] = sitepicker.Picker(
                         roster=sites.options(), chosen=list(state['sites']),
                         on_change=lambda chosen: _resite(state, chosen),
-                        add_label='Add a rig…',
-                        empty_words='No rig yet')
+                        add_label='Add rig',
+                        empty_words='No rig yet', most=2, compact=True)
                     state['picker'].draw()
                     state['run'] = ui.element('div') \
                         .classes('rp-runbar-row')
@@ -2250,9 +2250,11 @@ def _draw_run(state: Dict):
                 f'rp-cost{" slow" if slow and state["sites"] else ""}'):
             if state['sites']:
                 ui.icon('bolt' if slow else 'sync_alt')
-                ui.html(escape(gather.estimate(report, FIELDS,
-                                               rigs=len(state['sites']))),
-                        tag='span')
+                said = gather.estimate(report, FIELDS,
+                                       rigs=len(state['sites']))
+                # One line in the bar; the whole of it on hover.
+                ui.html(escape(said), tag='span') \
+                    .props(f'title="{escape(said)}"')
             else:
                 ui.html('Add a rig to run this', tag='span')
         run = ui.button('Run report', icon='play_arrow',

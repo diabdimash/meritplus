@@ -54,6 +54,36 @@ def test_the_list_has_every_site_once_with_the_chosen_ticked():
     assert 'data-sp-filter' in html and 'data-sp-shut' in html
 
 
+def test_at_most_so_many_chips_then_a_count_that_opens_the_list():
+    """A bar that holds the picker on one line keeps its size."""
+    p = sitepicker.Picker(ROSTER, ['r-1', 'r-2', 'r-3'], lambda _: None,
+                          most=2)
+    html = p.chips_html()
+    assert html.count('data-sp-unpick=') == 2
+    assert 'data-sp-unpick="r-3"' not in html
+    assert '+1 more' in html and 'data-sp-open' in html
+    assert '+' not in sitepicker.Picker(ROSTER, ['r-1'], lambda _: None,
+                                        most=2).chips_html()
+
+
+def test_unlimited_chips_unless_asked():
+    p, _ = picker(['r-1', 'r-2', 'r-3'])
+    assert p.chips_html().count('data-sp-unpick=') == 3
+    assert 'data-sp-open' not in p.chips_html()
+
+
+def test_compact_opens_from_a_button_with_the_box_inside_the_list():
+    p = sitepicker.Picker(ROSTER, [], lambda _: None, add_label='Add rig',
+                          compact=True)
+    html = p._list_html()
+    assert html.index('ndt-rig-add') < html.index('ndt-rig-list')
+    assert html.index('ndt-rig-list') < html.index('data-sp-filter'), \
+        'the box to type in is inside the list'
+    assert 'Add rig' in html and 'data-sp-shut' in html
+    plain, _ = picker()
+    assert 'ndt-rig-add' not in plain._list_html(), 'other pages unchanged'
+
+
 def test_a_site_not_on_the_roster_is_not_chosen():
     p, _ = picker(['r-1', 'nowhere'])
     assert p.chosen == ['r-1']
@@ -99,7 +129,8 @@ def test_the_browser_code_answers_only_its_own_attributes():
     assert 'data-ndt-' not in sitepicker.JS
     assert 'ndt_rig' not in sitepicker.JS
     for name in ('data-sp-opt', 'data-sp-unpick', 'data-sp-shut',
-                 'data-sp-filter', 'data-sp-count', 'data-sp-picker'):
+                 'data-sp-filter', 'data-sp-count', 'data-sp-picker',
+                 'data-sp-open'):
         assert name in sitepicker.JS, name
     for event in ('sp_pick', 'sp_unpick'):
         assert f"'{event}'" in sitepicker.JS, event

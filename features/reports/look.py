@@ -39,16 +39,21 @@ CSS = """
             gap: 16px; align-items: start; width: 100%; font-size: 13px;
             line-height: 1.45; color: var(--text); }
 @media (max-width: 960px) { .rp-shell { grid-template-columns: 1fr; } }
-.rp-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rp-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 .rp-card { background: var(--surface); border: 1px solid var(--border);
-           border-radius: 10px; }
+           border-radius: 8px; }
+/* Every card on the page: 18px in from its edges and 16px from the next,
+   the spacing the app's own panels use. */
 .rp-card-head { display: flex; justify-content: space-between;
-                align-items: center; gap: 10px; padding: 9px 14px;
-                flex-wrap: wrap; min-height: 40px; }
+                align-items: center; gap: 10px; padding: 12px 18px;
+                flex-wrap: wrap; min-height: 48px; }
 .rp-card-head.ruled { border-bottom: 1px solid var(--border); }
-.rp-h { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .05em;
-        text-transform: uppercase; color: var(--text-muted); }
+/* A line height of its own: an h2 otherwise keeps Quasar's 60px, which
+   made every card's head, and the run bar, half as tall again. */
+.rp-h { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .04em;
+        line-height: 18px; text-transform: uppercase;
+        color: var(--text-muted); }
 .rp-note { font-size: 12px; color: var(--text-muted); }
 .rp-bad-text { color: var(--critical); }
 .rp-quiet { font-size: 12px; color: var(--text-muted); line-height: 1.4; }
@@ -130,7 +135,7 @@ CSS = """
 
 .rp-head { display: flex; justify-content: space-between;
            align-items: center; gap: 12px; flex-wrap: wrap;
-           padding: 12px 16px; }
+           padding: 14px 18px; }
 .rp-head-text { flex: 1 1 360px; min-width: 0; display: flex;
                 flex-direction: column; gap: 2px; }
 .rp-head-says { margin: 0; display: flex; align-items: center; gap: 7px;
@@ -160,7 +165,7 @@ CSS = """
 
 /* ---------------------------------------------------- what the report is */
 
-.rp-clauses { display: flex; flex-direction: column; padding: 4px 14px 6px; }
+.rp-clauses { display: flex; flex-direction: column; padding: 4px 18px 8px; }
 .rp-clause { display: grid; grid-template-columns: 84px minmax(0, 1fr) 28px;
              align-items: center; gap: 10px; min-height: 40px;
              padding: 5px 0; border-top: 1px solid #eef0f3; }
@@ -239,7 +244,7 @@ CSS = """
 .rp-cond.locked .rp-cond-body:hover { background: transparent; }
 
 .rp-fold { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-           padding: 10px 14px; }
+           padding: 12px 18px; }
 .rp-fold-says { flex: 1 1 320px; font-size: 13px; }
 
 /* A menu entry: what it is, what it gives, and why not when it cannot. */
@@ -345,10 +350,10 @@ CSS = """
 
 .rp-sheet-foot { display: flex; justify-content: space-between;
                  align-items: center; gap: 10px; flex-wrap: wrap;
-                 padding: 7px 14px; border-top: 1px solid var(--border);
+                 padding: 9px 18px; border-top: 1px solid var(--border);
                  font-size: 12px; color: var(--text-muted); }
 
-.rp-summary { padding: 12px 14px; }
+.rp-summary { padding: 14px 18px; }
 .rp-summary table { border-collapse: collapse; font-size: 12.5px; }
 .rp-summary td, .rp-summary th { padding: 5px 18px 5px 0;
                                  border-bottom: 1px solid #f0f2f4;
@@ -422,38 +427,73 @@ CSS = """
 /* --------------------------------------------------------------- the run */
 
 .rp-runbar { background: var(--surface); border: 1px solid var(--border);
-             border-radius: 10px; padding: 8px 10px 8px 14px; }
+             border-radius: 8px; padding: 10px 18px; }
 @media (min-height: 820px) {
-  .rp-runbar { position: sticky; bottom: 10px; z-index: 5;
+  .rp-runbar { position: sticky; bottom: 12px; z-index: 5;
                box-shadow: 0 6px 20px rgba(20, 30, 45, .08); }
 }
-/* One line: where, then what it will ask, then go. The rig list opens
-   upward over the page, as a bar at the foot of the page should, rather than
-   inside the bar, which it stretched to three times its height. */
-.rp-runbar-row { display: flex; align-items: center; gap: 12px; }
-.rp-runbar .ndt-rigs { flex: 1 1 auto; min-width: 0; display: flex;
-                       align-items: center; gap: 6px; flex-wrap: wrap; }
+/* One line that keeps its size: where, then what it will ask, then go.
+   The add button comes first so it never moves; two chips at most follow
+   it, then "+N more", so choosing a tenth rig shifts nothing. The list
+   opens upward over the page, from the add button. */
+.rp-runbar-row { display: flex; align-items: center; gap: 12px;
+                 min-height: 34px; }
+.rp-runbar .rp-h { flex: none; white-space: nowrap; }
+/* From nothing, not from its content, so a wrapping bar never puts the rigs
+   on a line of their own and the chips give way instead. */
+.rp-runbar .ndt-rigs { flex: 1 1 0; min-width: 0; display: flex;
+                       align-items: center; gap: 6px; flex-wrap: nowrap; }
+.rp-runbar .ndt-rigs > .ndt-chips { order: 2; flex: 0 1 auto; min-width: 0;
+                                    flex-wrap: nowrap; overflow: hidden; }
+.rp-runbar .ndt-chips > div { display: flex; align-items: center; gap: 6px;
+                              flex-wrap: nowrap; min-width: 0; }
+.rp-runbar .ndt-rigs > div:not(.ndt-chips) { order: 1; flex: none; }
 .rp-runbar .ndt-rig-empty { display: none; }
-.rp-runbar .ndt-rig-in { width: 190px; height: 30px; margin-top: 0; }
+.rp-runbar .ndt-rig { flex: 0 1 auto; min-width: 0; max-width: 170px;
+                      height: 28px; box-sizing: border-box;
+                      padding: 0 6px 0 10px; border-radius: 999px;
+                      font-size: 12.5px; font-weight: 500; }
+.ndt-rig-more, .ndt-rig-add {
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 11px; border-radius: 999px; font: inherit;
+  font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.ndt-rig-more { border: 1px solid #c7d5e5; background: var(--surface);
+                color: var(--accent); }
+.ndt-rig-add { border: 1px solid var(--border-strong);
+               background: var(--surface); color: var(--text); }
+.ndt-rig-add > span { font-size: 15px; line-height: 1; margin-top: -1px; }
+.ndt-rig-more:hover, .ndt-rig-add:hover { border-color: var(--accent); }
 .rp-runbar .ndt-rig-list { position: absolute; left: 0;
-                           bottom: calc(100% + 10px); width: 340px;
-                           margin: 0; z-index: 30;
+                           bottom: calc(100% + 12px); width: 340px;
+                           margin: 0; z-index: 30; border-radius: 10px;
+                           border-color: var(--border-strong);
                            background: var(--surface);
                            box-shadow: 0 12px 32px rgba(20, 30, 45, .16); }
-.rp-runbar-row > .rp-runbar-row { flex: 0 1 auto; margin-left: auto;
+.ndt-rig-search { padding: 10px; border-bottom: 1px solid var(--border); }
+.ndt-rig-search .ndt-rig-in { margin-top: 0; height: 32px; }
+.rp-runbar .ndt-rig-scroll { max-height: 260px; padding: 4px 0; }
+.rp-runbar-row > .rp-runbar-row { flex: none; margin-left: auto;
                                   justify-content: flex-end; }
-@media (max-width: 760px) {
+/* Narrow, by the bar's own width rather than the window's: the rigs on one
+   line, then what it will ask and Run on the next. Two lines as wide as
+   the bar is, never more as rigs are added. */
+.rp-runbar { container-type: inline-size; }
+@container (max-width: 620px) {
   .rp-runbar-row { flex-wrap: wrap; }
-  .rp-runbar-row > .rp-runbar-row { margin-left: 0; width: 100%; }
+  .rp-runbar-row > .rp-runbar-row { margin-left: 0; width: 100%;
+                                    justify-content: space-between; }
 }
-.rp-cost { display: inline-flex; align-items: center; gap: 4px;
-           font-size: 12px; color: var(--text-muted); max-width: 420px;
-           text-align: right; line-height: 1.35; }
-.rp-cost .q-icon { font-size: 14px; }
+.rp-cost { display: inline-flex; align-items: center; gap: 5px;
+           font-size: 12px; color: var(--text-muted); max-width: 260px;
+           white-space: nowrap; }
+.rp-cost > span { overflow: hidden; text-overflow: ellipsis; }
+.rp-cost .q-icon { font-size: 14px; flex: none; }
 .rp-cost.slow { color: var(--caution); }
-.rp-run.q-btn { min-height: 30px; padding: 0 14px; }
+.rp-run.q-btn { min-height: 34px; padding: 0 16px; white-space: nowrap; }
+.rp-run.q-btn .q-btn__content { flex-wrap: nowrap; }
 .rp-run.q-btn.disabled { background: #a3adba !important; opacity: 1 !important; }
-.rp-block { margin-top: 8px; padding-top: 8px;
+.rp-block { margin-top: 10px; padding-top: 10px;
             border-top: 1px solid var(--border);
             display: flex; flex-wrap: wrap; gap: 4px 14px;
             align-items: center; }
@@ -468,7 +508,7 @@ CSS = """
 
 /* ------------------------------------------------------------ the status */
 
-.rp-status { padding: 10px 12px 10px 14px; display: flex; gap: 12px;
+.rp-status { padding: 12px 18px; display: flex; gap: 12px;
              align-items: center; flex-wrap: wrap; }
 .rp-status-icon { width: 28px; height: 28px; border-radius: 7px;
                   display: flex; align-items: center; justify-content: center;
@@ -490,7 +530,8 @@ CSS = """
 /* ------------------------------------------------------------- the start */
 
 .rp-start { padding: 18px 18px 16px; }
-.rp-start-q { font-size: 16px; font-weight: 650; margin: 0 0 2px; }
+.rp-start-q { font-size: 16px; font-weight: 650; margin: 0 0 2px;
+              line-height: 1.35; }
 .rp-start-sub { font-size: 13px; color: var(--text-muted); margin: 0 0 14px; }
 .rp-quick { text-align: left; width: 100%; padding: 12px 14px;
             border: 1px solid #c9d5e6; border-radius: 8px; font: inherit;
