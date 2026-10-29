@@ -151,13 +151,6 @@ def test_an_excluded_joint_is_in_no_tally():
     assert one.certificate_counts(NOW)['expired'] == 1
 
 
-def test_what_was_left_out_is_said():
-    """A joint dropped without explanation is one somebody goes looking for."""
-    one = rig(joints=[joint(state=SCRAPPED), joint(state=NOT_IN_PROGRAMME),
-                      joint(state=ACTIVE)])
-    assert q.excluded([one]) == {'Scrapped': 1, 'Not in Program': 1}
-
-
 # -- where a date stands ---------------------------------------------------
 
 @pytest.mark.parametrize('days, expected', [
@@ -194,42 +187,6 @@ def test_an_inspection_with_no_date_is_due_because_merit_says_so():
 def test_a_scheduled_inspection_still_reads_as_scheduled():
     assert joint(inspect_days=300).inspection_state(NOW) == 'valid'
     assert joint(inspect_days=300).inspection_date_known is True
-
-
-# -- what kind of inspection -----------------------------------------------
-
-def test_the_kinds_of_inspection_coming_are_counted():
-    """
-    Merit charts Major and Annual separately and then warns the two can add up
-    to more than the total. Counting joints rather than obligations makes that
-    footnote unnecessary.
-    """
-    one = rig(joints=[joint(inspect_days=10, kind='Annual', number='a'),
-                      joint(inspect_days=10, kind='Major', number='b'),
-                      joint(inspect_days=10, kind='Major', number='c'),
-                      joint(inspect_days=900, kind='Major', number='d')])
-    assert q.inspection_types([one], NOW) == {'Annual': 1, 'Major': 2}
-
-
-def test_an_inspection_with_no_type_is_still_counted():
-    one = rig(joints=[joint(inspect_days=10, kind='')])
-    assert q.inspection_types([one], NOW) == {'Unstated': 1}
-
-
-# -- two things worth reporting rather than assuming -----------------------
-
-def test_how_often_a_certificate_expires_on_the_inspection_date():
-    """
-    On the first real joint read they were the same date. Where that holds,
-    Merit's two charts are one chart, and saying so beats drawing both.
-    """
-    one = rig(joints=[joint(cert_days=100, inspect_days=100, number='a'),
-                      joint(cert_days=100, inspect_days=200, number='b')])
-    assert q.certificate_tracks_inspection([one]) == 0.5
-
-
-def test_nothing_dated_gives_nothing_rather_than_zero():
-    assert q.certificate_tracks_inspection([rig(joints=[joint()])]) is None
 
 
 # -- the filters, which narrow what was already read -----------------------

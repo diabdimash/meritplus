@@ -178,15 +178,9 @@ def test_sub_components_are_flattened_across_components():
     assert {s.component for s in inspection.sub_components} == {'Main Tube', 'Flange'}
 
 
-def test_sub_components_can_be_filtered_by_threshold():
-    inspection = Inspection.from_merit(DETAIL)
-    assert len(inspection.sub_components_at_least(4)) == 2
-    assert len(inspection.sub_components_at_least(6)) == 0
-
-
 def test_status_is_normalised():
-    assert Inspection.from_merit(DETAIL).is_confirmed is True
-    assert Inspection.from_merit({'id': 'x', 'status': {'name': 'draft'}}).is_confirmed is False
+    assert Inspection.from_merit(DETAIL).status == 'CONFIRMED'
+    assert Inspection.from_merit({'id': 'x', 'status': {'name': 'draft'}}).status == 'DRAFT'
 
 
 def test_inspection_types_are_recognised():
@@ -247,7 +241,7 @@ def test_get_inspection_response_parses():
     assert inspection.id == 'cbe05260-927a-11f1-a0e6-0242ac120002'
     assert inspection.type == InspectionType.ANNUAL
     assert inspection.status == 'PENDING'
-    assert inspection.is_confirmed is False
+    assert inspection.status != 'CONFIRMED'
     assert inspection.created_by == 'Dinmukhammed Abdimash'
     assert inspection.date.year == 2026
 

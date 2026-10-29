@@ -274,13 +274,6 @@ def counts(items: Sequence[Item]) -> Dict[str, int]:
     return {kind: tally.get(kind, 0) for kind in KINDS}
 
 
-def by_urgency(items: Sequence[Item]) -> Dict[str, int]:
-    tally: Counter = Counter()
-    for item in items:
-        tally[item.urgency] += 1
-    return {name: tally.get(name, 0) for name in (LATE, SOON, AHEAD)}
-
-
 def by_rig(items: Sequence[Item]) -> Dict[str, int]:
     tally: Counter = Counter()
     for item in items:

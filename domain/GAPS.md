@@ -40,9 +40,9 @@ A") for the inspection form and the report builder alike.
 read `repairPerformed`, `postRepairCondition` and `repairNotes`;
 `Inspection.repairs` counts them.
 
-**Who inspected, and the manual NDT test.** `inspected_by` and
-`qualifications` from the part's `inspector`; `manual_ndt` reads `lP` as the
-LP test, Passed or Failed.
+**The manual NDT test.** `manual_ndt` reads `lP` as the LP test, Passed or
+Failed. Who inspected the part -- its `inspector` block -- is kept in
+`recorded` like any other key; nothing reads it by name yet.
 
 **Inspection review state.** `Inspection` reads `preserved`,
 `rejectionReason` and `rejectionNotes`; `Assessment` reads those and

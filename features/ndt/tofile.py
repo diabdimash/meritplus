@@ -340,16 +340,6 @@ def already_filed(state: dict) -> List[str]:
     return out
 
 
-def unchecked(state: dict) -> List[str]:
-    """The inspections the ticked joints are headed for that nobody has read."""
-    out = []
-    for placed in to_send(state):
-        picked = chosen_for(state, placed.joint.id)
-        if picked and not read_yet(state, picked) and picked not in out:
-            out.append(picked)
-    return out
-
-
 def headed_for(state: dict) -> List[str]:
     """
     Every inspection any joint here is headed for, ticked or not.

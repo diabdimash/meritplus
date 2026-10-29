@@ -1,5 +1,5 @@
 """
-The three bolt-and-insert calls, beside what Merit's own screen sends.
+The bolt-and-insert calls, beside what Merit's own screen sends.
 
 The search wraps its request in `data` like every other search: sent bare,
 Merit answers 500 with {"error":"'data'"}, the KeyError this app has met
@@ -18,7 +18,6 @@ from core.api_client import MeritAPIClient, _with_page
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures'
 SEARCH = json.loads((FIXTURES / 'search_bolts_inspections.json').read_text())
-RECORD = json.loads((FIXTURES / 'get_bolts_inspection.json').read_text())
 SITE = 'c220e4f2-3c7c-11ea-91fd-0e6ba5b74c62'
 
 
@@ -162,18 +161,6 @@ def test_a_short_read_is_never_called_whole(client):
     reading = client.last_reading
     assert reading.complete is False
     assert reading.trouble
-
-
-# -- one record -------------------------------------------------------------
-
-def test_one_inspection_is_fetched_by_id_and_unwrapped(client):
-    client.reply = Reply(body=RECORD)
-    held = client.get_bolt_inspection('8fd8cae6-4630-11f0-98a7-0242ac120002')
-    sent = client.sent[0]
-    assert sent['method'] == 'GET'
-    assert sent['url'].endswith('/getBoltsAndInsertsInspection')
-    assert sent['params'] == {'id': '8fd8cae6-4630-11f0-98a7-0242ac120002'}
-    assert held['boltInsert']['serialnumber'] == 'PE-09-006'
 
 
 # -- deleting ---------------------------------------------------------------

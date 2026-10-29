@@ -609,10 +609,6 @@ class Pairing:
     pairs: List[Tuple[Dict, Seen, Seen]] = field(default_factory=list)
     lone: List[Lone] = field(default_factory=list)
 
-    @property
-    def comparable(self) -> int:
-        return len(self.pairs)
-
 
 def _joint_key(riser: Dict):
     """Joint numbers sort as people read them: AMS-9 before AMS-106."""

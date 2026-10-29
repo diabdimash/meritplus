@@ -139,7 +139,7 @@ def create_gap_page():
     if not require_sign_in():
         return
     app_shell('Inspection Gap Analysis',
-              'Compare each joint on a site against its own previous '
+              'Compare each joint on a rig against its own previous '
               'inspection, and export what moved.', current='/gap')
     # The picker's stylesheet carries the tick box as well as the picker, and
     # this page draws its own ticks in its own markup from the same rules.
@@ -228,16 +228,16 @@ def _site_panel(state: Dict):
     with ui.element('div').classes('panel w-full'):
         with ui.element('div').classes('ndt-panel-head'):
             state['site_step'] = ui.html(step_html(1, False))
-            ui.html('<span class="ndt-panel-name">Which site</span>')
+            ui.html('<span class="ndt-panel-name">Which rig</span>')
             state['site_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
-            ui.html('<div class="ig-label">Sites</div>')
+            ui.html('<div class="ig-label">Rigs</div>')
             # The house picker, the same one the NDT loader and the bolts
             # page use. It draws itself, and tells us after.
             state['picker'] = sitepicker.Picker(
                 sites.options(), [],
                 lambda chosen: _sites_changed(state, chosen),
-                empty_words='No site chosen. Nothing can be compared.')
+                empty_words='No rig chosen. Nothing can be compared.')
             state['picker'].draw()
             # Quasar, and outside anything that redraws: a checkbox rebuilt
             # under the pointer loses the click that was being made.
@@ -292,7 +292,7 @@ def _draw_find(state: Dict):
                    'Start over</button>' if state.get('found') else '')
                 + '</div>')
             if not state.get('sites'):
-                ui.html('<div class="ig-note faint">Choose a site '
+                ui.html('<div class="ig-note faint">Choose a rig '
                         'first.</div>')
         if state.get('trouble'):
             ui.html('<div class="ndt-warn">'
@@ -560,7 +560,7 @@ def _waiting(state: Dict):
             if pairing is None:
                 ui.html('<div class="ig-eyebrow">Reading</div>'
                         '<p class="ig-intro">Asking Merit for every '
-                        'inspection on the site.</p>')
+                        'inspection on the rig.</p>')
                 return
             ui.html('<div class="ig-eyebrow">Comparing</div>'
                     f'<p class="ig-intro">{done} of {all_of} joints. Each '
@@ -587,7 +587,7 @@ FIGURE_WHY = {
     'lone':
         'Joints with only one qualifying inspection, so there is nothing to '
         'compare them against. They are listed at the foot of the export, '
-        'because a report that drops them reads as though the whole site '
+        'because a report that drops them reads as though the whole rig '
         'were covered.',
 }
 
@@ -866,7 +866,7 @@ def _rows(state: Dict):
                 state['bar'] = ui.element('div').classes('ig-head-acts')
         if not gaps:
             ui.html('<div class="ig-none"><b>Nothing to compare</b>'
-                    'No joint on this site has two inspections that '
+                    'No joint on this rig has two inspections that '
                     'qualify. Untick "Confirmed inspections only" if the '
                     'newest ones are still pending.</div>')
             return

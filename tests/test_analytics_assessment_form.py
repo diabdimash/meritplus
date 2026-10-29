@@ -114,10 +114,6 @@ def held_stub():
     return Assessment(id='x')
 
 
-def test_a_wall_merit_sent_nothing_for_reads_as_not_scanned(held):
-    assert not held.scanned_wall
-
-
 # -- the elements, in the order they are read ------------------------------
 
 def test_the_main_tube_leads_and_the_unscanned_lines_come_last():

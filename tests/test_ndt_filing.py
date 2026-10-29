@@ -70,9 +70,9 @@ def test_the_numbers_match_the_catalog():
     assert catalog.inspection_type_name(filing.MAJOR) == 'MAJOR'
     assert catalog.inspection_type_name(filing.ANNUAL) == 'ANNUAL'
     assert catalog.inspection_type_name(filing.ADHOC) == 'ADHOC'
-    assert catalog.inspection_status_name(filing.DRAFT) == 'DRAFT'
-    assert catalog.inspection_status_name(filing.PENDING) == 'PENDING'
-    assert catalog.inspection_status_name(filing.CONFIRMED) == 'CONFIRMED'
+    assert catalog.name_of('InspectionStatuses', filing.DRAFT) == 'DRAFT'
+    assert catalog.name_of('InspectionStatuses', filing.PENDING) == 'PENDING'
+    assert catalog.name_of('InspectionStatuses', filing.CONFIRMED) == 'CONFIRMED'
 
 
 def test_the_api_client_agrees_with_the_filing_module():

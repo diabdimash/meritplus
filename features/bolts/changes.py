@@ -133,7 +133,7 @@ def why_doubtful(serial: str, found: Sequence[Dict]) -> str:
     n = len(found)
     where = []
     for row in found:
-        name = _asset(row).rig or 'an unnamed site'
+        name = _asset(row).rig or 'an unnamed rig'
         if name not in where:
             where.append(name)
     if len(where) == 1:
@@ -281,7 +281,7 @@ def sentence(plan: Plan, site_names: Sequence[str]) -> str:
     names = [f.label for f in plan.fields_touched]
     which = (', '.join(names[:-1]) + ' and ' + names[-1]
              if len(names) > 1 else (names[0] if names else 'nothing'))
-    where = ' and '.join(site_names) if site_names else 'no site'
+    where = ' and '.join(site_names) if site_names else 'no rig'
     return (f'{changes:,} change{"" if changes == 1 else "s"} on '
             f'{assets:,} asset{"" if assets == 1 else "s"}, to {which}, '
             f'on {where}.')
@@ -299,7 +299,7 @@ def asides(plan: Plan) -> List[str]:
         n = len(plan.unmatched)
         out.append(f'{n:,} serial{"" if n == 1 else "s"} on the sheet '
                    f'{"is" if n == 1 else "are"} not an asset on these '
-                   'sites.')
+                   'rigs.')
     if plan.ambiguous:
         n = len(plan.ambiguous)
         out.append(f'{n:,} serial{"" if n == 1 else "s"} '

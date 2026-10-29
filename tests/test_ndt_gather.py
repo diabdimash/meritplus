@@ -50,7 +50,7 @@ def test_a_joint_with_nothing_usable_says_so():
 
 def test_started_but_not_finished_is_its_own_state():
     got = gather.gather(['TO-DDS3-005-MW.scn', 'TO-DDS3-005-MW.csv'])
-    assert got.joints[0].part_done
+    assert got.joints[0].done and not got.joints[0].complete
 
 
 # -- the same joint, typed three ways -------------------------------------

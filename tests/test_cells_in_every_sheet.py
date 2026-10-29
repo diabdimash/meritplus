@@ -56,7 +56,7 @@ def test_the_ndt_sheet():
 
 def test_the_bolts_sheet():
     from features.bolts import sheet
-    blob = sheet.write([{'serialNumber': FORMULA,
+    blob = sheet.write([{'id': 'a-1', 'serialNumber': FORMULA,
                          'rig': {'id': 's', 'name': WORD_BREAK}}], {})
     said = _every(_values(blob))
     assert FORMULA in said and 'line oneline two' in said

@@ -139,11 +139,6 @@ class Joint:
         return not self.owed
 
     @property
-    def part_done(self) -> bool:
-        """Started but not finished, which is the case worth chasing."""
-        return bool(self.done) and not self.complete
-
-    @property
     def files(self) -> int:
         return sum(bool(p.scan) + bool(p.data) + len(p.spares)
                    for p in self.pieces.values()) \

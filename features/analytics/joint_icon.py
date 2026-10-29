@@ -18,7 +18,7 @@ from nicegui import ui
 
 from features.analytics import questions, stages
 from ui import palette
-from features.analytics.riser_facts import (buoyant, grade_of, is_pup,
+from features.analytics.riser_facts import (buoyant, grade_of,
     per_line, refresh, short)
 
 
@@ -178,7 +178,6 @@ def big_flange(state: dict, found):
     lines = per_line(state, joint)
     side = state.get('proto_side') or 'worst'
     showing_life = side == 'life'
-    pup = is_pup(state, joint)
     has_buoyancy = buoyant(state, joint)
     known = any(any(v is not None for v in line.values())
                 for line in lines.values())

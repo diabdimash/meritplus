@@ -260,7 +260,7 @@ def describe(group: Sequence[Found], site_names: Sequence[str],
         which = 'bolt and insert inspection'
     bits = [f'{n:,} {which}{"" if n == 1 else "s"}']
     names = list(site_names)
-    bits.append('on ' + (' and '.join(names) if names else 'no site'))
+    bits.append('on ' + (' and '.join(names) if names else 'no rig'))
     for name, word in (('status', 'with status'), ('type', 'of type'),
                        ('person', 'created by')):
         gone = off.get(name) or set()

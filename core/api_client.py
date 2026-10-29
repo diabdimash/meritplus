@@ -23,7 +23,7 @@ from core.logger import logger
 from core.auth import AuthManager
 from core.timing import Ledger
 from config.settings import settings
-from domain.model import Inspection
+from domain.model import Inspection, Riser
 from domain.serials import same_serial
 
 
@@ -419,13 +419,6 @@ class Reading:
 
     def __iter__(self):
         return iter(self.rows)
-
-    @property
-    def short_by(self) -> int:
-        """How many rows Merit counted and did not hand over."""
-        if self.total is None:
-            return 0
-        return max(0, self.total - len(self.rows))
 
 
 class MeritAPIClient:
@@ -1241,21 +1234,6 @@ class MeritAPIClient:
             json=record, retries=1, keep_errors=True)
         return self._said_yes(response, 'save the asset')
 
-    def get_bolt_inspection(self, inspection_id: str) -> Optional[Dict]:
-        """One bolt or insert inspection, whole."""
-        response = self._make_request(
-            'GET', f"{self.base_url}/getBoltsAndInsertsInspection",
-            params={'id': inspection_id})
-        if response is None or response.status_code != 200:
-            return None
-        try:
-            body = response.json() or {}
-        except ValueError:
-            return None
-        data = body.get('data') if isinstance(body.get('data'), dict) else body
-        held = data.get('inspection')
-        return held if isinstance(held, dict) else None
-
     def delete_bolt_inspection(self, inspection_id: str) -> Tuple[bool, str]:
         """
         Delete one bolt or insert inspection. There is no undo.
@@ -1435,7 +1413,7 @@ class MeritAPIClient:
                 [site_id], state=self.EVERY_STATE if every_state else None)
         return self._rosters[key]
 
-    def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Dict]:
+    def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Riser]:
         """
         The riser on this site carrying this serial, or None.
 
@@ -1443,17 +1421,15 @@ class MeritAPIClient:
         holds 11053607-001-76192 and a certificate number carries
         1105360700176192, so a literal comparison finds nothing and the
         document is reported as having no joint to go against.
+
+        A domain.Riser rather than Merit's row, so a caller asks for
+        `joint_number` instead of knowing how the roster spells it.
         """
-        for riser in self.risers_on_site(site_id):
-            if same_serial(str(riser.get('serialNumber') or '').strip(),
-                                  serial_number):
-                return {
-                    'id': riser['id'],
-                    'serialNumber': str(riser.get('serialNumber') or '').strip(),
-                    'jointNumber': str(riser.get('jointNumber') or '').strip(),
-                    'status': (riser.get('status') or {}).get('id', 'N/A'),
-                    'rig_name': (riser.get('rig') or {}).get('name', 'N/A'),
-                }
+        for row in self.risers_on_site(site_id):
+            riser = Riser.from_merit(row)
+            if riser and riser.id and same_serial(riser.serial_number,
+                                                  serial_number):
+                return riser
         logger.warning(f"No riser with serial {serial_number} on site {site_id}")
         return None
 
@@ -1472,10 +1448,10 @@ class MeritAPIClient:
         roster is fetched once per site per run and only when something is
         wrong with it.
         """
-        for riser in self.risers_on_site(site_id, every_state=True):
-            if same_serial(str(riser.get('serialNumber') or '').strip(),
-                           serial_number):
-                joint = str(riser.get('jointNumber') or '').strip()
+        for row in self.risers_on_site(site_id, every_state=True):
+            riser = Riser.from_merit(row)
+            if riser and same_serial(riser.serial_number, serial_number):
+                joint = riser.joint_number
                 return (f'Joint {joint} is on this rig but is scrapped or out '
                         f'of the programme in Merit, so nothing can be filed '
                         f'against it.' if joint else
@@ -1520,29 +1496,6 @@ class MeritAPIClient:
                                         "latchedWells": [], **filters}}}
         return self._kept(self._pages('searchOperations', payload,
                                       'operations', len(site_ids), count))
-
-    def get_operation(self, operation_id: str) -> Optional[Dict]:
-        """
-        One operation whole, including the rig geometry the search omits.
-
-        Returns Merit's `operation` object, or None. The caller reads it
-        with domain.operations.OperationDetail.
-        """
-        if not operation_id:
-            return None
-        try:
-            url = (f"{self.base_url}/getOperation?id={operation_id}"
-                   f"&_={int(time.time() * 1000)}")
-            response = self._make_request('GET', url)
-            if response and response.status_code == 200:
-                body = response.json()
-                if body.get('success') and body.get('data'):
-                    return body['data']
-            logger.error(f"Failed to get operation {operation_id}")
-            return None
-        except Exception as exc:
-            logger.error(f"Error getting operation {operation_id}: {exc}")
-            return None
 
     def get_daily_reports(self, operation_id: str,
                           days: int = 365) -> List[Dict]:

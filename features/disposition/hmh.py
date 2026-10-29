@@ -12,6 +12,7 @@ from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
 from core import cells
+from domain.model import Inspection
 from core.files import reserve_unique_path
 from features.disposition import reading
 from features.disposition.statistics import ReportStatistics, components_of
@@ -975,19 +976,15 @@ class HMHDispositionModule:
         return filtered
 
     def _get_inspection_date(self, inspection: Dict) -> datetime:
-        """Extract date from inspection"""
-        date_fields = ['dateCreated', 'date', 'createdAt', 'inspectionDate']
-        
-        for field in date_fields:
-            if field in inspection:
-                try:
-                    if isinstance(inspection[field], (int, float)):
-                        return datetime.fromtimestamp(inspection[field])
-                    elif isinstance(inspection[field], str):
-                        return datetime.fromisoformat(inspection[field].replace('Z', '+00:00'))
-                except:
-                    continue
-        return None
+        """
+        An inspection's date, read the way every other date in the app is.
+
+        It had a reader of its own, for epoch seconds and ISO strings only:
+        milliseconds failed and read as no date, and an ISO string ending in
+        Z came back timezone-aware, which raises when compared with the
+        naive start and end dates the filter holds.
+        """
+        return Inspection.date_of(inspection)
 
     def _keep_latest_per_joint(self, inspections: List[Dict]) -> List[Dict]:
         """For each joint/riser, keep only the most recent inspection"""

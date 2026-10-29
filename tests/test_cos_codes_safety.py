@@ -74,7 +74,8 @@ def test_a_bad_code_already_in_the_file_is_left_out_when_read(codes_file):
     codes.reload()
 
     assert codes.rig_code('Deepwater Aquila') == 'DAQ'
-    assert not codes.known_rig('Planted')
+    with pytest.raises(codes.UnknownCode):
+        codes.rig_code('Planted')
 
 
 # -- where a code is drawn as markup --------------------------------------

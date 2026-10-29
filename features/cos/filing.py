@@ -23,6 +23,7 @@ The job, the progress bar and the spinner stay in the page. This takes a
 list and a callback and returns what happened to each one.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -59,8 +60,9 @@ class ToFile:
     #: they disagreed.
     reference: str = ''
 
-    #: A key in Merit's riser record to read the reference from instead, for
-    #: a document that does not carry one.
+    #: Which of the riser's fields to read the reference from instead, for a
+    #: document that does not carry one: a domain.Riser attribute, which for
+    #: the customer reference is `joint_number`.
     #:
     #: Filing uploaded certificates uses this, because reader.Certificate
     #: reads the customer reference off the document and then does not keep
@@ -152,6 +154,18 @@ def file_all(api, items: Sequence[ToFile], *, site_id: str, choices: Dict,
     return out
 
 
+def _attribute(name: str) -> str:
+    """
+    A riser field named as a domain.Riser attribute.
+
+    Temporary: features/cos/page.py still names the field the way Merit's
+    row spells it, from when `find_riser_by_serial` handed back that row.
+    Its camelCase is the attribute's snake_case, so it is translated rather
+    than refused. Goes once the page says `joint_number` itself.
+    """
+    return re.sub(r'(?<=[a-z0-9])([A-Z])', r'_\1', name).lower()
+
+
 def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
     riser = api.find_riser_by_serial(site_id, item.serial)
     if not riser:
@@ -172,7 +186,8 @@ def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
 
     reference = item.reference
     if not reference and item.reference_from_riser:
-        reference = str(riser.get(item.reference_from_riser) or '')
+        reference = str(getattr(riser, _attribute(item.reference_from_riser),
+                                '') or '')
 
     number = document_number(choices,
                              certificate_number=item.certificate_number,
@@ -185,7 +200,7 @@ def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
     parsed = naming.parse(item.certificate_number)
     sent, why = api.file_library_document(
         item.document,
-        riser_id=riser['id'], site_id=site_id,
+        riser_id=riser.id, site_id=site_id,
         number=number, attachment_type=ATTACHMENT_CERTIFICATE,
         issue_date=item.issue_date, expiry_date=item.expiry_date,
         issued_by=choices['issued_by'],

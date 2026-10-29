@@ -231,7 +231,7 @@ def one_row(rid, when, status=compare.CONFIRMED, joint='AMS-1', kind='Major'):
 def test_the_newest_two_inspections_of_each_riser_are_the_pair():
     rows = [one_row('r1', 100), one_row('r1', 300), one_row('r1', 200)]
     pairing = compare.pair_up(rows)
-    assert pairing.comparable == 1
+    assert len(pairing.pairs) == 1
     _riser, latest, previous = pairing.pairs[0]
     assert latest.id == 'r1-300' and previous.id == 'r1-200'
 
@@ -265,7 +265,7 @@ def test_a_riser_inspected_once_is_reported_rather_than_dropped():
     workbook of forty joints reads as a survey of the site.
     """
     pairing = compare.pair_up([one_row('r1', 100, joint='AMS-9')])
-    assert pairing.comparable == 0
+    assert len(pairing.pairs) == 0
     assert len(pairing.lone) == 1
     assert pairing.lone[0].joint == 'AMS-9'
     assert pairing.lone[0].why == 'one inspection only'
@@ -294,12 +294,12 @@ def test_a_row_without_a_riser_id_cannot_be_paired_and_is_skipped():
     rows.append({'id': 'x', 'dateCreated': 300,
                  'status': {'id': compare.CONFIRMED}, 'riser': {}})
     pairing = compare.pair_up(rows)
-    assert pairing.comparable == 1 and pairing.lone == []
+    assert len(pairing.pairs) == 1 and pairing.lone == []
 
 
 def test_the_real_fixture_pairs_nothing_because_each_riser_appears_once():
     pairing = compare.pair_up(ROWS)
-    assert pairing.comparable == 0
+    assert len(pairing.pairs) == 0
     assert len(pairing.lone) == 3
 
 

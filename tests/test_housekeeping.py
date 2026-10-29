@@ -299,7 +299,6 @@ def test_it_is_registered_where_a_loop_exists():
     with open(source, encoding='utf-8') as handle:
         text = handle.read()
     assert 'app.on_startup(housekeeping.start)' in text
-    assert '# asyncio.create_task(job_manager.start_cleanup_task())' not in text
 
 
 # -- keeping, which is what an unconfigured checkout does ------------------

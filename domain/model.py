@@ -246,18 +246,6 @@ class SubComponent:
             if self.repaired else ''
 
     @property
-    def inspected_by(self) -> str:
-        held = self.recorded.get('inspector')
-        return str(held.get('inspectedBy') or '').strip() \
-            if isinstance(held, dict) else ''
-
-    @property
-    def qualifications(self) -> str:
-        held = self.recorded.get('inspector')
-        return str(held.get('qualifications') or '').strip() \
-            if isinstance(held, dict) else ''
-
-    @property
     def photo_count(self) -> int:
         return len(self.photographs)
 
@@ -354,7 +342,8 @@ class Riser:
     #: COS letter ("8000") comes from the certificate data, not from here.
     has_buoyancy: bool = False
     #: The rig this riser sits on. getInspection calls it `site`, getRiser calls
-    #: it `rig`; the glossary calls both a Site.
+    #: it `rig`; the glossary calls both a Rig, and keeps "site" as the code's
+    #: word for Merit's record, hence the field's name.
     site_name: str = ''
     account: str = ''
     #: Severity of the riser's condition -- NONE..SEVERE, not a lifecycle state.
@@ -625,10 +614,6 @@ class Inspection:
         return found
 
     @property
-    def is_confirmed(self) -> bool:
-        return self.status == 'CONFIRMED'
-
-    @property
     def parts(self) -> List[SubComponent]:
         """
         Its parts, box end first, then the main tube, then the pin end --
@@ -737,9 +722,6 @@ class Inspection:
             return None
         return sum(1 for s in self.sub_components
                    if s.recorded.get('repairPerformed') is True)
-
-    def sub_components_at_least(self, threshold: int) -> List[SubComponent]:
-        return [s for s in self.sub_components if s.grade >= threshold]
 
 
 @dataclass(frozen=True)

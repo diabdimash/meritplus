@@ -201,11 +201,6 @@ def prune(idle_timeout: timedelta = SESSION_IDLE_TIMEOUT) -> int:
     return len(stale)
 
 
-def active_count() -> int:
-    with _lock:
-        return len(_sessions)
-
-
 class _AuthProxy:
     """
     Module-level stand-in for the old global ``auth_manager``.

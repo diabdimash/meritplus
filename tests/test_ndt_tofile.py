@@ -360,14 +360,6 @@ def test_files_elsewhere_on_the_record_are_not_the_same_warning():
     assert 'ndt-file-where holds' not in html
 
 
-def test_the_ticked_joints_nobody_has_checked_are_named():
-    state = {'shown': [placed(WHOLE)], 'inspections': [inspection('i-1')],
-             'ticked': {'AMS-001'}}
-    assert tofile.unchecked(state) == ['i-1']
-    state['detail'] = {'i-1': detail('i-1')}
-    assert tofile.unchecked(state) == []
-
-
 def test_the_ticked_joints_headed_somewhere_occupied_are_named():
     """
     So somebody can be told before the run rather than after it. Not blocked:

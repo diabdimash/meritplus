@@ -28,7 +28,6 @@ come from the two searches in core.api_client, not from here.
 Nothing in this module draws anything.
 """
 
-from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence
@@ -577,57 +576,3 @@ def requests_for(sites: Sequence[Dict]) -> int:
     names = [str(site.get('name') or site['id']) for site in wanted]
     # Two rigs sharing a name cannot be read together; see `_read_together`.
     return 1 if len(set(names)) == len(names) else len(wanted)
-
-
-# -- what falls due, and when ----------------------------------------------
-
-def inspection_types(rigs: Sequence[RigStanding],
-                     now: Optional[datetime] = None) -> Dict[str, int]:
-    """
-    What kind of inspections are coming: Major, Annual, or unstated.
-
-    Merit charts these separately and warns that Major due plus Annual due can
-    exceed the total. Counting the joints rather than the obligations makes
-    that footnote unnecessary.
-    """
-    now = now or datetime.now()
-    counts: Counter = Counter()
-    for rig in rigs:
-        for joint in rig.counted():
-            if joint.inspection_state(now) in ('expired', 'expiring'):
-                counts[joint.inspection_type or 'Unstated'] += 1
-    return dict(counts)
-
-
-# -- the fleet, by state and condition -------------------------------------
-
-def excluded(rigs: Sequence[RigStanding]) -> Dict[str, int]:
-    """
-    What was left out, and why. Said rather than silently dropped.
-
-    A joint missing from a dashboard with no explanation is a joint somebody
-    will eventually go looking for.
-    """
-    counts: Counter = Counter()
-    for rig in rigs:
-        for joint in rig.joints:
-            if not joint.counted:
-                counts[joint.state_name or 'Unknown'] += 1
-    return dict(counts)
-
-
-def certificate_tracks_inspection(rigs: Sequence[RigStanding]) -> Optional[float]:
-    """
-    How often a certificate expires on the day the next inspection falls due.
-
-    On the first real joint read they were the same date to the second. Where
-    that holds, Merit's two charts are one chart and saying so is more honest
-    than drawing both; where it does not, both are worth showing.
-    """
-    both = [joint for rig in rigs for joint in rig.counted()
-            if joint.expires and joint.next_inspection]
-    if not both:
-        return None
-    same = sum(1 for joint in both
-               if abs((joint.expires - joint.next_inspection).days) <= 1)
-    return same / len(both)

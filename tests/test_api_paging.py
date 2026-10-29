@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from core import api_client
-from core.api_client import PAGE_CAP, MeritAPIClient, Reading
+from core.api_client import PAGE_CAP, MeritAPIClient
 
 
 class FakeResponse:
@@ -83,7 +83,7 @@ def test_no_total_is_not_the_same_as_complete():
                          1, 500)
     assert not reading.complete
     assert 'no total' in reading.trouble
-    assert reading.short_by == 0, 'unknowable, not nought'
+    assert reading.total is None, 'unknowable, not nought'
 
 
 def test_a_server_ignoring_page_is_caught_rather_than_looped_on():
@@ -265,11 +265,6 @@ def test_merit_s_total_is_found_however_it_is_spelled(spelling):
     assert reading.total == 3 and reading.complete
 
 
-def test_a_reading_counts_what_it_is_short_by():
-    assert Reading(rows(0, 40), 100, False).short_by == 60
-    assert Reading(rows(0, 100), 100, True).short_by == 0
-
-
 def test_the_real_searches_all_page():
     """
     Every list endpoint, not just the one that was easy. A read is only as
@@ -295,7 +290,7 @@ def test_a_short_read_outlives_the_call_that_made_it():
     assert len(got) == 100
     assert api.underserved or api.shortfalls, 'it was dropped on the floor'
     assert not api.last_reading.complete
-    assert api.last_reading.short_by == 800
+    assert api.last_reading.total == 900
 
 
 def test_a_complete_read_says_nothing():

@@ -103,7 +103,6 @@ class JobManager:
         self.executor = ThreadPoolExecutor(
             max_workers=max_workers or settings.MAX_CONCURRENT_JOBS
         )
-        self._cleanup_task: Optional[asyncio.Task] = None
         logger.info(f"JobManager initialized with {self.executor._max_workers} workers")
     
     def create_job(self, name: str, owner: Optional[str] = None,
@@ -221,13 +220,6 @@ class JobManager:
         return [job for job in self._snapshot()
                 if job.owner == owner and (kind is None or job.kind == kind)]
     
-    def get_active_jobs(self) -> list[Job]:
-        """Get all active (queued or running) jobs"""
-        return [
-            job for job in self._snapshot()
-            if job.status in [JobStatus.QUEUED, JobStatus.RUNNING]
-        ]
-    
     def cancel_job(self, job_id: str) -> bool:
         """
         Cancel a job
@@ -274,21 +266,8 @@ class JobManager:
             logger.info(f"Cleaned up {len(to_remove)} old jobs")
         return len(to_remove)
     
-    async def start_cleanup_task(self):
-        """Start periodic cleanup task"""
-        async def cleanup_loop():
-            while True:
-                await asyncio.sleep(3600)  # Run every hour
-                self.cleanup_old_jobs()
-        
-        self._cleanup_task = asyncio.create_task(cleanup_loop())
-        logger.info("Started job cleanup task")
-    
     def shutdown(self):
         """Shutdown the job manager"""
-        if self._cleanup_task:
-            self._cleanup_task.cancel()
-        
         self.executor.shutdown(wait=True)
         logger.info("JobManager shut down")
 
