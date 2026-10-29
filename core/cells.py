@@ -22,17 +22,18 @@ found the hard way:
 Text longer than a cell holds is cut at the limit, which is what Excel would
 otherwise do on opening -- after saying the file needed repairing.
 
-`write` is the one to use; `safe` is what it writes, for a caller holding a
-value rather than a cell. The NDT sheet (features/ndt/sheet.py, _as_text)
-and the disposition report (features/disposition/processing.py,
-sanitize_text_for_excel) each have their own older version of the formula
-guard; they are to move onto this.
+`write` is the one to use; `append` is the same for a whole row at the foot
+of a sheet; `safe` is what they write, for a caller holding a value rather
+than a cell. Every workbook the app writes goes through here: the NDT, Gap,
+Bolts, COS, Analytics and Reports sheets, and the Merit text in the
+disposition reports (features/disposition/processing.py,
+sanitize_text_for_excel, which keeps the reports' own wording on top).
 """
 
 import math
 from typing import Any
 
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, Cell
 
 #: What a spreadsheet may read as the start of a formula.
 FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
@@ -64,3 +65,16 @@ def write(cell, value: Any):
     if isinstance(value, str) and value.startswith(FORMULA_START):
         cell.data_type = 's'
     return cell
+
+
+def append(page, values) -> list:
+    """
+    `values` as a new row at the foot of `page`, each through `write`.
+
+    Returns the row's cells, so a caller can dress them without asking the
+    sheet where the row went: `page.max_row` looks at every cell the sheet
+    holds, and asked once per row it makes a long sheet quadratic.
+    """
+    row = [write(Cell(page), value) for value in values]
+    page.append(row)
+    return row

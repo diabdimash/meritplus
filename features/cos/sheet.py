@@ -22,6 +22,7 @@ from typing import Dict, List, Optional
 
 from openpyxl import load_workbook
 
+from core import cells
 from core.logger import logger
 
 #: Anything a row carries that is not a column of the sheet. The page hangs a
@@ -127,7 +128,7 @@ def write(sheet: Sheet, rows: List[Dict], destination) -> Path:
                 continue
             if _text(cell.value) == _text(value):
                 continue
-            cell.value = value
+            cells.write(cell, value)
             written += 1
 
     workbook.save(destination)
@@ -221,7 +222,7 @@ def write_new(rows: List[Dict], destination) -> Path:
             cell = worksheet[f'{letter}{number}']
             value = row.get(name)
             if value not in (None, ''):
-                cell.value = value
+                cells.write(cell, value)
 
     # Every row that could be typed into, empty or not, gets the treatment.
     for number in range(HEADER_ROW + 1, last + 1):

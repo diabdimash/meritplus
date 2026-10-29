@@ -20,6 +20,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from core import cells
 from domain import catalog
 from features.analytics import questions, todo, workflow
 
@@ -70,7 +71,7 @@ def _cover(book: Workbook, rigs, chosen: Dict, now: datetime):
                          'not instead of it.'))
 
     for name, value in said:
-        page.append([name, value])
+        cells.append(page, [name, value])
     for row in page.iter_rows(min_col=1, max_col=1):
         for cell in row:
             cell.font = Font(bold=True, size=10)
@@ -105,7 +106,7 @@ def _joints_sheet(book: Workbook, rigs, now: datetime):
         for joint in rig.joints:
             row += 1
             soonest = joint.soonest()
-            page.append([
+            cells.append(page, [
                 rig.name, joint.account, joint.joint_number, joint.serial,
                 joint.state_name, joint.condition_name,
                 joint.issued, joint.expires,
@@ -133,7 +134,7 @@ def _due_sheet(book: Workbook, rigs, records, now: datetime):
     row = 1
     for item in todo.gather(rigs, records, now):
         row += 1
-        page.append([
+        cells.append(page, [
             item.kind, item.rig, item.joint, item.serial, item.detail,
             item.when, item.says, item.days,
         ])
@@ -149,7 +150,7 @@ def _workflow_sheet(book: Workbook, records, now: datetime):
     row = 1
     for one in workflow.stuck(records, now):
         row += 1
-        page.append([
+        cells.append(page, [
             one.state.title(),
             'Inspection' if one.kind == workflow.INSPECTIONS else 'Assessment',
             one.rig, one.joint, one.serial, one.type_name, one.raised_by,

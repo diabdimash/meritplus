@@ -11,6 +11,7 @@ from core.logger import logger
 from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
+from core import cells
 from core.files import reserve_unique_path
 from features.disposition import reading
 from features.disposition.statistics import ReportStatistics, components_of
@@ -478,13 +479,14 @@ class HMHDispositionModule:
                 debug_report = self._generate_debug_report(components)
 
                 # Write to row
-                ws.cell(row=current_row, column=2).value = site_name  # B - Site
+                # Merit's text, through core.cells like every other sheet.
+                cells.write(ws.cell(row=current_row, column=2), site_name)  # B - Site
                 ws.cell(row=current_row, column=3).value = overall_condition  # C - Condition
-                ws.cell(row=current_row, column=4).value = joint_number  # D - Joint Number
-                ws.cell(row=current_row, column=5).value = serial_number  # E - Serial Number
+                cells.write(ws.cell(row=current_row, column=4), joint_number)  # D - Joint Number
+                cells.write(ws.cell(row=current_row, column=5), serial_number)  # E - Serial Number
                 ws.cell(row=current_row, column=6).value = ''  # F - Part Number (empty)
                 ws.cell(row=current_row, column=7).value = buoyancy  # G - Buoyancy
-                ws.cell(row=current_row, column=8).value = detailed_conditions  # H - Details
+                cells.write(ws.cell(row=current_row, column=8), detailed_conditions)  # H - Details
                 ws.cell(row=current_row, column=13).value = debug_report
 
                 self._apply_condition_formatting(ws.cell(row=current_row, column=8))

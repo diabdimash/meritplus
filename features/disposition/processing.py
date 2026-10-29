@@ -5,6 +5,8 @@ Processes inspection data and extracts conditions
 
 from typing import Dict, List, Tuple
 
+from core import cells
+
 
 class DataProcessor:
     """Processes inspection data"""
@@ -184,23 +186,29 @@ class DataProcessor:
     @staticmethod
     def sanitize_text_for_excel(text: str) -> str:
         """
-        Sanitize text to prevent Excel formula interpretation
-        
-        Args:
-            text: Text to sanitize
-        
-        Returns:
-            Sanitized text
+        Merit's text as a disposition report cell holds it.
+
+        core.cells first -- characters the file format forbids taken out, a
+        number that is not one blanked, text cut to what a cell holds -- the
+        same as every other workbook the app writes.
+
+        Then this report's own guard against a formula, which is not
+        core.cells'. The condition text these reports carry starts
+        "--- Box End ---", and the reports have always written it with a
+        leading apostrophe; core.cells would store the same text without
+        one. The customer's copy is what the golden baseline holds
+        (tests/test_disposition_golden.py), so the apostrophe stays.
         """
+        text = cells.safe(text)
         if not isinstance(text, str):
             return text
-        
+
         # Add single quote prefix if text starts with characters that Excel interprets as formulas
         if text.strip().startswith(('=', '+', '-', '@')):
-            return "'" + text
+            return ("'" + text)[:cells.MOST]
         
         # Also handle cases where text contains "---" patterns
         if '---' in text and 'Component Name' in text:
-            return "'" + text
+            return ("'" + text)[:cells.MOST]
         
         return text

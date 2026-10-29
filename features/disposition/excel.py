@@ -11,6 +11,7 @@ import openpyxl
 from openpyxl.drawing.image import Image
 from openpyxl.styles import Font
 from PIL import Image as PILImage
+from core import cells
 from core.logger import logger
 from config.settings import settings
 from core.files import reserve_unique_path
@@ -178,7 +179,7 @@ class ExcelGenerator:
                     start_row=ROW_COMP, start_column=first_col,
                     end_row=ROW_COMP, end_column=last_col
                 )
-            sheet.cell(row=ROW_COMP, column=first_col, value=comp_name)
+            cells.write(sheet.cell(row=ROW_COMP, column=first_col), comp_name)
             
             # Add sub-components
             for sub_key, sub_val, detailed_conditions in subs:
@@ -212,7 +213,7 @@ class ExcelGenerator:
                         attachments_to_process = wall_attachments
                 
                 # Add column name
-                sheet.cell(row=ROW_SUB, column=col, value=sub_key)
+                cells.write(sheet.cell(row=ROW_SUB, column=col), sub_key)
                 
                 # Add images
                 next_row = ROW_SUB + 1
@@ -225,8 +226,7 @@ class ExcelGenerator:
         
         # Add condition text
         sanitized_text = self.processor.sanitize_text_for_excel(condition_text.rstrip())
-        cell = sheet['C14']
-        cell.value = sanitized_text
+        cell = cells.write(sheet['C14'], sanitized_text)
         cell.font = Font(bold=True)
     
     def _update_overview_sheet(
@@ -269,13 +269,11 @@ class ExcelGenerator:
             buoyancy_display = self.processor.get_buoyancy_display_value(buoyancy_info)
             
             # Add row
-            sheet.cell(row=last_row, column=1).value = site_name
-            sheet.cell(row=last_row, column=2).value = status_id
-            sheet.cell(row=last_row, column=3).value = inspection_type
-            sheet.cell(row=last_row, column=4).value = joint_number
-            sheet.cell(row=last_row, column=5).value = serial_number
-            sheet.cell(row=last_row, column=6).value = buoyancy_display
-            sheet.cell(row=last_row, column=7).value = condition_text
+            for column, value in enumerate(
+                    (site_name, status_id, inspection_type, joint_number,
+                     serial_number, buoyancy_display, condition_text),
+                    start=1):
+                cells.write(sheet.cell(row=last_row, column=column), value)
             
             last_row += 1
     

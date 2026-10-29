@@ -36,6 +36,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
+from core import cells
 from core.logger import logger
 
 HEADER_FILL = PatternFill('solid', fgColor='1F3A5F')
@@ -189,21 +190,6 @@ def _guide(page, rows: int) -> None:
     joints.add(f'A2:A{down}')
 
 
-def _as_text(page) -> None:
-    """
-    Text stays text.
-
-    A value beginning = + - or @ is a formula to both openpyxl and Excel:
-    written as one it comes back empty, so a path like that would be lost
-    between the two halves of a round trip. It is also how a workbook built
-    from names off somebody else's disk runs something when it is opened.
-    """
-    for line in page.iter_rows(min_row=2):
-        for cell in line:
-            if isinstance(cell.value, str) and cell.value[:1] in '=+-@':
-                cell.data_type = 's'
-
-
 def write(rows: List[Dict], campaign: str = '',
           joints: Optional[List[Dict]] = None) -> bytes:
     """
@@ -213,6 +199,12 @@ def write(rows: List[Dict], campaign: str = '',
     of something" is a joint per row and no filenames; "where did this file
     go" is a file per row. One sheet doing both is a thousand rows of paths
     that cannot be counted and a summary nobody can drill into.
+
+    Every row goes through core.cells. Text stays text: a value beginning
+    = + - or @ is a formula to both openpyxl and Excel, and written as one it
+    comes back empty, so a path like that would be lost between the two
+    halves of a round trip -- and it is how a workbook built from names off
+    somebody else's disk would run something when it is opened.
 
     On the file sheet a joint's name is written once, on its first row, and a
     line's once on its own first row. Repeated down every row it is four
@@ -234,7 +226,7 @@ def write(rows: List[Dict], campaign: str = '',
         over.title = JOINTS
         _head(over, JOINT_COLUMNS)
     for row in joints or []:
-        over.append([
+        cells.append(over, [
             row.get('joint', ''),
             row.get('number', ''),
             row.get('serial', ''),
@@ -246,7 +238,6 @@ def write(rows: List[Dict], campaign: str = '',
             row.get('spellings', ''),
         ])
     if over is not None:
-        _as_text(over)
         for line in over.iter_rows(min_row=2):
             if line[5].value == 'unfinished':
                 line[5].font = Font(color='8A6100', bold=True, size=10)
@@ -267,7 +258,7 @@ def write(rows: List[Dict], campaign: str = '',
         if fresh:
             band = not band
             last_line = None
-        page.append([
+        cells.append(page, [
             joint if fresh else '',
             line_name if line_name != last_line else '',
             row.get('kind', ''),
@@ -282,7 +273,6 @@ def write(rows: List[Dict], campaign: str = '',
         if fresh:
             page.cell(at, 1).font = GROUP_FONT
         last_joint, last_line = joint, line_name
-    _as_text(page)
     _guide(page, len(rows))
 
     notes = book.create_sheet('About')
@@ -331,7 +321,7 @@ def write(rows: List[Dict], campaign: str = '',
                               'corrected and exported; to file it, drop the '
                               'folder.'),
     ):
-        notes.append(list(pair))
+        cells.append(notes, pair)
     for cell in notes['A']:
         cell.font = Font(bold=True, size=10)
         cell.alignment = Alignment(vertical='top')

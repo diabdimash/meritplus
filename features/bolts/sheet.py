@@ -21,6 +21,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from core import cells
 from features.bolts import fields
 
 HEADER_FILL = PatternFill('solid', fgColor='1F3A5F')
@@ -104,7 +105,7 @@ def write(assets: List[Dict], site_names: Dict[str, str]) -> bytes:
             value = _from_search_row(one, f)
             line.append(fields.shown(f, value) if value not in (None, '')
                         else None)
-        page.append(line)
+        cells.append(page, line)
     # Serials and markings as text, so Excel does not read "1E5" as a number.
     for column in (1, 3, 4, 5):
         for cell in page.iter_cols(min_col=column, max_col=column, min_row=3):
@@ -126,7 +127,7 @@ def write(assets: List[Dict], site_names: Dict[str, str]) -> bytes:
             'Nothing is changed by opening the sheet on the page. It shows '
             'every change first, one line each, and asks for the number of '
             'assets to be typed before it writes anything.'):
-        how.append([words])
+        cells.append(how, [words])
     for row in how.iter_rows(min_row=1, max_row=how.max_row):
         row[0].alignment = Alignment(wrap_text=True, vertical='top')
 
@@ -196,11 +197,11 @@ def read(blob: bytes) -> Read:
     for number, line in enumerate(lines[1:], start=2):
         if number == 2 and _looks_like_help(line, serial_at):
             continue
-        cells = list(line) + [None] * (len(heads) - len(line))
-        serial = str(cells[serial_at] or '').strip() \
-            if cells[serial_at] is not None else ''
+        held = list(line) + [None] * (len(heads) - len(line))
+        serial = str(held[serial_at] or '').strip() \
+            if held[serial_at] is not None else ''
         if not serial:
-            if any(c not in (None, '') for c in cells):
+            if any(c not in (None, '') for c in held):
                 out.blank_serials += 1
             continue
         key = _norm(serial)
@@ -211,7 +212,7 @@ def read(blob: bytes) -> Read:
         seen_serials.add(key)
         row = Row(line=number, serial=serial)
         for at, f in columns:
-            raw = cells[at] if at < len(cells) else None
+            raw = held[at] if at < len(held) else None
             if raw is None or (isinstance(raw, str) and not raw.strip()):
                 continue
             ok, value, why = fields.parse(f, raw)
