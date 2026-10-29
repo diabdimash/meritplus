@@ -14,7 +14,8 @@ import inspect
 
 import pytest
 
-from features.cos import page as cos_page
+from features.cos import steps as cos_steps
+from features.cos.state import CosState
 from features.databook import page as databook_page
 from features.disposition import page as disposition_page
 from ui import controls
@@ -89,18 +90,18 @@ def test_databook_has_filed_when_every_file_is_in_merit():
 
 def _cos_state(customer='', rig='', template=None, pdf=False, word=False,
                rows=(), files=()):
-    return {'customer': Value(customer), 'rig': Value(rig),
-            'template': Value(template), 'pdf': Value(pdf),
-            'word': Value(word), 'rows': list(rows), 'files': list(files),
-            'steps': {key: Held() for key in
-                      ('mode', 'common', 'document', 'certificates')}}
+    return CosState(customer=Value(customer), rig=Value(rig),
+                    template=Value(template), pdf=Value(pdf),
+                    word=Value(word), rows=list(rows), files=list(files),
+                    steps={key: Held() for key in
+                           ('mode', 'common', 'document', 'certificates')})
 
 
 def test_cos_mode_is_answered_on_arrival_and_says_so():
     """A choice card is always on, so that band is never outstanding."""
     state = _cos_state()
-    cos_page._draw_steps(state)
-    assert state['steps']['mode'].done
+    cos_steps._draw_steps(state)
+    assert state.steps['mode'].done
 
 
 def test_cos_wants_a_customer_and_rig_it_has_codes_for(monkeypatch):
@@ -108,17 +109,17 @@ def test_cos_wants_a_customer_and_rig_it_has_codes_for(monkeypatch):
 
     def code(name):
         if name not in seen:
-            raise cos_page.codes.UnknownCode('no code for ' + str(name))
+            raise cos_steps.codes.UnknownCode('no code for ' + str(name))
         return seen[name]
 
-    monkeypatch.setattr(cos_page.codes, 'customer_code', code)
-    monkeypatch.setattr(cos_page.codes, 'rig_code', code)
+    monkeypatch.setattr(cos_steps.codes, 'customer_code', code)
+    monkeypatch.setattr(cos_steps.codes, 'rig_code', code)
 
-    assert not cos_page._codes_known(_cos_state())
-    assert not cos_page._codes_known(_cos_state(customer='ACME'))
+    assert not cos_steps._codes_known(_cos_state())
+    assert not cos_steps._codes_known(_cos_state(customer='ACME'))
     # Both typed, but one of them is a name this app cannot number.
-    assert not cos_page._codes_known(_cos_state(customer='ACME', rig='OTHER'))
-    assert cos_page._codes_known(_cos_state(customer='ACME', rig='RIG'))
+    assert not cos_steps._codes_known(_cos_state(customer='ACME', rig='OTHER'))
+    assert cos_steps._codes_known(_cos_state(customer='ACME', rig='RIG'))
 
 
 def test_cos_does_not_hold_the_band_open_for_the_optional_fields(monkeypatch):
@@ -126,11 +127,11 @@ def test_cos_does_not_hold_the_band_open_for_the_optional_fields(monkeypatch):
     Riser type and project number reach the document as whatever was typed,
     blank included, so waiting for them would be an invented requirement.
     """
-    monkeypatch.setattr(cos_page.codes, 'customer_code', lambda name: 'AC')
-    monkeypatch.setattr(cos_page.codes, 'rig_code', lambda name: 'RG')
+    monkeypatch.setattr(cos_steps.codes, 'customer_code', lambda name: 'AC')
+    monkeypatch.setattr(cos_steps.codes, 'rig_code', lambda name: 'RG')
     state = _cos_state(customer='ACME', rig='RIG')
-    assert 'riser_type' not in state and 'project' not in state
-    assert cos_page._codes_known(state)
+    assert state.riser_type is None and state.project is None
+    assert cos_steps._codes_known(state)
 
 
 @pytest.mark.parametrize('template, pdf, word, rows, ready', [
@@ -144,18 +145,18 @@ def test_cos_does_not_hold_the_band_open_for_the_optional_fields(monkeypatch):
 def test_cos_document_needs_a_template_an_output_and_a_list(
         template, pdf, word, rows, ready):
     state = _cos_state(template=template, pdf=pdf, word=word, rows=rows)
-    assert cos_page._document_ready(state) is ready
+    assert cos_steps._document_ready(state) is ready
 
 
 def test_cos_certificates_band_waits_for_one_that_can_be_filed():
     state = _cos_state(files=[Value()])
-    state['files'][0].ready = False
-    cos_page._draw_steps(state)
-    assert not state['steps']['certificates'].done
+    state.files[0].ready = False
+    cos_steps._draw_steps(state)
+    assert not state.steps['certificates'].done
 
-    state['files'][0].ready = True
-    cos_page._draw_steps(state)
-    assert state['steps']['certificates'].done
+    state.files[0].ready = True
+    cos_steps._draw_steps(state)
+    assert state.steps['certificates'].done
 
 
 # -- Disposition ---------------------------------------------------------

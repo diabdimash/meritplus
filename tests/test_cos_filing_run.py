@@ -166,15 +166,11 @@ def test_a_sheet_row_and_an_uploaded_certificate_file_the_same_number():
     assert from_sheet.filed[0]['number'] == uploaded.filed[0]['number'] == '3'
 
 
-def test_the_page_s_older_spelling_of_the_field_still_reads_the_joint_number():
-    """
-    features/cos/page.py names the field as Merit's row spells it, from when
-    find_riser_by_serial handed back that row. The riser is a domain.Riser
-    now; until the page says joint_number, its spelling is translated.
-    """
+def test_an_uploaded_certificate_takes_its_reference_from_the_joint_number():
+    """What the existing-certificates page asks for, by the attribute's name."""
     merit = FakeMerit({'S-1': a_riser(joint='3')})
     done = filing.file_all(
-        merit, [an_item(reference_from_riser='jointNumber')], site_id='s',
+        merit, [an_item(reference_from_riser='joint_number')], site_id='s',
         choices={**CHOICES, 'number_source': 'CustomerRefNum'})
     assert done.filed == 1
     assert merit.filed[0]['number'] == '3'

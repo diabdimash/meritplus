@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from features.cos import page
+from features.cos import downloads
 
 
 def run(coroutine):
@@ -34,7 +34,7 @@ class Job:
 def told(monkeypatch):
     """What the page would have said to the person."""
     said = []
-    monkeypatch.setattr(page.ui, 'notify',
+    monkeypatch.setattr(downloads.ui, 'notify',
                         lambda text, **kw: said.append((kw.get('type'), text)))
     return said
 
@@ -43,14 +43,14 @@ def told(monkeypatch):
 def sent(monkeypatch):
     """What it would have handed the browser."""
     out = []
-    monkeypatch.setattr(page.ui.download, 'file',
+    monkeypatch.setattr(downloads.ui.download, 'file',
                         lambda path, name: out.append(Path(path)))
     return out
 
 
 @pytest.fixture
 def outputs(tmp_path, monkeypatch):
-    monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path)
+    monkeypatch.setattr(downloads.settings, 'OUTPUTS_DIR', tmp_path)
     return tmp_path
 
 
@@ -65,7 +65,7 @@ def certificates(folder: Path, how_many: int):
 
 def test_a_whole_run_is_zipped(outputs, told, sent):
     documents = certificates(outputs, 3)
-    run(page._download_all(documents, Job()))
+    run(downloads._download_all(documents, Job()))
     assert len(sent) == 1
     with zipfile.ZipFile(sent[0]) as bundle:
         assert sorted(bundle.namelist()) == ['COS Letter_0.pdf',
@@ -90,7 +90,7 @@ def test_one_taken_mid_zip_is_named_and_the_rest_still_arrive(outputs, told,
 
     zipfile.ZipFile.write = write
     try:
-        run(page._download_all(documents, Job()))
+        run(downloads._download_all(documents, Job()))
     finally:
         zipfile.ZipFile.write = real_write
 
@@ -112,7 +112,7 @@ def test_all_of_them_gone_says_so_and_leaves_no_zip(outputs, told, sent):
 
     zipfile.ZipFile.write = write
     try:
-        run(page._download_all(documents, Job()))
+        run(downloads._download_all(documents, Job()))
     finally:
         zipfile.ZipFile.write = real_write
 
@@ -123,7 +123,7 @@ def test_all_of_them_gone_says_so_and_leaves_no_zip(outputs, told, sent):
 
 def test_nothing_on_disk_at_all_is_said_before_any_zip_is_started(outputs,
                                                                   told, sent):
-    run(page._download_all([outputs / 'gone.pdf'], Job()))
+    run(downloads._download_all([outputs / 'gone.pdf'], Job()))
     assert sent == []
     assert told == [('negative', 'Those certificates are no longer on disk')]
     assert not (outputs / 'cos_exports').exists()
@@ -134,7 +134,7 @@ def test_a_single_certificate_is_handed_over_on_its_own(outputs, told, sent,
     """No zip for one file, which is what the person would have to unpack."""
     one = certificates(outputs, 1)[0]
     handed = []
-    monkeypatch.setattr(page, '_download_one', handed.append)
-    run(page._download_all([one], Job()))
+    monkeypatch.setattr(downloads, '_download_one', handed.append)
+    run(downloads._download_all([one], Job()))
     assert handed == [one]
     assert sent == []

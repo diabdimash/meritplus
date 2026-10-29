@@ -14,7 +14,8 @@ from unittest import mock
 import pytest
 from nicegui import app
 
-from features.cos import page
+from features.cos import filing_details, results
+from features.cos.state import CosState
 
 D = datetime.datetime
 
@@ -22,7 +23,7 @@ D = datetime.datetime
 # -- which value becomes the document number -------------------------------
 
 def number(source, **kw):
-    return page._document_number({'number_source': source}, **kw)
+    return filing_details._document_number({'number_source': source}, **kw)
 
 
 VALUES = dict(certificate_number='1001-DAQ-LGS045-2009148310450-26-2',
@@ -54,7 +55,7 @@ def test_an_empty_column_gives_nothing_rather_than_the_certificate_number(source
 
 
 def test_every_offered_source_is_one_this_can_resolve():
-    for name, _title in page.NUMBER_SOURCES:
+    for name, _title in filing_details.NUMBER_SOURCES:
         assert number(name, **VALUES), name
 
 
@@ -72,33 +73,33 @@ def store():
 
 
 def test_nothing_remembered_yet_asks_for_a_name_and_assumes_the_rest(store):
-    assert page._filing_defaults() == {'issued_by': '',
+    assert filing_details._filing_defaults() == {'issued_by': '',
                                        'number_source': 'certNum',
                                        'is_current': True}
 
 
 def test_what_was_filed_with_last_time_comes_back(store):
-    page._remember_filing({'issued_by': 'A Tester',
+    filing_details._remember_filing({'issued_by': 'A Tester',
                            'number_source': 'SerialNum',
                            'is_current': False})
-    assert page._filing_defaults() == {'issued_by': 'A Tester',
+    assert filing_details._filing_defaults() == {'issued_by': 'A Tester',
                                        'number_source': 'SerialNum',
                                        'is_current': False}
 
 
 def test_off_is_remembered_as_off_and_not_as_nothing(store):
     """A switch turned off reads as absent unless the default is asked for."""
-    page._remember_filing({'issued_by': 'A Tester',
+    filing_details._remember_filing({'issued_by': 'A Tester',
                            'number_source': 'certNum', 'is_current': False})
-    assert page._filing_defaults()['is_current'] is False
+    assert filing_details._filing_defaults()['is_current'] is False
 
 
 def test_the_details_survive_without_a_browser_to_remember_them():
     """
     Read outside a request, app.storage.user raises. The dialog still opens.
     """
-    assert page._filing_defaults()['number_source'] == 'certNum'
-    page._remember_filing({'issued_by': 'x', 'number_source': 'certNum',
+    assert filing_details._filing_defaults()['number_source'] == 'certNum'
+    filing_details._remember_filing({'issued_by': 'x', 'number_source': 'certNum',
                            'is_current': True})
 
 
@@ -121,31 +122,31 @@ def test_everything_is_ticked_to_begin_with():
     them all anyway say two different things about the same state."""
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
-    assert page._picked_names(job, documents) == {'a.pdf', 'b.pdf', 'c.pdf'}
+    assert results._picked_names(job, documents) == {'a.pdf', 'b.pdf', 'c.pdf'}
 
 
 def test_one_can_be_taken_out():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
-    page._picked_names(job, documents)
-    page._toggle_document({}, job, 'b.pdf', False)
-    assert page._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
+    results._picked_names(job, documents)
+    results._toggle_document(CosState(), job, 'b.pdf', False)
+    assert results._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
 
 
 def test_one_can_be_put_back():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
-    page._picked_names(job, documents)
-    page._toggle_document({}, job, 'b.pdf', False)
-    page._toggle_document({}, job, 'b.pdf', True)
-    assert page._picked_names(job, documents) == {'a.pdf', 'b.pdf'}
+    results._picked_names(job, documents)
+    results._toggle_document(CosState(), job, 'b.pdf', False)
+    results._toggle_document(CosState(), job, 'b.pdf', True)
+    assert results._picked_names(job, documents) == {'a.pdf', 'b.pdf'}
 
 
 def test_all_of_them_can_be_cleared_at_once():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
-    page._pick_all_documents({}, job, documents, False)
-    assert page._picked_names(job, documents) == set()
+    results._pick_all_documents(CosState(), job, documents, False)
+    assert results._picked_names(job, documents) == set()
 
 
 def test_a_certificate_already_in_merit_is_never_picked_again():
@@ -153,33 +154,32 @@ def test_a_certificate_already_in_merit_is_never_picked_again():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
     job.payload['filed_names'] = ['a.pdf']
-    assert page._picked_names(job, documents) == {'b.pdf'}
+    assert results._picked_names(job, documents) == {'b.pdf'}
 
 
 def test_selecting_everything_still_skips_what_is_filed():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
     job.payload['filed_names'] = ['b.pdf']
-    page._pick_all_documents({}, job, documents, True)
-    assert page._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
+    results._pick_all_documents(CosState(), job, documents, True)
+    assert results._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
 
 
 def test_a_run_filed_in_two_goes_knows_what_it_has_sent():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
-    page._pick_all_documents({}, job, documents, False)
-    page._toggle_document({}, job, 'a.pdf', True)
+    results._pick_all_documents(CosState(), job, documents, False)
+    results._toggle_document(CosState(), job, 'a.pdf', True)
     job.payload['filed_names'] = ['a.pdf']
 
     # the rest are still there to send
-    page.job_payload_reset = None
     job.payload.pop('to_file')
-    assert page._picked_names(job, documents) == {'b.pdf', 'c.pdf'}
+    assert results._picked_names(job, documents) == {'b.pdf', 'c.pdf'}
 
 
 def test_a_fully_filed_run_has_nothing_left_to_pick():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
     job.payload['filed_names'] = ['a.pdf', 'b.pdf']
-    assert page._picked_names(job, documents) == set()
-    assert page._filed_names(job) == {'a.pdf', 'b.pdf'}
+    assert results._picked_names(job, documents) == set()
+    assert results._filed_names(job) == {'a.pdf', 'b.pdf'}

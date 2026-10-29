@@ -23,7 +23,6 @@ The job, the progress bar and the spinner stay in the page. This takes a
 list and a callback and returns what happened to each one.
 """
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -154,18 +153,6 @@ def file_all(api, items: Sequence[ToFile], *, site_id: str, choices: Dict,
     return out
 
 
-def _attribute(name: str) -> str:
-    """
-    A riser field named as a domain.Riser attribute.
-
-    Temporary: features/cos/page.py still names the field the way Merit's
-    row spells it, from when `find_riser_by_serial` handed back that row.
-    Its camelCase is the attribute's snake_case, so it is translated rather
-    than refused. Goes once the page says `joint_number` itself.
-    """
-    return re.sub(r'(?<=[a-z0-9])([A-Z])', r'_\1', name).lower()
-
-
 def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
     riser = api.find_riser_by_serial(site_id, item.serial)
     if not riser:
@@ -186,8 +173,7 @@ def _file_one(api, item: ToFile, *, site_id: str, choices: Dict) -> Outcome:
 
     reference = item.reference
     if not reference and item.reference_from_riser:
-        reference = str(getattr(riser, _attribute(item.reference_from_riser),
-                                '') or '')
+        reference = str(getattr(riser, item.reference_from_riser, '') or '')
 
     number = document_number(choices,
                              certificate_number=item.certificate_number,

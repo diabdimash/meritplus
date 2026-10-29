@@ -120,40 +120,44 @@ def test_the_bolt_search_reading_is_taken_in_the_worker():
 
 
 def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
-    from features.cos import page
-    monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path)
-    monkeypatch.setattr(page.settings, 'TEMP_DIR', tmp_path / 'temp')
+    from features.cos import downloads, joint_list, sheet
+    from features.cos.state import CosState
+    monkeypatch.setattr(downloads.settings, 'OUTPUTS_DIR', tmp_path)
+    monkeypatch.setattr(downloads.settings, 'TEMP_DIR', tmp_path / 'temp')
     built, handed = [], []
-    for name in ('_write_template', '_write_sheet', '_zip', '_keep_and_read'):
-        real = getattr(page, name)
+    for module, name in ((downloads, '_write_template'),
+                         (downloads, '_write_sheet'), (downloads, '_zip'),
+                         (joint_list, '_keep_and_read')):
+        real = getattr(module, name)
 
         def spy(*a, _real=real, _name=name, **k):
             built.append((_name, threading.current_thread()))
             return _real(*a, **k)
 
-        monkeypatch.setattr(page, name, spy)
-    monkeypatch.setattr(page.ui.download, 'file',
+        monkeypatch.setattr(module, name, spy)
+    monkeypatch.setattr(downloads.ui.download, 'file',
                         lambda path, name: handed.append(
                             threading.current_thread()))
-    monkeypatch.setattr(page, '_after_change', lambda state: None)
-    monkeypatch.setattr(page, '_say', lambda *a, **k: None)
+    monkeypatch.setattr(joint_list, '_after_change', lambda state: None)
+    for module in (downloads, joint_list):
+        monkeypatch.setattr(module, '_say', lambda *a, **k: None)
     for n in range(2):
         (tmp_path / f'COS Letter_{n}.pdf').write_bytes(b'%PDF')
     blank = tmp_path / 'blank.xlsx'
-    page.sheet.write_new([page.sheet.blank_row()], blank)
+    sheet.write_new([sheet.blank_row()], blank)
 
     upload = SimpleNamespace(name='joints.xlsx', content=SimpleNamespace(
         read=lambda: blank.read_bytes()))
-    state = {'rows': [page.sheet.blank_row()], 'sheet': None,
-             'sheet_note': SimpleNamespace(text='')}
+    state = CosState(rows=[sheet.blank_row()],
+                     sheet_note=SimpleNamespace(text=''))
     job = SimpleNamespace(created_at=datetime(2026, 1, 1))
 
     async def run():
-        await page._download_template(state)
-        await page._download_sheet(state)
-        await page._download_all(
+        await downloads._download_template(state)
+        await downloads._download_sheet(state)
+        await downloads._download_all(
             [tmp_path / 'COS Letter_0.pdf', tmp_path / 'COS Letter_1.pdf'], job)
-        await page._load_sheet(state, upload)
+        await joint_list._load_sheet(state, upload)
         return threading.current_thread()
 
     loop = asyncio.run(run())
@@ -161,4 +165,4 @@ def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
         '_keep_and_read', '_write_sheet', '_write_template', '_zip']
     assert all(thread is not loop for _n, thread in built)
     assert handed == [loop, loop, loop]
-    assert state['sheet'] is not None, 'the upload was read'
+    assert state.sheet is not None, 'the upload was read'
