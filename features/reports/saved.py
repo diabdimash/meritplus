@@ -17,13 +17,26 @@ take a built-in's name and replace it, so one person adjusting "Latest
 confirmed assessment" changed it for everyone sharing the volume, under the
 same name, with nothing to say it had been changed. Now a built-in is
 copied to be changed, and the copy is plainly somebody's own.
+
+The file is one for everybody on the deployment, which decides how it is
+written. It is replaced whole, never written in place, so a crash part way
+leaves the old file rather than half of one; the copy before is kept beside
+it as reports.json.bak; and a file that is there but will not read stops
+every save rather than being taken for an empty one, which is how one
+person's new report used to be written over everybody else's.
 """
 
 import dataclasses
+import hashlib
 import json
+import os
+import shutil
+import tempfile
 import threading
+import unicodedata
+import uuid
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 from config.settings import settings
 from core.logger import logger
@@ -32,6 +45,25 @@ from domain.reporting import THIS_YEAR, Attach, Expand, Narrow, Report
 
 _FILE = 'reports.json'
 _lock = threading.RLock()
+
+#: How a saved body is written, marked on every one this version saves.
+#: A body without it was saved before the mark existed, and only such a
+#: body is put through the migrations below: one of them strips a condition
+#: the old builder added unasked, and the same condition chosen on purpose
+#: today looks exactly like it.
+FORMAT = 2
+
+
+class Unreadable(Exception):
+    """The saved reports are there and cannot be read; nothing is saved."""
+
+
+class NameTaken(ValueError):
+    """Another saved report already has the name."""
+
+    def __init__(self, name: str):
+        super().__init__(f'There is already a report called {name}')
+        self.name = name
 
 
 # ------------------------------------------------------------- the presets
@@ -137,11 +169,58 @@ def untaken(wanted: str, taken) -> str:
     return f'{wanted} {datetime.now():%H%M%S}'
 
 
+def _copy_name(name: str, taken) -> str:
+    base = name if name.endswith('(copy)') else f'{name} (copy)'
+    return untaken(base, taken)
+
+
 def copy_of(report: Report, taken) -> Report:
-    """A report of somebody's own, starting from this one."""
-    base = report.name if report.name.endswith('(copy)') \
-        else f'{report.name} (copy)'
-    return dataclasses.replace(report, name=untaken(base, taken))
+    """
+    A report of somebody's own, starting from this one. A new report, so
+    without the id of the one it was copied from.
+    """
+    return dataclasses.replace(report, name=_copy_name(report.name, taken),
+                               id='')
+
+
+def name_problem(name: str) -> str:
+    """
+    Why this cannot be a report's name, or '' where it can.
+
+    A control character is the one that matters: invisible in the list, it
+    makes two names that look the same different, and a line break in a
+    name breaks the line the name is shown on.
+    """
+    if not name or not name.strip():
+        return 'A report needs a name.'
+    if name != name.strip():
+        return 'A report name cannot start or end with a space.'
+    if any(unicodedata.category(ch) == 'Cc' for ch in name):
+        return ('A report name cannot hold a line break, a tab or another '
+                'control character.')
+    return ''
+
+
+def identity(report: Report) -> str:
+    """
+    Which report this is, whatever it is called now: its id, or for a
+    built-in -- which is never renamed -- its name.
+    """
+    return report.id or f'built-in:{report.name}'
+
+
+def definition(report: Report) -> str:
+    """
+    What a report asks for, as a short fingerprint, leaving out its name.
+
+    Equal for a report and the same report renamed, different the moment a
+    column or a condition changes -- so a run started before an edit can
+    tell it no longer answers the report on screen.
+    """
+    body = _as_dict(dataclasses.replace(report, name='', id=''))
+    body.pop('format', None)
+    text = json.dumps(body, sort_keys=True, default=str)
+    return hashlib.sha1(text.encode('utf-8')).hexdigest()
 
 
 # ------------------------------------------------------- reading and saving
@@ -176,9 +255,11 @@ def _as_dict(report: Report) -> Dict:
     def rules(items):
         return [_rule_dict(r) for r in items]
 
-    out: Dict = {'name': report.name, 'spine': report.spine,
-                 'columns': list(report.columns),
+    out: Dict = {'format': FORMAT, 'name': report.name,
+                 'spine': report.spine, 'columns': list(report.columns),
                  'whole_fleet': report.whole_fleet}
+    if report.id:
+        out['id'] = report.id
     if report.where:
         out['where'] = rules(report.where)
     if report.links:
@@ -222,13 +303,16 @@ def _as_report(body: Dict) -> Report:
         return tuple(_rule(one) for one in (items or []))
 
     expand = body.get('expand')
-    if expand and expand.get('over') == 'anomalies' and \
+    if 'format' not in body and expand and \
+            expand.get('over') == 'anomalies' and \
             expand.get('where') == [{'field': 'remaining_life',
                                      'present': True}]:
         # Splitting into lines used to add "remaining life is not blank"
         # by itself. Nobody chose it, and it hid the hydraulic lines and
         # every joint never given a remaining life; a split saved with
-        # exactly that and nothing else had it from the default.
+        # exactly that and nothing else had it from the default. Only a
+        # body from before the format mark: the same condition chosen today
+        # is somebody's choice, and is kept.
         expand = dict(expand, where=[])
     spine = str(body.get('spine') or 'risers')
     # The first version linked one collection, as `attach`, and left out
@@ -258,6 +342,7 @@ def _as_report(body: Dict) -> Report:
             columns.append(made)
     return Report(
         name=str(body.get('name') or 'Untitled'),
+        id=str(body.get('id') or ''),
         spine=spine,
         columns=tuple(columns),
         whole_fleet=bool(body.get('whole_fleet', False)),
@@ -280,22 +365,19 @@ def mine() -> List[Report]:
     """
     Somebody's own reports, then the ones that ship.
 
-    A saved report carrying a built-in's name -- kept by the version that
-    allowed replacing one -- is kept as a copy rather than lost or allowed
-    to shadow the original.
+    Where the file cannot be read, the ones that ship and nothing else:
+    the page still opens, and saving says why it cannot.
     """
+    try:
+        bodies = _settled()
+    except Unreadable:
+        return list(BUILT_IN)
     own: List[Report] = []
-    taken = {report.name for report in BUILT_IN}
-    for body in _read():
+    for body in bodies:
         try:
-            made = _as_report(body)
+            own.append(_as_report(body))
         except Exception as exc:
             logger.warning(f'could not read a saved report: {exc}')
-            continue
-        if made.name in taken:
-            made = copy_of(made, taken)
-        taken.add(made.name)
-        own.append(made)
     return own + list(BUILT_IN)
 
 
@@ -303,47 +385,192 @@ def own(reports: List[Report]) -> List[Report]:
     return [r for r in reports if not is_built_in(r.name)]
 
 
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _settled() -> List[Dict]:
+    """
+    The saved bodies, each with an id and a name of its own -- written back,
+    once, where one was not.
+
+    A body carrying a built-in's name, kept by the version that allowed
+    replacing one, or another body's name, saved by two people at once
+    before names were checked against the file, is a copy: "Monthly
+    (copy)". It used to be shown so and stay "Monthly" in the file, so
+    deleting the copy on screen deleted nothing, and each edit to it saved
+    one more. Now the name on screen is the name in the file.
+    """
+    with _lock:
+        bodies = _read()
+        taken: Set[str] = {report.name for report in BUILT_IN}
+        out, changed = [], False
+        for body in bodies:
+            name = str(body.get('name') or 'Untitled')
+            if name in taken:
+                name = _copy_name(name, taken)
+            if name != body.get('name') or not body.get('id'):
+                body = dict(body, name=name, id=body.get('id') or _new_id())
+                changed = True
+            taken.add(name)
+            out.append(body)
+        if changed:
+            try:
+                _write(out)
+            except Exception as exc:
+                logger.warning(f'could not settle the saved reports: {exc}')
+        return out
+
+
 def _read() -> List[Dict]:
+    """
+    The saved bodies -- or Unreadable, where the file is there and is not
+    them.
+
+    Never an empty list for a file that will not parse. The file is every
+    report on the deployment, and the first version read a half-written one
+    as none: the next person to save anything wrote their one report over
+    all the others. An entry that is not a report at all, a hand edit gone
+    wrong, is left out rather than allowed to stop every save after it.
+    """
     path = _path()
     if not path.exists():
         return []
     try:
         body = json.loads(path.read_text(encoding='utf-8'))
-        return body.get('reports', []) if isinstance(body, dict) else []
     except Exception as exc:
         logger.error(f'could not read {path}: {exc}')
-        return []
+        raise Unreadable(_unreadable(path)) from exc
+    if not isinstance(body, dict) or \
+            not isinstance(body.get('reports', []), list):
+        logger.error(f'{path} does not hold a list of reports')
+        raise Unreadable(_unreadable(path))
+    return [one for one in body.get('reports', []) if isinstance(one, dict)]
 
 
-def keep(report: Report, replacing: Optional[str] = None) -> None:
+def _unreadable(path) -> str:
+    backup = path.with_name(path.name + '.bak')
+    return (f'The saved reports file cannot be read, so nothing was saved '
+            f'and it has been left as it is. Somebody looking after the '
+            f'server needs to mend {path.name}'
+            + (f' or put back {backup.name}, the copy before the last save.'
+               if backup.exists() else '.'))
+
+
+def _is(body: Dict, report_id: str, names: Set[str]) -> bool:
     """
-    Save one, replacing any of the same name -- or of `replacing`, which is
-    the name it had before somebody renamed it.
+    Whether a saved body is this report: by its id, or -- for one saved
+    before ids, which has none -- by one of the names it may have.
     """
+    if body.get('id'):
+        return body['id'] == report_id
+    return body.get('name') in names
+
+
+def keep(report: Report, replacing: Optional[str] = None,
+         new: bool = False) -> Report:
+    """
+    Save one, and return it as saved: with an id, if it had none.
+
+    It replaces the saved report with its id -- or, saved before ids, the
+    one called `replacing`, the name it had before a rename, or its own
+    name. A `new` one replaces nothing.
+
+    The name is checked against the file as it is now, under the lock, not
+    against the list a page read when it opened. Two people see the reports
+    as they were when each looked; checked against that, the second
+    person's "Monthly" quietly replaced the first's. NameTaken where
+    another report has the name.
+    """
+    problem = name_problem(report.name)
+    if problem:
+        raise ValueError(problem)
     if is_built_in(report.name):
         raise ValueError(f'{report.name!r} ships with the app; copy it to '
                          f'change it')
     with _lock:
-        gone = {report.name, replacing or report.name}
-        held = [b for b in _read() if b.get('name') not in gone]
-        held.append(_as_dict(report))
+        bodies = _read()
+        made = report if report.id and not new \
+            else dataclasses.replace(report, id=_new_id())
+        names = set() if new else {replacing or report.name}
+        this_one = report.id if not new else ''
+
+        def same(body):
+            return not new and _is(body, this_one, names)
+
+        if any(b.get('name') == made.name and not same(b) for b in bodies):
+            raise NameTaken(made.name)
+        # In its place, so editing a report does not move it in the list.
+        held, placed = [], False
+        for body in bodies:
+            if not same(body):
+                held.append(body)
+            elif not placed:
+                held.append(_as_dict(made))
+                placed = True
+        if not placed:
+            held.append(_as_dict(made))
         _write(held)
-    logger.info(f'report {report.name!r} saved')
+    logger.info(f'report {made.name!r} saved')
+    return made
 
 
-def drop(name: str) -> None:
-    """Forget one. A built-in cannot be forgotten: it is in the code."""
+def keep_new(report: Report) -> Report:
+    """
+    A new report saved under its name, or the first after it nobody has
+    -- "Every riser 2" -- among the reports in the file as it is now, not
+    as a page last saw it.
+    """
     with _lock:
-        _write([b for b in _read() if b.get('name') != name])
+        taken = {str(b.get('name')) for b in _read()} \
+            | {r.name for r in BUILT_IN}
+        return keep(dataclasses.replace(report,
+                                        name=untaken(report.name, taken)),
+                    new=True)
+
+
+def drop(name: str, report_id: str = '') -> None:
+    """
+    Forget one: the one with this id, or without one, this name. A built-in
+    cannot be forgotten: it is in the code.
+    """
+    with _lock:
+        bodies = _read()
+        _write([b for b in bodies
+                if not (_is(b, report_id, {name}) if report_id
+                        else b.get('name') == name)])
     logger.info(f'report {name!r} dropped')
 
 
 def _write(bodies: List[Dict]) -> None:
+    """
+    The file replaced whole, the one before kept as reports.json.bak.
+
+    Written beside it and moved over it in one step, so a crash or a full
+    disk part way leaves the old file, never half of a new one. The copy
+    is of a file just read whole -- every caller reads before it writes --
+    so it is the last good one.
+    """
     path = _path()
+    temp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'reports': bodies}, indent=2),
-                        encoding='utf-8')
+        handle, temp = tempfile.mkstemp(prefix=f'{path.name}.',
+                                        suffix='.tmp', dir=path.parent)
+        with os.fdopen(handle, 'w', encoding='utf-8') as out:
+            out.write(json.dumps({'reports': bodies}, indent=2))
+            out.flush()
+            os.fsync(out.fileno())
+        if path.exists():
+            shutil.copy2(path, path.with_name(path.name + '.bak'))
+        os.replace(temp, path)
+        temp = None
     except Exception as exc:
         logger.error(f'could not write {path}: {exc}')
         raise
+    finally:
+        if temp is not None:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass

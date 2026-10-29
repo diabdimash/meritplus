@@ -554,6 +554,11 @@ class Report:
     #: joints with it. Merit's own search leaves those two out, which is
     #: right for "what is on the rig" and wrong for "what did we scrap".
     whole_fleet: bool = False
+    #: Which saved report this is, whatever it is called. Given once, when
+    #: it is first kept, and never changed: a rename is the same report, and
+    #: a run started before one is still that report's run. Not part of
+    #: what the report asks, so two reports asking the same thing are equal.
+    id: str = field(default='', compare=False)
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
