@@ -153,11 +153,11 @@ def build(state: Dict, told=None):
         with ui.element('div').classes('bi-col'):
             with ui.element('div').classes('panel w-full'):
                 with ui.element('div').classes('ndt-panel-head'):
-                    ui.html('<span class="ndt-panel-name">Which sites</span>')
+                    ui.html('<span class="ndt-panel-name">Which rigs</span>')
                     a['scope_note'] = ui.label('').classes('ndt-panel-note')
                 with ui.element('div').classes('bi-body'):
                     with ui.element('div'):
-                        ui.html('<div class="bi-label">Sites</div>')
+                        ui.html('<div class="bi-label">Rigs</div>')
                         a['picker'] = sitepicker.Picker(
                             sites.options(), [],
                             lambda chosen: _sites_changed(state, chosen))
@@ -621,10 +621,10 @@ def _draw_read(state: Dict):
     with box:
         waiting = a['sheet'] is not None and a['sheet'].ok and not a['read']
         if a['busy'] == 'reading':
-            words = 'Reading every asset on the chosen sites...'
+            words = 'Reading every asset on the chosen rigs...'
         elif not n:
-            words = ('A sheet is in hand. Choose a site and the assets are '
-                     'read.' if waiting else 'Choose a site first.')
+            words = ('A sheet is in hand. Choose a rig and the assets are '
+                     'read.' if waiting else 'Choose a rig first.')
         elif a['read']:
             words = (f'{len(a["rows"]):,} assets read. Reading changes '
                      'nothing.')
@@ -641,7 +641,7 @@ def _draw_read(state: Dict):
                 '</div>')
     note = a.get('scope_note')
     if _alive(note):
-        note.text = f'{n} site{"" if n == 1 else "s"}'
+        note.text = f'{n} rig{"" if n == 1 else "s"}'
 
 
 def _draw_sheet_box(state: Dict):
@@ -779,7 +779,7 @@ def _draw_right(state: Dict):
             return
         if not a['read']:
             ui.html('<div class="bi-empty"><div class="bi-empty-head">'
-                    'Nothing read yet</div><p>Choose sites and read the '
+                    'Nothing read yet</div><p>Choose rigs and read the '
                     'assets. Then get a sheet, fill in what should change, '
                     'and bring it back. Nothing is changed until the number '
                     'is typed.</p></div>')
@@ -807,7 +807,7 @@ def _draw_read_summary(state: Dict):
                + html.escape(a['trouble'] or 'Merit did not confirm this is '
                                              'every asset.')
                + ' A sheet against a short list would edit the wrong half '
-               'of a site, so nothing can be applied until a read '
+               'of a rig, so nothing can be applied until a read '
                'completes.</div>')
             + '</div>')
 
@@ -849,7 +849,7 @@ def _draw_plan(state: Dict):
     notes = []
     for row in plan.unmatched:
         notes.append(f'line {row.line}: {row.serial} is not an asset on '
-                     'these sites')
+                     'these rigs')
     for doubt in plan.ambiguous:
         notes.append(f'line {doubt.row.line}: {doubt.why}')
     notes.extend(read.problems)
@@ -890,7 +890,7 @@ def _draw_plan_body(state, plan, lines, notes, all_on, n_out):
            f'data-ba-tickall="{"0" if all_on else "1"}" '
            f'title="{"Leave every change out" if all_on else "Put them back"}">'
            f'<span class="ndt-tick{" on" if all_on else ""}"></span></button>'
-           '<span>Serial</span><span>Site</span><span>Field</span>'
+           '<span>Serial</span><span>Rig</span><span>Field</span>'
            '<span>Now</span><span>Becomes</span></div>' if lines else '')
         + '<div class="bi-scroll">' + ''.join(lines)
         + ('<div class="bi-none" data-ba-nomatch hidden><b>No change matches '

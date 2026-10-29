@@ -107,7 +107,7 @@ def test_the_plan_lists_every_change_and_what_was_not_used():
     assert 'data-ba-tick=' in html and 'data-ba-tickall=' in html
     assert 'data-ba-look' in html, 'and a search over what is drawn'
     assert '1 change on 1 asset, to Marking' in html
-    assert 'NE 99-99 is not an asset on these sites' in html
+    assert 'NE 99-99 is not an asset on these rigs' in html
     assert 'Screw' in html and 'is not Bolt, Insert, 0 or 1' in html
     assert 'data-ba-apply' in html and 'Change 1...' in html
 
@@ -277,7 +277,7 @@ def test_the_caveats_are_drawn_apart_from_the_sentence():
     assert 'class="bi-sentence"' in html
     assert 'class="ba-asides"' in html
     sentence = html[html.index('bi-sentence'):html.index('ba-asides')]
-    assert 'not an asset on these sites' not in sentence
+    assert 'not an asset on these rigs' not in sentence
 
 
 # -- leaving a change out ---------------------------------------------------
@@ -430,7 +430,7 @@ def test_with_a_sheet_and_no_site_the_button_says_what_it_wants():
     state = a_state(read=False, rows=[], sites=[])
     state['assets']['sheet'] = sheetmod.Read(True, rows=[Row(2, 'x', {'rfid': 'y'})])
     html = grab(assets._draw_read, state)
-    assert 'Choose a site and the assets are read' in html
+    assert 'Choose a rig and the assets are read' in html
 
 
 def test_this_half_tells_the_page_when_it_has_started():

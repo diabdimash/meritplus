@@ -342,7 +342,8 @@ class Riser:
     #: COS letter ("8000") comes from the certificate data, not from here.
     has_buoyancy: bool = False
     #: The rig this riser sits on. getInspection calls it `site`, getRiser calls
-    #: it `rig`; the glossary calls both a Site.
+    #: it `rig`; the glossary calls both a Rig, and keeps "site" as the code's
+    #: word for Merit's record, hence the field's name.
     site_name: str = ''
     account: str = ''
     #: Severity of the riser's condition -- NONE..SEVERE, not a lifecycle state.

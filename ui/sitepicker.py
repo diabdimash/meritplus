@@ -122,7 +122,7 @@ JS = """<script>
     if (!said) { return; }
     var on = picker.querySelectorAll('.ndt-rig-opt.on').length;
     var all = picker.querySelectorAll('.ndt-rig-opt').length;
-    var noun = picker.dataset.spNoun || 'site';
+    var noun = picker.dataset.spNoun || 'rig';
     said.textContent = on + ' chosen of ' + all + ' ' + noun
                        + (all === 1 ? '' : 's');
   }
@@ -233,10 +233,10 @@ class Picker:
     def __init__(self, roster: Dict[str, str], chosen: List[str],
                  on_change: Callable[[List[str]], None],
                  counts: Optional[Dict[str, int]] = None,
-                 add_label: str = 'Add a site',
-                 empty_words: str = 'No site chosen. Nothing can be found.',
+                 add_label: str = 'Add a rig',
+                 empty_words: str = 'No rig chosen. Nothing can be found.',
                  most: Optional[int] = None, compact: bool = False,
-                 noun: str = 'site', unit: str = ''):
+                 noun: str = 'rig', unit: str = ''):
         Picker._made += 1
         #: This picker's name, sent with every pick.
         #:

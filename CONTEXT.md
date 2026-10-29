@@ -98,9 +98,10 @@ into onshore and offshore entries for one rig, e.g.
 `Deepwater Luanda (DSL) - Onshore`.
 _Avoid_: Site on screen. It is Merit's word, and the code keeps it wherever it
 talks to Merit or holds Merit's ids -- `site_ids`, `core/sites.py`,
-`sitepicker` -- so "site" in code and "rig" on the page are one thing. A few
-labels still say site (the Bolts & Inserts and Gap Analysis pickers, and the
-shared picker's defaults); they are the ones out of step.
+`sitepicker` -- so "site" in code and "rig" on the page are one thing. The
+shared picker says rig by default. Some workbook column headings still say
+Site (the Bolts & Inserts sheets, the Gap Analysis export); a sheet that comes
+back is read by its headings, so those change with their readers, not here.
 
 **Account**:
 The customer that owns a rig, e.g. Transocean or Shell Oil.

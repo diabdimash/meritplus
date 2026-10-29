@@ -46,7 +46,7 @@ from ui.layout import app_shell, require_sign_in
 
 
 #: The columns, in order, with the key each sorts by.
-HEADS = (('when', 'Inspected'), ('site', 'Site'), ('serial', 'Serial'),
+HEADS = (('when', 'Inspected'), ('site', 'Rig'), ('serial', 'Serial'),
          ('rfid', 'RFID'), ('asset', 'Kind'), ('kind', 'Type'),
          ('status', 'Status'), ('created_by', 'Created by'))
 
@@ -259,7 +259,7 @@ def _form(state: Dict):
             state['reset_el'] = ui.element('span').classes('ndt-panel-acts')
         with ui.element('div').classes('bi-body'):
             with ui.element('div'):
-                ui.html('<div class="bi-label">Sites</div>')
+                ui.html('<div class="bi-label">Rigs</div>')
                 state['picker'] = sitepicker.Picker(
                     sites.options(), [],
                     lambda chosen: _sites_changed(state, chosen))
@@ -611,9 +611,9 @@ def _draw_find(state: Dict):
         return
     box.clear()
     n = len(state['sites'])
-    these = 'this site' if n == 1 else 'these sites'
+    these = 'this rig' if n == 1 else 'these rigs'
     if not n:
-        words = 'Choose a site first.'
+        words = 'Choose a rig first.'
     elif state['busy'] == 'finding':
         words = 'Reading inspections from Merit...'
     elif state['precount'] is not None:
@@ -629,7 +629,7 @@ def _draw_find(state: Dict):
                 f'<div class="bi-precount">{html.escape(words)}</div>')
     note = state.get('scope_note')
     if _alive(note):
-        note.text = f'{n} site{"" if n == 1 else "s"}'
+        note.text = f'{n} rig{"" if n == 1 else "s"}'
 
 
 def _draw_date_note(state: Dict):
@@ -713,7 +713,7 @@ def _draw_right(state: Dict):
         if not state['found']:
             ui.html(
                 '<div class="bi-empty"><div class="bi-empty-head">Nothing '
-                'found yet</div><p>Choose sites and dates on the left, narrow '
+                'found yet</div><p>Choose rigs and dates on the left, narrow '
                 'if you need to, then find. Finding deletes nothing: the '
                 'counts, the rows and the action appear here.</p>'
                 '<div class="bi-gates">'
@@ -734,7 +734,7 @@ def _draw_breaks(state: Dict):
     names = _site_names(state)
     cells = []
     for label, pairs in (
-            ('By site', [(n, sum(1 for r in group if r.site == n))
+            ('By rig', [(n, sum(1 for r in group if r.site == n))
                          for n in names]),
             ('By kind', [(finder.asset_name(k),
                           sum(1 for r in group if r.asset_type == k))
@@ -902,7 +902,7 @@ def _draw_outcome(state: Dict):
         f'<span class="bi-mark{" bad" if bad or out["stopped"] else ""}">'
         f'{"!" if bad or out["stopped"] else "&#10003;"}</span>'
         f'<div><b>{html.escape(head)}</b><br><span>Every deletion was written '
-        'to the server log with its id, serial and site.</span></div></div>'
+        'to the server log with its id, serial and rig.</span></div></div>'
         '<div class="bi-stats">'
         + _stat(good, 'deleted', 'good') + _stat(bad, 'refused', 'bad' if bad else 'faint')
         + _stat(left, 'not attempted' if out['stopped'] else 'left over', '')
@@ -915,7 +915,7 @@ def _draw_outcome(state: Dict):
                 f'{html.escape(w)}</span></div>' for r, w in refused)
             + '</div>') if refused else '')
         + '<div class="bi-bar"><span class="bi-bar-words">Find again to see '
-        'what these sites hold now. This page does not assume the site is '
+        'what these rigs hold now. This page does not assume the rig is '
         'clear.</span><span class="bi-bar-acts"><button type="button" '
         'class="ndt-top-btn go" data-bi-find>Find again</button></span></div>'
         '</div>')

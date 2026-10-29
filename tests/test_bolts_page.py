@@ -197,7 +197,7 @@ def test_the_outcome_does_not_assume_the_site_is_clear():
     html = grab(page._draw_outcome, state)
     assert '1 deleted, 1 refused, then stopped' in html
     assert 'not attempted' in html
-    assert 'does not assume the site is clear' in html
+    assert 'does not assume the rig is clear' in html
     assert 'data-bi-find' in html
     assert "Refused, in Merit's words" in html
 

@@ -119,7 +119,7 @@ def test_the_sentence_says_changes_assets_fields_and_what_was_not_used():
                     'Diamond BlackRhino - Offshore.')
     assert changes.asides(plan) == [
         '1 row already says what Merit holds, so nothing changes there.',
-        '1 serial on the sheet is not an asset on these sites.']
+        '1 serial on the sheet is not an asset on these rigs.']
 
 
 def test_the_sentence_says_a_doubtful_serial_as_a_fact_about_assets():
@@ -188,6 +188,6 @@ def test_the_caveats_are_plural_when_there_are_several():
                           Row(3, 'NE 99-99', {'rfid': 'Y'}),
                           Row(4, 'NE 98-98', {'rfid': 'Z'})], rows() + [twin])
     said = changes.asides(plan)
-    assert said == ['2 serials on the sheet are not an asset on these sites.',
+    assert said == ['2 serials on the sheet are not an asset on these rigs.',
                     '1 serial names more than one asset, so it cannot be '
                     'used.']

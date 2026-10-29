@@ -38,9 +38,17 @@ def test_chips_say_what_is_chosen_and_offer_to_remove_each():
     assert 'data-sp-unpick="r-2"' in html
 
 
-def test_no_site_chosen_says_so_rather_than_showing_nothing():
+def test_no_rig_chosen_says_so_rather_than_showing_nothing():
     p, _ = picker()
-    assert 'No site chosen. Nothing can be found.' in p.chips_html()
+    assert 'No rig chosen. Nothing can be found.' in p.chips_html()
+
+
+def test_the_words_on_screen_are_rig_however_the_code_says_site():
+    """CONTEXT.md: site is Merit's word and the code's; rig is the page's."""
+    p, _ = picker()
+    shown = p.chips_html() + p._list_html()
+    assert 'Add a rig' in shown
+    assert 'site' not in shown.lower().replace('data-sp-', '')
 
 
 def test_the_list_has_every_site_once_with_the_chosen_ticked():
@@ -50,7 +58,7 @@ def test_the_list_has_every_site_once_with_the_chosen_ticked():
     assert 'class="ndt-rig-opt on" data-sp-opt="r-3"' in html
     assert '1,038' in html
     assert 'data-name="noble vanguard - offshore"' in html
-    assert '1 chosen of 3 sites' in html
+    assert '1 chosen of 3 rigs' in html
     assert 'data-sp-filter' in html and 'data-sp-shut' in html
 
 
@@ -84,17 +92,17 @@ def test_compact_opens_from_a_button_with_the_box_inside_the_list():
     assert 'ndt-rig-add' not in plain._list_html(), 'other pages unchanged'
 
 
-def test_a_page_can_say_rig_and_joints_in_its_own_words():
-    """NDT's picker is of rigs, and what it counts beside each is joints."""
+def test_a_page_can_say_what_it_lists_and_counts_in_its_own_words():
+    """NDT's picker counts joints beside each rig; another could list wells."""
     p = sitepicker.Picker(ROSTER, [], lambda _: None, counts={'r-1': 147},
-                          noun='rig', unit=' joints')
+                          noun='well', unit=' joints')
     html = p._list_html()
     assert '147 joints' in html
-    assert 'No rig matches that.' in html
-    assert '0 chosen of 3 rigs' in html
+    assert 'No well matches that.' in html
+    assert '0 chosen of 3 wells' in html
     plain, _ = picker()
-    assert 'No site matches that.' in plain._list_html(), 'others unchanged'
-    assert "picker.dataset.spNoun || 'site'" in sitepicker.JS, \
+    assert 'No rig matches that.' in plain._list_html(), 'others unchanged'
+    assert "picker.dataset.spNoun || 'rig'" in sitepicker.JS, \
         'the count the browser keeps uses the same word'
 
 
