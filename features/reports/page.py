@@ -37,13 +37,16 @@ allowed rules.py, the reading gather.py and the workbook sheet.py.
 """
 
 import asyncio
+import json
 from dataclasses import replace
 from datetime import date, datetime
 from html import escape
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
 from nicegui import ui
 
+from config.settings import settings
 from core import session, sites
 from core.api_client import MeritAPIClient
 from core.job_manager import JobStatus, job_manager
@@ -64,6 +67,14 @@ QUICK_START = 'Latest remaining life per line'
 
 #: A choice list longer than this gets a box to find a value in.
 FIND_FROM = 8
+
+#: The most rows a run keeps to show, and the page draws: of all of them,
+#: and of each rig's. The file has every row; the page is for seeing the
+#: report is the one wanted. Kept whole, a twenty thousand row run held
+#: every row and the workbook in memory for a day, once more each time it
+#: was run again, and drew six and a half megabytes of table.
+PREVIEW = 500
+PREVIEW_PER_RIG = 100
 
 #: The columns a new report starts with, by what a row is.
 STARTING_COLUMNS = {
@@ -415,9 +426,9 @@ def _part_source(report: Report) -> str:
     return reporting.PART_SOURCE.get(report.expand.over, '')
 
 
-def merged_titles(report: Report) -> List[str]:
+def merged_keys(report: Report) -> List[str]:
     """
-    The column titles that do not change down a split row's block, and are
+    The columns that do not change down a split row's block, and are
     merged in the file and in the preview: everything not off the part.
     """
     part = _part_source(report)
@@ -426,9 +437,28 @@ def merged_titles(report: Report) -> List[str]:
     # A record chosen per line differs from line to line -- its date is
     # that line's -- so it is not merged down the joint.
     by_line = {link.source for link in report.links if link.per_part}
-    return [FIELDS[k].title for k in report.columns
+    return [k for k in report.columns
             if k in FIELDS and FIELDS[k].source != part
             and FIELDS[k].source not in by_line]
+
+
+def merged_titles(report: Report, rows=None) -> List[str]:
+    """The headers of `merged_keys`, as the sheet is headed with these rows."""
+    keys = set(merged_keys(report))
+    return [head for key, _, head in reporting.headers(report, FIELDS, rows)
+            if key in keys]
+
+
+def head_of(report: Report, rows, title: str) -> str:
+    """
+    The header of the first column titled `title` -- Rig, Joint Number --
+    or ''. Two columns with that title are each headed with their record,
+    and the first is the one the sheets are split and flagged by.
+    """
+    return next((head for key, label, head
+                 in reporting.headers(report, FIELDS, rows)
+                 if key in FIELDS and not FIELDS[key].spread
+                 and label == title), '')
 
 
 def ghost(report: Report) -> List[Dict]:
@@ -576,9 +606,11 @@ def create_reports_page():
         'owner': session.current().id,
         'job': None,
         'made': None,         # what the last run produced, for `made_for`
-        'made_for': '',
+        'made_for': '',       # which report: saved.identity, not its name
+        'made_as': '',        # what it asked then: saved.definition
         'failed': '',
         'cancelled': False,
+        'stale': False,       # it finished, but the report had changed
         'editing': False,
         'renaming': False,
         'tab': '',
@@ -607,6 +639,10 @@ def create_reports_page():
                         on_change=lambda chosen: _resite(state, chosen),
                         add_label='Add rig',
                         empty_words='No rig yet', most=2, compact=True)
+                    # The rigs the picker shows, which leave out any the
+                    # roster no longer has -- so a run cannot include a rig
+                    # that is on nobody's screen.
+                    state['sites'] = list(state['picker'].chosen)
                     state['picker'].draw()
                     state['run'] = ui.element('div') \
                         .classes('rp-runbar-row')
@@ -632,20 +668,30 @@ def _restore(state: Dict):
     if not jobs:
         return
     latest = max(jobs, key=lambda j: j.created_at)
-    name = latest.payload.get('report', '')
-    found = next((r for r in state['reports'] if r.name == name), None)
+    found = _report_of(state, latest.payload)
     if found is None:
         return
     state['chosen'] = found
     state['sites'] = list(latest.payload.get('sites', []))
     if latest.status in (JobStatus.QUEUED, JobStatus.RUNNING):
         state['job'] = latest.id
-    elif latest.status == JobStatus.COMPLETED \
-            and isinstance(latest.result, dict):
-        _took(state, latest.result, name)
-    elif latest.status == JobStatus.FAILED:
-        state['failed'] = latest.error or 'The report failed.'
-        state['made_for'] = name
+    else:
+        _finished(state, latest)
+
+
+def _report_of(state: Dict, payload: Dict) -> Optional[Report]:
+    """
+    The report a run was of, by which report it is rather than its name:
+    renamed while it ran, it is still that report's run. A run from before
+    reports had ids is found by its name.
+    """
+    wanted = payload.get('id', '')
+    found = next((r for r in state['reports']
+                  if wanted and saved.identity(r) == wanted), None)
+    if found is None and not wanted:
+        found = next((r for r in state['reports']
+                      if r.name == payload.get('report', '')), None)
+    return found
 
 
 def _redraw(state: Dict, *parts: str):
@@ -665,9 +711,20 @@ def _locked(state: Dict) -> bool:
     return report is not None and saved.is_built_in(report.name)
 
 
-def _result(state: Dict) -> Optional[Dict]:
+def _mine(state: Dict) -> bool:
+    """Whether what the last run left -- rows, a failure -- is this report's."""
     report = state['chosen']
-    if report is None or state['made_for'] != report.name:
+    return report is not None and state['made_for'] == saved.identity(report)
+
+
+def _result(state: Dict) -> Optional[Dict]:
+    """
+    The last run's rows, if they answer the report as it stands: of this
+    report, and of this definition of it -- an edit since means they are
+    the answer to something else.
+    """
+    if not _mine(state) or state['made'] is None \
+            or state['made_as'] != saved.definition(state['chosen']):
         return None
     return state['made']
 
@@ -738,11 +795,10 @@ def _library_item(state: Dict, report: Report):
         and state['view'] == 'edit'
     built = saved.is_built_in(report.name)
     colour = look.SOURCE_COLOURS.get(report.spine, '#5f6b7a')
-    whole = wording.sentence(report).replace(chr(34), chr(39))
     with ui.element('div').classes(f'rp-item{" on" if on else ""}'):
         pick = ui.element('button').classes('rp-item-pick').props(
-            f'type=button title="{whole}"'
-            + (' aria-current=true' if on else ''))
+            'type=button' + (' aria-current=true' if on else ''))
+        _attrs(pick, title=wording.sentence(report))
         pick.on('click', lambda r=report: _choose(state, r))
         with pick:
             ui.html(f'<span class="rp-item-name"><span class="rp-dot" '
@@ -750,15 +806,16 @@ def _library_item(state: Dict, report: Report):
                     f'item-text">{escape(report.name)}</span></span>',
                     tag='span').classes('flex min-w-0')
         if built:
-            ui.button(icon='content_copy',
-                      on_click=lambda r=report: _duplicate(state, r)) \
-                .props(f'flat round dense size=sm aria-label="Copy '
-                       f'{escape(report.name)} to make it yours"') \
+            copy = ui.button(icon='content_copy',
+                             on_click=lambda r=report: _duplicate(state, r)) \
+                .props('flat round dense size=sm') \
                 .classes('rp-item-act').tooltip('Copy to make it yours')
+            _attrs(copy, aria_label=f'Copy {report.name} to make it yours')
             return
-        with ui.button(icon='more_vert') \
-                .props(f'flat round dense size=sm aria-label="Actions for '
-                       f'{escape(report.name)}"').classes('rp-item-act'):
+        actions = ui.button(icon='more_vert') \
+            .props('flat round dense size=sm').classes('rp-item-act')
+        _attrs(actions, aria_label=f'Actions for {report.name}')
+        with actions:
             with ui.menu().classes('rp-menu'):
                 _option_item(Option('rename', 'Rename'), False,
                              lambda _, r=report: _rename_from_list(state, r))
@@ -892,6 +949,13 @@ def _rename(state: Dict, wanted: str):
     if report is None or not wanted or wanted == report.name:
         _draw_head(state)
         return
+    problem = saved.name_problem(wanted)
+    if problem:
+        ui.notify(problem, type='warning')
+        _draw_head(state)
+        return
+    # A first look at the list this page has; the file, which may hold a
+    # name somebody else has saved since, is asked as it saves.
     taken = {r.name for r in state['reports'] if r.name != report.name}
     if wanted in taken:
         ui.notify(f'There is already a report called {wanted}',
@@ -924,14 +988,39 @@ def _duplicate(state: Dict, report: Optional[Report] = None):
 
 
 def _keep_new(state: Dict, made: Report):
+    """
+    Save a new report under its name or the next one free in the file --
+    somebody else may have taken it since this page read the list -- and
+    open it.
+    """
     try:
-        saved.keep(made)
+        made = saved.keep_new(made)
     except Exception as exc:
         logger.error(f'could not save report: {exc}')
-        ui.notify('That report could not be saved', type='negative')
+        ui.notify(_not_saved(exc, 'That report could not be saved'),
+                  type='negative', multi_line=True)
         return
     state['reports'] = saved.mine()
-    _choose(state, next(r for r in state['reports'] if r.name == made.name))
+    _choose(state, _same_report(state['reports'], made) or made)
+
+
+def _same_report(reports: Sequence[Report],
+                 report: Report) -> Optional[Report]:
+    """`report` as it is in a list read again, found by which report it is."""
+    wanted = saved.identity(report)
+    return next((r for r in reports if saved.identity(r) == wanted), None)
+
+
+def _not_saved(exc: Exception, words: str) -> str:
+    """
+    What to tell somebody a save failed with. The saved reports file
+    unreadable, or a name taken, says so; anything else is the plain words.
+    """
+    if isinstance(exc, (saved.Unreadable, saved.NameTaken)):
+        return str(exc)
+    if isinstance(exc, ValueError) and str(exc):
+        return str(exc)
+    return words
 
 
 def _confirm_delete(state: Dict, report: Optional[Report] = None):
@@ -955,10 +1044,16 @@ def _confirm_delete(state: Dict, report: Optional[Report] = None):
 
 def _delete(state: Dict, report: Optional[Report] = None):
     report = report or state['chosen']
-    saved.drop(report.name)
+    try:
+        saved.drop(report.name, report.id)
+    except Exception as exc:
+        logger.error(f'could not delete report {report.name!r}: {exc}')
+        ui.notify(_not_saved(exc, 'That report could not be deleted'),
+                  type='negative', multi_line=True)
+        return
     state['reports'] = saved.mine()
     chosen = state['chosen']
-    if chosen is None or chosen.name == report.name:
+    if chosen is None or saved.identity(chosen) == saved.identity(report):
         _choose(state, state['reports'][0])
     else:
         _draw_shelves(state)
@@ -1314,11 +1409,12 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
     value = '' if values else wording.value_of(rule)
     group = ui.element('div').classes(
         f'rp-cond{" bad" if problem else ""}{" locked" if locked else ""}') \
-        .props(f'role=group aria-label="Condition: {escape(clause)}"')
+        .props('role=group')
+    _attrs(group, aria_label=f'Condition: {clause}')
     with group:
         body = ui.element('button').classes('rp-cond-body') \
-            .props(f'type=button aria-label="Change condition: '
-                   f'{escape(clause)}"')
+            .props('type=button')
+        _attrs(body, aria_label=f'Change condition: {clause}')
         if not locked:
             body.on('click', lambda: _edit_condition(state, place, at))
         with body:
@@ -1336,8 +1432,9 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
                 if not locked:
                     rest = tuple(v for v in rule.among if v != one)
                     pill_x = ui.element('button').classes('rp-pill-x') \
-                        .props(f'type=button aria-label="Remove '
-                               f'{escape(str(one))} from this condition"')
+                        .props('type=button')
+                    _attrs(pill_x, aria_label=f'Remove {one} from this '
+                                              f'condition')
                     pill_x.on('click', lambda rest=rest: _change(
                         state, with_rule(report, place, at,
                                          replace(rule, among=rest))))
@@ -1345,8 +1442,8 @@ def _condition_chip(state: Dict, report: Report, place: str, at: int,
                         ui.icon('close')
         if not locked:
             x = ui.element('button').classes('rp-cond-x') \
-                .props(f'type=button aria-label="Remove condition: '
-                       f'{escape(clause)}"')
+                .props('type=button')
+            _attrs(x, aria_label=f'Remove condition: {clause}')
             x.on('click', lambda: _change(state,
                                           without_rule(report, place, at)))
             with x:
@@ -1398,9 +1495,9 @@ def _token(label: str, options: Sequence[Option], current: str,
            bad: bool = False):
     """A highlighted word that opens the choices for that word."""
     button = ui.button(label).props(
-        f'flat no-caps dense icon-right=expand_more aria-haspopup=menu '
-        f'aria-label="{escape(what)}: {escape(label)}. Change"') \
+        'flat no-caps dense icon-right=expand_more aria-haspopup=menu') \
         .classes(f'rp-token{" bad" if bad else ""}')
+    _attrs(button, aria_label=f'{what}: {label}. Change')
     if locked:
         button.props(remove='icon-right')
         button.disable()
@@ -1424,9 +1521,9 @@ def _add_menu(label: str, options: Sequence[Option], current,
 
 
 def _remove_button(label: str, on_click: Callable[[], None]):
-    ui.button(icon='close', on_click=on_click) \
-        .props(f'flat round dense size=sm aria-label="{escape(label)}"') \
-        .classes('rp-x').tooltip(label)
+    _attrs(ui.button(icon='close', on_click=on_click)
+           .props('flat round dense size=sm').classes('rp-x').tooltip(label),
+           aria_label=label)
 
 
 def _why(text: str, quiet: bool = False):
@@ -1731,18 +1828,37 @@ def _draw_status(state: Dict):
     with spot:
         if state['job']:
             _status_running(state)
-        elif state['made_for'] == report.name and state['failed']:
+        elif _mine(state) and state['failed']:
             _status_card('fail', 'error_outline', "The report didn't finish",
                          f'{state["failed"]} Nothing was downloaded.',
                          [('Try again', 'refresh', True,
                            lambda: _run(state))])
-        elif state['made_for'] == report.name and state['cancelled']:
+        elif _mine(state) and state['cancelled']:
             _status_card('empty', 'block', 'Stopped',
                          'Nothing was downloaded. The definition is as you '
                          'left it.', [('Run again', 'play_arrow', True,
                                        lambda: _run(state))])
+        elif _mine(state) and state['stale']:
+            # Shown as this report's, the rows would be the answer to what
+            # it asked before the edit, under what it asks now.
+            _status_card('empty', 'update',
+                         'The report changed while it ran',
+                         'What it found answers the report as it was when '
+                         'it started, so it is not shown. Run it again for '
+                         'the report as it is now.',
+                         [('Run again', 'play_arrow', True,
+                           lambda: _run(state))])
         elif _result(state) is not None:
-            _status_done(state, _result(state))
+            made = _result(state)
+            if _file_gone(made):
+                _status_card('empty', 'history',
+                             'The file from this run has been cleared away',
+                             'Files are kept for a while and then removed '
+                             'from the server. Run it again for a new one.',
+                             [('Run again', 'play_arrow', True,
+                               lambda: _run(state))])
+            else:
+                _status_done(state, made)
 
 
 def _status_card(kind: str, icon: str, big: str, small: str, buttons,
@@ -1825,7 +1941,25 @@ def _status_done(state: Dict, made: Dict):
                  ' · '.join(bits),
                  [('Run again', 'refresh', False, lambda: _run(state)),
                   ('Download .xlsx', 'download', True,
-                   lambda: ui.download(made['blob'], made['name']))])
+                   lambda: _download(state, made))])
+
+
+def _file_gone(made: Dict) -> bool:
+    """Whether the run's workbook is no longer on the server's disk."""
+    return not made.get('path') or not Path(made['path']).is_file()
+
+
+def _download(state: Dict, made: Dict):
+    """
+    The run's workbook, read from where the run wrote it. The sweep that
+    keeps the server's disk from filling may have taken it since.
+    """
+    if _file_gone(made):
+        ui.notify('The file from this run has been cleared away. Run the '
+                  'report again for a new one.', type='warning')
+        _draw_status(state)
+        return
+    ui.download(Path(made['path']), made['name'])
 
 
 # ------------------------------------------------------------ spreadsheet
@@ -1876,20 +2010,28 @@ def _draw_sheet(state: Dict):
                 ui.html('<span>The shape of the file. Run it to see the real '
                         'rows.</span>')
             else:
-                shown_now = len(_tab_rows(state, made))
-                total = made['per_rig'].get(state['tab'], made['rows']) \
-                    if state['tab'] in made['per_rig'] else made['rows']
-                if shown_now < total:
-                    ui.html(f'<span>The first {shown_now:,} of {total:,} '
-                            f'rows. The file has every one.</span>')
-                else:
-                    ui.html(f'<span>All {total:,} rows shown, as in the '
-                            f'file.</span>')
-            has_rig = any(FIELDS.get(k) is not None
-                          and FIELDS[k].title == 'Rig'
-                          for k in report.columns)
-            tabs = workbook_sheets(_rig_names(state), has_rig, report.name)
-            ui.html(f'<span>Sheets: {escape(", ".join(tabs))}</span>')
+                ui.html(f'<span>{escape(preview_said(state, made))}</span>')
+            state['sheets_line'] = ui.html(_sheets_line(state))
+
+
+def preview_said(state: Dict, made: Dict) -> str:
+    """How much of the tab in hand the page shows, and that the file has all."""
+    shown_now = len(_tab_rows(state, made))
+    total = made['per_rig'].get(state['tab'], made['rows']) \
+        if state['tab'] in made['per_rig'] else made['rows']
+    if shown_now < total:
+        return (f'Showing the first {shown_now:,} of {total:,} rows — the '
+                f'download has them all.')
+    return f'All {total:,} rows shown, as in the file.'
+
+
+def _sheets_line(state: Dict) -> str:
+    """The sheets the next run's file will have, which follow the rigs."""
+    report = state['chosen']
+    has_rig = any(FIELDS.get(k) is not None and FIELDS[k].title == 'Rig'
+                  for k in report.columns)
+    tabs = workbook_sheets(_rig_names(state), has_rig, report.name)
+    return f'<span>Sheets: {escape(", ".join(tabs))}</span>'
 
 
 def _sheet_tabs(state: Dict, made: Dict):
@@ -1914,12 +2056,23 @@ def _pick_tab(state: Dict, tab: str):
 
 
 def _tab_rows(state: Dict, made: Dict) -> List[Dict]:
-    rows = made['first']
+    """
+    The rows kept to show for the tab in hand: of them all, or of one rig.
+
+    Rows with no rig are a tab of their own, "Unknown rig" as in the
+    workbook. Their tab was '' -- which is also what "every row" is -- and
+    showed every row of the report under it.
+    """
     tab = state['tab']
-    if tab not in ('', 'All Rigs', 'Summary') and made.get('rig_title'):
-        rows = [r for r in rows
-                if str(r['cells'].get(made['rig_title']) or '') == tab]
-    return rows
+    if tab in ('', 'All Rigs', 'Summary') or not made.get('rig_title') \
+            or len(made['per_rig']) < 2:
+        return made['first']
+    return made.get('by_rig', {}).get(tab, [])
+
+
+def rig_of(cells: Dict, rig_title: str) -> str:
+    """The rig a row is on, as its tab is named: a blank one is NO_RIG."""
+    return str(cells.get(rig_title) or '') or sheet.NO_RIG
 
 
 def _summary(made: Dict):
@@ -1959,8 +2112,8 @@ def _table(state: Dict, report: Report, made: Optional[Dict],
                         for key in report.columns
                         for label in spread.get(key, ())), tag='tr')
             if made is not None and made['rows'] and report.columns:
-                # Every row, as one piece of HTML: a cell element each
-                # would be tens of thousands of them on a big fleet.
+                # The rows kept to show, as one piece of HTML: a cell
+                # element each would be thousands of them.
                 ui.html(rows_html(made, _tab_rows(state, made)),
                         tag='tbody')
                 return
@@ -1982,13 +2135,14 @@ def _header(state: Dict, report: Report, key: str, problem: str,
     source = found.source if found else ''
     colour = look.SOURCE_COLOURS.get(source, '#5f6b7a')
     th = ui.element('th').classes(f'rp-col{" bad" if problem else ""}') \
-        .props(f'scope=col data-rp-col="{escape(key)}"'
+        .props('scope=col'
                + ('' if locked else ' draggable=true')
                + (f' colspan={wide}' if wide > 1 else '')
                + (f' {tall}' if tall else ''))
+    _attrs(th, data_rp_col=key)
     if found is not None and found.about:
         # The browser's own hover text: nothing in the way of dragging.
-        th.props(f'title="{found.about.replace(chr(34), chr(39))}"')
+        _attrs(th, title=found.about)
     with th, ui.element('div').classes('rp-th'):
         if not locked:
             ui.html(f'<span class="rp-grip" tabindex="0" role="button" '
@@ -2008,9 +2162,10 @@ def _header(state: Dict, report: Report, key: str, problem: str,
                    if problem else ''), tag='span').classes('rp-th-text')
         if locked:
             return
-        with ui.button(icon='more_vert').props(
-                f'flat round dense size=xs aria-label="Column options: '
-                f'{escape(title)}"').classes('rp-th-menu'):
+        options = ui.button(icon='more_vert') \
+            .props('flat round dense size=xs').classes('rp-th-menu')
+        _attrs(options, aria_label=f'Column options: {title}')
+        with options:
             with ui.menu().classes('rp-menu'):
                 place = place_of_column(report, key)
                 filterable = place is not None and any(
@@ -2047,12 +2202,17 @@ def _stepped(state: Dict, args):
     if report is None or _locked(state) or not isinstance(args, dict):
         return
     key = str(args.get('key'))
+    if key not in report.columns:
+        return
     _change(state, replace(report, columns=moved(
         report.columns, key, -1 if args.get('step') == -1 else 1)))
     # The header row is redrawn by the move, so the grip is a new element
-    # and keyboard focus has to be handed to it again.
-    ui.run_javascript(f'setTimeout(function () {{ var g = document.querySelector'
-                      f'(\'[data-rp-grip="{key}"]\'); if (g) g.focus(); }}, 80)')
+    # and keyboard focus has to be handed to it again. The key goes in as a
+    # JSON string: it came from the browser.
+    ui.run_javascript(
+        'setTimeout(function () { var k = ' + json.dumps(key) + '; '
+        'document.querySelectorAll("[data-rp-grip]").forEach(function (g) '
+        '{ if (g.getAttribute("data-rp-grip") === k) g.focus(); }); }, 80)')
 
 
 def _condition_on(state: Dict, key: str):
@@ -2169,7 +2329,7 @@ def _column_chooser(state: Dict, report: Report, locked: bool):
 def _ghost_rows(report: Report):
     """Before a run: the shape of the file, with nothing read yet."""
     rows = ghost(report)
-    merge = set(merged_titles(report))
+    merge = set(merged_keys(report))
     span = spans(rows)
     for at, row in enumerate(rows):
         with ui.element('tr'):
@@ -2177,11 +2337,11 @@ def _ghost_rows(report: Report):
             for key in report.columns:
                 found = FIELDS.get(key)
                 title = found.title if found else key
-                if title in merge and span[at] == 0:
+                if key in merge and span[at] == 0:
                     continue
                 value = row['cells'].get(key)
                 props = f'rowspan={span[at]}' \
-                    if title in merge and span[at] > 1 else ''
+                    if key in merge and span[at] > 1 else ''
                 if row['gap'] and value is None and not gap_said:
                     with ui.element('td').classes('gap').props(props):
                         ui.html(escape(row['gap']), tag='span')
@@ -2206,10 +2366,12 @@ def rows_html(made: Dict, rows: Sequence[Dict]) -> str:
     """
     After a run: the rows of the real answer, merged as the file is.
 
-    All of them -- the page shows what the file holds rather than a taste
-    of it -- and written as one piece of HTML, which a browser draws in a
-    moment however many there are.
+    The first PREVIEW of them, written as one piece of HTML. Every row of
+    a fleet was six and a half megabytes of table sent to the browser, for
+    a page whose job is to show the report is the one wanted; the foot says
+    how many there are, and the file has them all.
     """
+    rows = list(rows[:PREVIEW])
     merge = set(made.get('merge') or ())
     span = spans(rows)
     titles = made['heads']
@@ -2253,8 +2415,7 @@ def _draw_run(state: Dict):
                 said = gather.estimate(report, FIELDS,
                                        rigs=len(state['sites']))
                 # One line in the bar; the whole of it on hover.
-                ui.html(escape(said), tag='span') \
-                    .props(f'title="{escape(said)}"')
+                _attrs(ui.html(escape(said), tag='span'), title=said)
             else:
                 ui.html('Add a rig to run this', tag='span')
         run = ui.button('Run report', icon='play_arrow',
@@ -2287,8 +2448,17 @@ def _draw_run(state: Dict):
 
 
 def _resite(state: Dict, chosen: List[str]):
+    """
+    A rig added or taken away. The run bar follows, and the one line under
+    the spreadsheet that names the sheets the file will have; the rest of
+    the spreadsheet does not depend on the rigs, and redrawing it -- every
+    row of a run's preview -- for each chip was the slow part of the page.
+    """
     state['sites'] = list(chosen)
-    _redraw(state, 'run', 'sheet')
+    _redraw(state, 'run')
+    line = state.get('sheets_line')
+    if _alive(line) and state['chosen'] is not None:
+        line.set_content(_sheets_line(state))
 
 
 def _rig_names(state: Dict) -> List[str]:
@@ -2308,20 +2478,37 @@ def _change(state: Dict, made: Report):
                   'change it.', type='warning')
         return
     try:
-        saved.keep(made, replacing=old.name)
-        state['note'] = ('saved', 'Saved')
+        kept = saved.keep(made, replacing=old.name)
+    except saved.NameTaken as exc:
+        # Taken in the file since this page read the list: nothing changes.
+        ui.notify(str(exc), type='warning')
+        state['reports'] = saved.mine()
+        _redraw(state, 'library', 'head')
+        return
     except Exception as exc:
         logger.error(f'could not save report {made.name!r}: {exc}')
         state['note'] = ('bad', 'Not saved')
-        ui.notify('That change could not be saved', type='negative')
-    state['reports'] = [made if r.name == old.name else r
-                        for r in state['reports']]
-    state['chosen'] = made
-    if state['made_for'] in (old.name, made.name):
+        ui.notify(_not_saved(exc, 'That change could not be saved'),
+                  type='negative', multi_line=True)
+        state['reports'] = [made if r is old else r
+                            for r in state['reports']]
+        state['chosen'] = made
+    else:
+        state['note'] = ('saved', 'Saved')
+        # The list as the file has it now, with whatever anybody else has
+        # saved since this page opened.
+        state['reports'] = saved.mine()
+        state['chosen'] = _same_report(state['reports'], kept) or kept
+    # A rename asks the same thing, and keeps the run it had; any other
+    # change and what the last run found is about something else.
+    if _mine(state) and saved.definition(old) != \
+            saved.definition(state['chosen']):
         state['made'] = None
         state['made_for'] = ''
+        state['made_as'] = ''
         state['failed'] = ''
         state['cancelled'] = False
+        state['stale'] = False
     state['editing'] = True
     _redraw(state)
 
@@ -2360,7 +2547,12 @@ def _run(state: Dict):
     auth = session.get_auth()
 
     job = job_manager.create_job(report.name, owner=state['owner'], kind=KIND)
-    job.payload.update({'report': report.name, 'sites': site_ids})
+    # Which report, and what it asked, as well as its name: the builder
+    # stays open while it runs, and the report may be renamed or changed
+    # before it ends.
+    job.payload.update({'report': report.name, 'sites': site_ids,
+                        'id': saved.identity(report),
+                        'definition': saved.definition(report)})
 
     def work(current, *_):
         api = _Counted(MeritAPIClient(auth))
@@ -2374,39 +2566,16 @@ def _run(state: Dict):
         rows = gather.run(api, running, site_ids, FIELDS, told=told,
                           stop=stop)
         told('Writing the spreadsheet', 1, 1)
-        made = reporting.cells(running, rows, FIELDS)
-        heads = reporting.titles(running, FIELDS, rows)
-        merge = merged_titles(running)
-        rig_title = 'Rig' if 'Rig' in heads else ''
-        per_rig: Dict[str, int] = {}
-        for row in made:
-            rig = str(row.get(rig_title) or '') if rig_title else ''
-            per_rig[rig] = per_rig.get(rig, 0) + 1
-        numbers = blocks_of(rows, [link.source for link in running.links
-                                   if link.per_part])
-        blob = sheet.write(running.name, heads,
-                           [{**cells, sheet.BLOCK: numbers[at]}
-                            for at, cells in enumerate(made)],
-                           repeated=merge,
-                           flag_on='Joint Number' if 'Joint Number' in heads
-                           else '')
-        return {
-            'name': sheet.filename(running.name), 'blob': blob,
-            'rows': len(made), 'heads': heads, 'merge': merge,
-            'spread': reporting.spread_labels(running, rows, FIELDS),
-            'first': [{'block': numbers[at], 'cells': cells}
-                      for at, cells in enumerate(made)],
-            'per_rig': per_rig, 'rig_title': rig_title,
-            'rigs': [r for r in per_rig if r] or rig_names,
-            'reads': api.calls, 'gaps': gaps_in(running, rows),
-            'at': datetime.now(),
-        }
+        return answered(running, rows, rig_names, current.id,
+                        reads=lambda: api.calls)
 
     state['job'] = job.id
     state['made'] = None
-    state['made_for'] = report.name
+    state['made_for'] = saved.identity(report)
+    state['made_as'] = ''
     state['failed'] = ''
     state['cancelled'] = False
+    state['stale'] = False
     state['seen'] = None
     _redraw(state, 'status', 'run', 'builder', 'sheet')
     asyncio.create_task(_submit(job, work))
@@ -2427,11 +2596,90 @@ def _cancel(state: Dict):
     _tick(state)
 
 
-def _took(state: Dict, result: Dict, name: str):
-    state['made'] = result
-    state['made_for'] = name
-    state['editing'] = False
-    state['tab'] = ''
+def answered(report: Report, rows: Sequence[reporting.Row],
+             rig_names: Sequence[str], job_id: str,
+             reads: Callable[[], int] = lambda: 0) -> Dict:
+    """
+    What a finished run keeps: the workbook, written to the server's
+    outputs, and of the rows only what the page shows.
+
+    The workbook goes to the root of outputs/, which the housekeeping sweep
+    clears past its retention -- set to outlive the job that points at it.
+    Kept in the job instead, with every row beside it, a twenty thousand
+    row run held tens of megabytes for a day, and each run again another.
+    """
+    made = reporting.cells(report, rows, FIELDS)
+    heads = reporting.titles(report, FIELDS, rows)
+    merge = merged_titles(report, rows)
+    rig_title = head_of(report, rows, 'Rig')
+    numbers = blocks_of(rows, [link.source for link in report.links
+                               if link.per_part])
+    per_rig: Dict[str, int] = {}
+    first: List[Dict] = []
+    by_rig: Dict[str, List[Dict]] = {}
+    for at, cells in enumerate(made):
+        rig = rig_of(cells, rig_title) if rig_title else ''
+        per_rig[rig] = per_rig.get(rig, 0) + 1
+        shown = {'block': numbers[at], 'cells': cells}
+        if len(first) < PREVIEW:
+            first.append(shown)
+        theirs = by_rig.setdefault(rig, [])
+        if len(theirs) < PREVIEW_PER_RIG:
+            theirs.append(shown)
+    blob = sheet.write(report.name, heads,
+                       [{**cells, sheet.BLOCK: numbers[at]}
+                        for at, cells in enumerate(made)],
+                       rig_column=rig_title, repeated=merge,
+                       flag_on=head_of(report, rows, 'Joint Number'))
+    path = Path(settings.OUTPUTS_DIR) / f'report-{job_id}.xlsx'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(blob)
+    return {
+        'name': sheet.filename(report.name), 'path': str(path),
+        'rows': len(made), 'heads': heads, 'merge': merge,
+        'spread': reporting.spread_labels(report, rows, FIELDS),
+        'first': first, 'by_rig': by_rig if len(per_rig) > 1 else {},
+        'per_rig': per_rig, 'rig_title': rig_title,
+        'rigs': [r for r in per_rig if r and r != sheet.NO_RIG]
+        or list(rig_names),
+        'reads': reads(), 'gaps': gaps_in(report, rows),
+        'at': datetime.now(),
+    }
+
+
+def _finished(state: Dict, job):
+    """
+    What a run that has ended leaves on the page -- its rows, or why there
+    are none -- for the report it was of, found by which report that is,
+    so a rename while it ran is followed.
+
+    Its rows are shown only if they answer that report as it stands. The
+    builder stays open while a run goes, and an edit made then had the
+    answer to the report as it was shown as the answer to it as it is.
+    """
+    payload = job.payload
+    report = _report_of(state, payload)
+    state['made_for'] = payload.get('id') or \
+        (saved.identity(report) if report is not None else '')
+    state['made'] = None
+    state['made_as'] = ''
+    state['failed'] = ''
+    state['cancelled'] = False
+    state['stale'] = False
+    if job.status == JobStatus.COMPLETED and isinstance(job.result, dict):
+        asked = payload.get('definition', '')
+        now = saved.definition(report) if report is not None else asked
+        if asked and asked != now:
+            state['stale'] = True
+            return
+        state['made'] = job.result
+        state['made_as'] = now
+        state['editing'] = False
+        state['tab'] = ''
+    elif job.status == JobStatus.CANCELLED:
+        state['cancelled'] = True
+    else:
+        state['failed'] = _plainly(job.error)
 
 
 def _tick(state: Dict):
@@ -2453,15 +2701,7 @@ def _tick(state: Dict):
         return
 
     state['job'] = None
-    name = job.payload.get('report', '')
-    if job.status == JobStatus.COMPLETED and isinstance(job.result, dict):
-        _took(state, job.result, name)
-    elif job.status == JobStatus.CANCELLED:
-        state['cancelled'] = True
-        state['made_for'] = name
-    else:
-        state['failed'] = _plainly(job.error)
-        state['made_for'] = name
+    _finished(state, job)
     _redraw(state, 'status', 'builder', 'sheet', 'run')
 
 
@@ -2476,6 +2716,24 @@ def _plainly(error: Optional[str]) -> str:
 
 
 # ------------------------------------------------------------------- bits
+
+def _attrs(element, **said: str):
+    """
+    Attributes that carry words -- a report's name, a condition's values,
+    a field's description -- set as values on the element, never written
+    into a props string. `aria_label` is the attribute aria-label.
+
+    NiceGUI parses a props string, backslashes and quotes included: a
+    report whose name held a backslash and an N made the parse raise, and
+    the list of reports could not be drawn for anybody on the deployment;
+    a name ending in a backslash came apart into attributes of its own. A
+    value set here is never parsed, and the browser escapes it itself.
+    """
+    for name, value in said.items():
+        element.props[name.replace('_', '-')] = str(value)
+    element.update()
+    return element
+
 
 def _alive(element) -> bool:
     if element is None:

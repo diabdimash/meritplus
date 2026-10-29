@@ -35,6 +35,7 @@ the shape of a report is where the mistakes are, and they should not need a
 rig and a network to find.
 """
 
+import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -322,12 +323,18 @@ def _same(value, wanted) -> bool:
 
 
 def _as_number(value) -> Optional[float]:
+    """
+    The value as a number, or None. "nan" and "inf" are not numbers here,
+    though Python reads them as floats: every comparison with NaN is false,
+    so a remaining life of "nan" passed "at least 5" and "at most 5" both.
+    """
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def all_hold(rules: Sequence[Narrow], record,
@@ -554,6 +561,11 @@ class Report:
     #: joints with it. Merit's own search leaves those two out, which is
     #: right for "what is on the rig" and wrong for "what did we scrap".
     whole_fleet: bool = False
+    #: Which saved report this is, whatever it is called. Given once, when
+    #: it is first kept, and never changed: a rename is the same report, and
+    #: a run started before one is still that report's run. Not part of
+    #: what the report asks, so two reports asking the same thing are equal.
+    id: str = field(default='', compare=False)
 
     def narrowed(self, records: Sequence) -> List:
         return [r for r in records
@@ -846,10 +858,60 @@ def spread_labels(report: Report, rows: Sequence[Row],
     return out
 
 
+def headers(report: Report, catalogue: Dict[str, Field],
+            rows: Optional[Sequence[Row]] = None,
+            spread: Optional[Dict[str, List[str]]] = None
+            ) -> List[Tuple[str, str, str]]:
+    """
+    (column key, label, header) for every column of the sheet, in order.
+
+    The label is what a field -- or, given the rows, each of the columns a
+    spreading field becomes -- calls itself; the header is what the sheet
+    is headed, and no two in a report are the same. Twenty-odd titles are
+    shared between records: an assessment's Inspection Type and an
+    inspection's, a riser's Rig and a well's. The rows are keyed by the
+    header, and two columns under one title were one value written twice,
+    so an assessment's type showed the inspection's. Where a label is
+    shared, each column carrying it says which record it is from:
+    "Inspection Type (Assessment)", "Inspection Type (Inspection)".
+    """
+    from domain.report_fields import SOURCE_TITLES
+
+    if spread is None and rows is not None:
+        spread = spread_labels(report, rows, catalogue)
+    spread = spread or {}
+    out: List[Tuple[str, str, str]] = []
+    for key in report.columns:
+        found = catalogue.get(key)
+        if found is not None and found.spread and rows is not None:
+            out += [(key, label, '') for label in spread.get(key, [])]
+        else:
+            out.append((key, found.title if found else key, ''))
+
+    shared = {label for _, label, _ in out
+              if sum(1 for _, other, _ in out if other == label) > 1}
+    used: Dict[str, int] = {}
+    headed: List[Tuple[str, str, str]] = []
+    for key, label, _ in out:
+        head = label
+        if label in shared:
+            source = catalogue[key].source if key in catalogue else ''
+            head = f'{label} ({SOURCE_TITLES.get(source, source or "?")})'
+        # Two columns of one record can still share a label -- two that
+        # spread over the same readings -- and are numbered.
+        used[head] = used.get(head, 0) + 1
+        if used[head] > 1:
+            head = f'{head} {used[head]}'
+        headed.append((key, label, head))
+    return headed
+
+
 def cells(report: Report, rows: Sequence[Row],
           catalogue: Dict[str, Field]) -> List[Dict[str, Any]]:
     """
-    Each row as {column title: value}, in the order the report asked for.
+    Each row as {column header: value}, in the order the report asked for,
+    under the headers `headers` gives -- each one the report's only column
+    of that name.
 
     A column naming a field this report cannot reach -- a linked record
     where nothing is linked -- comes out empty rather than raising. A
@@ -858,33 +920,36 @@ def cells(report: Report, rows: Sequence[Row],
     lacks one is blank in it.
     """
     spread = spread_labels(report, rows, catalogue)
+    head = {(key, label): header for key, label, header
+            in headers(report, catalogue, rows, spread)}
     out = []
     for row in rows:
         made: Dict[str, Any] = {}
         for key in report.columns:
             found = catalogue.get(key)
             if found is None:
-                made[key] = None
+                made[head[(key, key)]] = None
                 continue
             if found.spread:
                 where = found.of or reach(report, found.source)
                 values = (found.read(row.of(where)) if where else None) or {}
                 for label in spread.get(key, []):
-                    made[label] = values.get(label)
+                    made[head[(key, label)]] = values.get(label)
                 continue
+            title = head[(key, found.title)]
             if found.counts:
                 if report.link(found.source) is None:
-                    made[found.title] = None
+                    made[title] = None
                 elif found.counts == 'count':
-                    made[found.title] = row.matches.get(found.source, 0)
+                    made[title] = row.matches.get(found.source, 0)
                 else:
-                    made[found.title] = row.matched(found.source)
+                    made[title] = row.matched(found.source)
                 continue
             where = found.of or reach(report, found.source)
             value = found.read(row.of(where)) if where else None
             if found.kind == CHOICE and isinstance(value, str):
                 value = pretty(value)
-            made[found.title] = value
+            made[title] = value
         out.append(made)
     return out
 
@@ -892,19 +957,11 @@ def cells(report: Report, rows: Sequence[Row],
 def titles(report: Report, catalogue: Dict[str, Field],
            rows: Optional[Sequence[Row]] = None) -> List[str]:
     """
-    The columns' titles, in order. Given the rows, a spreading column is
-    the titles it becomes; without them, its own title.
+    The columns' headers, in order, as `headers` makes them. Given the
+    rows, a spreading column is the headers it becomes; without them, its
+    own title.
     """
-    spread = spread_labels(report, rows, catalogue) if rows is not None \
-        else {}
-    out: List[str] = []
-    for key in report.columns:
-        found = catalogue.get(key)
-        if found is not None and found.spread and rows is not None:
-            out += spread.get(key, [])
-        else:
-            out.append(found.title if found else key)
-    return out
+    return [header for _, _, header in headers(report, catalogue, rows)]
 
 
 def costs(report: Report, catalogue: Dict[str, Field]) -> List[str]:
