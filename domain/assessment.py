@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 from domain import catalog
 from domain.model import Inspection, Riser, _named
+from domain.moments import moment
 
 #: The parts Merit records a box/pin anomaly against, keyed as they appear.
 ANOMALY_PARTS = (
@@ -36,16 +37,6 @@ ANOMALY_PARTS = (
 )
 
 WELDS = ('A', 'B', 'C')
-
-
-def _epoch(value) -> Optional[datetime]:
-    """A Merit timestamp. Assessment dates are epoch seconds."""
-    if value in (None, ''):
-        return None
-    try:
-        return datetime.fromtimestamp(float(value))
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
 
 
 def _number(value) -> Optional[float]:
@@ -259,7 +250,7 @@ class Assessment:
             # Merit has been seen sending a doubled space in this name.
             assessor=' '.join(str(body.get('assessor') or '').split()),
             approver=' '.join(str(body.get('approver') or '').split()),
-            assessed_date=_epoch(body.get('assessedDate')),
+            assessed_date=moment(body.get('assessedDate')),
             notes=str(body.get('notes') or '').strip(),
 
             rejected_by=str(body.get('rejectedBy') or ''),
@@ -277,17 +268,17 @@ class Assessment:
             zone_assessed_against=_int(body.get('zoneAssessedAgainst')),
             next_inspection_type=_int(body.get('nextInspectionType')),
 
-            last_annual_inspection=_epoch(body.get('lastAnnualInspectionDate')),
-            last_major_inspection=_epoch(body.get('lastMajorInspectionDate')),
-            last_ck_inspection=_epoch(body.get('lastCKInspectionDate')),
-            next_inspection=_epoch(body.get('nextInspectionDate')),
-            next_major_inspection=_epoch(body.get('nextMajorInspectionDate')),
-            next_standard_inspection=_epoch(body.get('nextStandardInspectionDate')),
-            next_ck_inspection=_epoch(body.get('nextCKInspectionDate')),
-            non_deferred_major_inspection=_epoch(
+            last_annual_inspection=moment(body.get('lastAnnualInspectionDate')),
+            last_major_inspection=moment(body.get('lastMajorInspectionDate')),
+            last_ck_inspection=moment(body.get('lastCKInspectionDate')),
+            next_inspection=moment(body.get('nextInspectionDate')),
+            next_major_inspection=moment(body.get('nextMajorInspectionDate')),
+            next_standard_inspection=moment(body.get('nextStandardInspectionDate')),
+            next_ck_inspection=moment(body.get('nextCKInspectionDate')),
+            non_deferred_major_inspection=moment(
                 body.get('nonDeferredMajorInspectionDate')),
-            current_expiry=_epoch(body.get('currentExpiry')),
-            new_expiry=_epoch(body.get('newExpiry')),
+            current_expiry=moment(body.get('currentExpiry')),
+            new_expiry=moment(body.get('newExpiry')),
 
             anomalies=cls._anomalies(body),
             welds=cls._welds(body),

@@ -23,6 +23,7 @@ from core.logger import logger
 from core.auth import AuthManager
 from core.timing import Ledger
 from config.settings import settings
+from domain.model import Inspection
 from domain.serials import same_serial
 
 
@@ -165,20 +166,16 @@ def _type_id(row: Dict) -> Optional[int]:
 
 
 def _when(row: Dict) -> Optional[datetime]:
-    """The inspection's date, from whichever field this deployment used."""
-    if not isinstance(row, dict):
-        return None
-    for name in ('dateCreated', 'date', 'submittedDate', 'inspectionDate'):
-        raw = row.get(name)
-        if raw in (None, ''):
-            continue
-        try:
-            if isinstance(raw, (int, float)):
-                return datetime.fromtimestamp(raw)
-            return datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
-        except (ValueError, OSError, OverflowError):
-            continue
-    return None
+    """
+    The inspection's date, from whichever field this deployment used.
+
+    The domain's reading, so that the date this filters a search by is the
+    date the NDT page then sorts the same rows by. It used to be a copy of
+    its own that read milliseconds as no date and an ISO string ending in Z
+    as an aware datetime, which raises when compared with the naive bounds
+    it is checked against.
+    """
+    return Inspection.date_of(row) if isinstance(row, dict) else None
 
 
 def _with_page(payload: Dict, page: int, count: int) -> Dict:

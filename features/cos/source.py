@@ -22,6 +22,7 @@ from typing import Callable, Dict, Iterable, List, Optional
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
+from domain.model import Inspection
 from features.cos import naming
 from features.cos.fill import JointFacts
 
@@ -157,7 +158,7 @@ def _last_inspection_per_riser(api: MeritAPIClient, site_id: str) -> Dict[str, d
     latest: Dict[str, datetime] = {}
     for inspection in inspections:
         riser_id = (inspection.get('riser') or {}).get('id')
-        when = _moment(inspection)
+        when = Inspection.date_of(inspection)
         if not riser_id or not when:
             continue
         if riser_id not in latest or when > latest[riser_id]:
@@ -165,15 +166,3 @@ def _last_inspection_per_riser(api: MeritAPIClient, site_id: str) -> Dict[str, d
 
     logger.info(f"{len(latest)} risers have an inspection on site {site_id}")
     return latest
-
-
-def _moment(inspection: Dict) -> Optional[datetime]:
-    """Merit sends epoch seconds on some endpoints and milliseconds on others."""
-    for key in ('dateCreated', 'date', 'createdAt', 'inspectionDate'):
-        raw = inspection.get(key)
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
-            try:
-                return datetime.fromtimestamp(raw / 1000 if raw > 1e10 else raw)
-            except (ValueError, OSError, OverflowError):
-                continue
-    return None

@@ -29,15 +29,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-
-def _epoch(value) -> Optional[datetime]:
-    """A Merit timestamp, read the way the rest of this app reads them."""
-    if value in (None, ''):
-        return None
-    try:
-        return datetime.fromtimestamp(float(value))
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
+# Read the way the rest of this app reads them: see domain/moments.py.
+from domain.moments import moment
 
 
 def _number(value) -> Optional[float]:
@@ -141,8 +134,8 @@ class Operation:
                                   or body.get('wellApiNumber')),
             rig_id=_text(where.get('id')),
             rig_name=_text(where.get('name')),
-            latched=_epoch(body.get('latchDate')),
-            unlatched=_epoch(body.get('unlatchDate')),
+            latched=moment(body.get('latchDate')),
+            unlatched=moment(body.get('unlatchDate')),
             operator_id=_int(_inner(body.get('operator'), 'id')),
             water_depth=_number(body.get('waterDepth')),
             status=_int(_inner(body.get('status'), 'id')),
@@ -262,7 +255,7 @@ class DailyReport:
         return cls(
             id=_text(body.get('id')),
             operation_id=_text(body.get('operationId') or operation_id),
-            day=_epoch(body.get('date')),
+            day=moment(body.get('date')),
             max_surface_current=_number(body.get('maxSurfaceCurrent')),
             max_seabed_current=_number(body.get('maxSeabedCurrent')),
             current_duration=_number(body.get('currentDuration')),

@@ -23,17 +23,7 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from domain import catalog
-
-
-def _moment(value) -> Optional[datetime]:
-    """An epoch in seconds or milliseconds, as Merit sends either."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool) \
-            or value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
+from domain.moments import moment
 
 
 @dataclass(frozen=True)
@@ -72,9 +62,9 @@ class LibraryDocument:
             number=str(row.get('certificateNumber') or '').strip(),
             type_code=code,
             issued_by=str(row.get('certificateIssuedBy') or '').strip(),
-            issued=_moment(row.get('certificateIssueDate')),
-            expires=_moment(row.get('certificateExpirationDate')),
-            created=_moment(row.get('createdDate')),
+            issued=moment(row.get('certificateIssueDate')),
+            expires=moment(row.get('certificateExpirationDate')),
+            created=moment(row.get('createdDate')),
             revision=str(row.get('revision') or '').strip(),
             filename=str(row.get('originalFilename') or '').strip(),
             size=int(row.get('sizeInBytes') or 0),

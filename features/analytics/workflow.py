@@ -25,6 +25,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
+from domain.moments import moment
 from ui import palette
 
 #: The states a record moves through, in the order the diagrams draw them.
@@ -60,17 +61,6 @@ STALE_DAYS = 14
 FLOW_COLOURS = dict(palette.WORKFLOW)
 
 INSPECTIONS, ASSESSMENTS = 'inspections', 'assessments'
-
-
-def _moment(value) -> Optional[datetime]:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    if value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
 
 
 @dataclass(frozen=True)
@@ -123,7 +113,7 @@ def inspection_record(row: Dict) -> Optional[Record]:
         record_id=str(row['id']),
         state=_state_of(row),
         # Only dateCreated is on the row; there is no inspection date here.
-        started=_moment(row.get('dateCreated')),
+        started=moment(row.get('dateCreated')),
         riser_id=str(riser.get('id') or '').strip(),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber') or '').strip(),
@@ -143,7 +133,7 @@ def assessment_record(row: Dict) -> Optional[Record]:
         kind=ASSESSMENTS,
         record_id=str(row['id']),
         state=_state_of(row),
-        started=_moment(row.get('assessedDate')),
+        started=moment(row.get('assessedDate')),
         riser_id=str(riser.get('id') or '').strip(),
         joint=str(riser.get('jointNumber') or '').strip(),
         serial=str(riser.get('serialNumber') or '').strip(),

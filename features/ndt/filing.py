@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+from domain.model import Inspection
 from features.ndt import gather
 
 #: The component every scan is filed against, and the sub-component within it.
@@ -173,23 +174,9 @@ def _candidate(row: Dict) -> Optional[Candidate]:
     riser = row.get('riser')
     riser_id = str(riser.get('id') or '') if isinstance(riser, dict) else ''
     return Candidate(id=ident, kind=kind, status=str(status or '').upper(),
-                     when=_when(row), riser_id=riser_id,
+                     when=Inspection.date_of(row), riser_id=riser_id,
                      already=count_attachments(row),
                      already_here=count_here(row))
-
-
-def _when(row: Dict) -> Optional[datetime]:
-    for name in ('dateCreated', 'date', 'submittedDate', 'inspectionDate'):
-        raw = row.get(name)
-        if raw in (None, ''):
-            continue
-        try:
-            if isinstance(raw, (int, float)):
-                return datetime.fromtimestamp(raw)
-            return datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
-        except (ValueError, OSError, OverflowError):
-            continue
-    return None
 
 
 def count_attachments(inspection: Dict) -> int:

@@ -36,6 +36,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
+from domain.moments import moment
 from ui import palette
 
 MONTHS_AHEAD = 12
@@ -134,18 +135,6 @@ DUE_WORDS = {
 #: has to be looked up.
 CONDITION_COLOURS = {grade: palette.condition(grade)
                      for grade in (1, 2, 3, 4, 5)}
-
-
-def _moment(value) -> Optional[datetime]:
-    """Merit sends epoch seconds; some endpoints send milliseconds."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return None
-    if value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
 
 
 def condition_words(code: Optional[int]) -> str:
@@ -438,9 +427,9 @@ def _joint_from(row: Dict, rig_fallback: str) -> Optional[Joint]:
         rig=str((row.get('rig') or {}).get('name') or rig_fallback).strip(),
         condition=(row.get('status') or {}).get('id'),
         state=assessment.get('riserState'),
-        issued=_moment(row.get('certificateIssueDate')),
-        expires=_moment(row.get('certificateExpirationDate')),
-        next_inspection=_moment(assessment.get('nextInspectionDate')),
+        issued=moment(row.get('certificateIssueDate')),
+        expires=moment(row.get('certificateExpirationDate')),
+        next_inspection=moment(assessment.get('nextInspectionDate')),
         inspection_type=str(kind.get('name') or '').strip(),
     )
 

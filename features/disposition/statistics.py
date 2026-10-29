@@ -31,6 +31,7 @@ from typing import Dict, Iterable, List, Mapping, Optional
 
 from core.logger import logger
 from domain import catalog
+from domain.model import Inspection
 
 #: Condition grade to colour. Green for undamaged through to the critical red
 #: the rest of the app uses for failure, with grey for "nobody could look".
@@ -93,18 +94,6 @@ def _type_name(inspection: Mapping) -> str:
     return _TYPE_NAMES.get(raw.lower(), raw.title() or 'Unknown')
 
 
-def _moment(inspection: Mapping) -> Optional[datetime]:
-    """Merit sends epoch seconds on some endpoints and milliseconds on others."""
-    for key in ('dateCreated', 'date', 'createdAt', 'inspectionDate'):
-        raw = inspection.get(key)
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
-            try:
-                return datetime.fromtimestamp(raw / 1000 if raw > 1e10 else raw)
-            except (ValueError, OSError, OverflowError):
-                continue
-    return None
-
-
 class ReportStatistics:
     """
     Tallies for one report.
@@ -148,7 +137,7 @@ class ReportStatistics:
             if status is not None:
                 self.riser_statuses[status] += 1
 
-        when = _moment(inspection)
+        when = Inspection.date_of(inspection)
         if when:
             self.first = when if self.first is None else min(self.first, when)
             self.last = when if self.last is None else max(self.last, when)

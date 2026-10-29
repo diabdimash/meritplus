@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Set
 
 from domain import catalog
+from domain.moments import moment
 
 #: Merit's asset-type codes, from its AssetTypes catalog: 0 is Bolt, 1 is
 #: Insert. Repeated here so this module reads on its own, and pinned by a
@@ -102,7 +103,7 @@ def read(row: Dict) -> Optional[Found]:
         asset_type=_code(asset, 'assetType', 'assettype'),
         kind=_named(row.get('type')),
         status=_named(row.get('status')).upper(),
-        when=_when(row.get('dateCreated')),
+        when=moment(row.get('dateCreated')),
         created_by=str(row.get('createdBy') or '').strip(),
         confirmed_by=str(row.get('confirmedBy') or '').strip(),
     )
@@ -327,17 +328,3 @@ def _named(value) -> str:
         return str(value.get('name') or '').strip()
     return str(value or '').strip()
 
-
-def _when(raw) -> Optional[datetime]:
-    """A Unix stamp, or an ISO date, as a moment; else nothing."""
-    if raw in (None, ''):
-        return None
-    try:
-        if isinstance(raw, (int, float)):
-            return datetime.fromtimestamp(raw)
-        text = str(raw).strip()
-        if text.isdigit():
-            return datetime.fromtimestamp(int(text))
-        return datetime.fromisoformat(text[:19])
-    except (ValueError, OSError, OverflowError):
-        return None

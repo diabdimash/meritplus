@@ -46,6 +46,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from domain import catalog
 from domain.model import Inspection
+from domain.moments import moment
 
 #: Merit's inspection status ids, from domain/catalogs.json.
 DRAFT, PENDING, CONFIRMED, REJECTED = 1, 2, 3, 4
@@ -581,15 +582,7 @@ def _riser_of(row: Dict) -> Dict:
 
 
 def _when_of(row: Dict) -> Optional[datetime]:
-    raw = row.get('dateCreated') or row.get('date')
-    if raw in (None, ''):
-        return None
-    try:
-        if isinstance(raw, (int, float)):
-            return datetime.fromtimestamp(raw)
-        return datetime.fromisoformat(str(raw).replace('Z', '+00:00'))
-    except (ValueError, OSError, OverflowError):
-        return None
+    return moment(row.get('dateCreated') or row.get('date'))
 
 
 def _named(value) -> str:

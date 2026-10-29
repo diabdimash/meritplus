@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from domain import catalog, recorded as recorded_values
+from domain.moments import first_moment, moment
 
 
 def _number(value) -> Optional[float]:
@@ -44,17 +45,6 @@ def _first(source: Dict, *names: str, default=None):
         if value not in (None, '', {}, []):
             return value
     return default
-
-
-def _when(value) -> Optional[datetime]:
-    """An epoch in seconds or milliseconds, or None."""
-    if not isinstance(value, (int, float)) or isinstance(value, bool) \
-            or value <= 0:
-        return None
-    try:
-        return datetime.fromtimestamp(value / 1000 if value > 1e10 else value)
-    except (ValueError, OSError, OverflowError):
-        return None
 
 
 def _named(value) -> str:
@@ -417,7 +407,7 @@ class Riser:
                 'MonitoringSystems', source.get('monitoringSystem')),
             in_transit=source.get('inTransit') if isinstance(
                 source.get('inTransit'), bool) else None,
-            date_assigned=_when(source.get('dateAssigned')),
+            date_assigned=moment(source.get('dateAssigned')),
             rfid1=str(source.get('rfid1') or '').strip(),
             rfid2=str(source.get('rfid2') or '').strip(),
             tag1=str(source.get('tagDescription1') or '').strip(),
@@ -463,8 +453,11 @@ class Inspection:
     rejection_notes: str = ''
 
     #: Merit has used all of these for the inspection date, as epoch numbers or
-    #: ISO strings. Ported from the working filter in the HMH report.
-    DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate')
+    #: ISO strings. Ported from the working filter in the HMH report;
+    #: `submittedDate` last, from the list the NDT filing and core's
+    #: inspection search read, so moving them onto this one dropped nothing.
+    DATE_FIELDS = ('dateCreated', 'date', 'createdAt', 'inspectionDate',
+                   'submittedDate')
 
     @classmethod
     def from_merit(cls, source: Dict) -> 'Inspection':
@@ -492,7 +485,7 @@ class Inspection:
                 body.get('preserved'), bool) else None,
             rejection_reason=_named(body.get('rejectionReason')),
             rejection_notes=str(body.get('rejectionNotes') or '').strip(),
-            date=cls._date(body),
+            date=cls.date_of(body),
             sub_components=cls._sub_components(
                 body.get('components') or {},
                 annual=InspectionType.of(_named(body.get('type')))
@@ -500,19 +493,18 @@ class Inspection:
         )
 
     @classmethod
-    def _date(cls, body: Dict) -> Optional[datetime]:
-        for name in cls.DATE_FIELDS:
-            raw = body.get(name)
-            if raw in (None, ''):
-                continue
-            try:
-                if isinstance(raw, (int, float)):
-                    return datetime.fromtimestamp(raw)
-                if isinstance(raw, str):
-                    return datetime.fromisoformat(raw.replace('Z', '+00:00'))
-            except (ValueError, OSError, OverflowError):
-                continue
-        return None
+    def date_of(cls, body: Dict) -> Optional[datetime]:
+        """
+        An inspection's date, from a search row or a detail alike.
+
+        Public so that a caller holding only the row -- a report counting
+        dates as it goes, the COS roster finding each joint's last
+        inspection -- reads the same date this would have parsed, rather
+        than a copy of the field list that drifts. Read by
+        domain.moments, so milliseconds are a date and an ISO string
+        ending in Z is a naive one, like every other date in the app.
+        """
+        return first_moment(body, cls.DATE_FIELDS)
 
     @staticmethod
     def _sub_components(components: Dict[str, Any],
