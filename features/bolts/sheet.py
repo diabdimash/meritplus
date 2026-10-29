@@ -22,6 +22,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from core import cells
+from domain.bolts import BoltInsert
 from features.bolts import fields
 
 HEADER_FILL = PatternFill('solid', fgColor='1F3A5F')
@@ -97,8 +98,9 @@ def write(assets: List[Dict], site_names: Dict[str, str]) -> bytes:
 
     for one in assets:
         rig = one.get('rig') if isinstance(one.get('rig'), dict) else {}
+        asset = BoltInsert.from_merit(one)
         line: List[Any] = [
-            str(one.get('serialNumber') or ''),
+            asset.serial_number if asset else '',
             site_names.get(str(rig.get('id') or ''), str(rig.get('name') or '')),
         ]
         for f in fields.FIELDS:

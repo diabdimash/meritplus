@@ -135,18 +135,13 @@ MERIT_WORDS_ALLOWED = {
     # The saveBoltInsert field map: each field's save spelling beside its
     # read spelling, which is a statement about Merit's shape by design.
     'features/bolts/fields.py': 'the saveBoltInsert field map',
-    # Not yet moved. Each reads a riser or asset row raw where the domain
-    # already has a parser for it; they were left because other work owns
-    # those files, and each should go once it reads through domain/.
-    'features/bolts/sheet.py':
-        'reads an asset search row raw; domain.bolts.BoltInsert reads it',
+    # Not yet moved, because other work owns the file. core's
+    # find_riser_by_serial returns a domain.Riser now and cos/filing reads
+    # its attributes; the page still names the field by Merit's spelling,
+    # which filing translates, and should say 'joint_number' instead.
     'features/cos/page.py':
-        "names 'jointNumber' as the riser field cos/filing takes the "
-        'customer reference from, because core.find_riser_by_serial hands '
-        "back Merit's own dict rather than a domain.Riser",
-    'features/databook/uploader.py':
-        "builds the same Merit-shaped dict core.find_riser_by_serial "
-        'returns; both should become a domain.Riser',
+        "passes 'jointNumber' as ToFile.reference_from_riser where the "
+        "domain.Riser attribute is 'joint_number'",
 }
 
 

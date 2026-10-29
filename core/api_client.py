@@ -23,7 +23,7 @@ from core.logger import logger
 from core.auth import AuthManager
 from core.timing import Ledger
 from config.settings import settings
-from domain.model import Inspection
+from domain.model import Inspection, Riser
 from domain.serials import same_serial
 
 
@@ -1435,7 +1435,7 @@ class MeritAPIClient:
                 [site_id], state=self.EVERY_STATE if every_state else None)
         return self._rosters[key]
 
-    def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Dict]:
+    def find_riser_by_serial(self, site_id: str, serial_number) -> Optional[Riser]:
         """
         The riser on this site carrying this serial, or None.
 
@@ -1443,17 +1443,15 @@ class MeritAPIClient:
         holds 11053607-001-76192 and a certificate number carries
         1105360700176192, so a literal comparison finds nothing and the
         document is reported as having no joint to go against.
+
+        A domain.Riser rather than Merit's row, so a caller asks for
+        `joint_number` instead of knowing how the roster spells it.
         """
-        for riser in self.risers_on_site(site_id):
-            if same_serial(str(riser.get('serialNumber') or '').strip(),
-                                  serial_number):
-                return {
-                    'id': riser['id'],
-                    'serialNumber': str(riser.get('serialNumber') or '').strip(),
-                    'jointNumber': str(riser.get('jointNumber') or '').strip(),
-                    'status': (riser.get('status') or {}).get('id', 'N/A'),
-                    'rig_name': (riser.get('rig') or {}).get('name', 'N/A'),
-                }
+        for row in self.risers_on_site(site_id):
+            riser = Riser.from_merit(row)
+            if riser and riser.id and same_serial(riser.serial_number,
+                                                  serial_number):
+                return riser
         logger.warning(f"No riser with serial {serial_number} on site {site_id}")
         return None
 
@@ -1472,10 +1470,10 @@ class MeritAPIClient:
         roster is fetched once per site per run and only when something is
         wrong with it.
         """
-        for riser in self.risers_on_site(site_id, every_state=True):
-            if same_serial(str(riser.get('serialNumber') or '').strip(),
-                           serial_number):
-                joint = str(riser.get('jointNumber') or '').strip()
+        for row in self.risers_on_site(site_id, every_state=True):
+            riser = Riser.from_merit(row)
+            if riser and same_serial(riser.serial_number, serial_number):
+                joint = riser.joint_number
                 return (f'Joint {joint} is on this rig but is scrapped or out '
                         f'of the programme in Merit, so nothing can be filed '
                         f'against it.' if joint else

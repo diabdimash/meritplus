@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from domain.model import Riser
 from features.cos import filing
 
 JULY = datetime(2026, 7, 7)
@@ -58,7 +59,7 @@ def an_item(name='COS Letter_A.pdf', serial='S-1', number=A_NUMBER, **kw):
 
 
 def a_riser(riser_id='r-1', joint='TID-003'):
-    return {'id': riser_id, 'jointNumber': joint}
+    return Riser(id=riser_id, joint_number=joint)
 
 
 # -- which riser gets the document ---------------------------------------
@@ -140,7 +141,7 @@ def test_the_reference_can_be_read_from_merits_own_riser_record():
     """
     merit = FakeMerit({'S-1': a_riser(joint='3')})
     done = filing.file_all(
-        merit, [an_item(reference_from_riser='jointNumber')], site_id='s',
+        merit, [an_item(reference_from_riser='joint_number')], site_id='s',
         choices={**CHOICES, 'number_source': 'CustomerRefNum'})
     assert done.filed == 1
     assert merit.filed[0]['number'] == '3'
@@ -159,16 +160,30 @@ def test_a_sheet_row_and_an_uploaded_certificate_file_the_same_number():
                     choices=choices)
 
     uploaded = FakeMerit({'S-1': a_riser(joint='3')})
-    filing.file_all(uploaded, [an_item(reference_from_riser='jointNumber')],
+    filing.file_all(uploaded, [an_item(reference_from_riser='joint_number')],
                     site_id='s', choices=choices)
 
     assert from_sheet.filed[0]['number'] == uploaded.filed[0]['number'] == '3'
 
 
+def test_the_page_s_older_spelling_of_the_field_still_reads_the_joint_number():
+    """
+    features/cos/page.py names the field as Merit's row spells it, from when
+    find_riser_by_serial handed back that row. The riser is a domain.Riser
+    now; until the page says joint_number, its spelling is translated.
+    """
+    merit = FakeMerit({'S-1': a_riser(joint='3')})
+    done = filing.file_all(
+        merit, [an_item(reference_from_riser='jointNumber')], site_id='s',
+        choices={**CHOICES, 'number_source': 'CustomerRefNum'})
+    assert done.filed == 1
+    assert merit.filed[0]['number'] == '3'
+
+
 def test_an_item_carrying_its_own_reference_does_not_ask_the_riser():
     merit = FakeMerit({'S-1': a_riser(joint='3')})
     filing.file_all(
-        merit, [an_item(reference='7', reference_from_riser='jointNumber')],
+        merit, [an_item(reference='7', reference_from_riser='joint_number')],
         site_id='s', choices={**CHOICES, 'number_source': 'CustomerRefNum'})
     assert merit.filed[0]['number'] == '7'
 

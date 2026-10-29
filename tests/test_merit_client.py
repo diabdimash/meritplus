@@ -266,8 +266,8 @@ ROSTER = {'success': True, 'data': {'risers': [
 def test_a_serial_is_matched_however_it_is_punctuated(client, auth):
     """Merit holds 11053607-001-76192; a filename holds 1105360700176192."""
     auth.answer(200, ROSTER)
-    assert client.find_riser_by_serial('s-1', '1105360700176192')['id'] == 'r-1'
-    assert client.find_riser_by_serial('s-1', '11053607-001-76192')['id'] == 'r-1'
+    assert client.find_riser_by_serial('s-1', '1105360700176192').id == 'r-1'
+    assert client.find_riser_by_serial('s-1', '11053607-001-76192').id == 'r-1'
 
 
 def test_a_serial_not_on_the_site_finds_nothing(client, auth):
@@ -283,7 +283,7 @@ def test_a_riser_with_no_serial_matches_no_document(client, auth):
 
 def test_the_joint_number_comes_back_with_it(client, auth):
     auth.answer(200, ROSTER)
-    assert client.find_riser_by_serial('s-1', '20091483-10450')['jointNumber'] \
+    assert client.find_riser_by_serial('s-1', '20091483-10450').joint_number \
         == 'LGS-046'
 
 
