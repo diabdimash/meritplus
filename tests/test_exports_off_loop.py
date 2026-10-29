@@ -121,6 +121,7 @@ def test_the_bolt_search_reading_is_taken_in_the_worker():
 
 def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
     from features.cos import downloads, joint_list, sheet
+    from features.cos.state import CosState
     monkeypatch.setattr(downloads.settings, 'OUTPUTS_DIR', tmp_path)
     monkeypatch.setattr(downloads.settings, 'TEMP_DIR', tmp_path / 'temp')
     built, handed = [], []
@@ -147,8 +148,8 @@ def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
 
     upload = SimpleNamespace(name='joints.xlsx', content=SimpleNamespace(
         read=lambda: blank.read_bytes()))
-    state = {'rows': [sheet.blank_row()], 'sheet': None,
-             'sheet_note': SimpleNamespace(text='')}
+    state = CosState(rows=[sheet.blank_row()],
+                     sheet_note=SimpleNamespace(text=''))
     job = SimpleNamespace(created_at=datetime(2026, 1, 1))
 
     async def run():
@@ -164,4 +165,4 @@ def test_the_cos_sheets_and_zip_are_built_in_a_worker(monkeypatch, tmp_path):
         '_keep_and_read', '_write_sheet', '_write_template', '_zip']
     assert all(thread is not loop for _n, thread in built)
     assert handed == [loop, loop, loop]
-    assert state['sheet'] is not None, 'the upload was read'
+    assert state.sheet is not None, 'the upload was read'

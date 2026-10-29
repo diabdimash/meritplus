@@ -17,6 +17,7 @@ import pytest
 
 from config.settings import settings
 from features.cos import codes, existing, naming, reader, setup_fields
+from features.cos.state import CosState
 
 
 @pytest.fixture
@@ -138,11 +139,10 @@ def test_an_upload_never_opens_another_users_file_of_the_same_name(
         _certificate_docx(tmp_path / 'scratch.docx', number)
         content.write((tmp_path / 'scratch.docx').read_bytes())
         content.seek(0)
-        state = {'files': [], 'files_picked': set(),
-                 'files_note': SimpleNamespace(text='')}
+        state = CosState(files_note=SimpleNamespace(text=''))
         asyncio.run(existing._load_certificate(
             state, SimpleNamespace(name=name, content=content)))
-        return state['files'][0]
+        return state.files[0]
 
     first = drop('a' * 32, '1003-AMS-AMS087-2009148510613-26-2')
     second = drop('b' * 32, '9999-ZZZ-ZZZ001-1-26-1')

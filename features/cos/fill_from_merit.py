@@ -13,14 +13,14 @@ from core import session
 from core.logger import logger
 from features.cos import codes, fill, source
 from features.cos.merit_names import _site_for
-from features.cos.state import _busy, _redraw_mode, _say
+from features.cos.state import CosState, _busy, _redraw_mode, _say
 from features.cos.table import _chosen
 
 
-def _fill(state: dict, panels: dict, overwrite: bool):
+def _fill(state: CosState, panels: dict, overwrite: bool):
     """Fill the sheet from Merit, on a worker thread, against one site."""
-    customer = state['customer'].value or ''
-    rig = state['rig'].value or ''
+    customer = state.customer.value or ''
+    rig = state.rig.value or ''
     if not customer or not rig:
         _say(state, 'Choose the customer and the rig first', 'caution')
         return
@@ -37,17 +37,17 @@ def _fill(state: dict, panels: dict, overwrite: bool):
                'caution')
         return
 
-    state['_fill_running'] = True
+    state.fill_running = True
     _busy(state, 'Reading the joints from Merit')
     asyncio.create_task(_run_fill(
         state=state, panels=panels, overwrite=overwrite, site_id=site_id,
         customer=customer, rig=rig, auth=session.get_auth(),
-        year=int(state['year'].value or datetime.now().year),
-        revision=int(state['revision'].value or 1),
+        year=int(state.year.value or datetime.now().year),
+        revision=int(state.revision.value or 1),
     ))
 
 
-def _keys_in_sheet(state: dict) -> List[str]:
+def _keys_in_sheet(state: CosState) -> List[str]:
     """
     Every serial and customer reference the selected rows name.
 
@@ -56,7 +56,7 @@ def _keys_in_sheet(state: dict) -> List[str]:
     """
     chosen = set(_chosen(state))
     keys = []
-    for index, entry in enumerate(state['rows']):
+    for index, entry in enumerate(state.rows):
         if index not in chosen:
             continue
         for column in ('SerialNum', 'CustomerRefNum'):
@@ -74,7 +74,7 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
         # Reading a big rig is a minute of one unchanging message otherwise,
         # which reads as a page that has stopped.
         def note(done, total, message):
-            state['busy'] = f'{message} ({done} of {total})'
+            state.busy = f'{message} ({done} of {total})'
 
         # Only the joints this sheet names. Merit is asked for the buoyancy of
         # one joint at a time, so filling four rows on a rig of two hundred
@@ -88,7 +88,7 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
 
         chosen = set(_chosen(state))
         filled, problems, touched, unmatched = [], {}, 0, 0
-        for index, entry in enumerate(state['rows']):
+        for index, entry in enumerate(state.rows):
             if index not in chosen:
                 filled.append(entry)
                 continue
@@ -109,8 +109,8 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
                 problems[index] = result.problems
             touched += len(result.changed)
 
-        state['rows'] = filled
-        state['problems'] = problems
+        state.rows = filled
+        state.problems = problems
 
         done = len(chosen) - len(problems)
         message = (f'{touched} cells filled across {done} joints')
@@ -124,6 +124,6 @@ async def _run_fill(state, panels, overwrite, site_id, customer, rig,
         logger.error(f"Fill failed: {exc}")
         _say(state, f'Could not fill from Merit: {exc}', 'critical')
     finally:
-        state['busy'] = None
-        state['_fill_running'] = False
+        state.busy = None
+        state.fill_running = False
     _redraw_mode(state, panels)

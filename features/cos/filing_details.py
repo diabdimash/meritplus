@@ -12,7 +12,7 @@ from nicegui import app, ui
 
 from features.cos import filing
 from features.cos.gate import _as_date
-from features.cos.state import ACCENT
+from features.cos.state import ACCENT, CosState
 from ui.controls import hint, row
 
 #: What Merit records as the document number. Its own number is what a
@@ -91,7 +91,7 @@ def _generated(entry: Dict, document) -> filing.ToFile:
         expiry_date=_as_date(entry.get('NextInspectDate')))
 
 
-def _filing_details(state: dict, count: int, on_confirm,
+def _filing_details(state: CosState, count: int, on_confirm,
                     sample: Optional[Dict] = None):
     """
     Ask what these are being filed as, then file them.
@@ -101,7 +101,7 @@ def _filing_details(state: dict, count: int, on_confirm,
     it, what number it goes under, and whether it supersedes the one before --
     were on no screen anywhere, and who issued it defaulted to a colleague.
     """
-    previous = state.pop('_filing_dialog', None)
+    previous, state.filing_dialog = state.filing_dialog, None
     if previous is not None:
         try:
             previous.delete()
@@ -186,5 +186,5 @@ def _filing_details(state: dict, count: int, on_confirm,
     controls['number_source'].on_value_change(lambda _: show_preview())
     show_preview()
 
-    state['_filing_dialog'] = dialog
+    state.filing_dialog = dialog
     dialog.open()

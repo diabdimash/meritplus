@@ -8,11 +8,11 @@ from features.cos.downloads import _download_sheet, _download_template
 from features.cos.existing import _picked_certificates, _upload
 from features.cos.fill_from_merit import _fill
 from features.cos.generating import _generate
-from features.cos.state import ACCENT, FROM_SHEET
+from features.cos.state import ACCENT, FROM_SHEET, CosState
 from features.cos.table import _add_row, _chosen
 
 
-def _render_actions(state: dict, panels: dict):
+def _render_actions(state: CosState, panels: dict):
     """
     The buttons that apply to the mode in hand, and only those.
 
@@ -20,37 +20,37 @@ def _render_actions(state: dict, panels: dict):
     Merit for a rig takes a call per joint, which is long enough that a page
     that says nothing gets reloaded, and reloading it throws away the sheet.
     """
-    footer = state['footer']
+    footer = state.footer
     footer.clear()
 
-    if state['busy']:
+    if state.busy:
         with footer:
             with ui.element('div').classes('busy'):
                 ui.element('div').classes('busy-dot')
                 ui.spinner(size='22px').style(f'color: {ACCENT};')
-                ui.label(state['busy']).classes('busy-text')
+                ui.label(state.busy).classes('busy-text')
                 ui.label('Leave the page open').classes('busy-since')
         return
 
     with footer:
         with ui.row().classes('w-full items-center justify-between '
                               'gap-x-4 gap-y-3 flex-wrap'):
-            tone = state.get('tone', 'neutral')
+            tone = state.tone
             holder = ui.element('div').classes(f'status status-{tone}') \
                 .style('flex: 1 1 260px;')
-            if state.get('message'):
+            if state.message:
                 icons = {'neutral': '', 'positive': 'check_circle',
                          'caution': 'error_outline', 'critical': 'cancel'}
                 with holder:
                     if icons.get(tone):
                         ui.icon(icons[tone]).classes('text-base')
-                    ui.label(state['message'])
-            state['actions'] = ui.row() \
+                    ui.label(state.message)
+            state.actions = ui.row() \
                 .classes('items-center gap-2 flex-wrap justify-end')
 
-    with state['actions']:
-        if state['mode'] == FROM_SHEET:
-            has_rows = bool(state['rows'])
+    with state.actions:
+        if state.mode == FROM_SHEET:
+            has_rows = bool(state.rows)
             chosen = _chosen(state)
             some = len(chosen) if has_rows else 0
             _action('Fill the gaps', 'auto_fix_normal',

@@ -9,14 +9,14 @@ from core import files
 from core.logger import logger
 from features.cos import templates
 from features.cos.downloads import _size_of
-from features.cos.state import ACCENT, _say
+from features.cos.state import ACCENT, CosState, _say
 from ui.controls import hint
 
 
-def _refresh_templates(state: dict):
+def _refresh_templates(state: CosState):
     """Put the picker back in step with what is on disk."""
     offered = templates.names()
-    picker = state.get('template')
+    picker = state.template
     if not picker:
         return
     picker.options = offered or ['No template found']
@@ -25,7 +25,7 @@ def _refresh_templates(state: dict):
     picker.update()
 
 
-def _manage_templates(state: dict):
+def _manage_templates(state: CosState):
     """
     Add and remove the Word templates a certificate is generated from.
 
@@ -34,7 +34,7 @@ def _manage_templates(state: dict):
     than deleting it. One added here is written to the data directory, which a
     deployment points at a volume, and removing it deletes it.
     """
-    previous = state.pop('_templates_dialog', None)
+    previous, state.templates_dialog = state.templates_dialog, None
     if previous is not None:
         try:
             previous.delete()
@@ -94,11 +94,11 @@ def _manage_templates(state: dict):
                      'from what is already working.')
 
     _draw_templates(state, body)
-    state['_templates_dialog'] = dialog
+    state.templates_dialog = dialog
     dialog.open()
 
 
-def _draw_templates(state: dict, body: dict):
+def _draw_templates(state: CosState, body: dict):
     """The list, rebuilt whenever it changes."""
     listing = body['listing']
     listing.clear()
@@ -117,7 +117,7 @@ def _draw_templates(state: dict, body: dict):
                 _template_row(state, body, template, restorable=True)
 
 
-def _template_row(state: dict, body: dict, template, restorable: bool = False):
+def _template_row(state: CosState, body: dict, template, restorable: bool = False):
     with ui.row().classes('w-full items-center no-wrap gap-3').style(
             'padding: 9px 0; border-bottom: 1px solid var(--border);'):
         ui.icon('description').classes('text-base').style(
@@ -149,7 +149,7 @@ def _template_row(state: dict, body: dict, template, restorable: bool = False):
                      if template.built_in else 'Delete this one')
 
 
-def _change_template(state: dict, body: dict, action, name: str):
+def _change_template(state: CosState, body: dict, action, name: str):
     try:
         action(name)
         body['note'].text = ''
@@ -164,7 +164,7 @@ def _change_template(state: dict, body: dict, action, name: str):
     _refresh_templates(state)
 
 
-def _download_one_template(state: dict, name: str):
+def _download_one_template(state: CosState, name: str):
     """A copy of a template, to edit and bring back."""
     try:
         folder = settings.COS_OUTPUTS_DIR

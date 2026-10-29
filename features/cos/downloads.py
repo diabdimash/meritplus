@@ -17,10 +17,10 @@ from config.settings import settings
 from core import files
 from core.logger import logger
 from features.cos import sheet
-from features.cos.state import _say
+from features.cos.state import CosState, _say
 
 
-async def _download_template(state: dict):
+async def _download_template(state: CosState):
     """
     An empty workbook to fill in elsewhere and bring back.
 
@@ -44,17 +44,17 @@ def _write_template() -> Path:
     return sheet.write_new([sheet.blank_row() for _ in range(20)], out)
 
 
-async def _download_sheet(state: dict):
+async def _download_sheet(state: CosState):
     """
     Hand back the same workbook with the gaps closed.
 
     The rows are taken here, on the loop, as they stand when the button is
     pressed; copying the workbook, loading it and saving it is a worker's.
     """
-    if not state['rows']:
+    if not state.rows:
         return
-    rows = [dict(entry) for entry in state['rows']]
-    loaded = state.get('sheet')
+    rows = [dict(entry) for entry in state.rows]
+    loaded = state.sheet
     try:
         out = await asyncio.to_thread(_write_sheet, loaded, rows)
         ui.download.file(out, out.name)

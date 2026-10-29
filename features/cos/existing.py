@@ -19,16 +19,14 @@ from core.job_manager import job_manager
 from core.logger import logger
 from features.cos import filing, fill, reader
 from features.cos.filing_details import _filing_details, _uploaded
-from features.cos.state import (KIND, _after_change, _busy, _redraw_actions,
-                                _say)
+from features.cos.state import (KIND, CosState, _after_change, _busy,
+                                _redraw_actions, _say)
 from ui.controls import hint, row
 
 
-def _existing_source(state: dict) -> dict:
-    controls = {}
-
+def _existing_source(state: CosState):
     with row('Site'):
-        controls['site'] = ui.select(options=sites.options(), with_input=True) \
+        state.site = ui.select(options=sites.options(), with_input=True) \
             .props('outlined dense hide-bottom-space use-input').classes('w-full')
         hint('The certificates are filed against the joints on this site')
 
@@ -40,23 +38,21 @@ def _existing_source(state: dict) -> dict:
                   label='Drop the certificates here, or browse') \
             .props('accept=".pdf,.docx" flat bordered hide-upload-btn') \
             .classes('w-full')
-    controls['files_note'] = hint(
+    state.files_note = hint(
         'Named as this app names them, for example '
         'COS Letter_1003-AMS-AMS087-2009148510613-26-2.pdf')
-    controls['files_list'] = ui.column().classes('w-full gap-0') \
+    state.files_list = ui.column().classes('w-full gap-0') \
         .style('margin-top: 8px; max-height: 220px; overflow-y: auto;')
 
-    return controls
 
-
-def _render_certificates(state: dict):
+def _render_certificates(state: CosState):
     """
     Every dropped certificate, and why any of them cannot be filed.
 
     A count of how many are ready says nothing about the ones that are not, and
     a file skipped without a reason is a file nobody can fix.
     """
-    listing = state.get('files_list')
+    listing = state.files_list
     if listing is None:
         return
     listing.clear()
@@ -74,12 +70,12 @@ def _render_certificates(state: dict):
                     value=len(picked) == len(fileable)).props('dense')
                 every.on_value_change(
                     lambda event: _pick_all_certificates(state, event.value))
-                filed = sum(1 for c in state['files'] if c.filed)
+                filed = sum(1 for c in state.files if c.filed)
                 ui.label(f'{len(picked)} of {len(fileable)} to file'
                          + (f', {filed} already in Merit' if filed else '')) \
                     .style('font-size: 0.74rem; color: var(--text-muted);')
 
-        for index, certificate in enumerate(state['files']):
+        for index, certificate in enumerate(state.files):
             with ui.row().classes('w-full items-start gap-2 no-wrap') \
                     .style('padding: 4px 0;'):
                 if index in fileable:
@@ -121,7 +117,7 @@ def _render_certificates(state: dict):
                                 'white-space: normal;')
 
 
-def _fileable_certificates(state: dict) -> set:
+def _fileable_certificates(state: CosState) -> set:
     """
     Which of the dropped certificates could be filed: readable, not yet sent.
 
@@ -129,26 +125,26 @@ def _fileable_certificates(state: dict) -> set:
     problems and is not already filed -- and filing one twice puts a second
     copy of the same document on the same joint, which nothing here can undo.
     """
-    return {index for index, certificate in enumerate(state['files'])
+    return {index for index, certificate in enumerate(state.files)
             if certificate.ready}
 
 
-def _picked_certificates(state: dict) -> set:
+def _picked_certificates(state: CosState) -> set:
     """The ticked ones, never counting any that has stopped being fileable."""
-    return state['files_picked'] & _fileable_certificates(state)
+    return state.files_picked & _fileable_certificates(state)
 
 
-def _pick_all_certificates(state: dict, wanted: bool):
-    state['files_picked'] = _fileable_certificates(state) if wanted else set()
+def _pick_all_certificates(state: CosState, wanted: bool):
+    state.files_picked = _fileable_certificates(state) if wanted else set()
     _render_certificates(state)
     _after_change(state)
 
 
-def _pick_certificate(state: dict, index: int, wanted: bool):
+def _pick_certificate(state: CosState, index: int, wanted: bool):
     if wanted:
-        state['files_picked'].add(index)
+        state.files_picked.add(index)
     else:
-        state['files_picked'].discard(index)
+        state.files_picked.discard(index)
     _render_certificates(state)
     _after_change(state)
 
@@ -166,7 +162,7 @@ def _upload_folder() -> Path:
     return folder
 
 
-async def _load_certificate(state: dict, event: events.UploadEventArguments):
+async def _load_certificate(state: CosState, event: events.UploadEventArguments):
     """Read one dropped certificate and add it to the list."""
     try:
         given = Path(event.name).name
@@ -183,24 +179,24 @@ async def _load_certificate(state: dict, event: events.UploadEventArguments):
         if not certificate.ok:
             logger.warning(f"{event.name} cannot be filed: "
                            f"{'; '.join(certificate.problems)}")
-        state['files'].append(certificate)
+        state.files.append(certificate)
         # Ticked on arrival. Dropping a folder in and filing it is the
         # ordinary case; taking one out is the exception, so the exception
         # is what costs a click.
         if certificate.ready:
-            state['files_picked'].add(len(state['files']) - 1)
+            state.files_picked.add(len(state.files) - 1)
     except Exception as exc:
         logger.error(f"Could not read {event.name}: {exc}")
 
-    ready = sum(1 for item in state['files'] if item.ready)
-    state['files_note'].text = (
-        f'{ready} of {len(state["files"])} ready to file')
+    ready = sum(1 for item in state.files if item.ready)
+    state.files_note.text = (
+        f'{ready} of {len(state.files)} ready to file')
     _render_certificates(state)
     _after_change(state)
 
 
-def _upload(state: dict, panels: dict):
-    site_id = state['site'].value
+def _upload(state: CosState, panels: dict):
+    site_id = state.site.value
     if not site_id:
         _say(state, 'Choose the site to file them against', 'caution')
         return
@@ -213,7 +209,7 @@ def _upload(state: dict, panels: dict):
     if not picked:
         _say(state, 'Tick the certificates to file', 'caution')
         return
-    ready = [state['files'][index] for index in sorted(picked)]
+    ready = [state.files[index] for index in sorted(picked)]
 
     # Marked before the run, not after. Merit takes a second per
     # certificate and the button is live for all of it; pressing it again
@@ -225,7 +221,7 @@ def _upload(state: dict, panels: dict):
         _busy(state, f'Filing {len(ready)} certificates in Merit')
         asyncio.create_task(_run_upload(
             state=state, panels=panels, ready=ready, site_id=site_id,
-            choices=choices, auth=session.get_auth(), owner=state['owner'],
+            choices=choices, auth=session.get_auth(), owner=state.owner,
         ))
 
     first = ready[0]
@@ -261,6 +257,6 @@ async def _run_upload(state, panels, ready, site_id, choices, auth, owner):
         await job_manager.submit_job(job, work)
     except Exception as exc:
         logger.error(f"Upload failed: {exc}")
-        state['busy'] = None
+        state.busy = None
         _say(state, f'Upload failed: {exc}', 'critical')
         _redraw_actions(state, panels)

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from features.cos import existing
+from features.cos.state import CosState
 
 
 class Cert:
@@ -43,16 +44,15 @@ class Cert:
 
 
 def a_state(*certs):
-    return {'files': list(certs), 'files_picked': set(), 'rows': [],
-            'files_list': None, 'table': {}, '_panels': None}
+    return CosState(files=list(certs))
 
 
 def drop(state, *certs):
     """What _load_certificate does to the picking, without the upload."""
     for cert in certs:
-        state['files'].append(cert)
+        state.files.append(cert)
         if cert.ready:
-            state['files_picked'].add(len(state['files']) - 1)
+            state.files_picked.add(len(state.files) - 1)
 
 
 # -- which ones can be filed at all --------------------------------------
@@ -116,7 +116,7 @@ def test_a_tick_does_not_survive_the_certificate_being_filed():
     drop(state, Cert('a'), Cert('b'))
     assert existing._picked_certificates(state) == {0, 1}
 
-    state['files'][0].filed = True
+    state.files[0].filed = True
     assert existing._picked_certificates(state) == {1}
 
 
@@ -130,8 +130,8 @@ def test_only_the_ticked_ones_are_filed(monkeypatch):
 
     state = a_state()
     drop(state, Cert('a'), Cert('b'), Cert('c'))
-    state['site'] = type('V', (), {'value': 'site-1'})()
-    state['owner'] = 'me'
+    state.site = type('V', (), {'value': 'site-1'})()
+    state.owner = 'me'
     existing._pick_certificate(state, 1, False)
 
     asked = {}
@@ -155,7 +155,7 @@ def test_nothing_ticked_says_so_rather_than_filing_everything(monkeypatch):
 
     state = a_state()
     drop(state, Cert('a'))
-    state['site'] = type('V', (), {'value': 'site-1'})()
+    state.site = type('V', (), {'value': 'site-1'})()
     existing._pick_all_certificates(state, False)
     existing._upload(state, {})
 
@@ -169,6 +169,6 @@ def test_everything_already_filed_still_says_that_instead(monkeypatch):
     monkeypatch.setattr(existing, '_say',
                         lambda s, text, tone='neutral': said.append(text))
     state = a_state(Cert('a', filed=True))
-    state['site'] = type('V', (), {'value': 'site-1'})()
+    state.site = type('V', (), {'value': 'site-1'})()
     existing._upload(state, {})
     assert said and 'already been filed' in said[0]

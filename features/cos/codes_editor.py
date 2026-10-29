@@ -10,10 +10,10 @@ from features.cos import codes
 from features.cos.merit_names import (_customer_names_in_merit,
                                       _known_and_merit, _merit_sites,
                                       _name_field, _rigs_in_merit)
-from features.cos.state import ACCENT
+from features.cos.state import ACCENT, CosState
 
 
-def _edit_codes(state: dict):
+def _edit_codes(state: CosState):
     """
     Edit the two dictionaries a certificate is named from.
 
@@ -25,7 +25,7 @@ def _edit_codes(state: dict):
     # Built fresh each time, so the last one goes. Without this, opening the
     # dictionary ten times leaves ten dialogs in the page, each holding its own
     # copy of the tables and its own handlers.
-    previous = state.pop('_codes_dialog', None)
+    previous, state.codes_dialog = state.codes_dialog, None
     if previous is not None:
         try:
             previous.delete()
@@ -76,21 +76,21 @@ def _edit_codes(state: dict):
                     except codes.InvalidCode as exc:
                         ui.notify(str(exc), type='warning', multi_line=True)
                         return
-                    state['customer'].options = _known_and_merit(
+                    state.customer.options = _known_and_merit(
                         tables['customers'], _customer_names_in_merit())
-                    state['customer'].update()
-                    state['rig'].options = _known_and_merit(
+                    state.customer.update()
+                    state.rig.options = _known_and_merit(
                         tables['rigs'], _merit_sites())
-                    state['rig'].update()
-                    if state.get('describe_number'):
-                        state['describe_number']()
+                    state.rig.update()
+                    if state.describe_number:
+                        state.describe_number()
                     dialog.close()
                     ui.notify('Codes saved', type='positive')
                 ui.button('Save codes', on_click=keep) \
                     .props('unelevated no-caps dense') \
                     .style(f'background: {ACCENT}; padding: 0 18px; height: 32px;')
 
-    state['_codes_dialog'] = dialog
+    state.codes_dialog = dialog
     dialog.open()
 
 

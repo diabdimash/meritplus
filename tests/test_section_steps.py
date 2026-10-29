@@ -15,6 +15,7 @@ import inspect
 import pytest
 
 from features.cos import steps as cos_steps
+from features.cos.state import CosState
 from features.databook import page as databook_page
 from features.disposition import page as disposition_page
 from ui import controls
@@ -89,18 +90,18 @@ def test_databook_has_filed_when_every_file_is_in_merit():
 
 def _cos_state(customer='', rig='', template=None, pdf=False, word=False,
                rows=(), files=()):
-    return {'customer': Value(customer), 'rig': Value(rig),
-            'template': Value(template), 'pdf': Value(pdf),
-            'word': Value(word), 'rows': list(rows), 'files': list(files),
-            'steps': {key: Held() for key in
-                      ('mode', 'common', 'document', 'certificates')}}
+    return CosState(customer=Value(customer), rig=Value(rig),
+                    template=Value(template), pdf=Value(pdf),
+                    word=Value(word), rows=list(rows), files=list(files),
+                    steps={key: Held() for key in
+                           ('mode', 'common', 'document', 'certificates')})
 
 
 def test_cos_mode_is_answered_on_arrival_and_says_so():
     """A choice card is always on, so that band is never outstanding."""
     state = _cos_state()
     cos_steps._draw_steps(state)
-    assert state['steps']['mode'].done
+    assert state.steps['mode'].done
 
 
 def test_cos_wants_a_customer_and_rig_it_has_codes_for(monkeypatch):
@@ -129,7 +130,7 @@ def test_cos_does_not_hold_the_band_open_for_the_optional_fields(monkeypatch):
     monkeypatch.setattr(cos_steps.codes, 'customer_code', lambda name: 'AC')
     monkeypatch.setattr(cos_steps.codes, 'rig_code', lambda name: 'RG')
     state = _cos_state(customer='ACME', rig='RIG')
-    assert 'riser_type' not in state and 'project' not in state
+    assert state.riser_type is None and state.project is None
     assert cos_steps._codes_known(state)
 
 
@@ -149,13 +150,13 @@ def test_cos_document_needs_a_template_an_output_and_a_list(
 
 def test_cos_certificates_band_waits_for_one_that_can_be_filed():
     state = _cos_state(files=[Value()])
-    state['files'][0].ready = False
+    state.files[0].ready = False
     cos_steps._draw_steps(state)
-    assert not state['steps']['certificates'].done
+    assert not state.steps['certificates'].done
 
-    state['files'][0].ready = True
+    state.files[0].ready = True
     cos_steps._draw_steps(state)
-    assert state['steps']['certificates'].done
+    assert state.steps['certificates'].done
 
 
 # -- Disposition ---------------------------------------------------------

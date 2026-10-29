@@ -15,6 +15,7 @@ import pytest
 from nicegui import app
 
 from features.cos import filing_details, results
+from features.cos.state import CosState
 
 D = datetime.datetime
 
@@ -128,7 +129,7 @@ def test_one_can_be_taken_out():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
     results._picked_names(job, documents)
-    results._toggle_document({}, job, 'b.pdf', False)
+    results._toggle_document(CosState(), job, 'b.pdf', False)
     assert results._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
 
 
@@ -136,15 +137,15 @@ def test_one_can_be_put_back():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
     results._picked_names(job, documents)
-    results._toggle_document({}, job, 'b.pdf', False)
-    results._toggle_document({}, job, 'b.pdf', True)
+    results._toggle_document(CosState(), job, 'b.pdf', False)
+    results._toggle_document(CosState(), job, 'b.pdf', True)
     assert results._picked_names(job, documents) == {'a.pdf', 'b.pdf'}
 
 
 def test_all_of_them_can_be_cleared_at_once():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf')
-    results._pick_all_documents({}, job, documents, False)
+    results._pick_all_documents(CosState(), job, documents, False)
     assert results._picked_names(job, documents) == set()
 
 
@@ -160,15 +161,15 @@ def test_selecting_everything_still_skips_what_is_filed():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
     job.payload['filed_names'] = ['b.pdf']
-    results._pick_all_documents({}, job, documents, True)
+    results._pick_all_documents(CosState(), job, documents, True)
     assert results._picked_names(job, documents) == {'a.pdf', 'c.pdf'}
 
 
 def test_a_run_filed_in_two_goes_knows_what_it_has_sent():
     job = FakeJob()
     documents = named('a.pdf', 'b.pdf', 'c.pdf')
-    results._pick_all_documents({}, job, documents, False)
-    results._toggle_document({}, job, 'a.pdf', True)
+    results._pick_all_documents(CosState(), job, documents, False)
+    results._toggle_document(CosState(), job, 'a.pdf', True)
     job.payload['filed_names'] = ['a.pdf']
 
     # the rest are still there to send

@@ -17,27 +17,28 @@ from features.cos import filing
 from features.cos.downloads import _download_all, _download_one, _size_of
 from features.cos.filing_details import _filing_details, _generated
 from features.cos.merit_names import _site_for
-from features.cos.state import ACCENT, KIND, _busy, _say
+from features.cos.state import (ACCENT, KIND, CosState, ResultsPanel, _busy,
+                                _say)
 
 
-def _results_panel(state: dict) -> dict:
+def _results_panel(state: CosState) -> ResultsPanel:
     with ui.element('div').classes('panel w-full'):
         ui.label('Output').classes('panel-header')
         body = ui.column().classes('w-full gap-0')
-    return {'body': body}
+    return ResultsPanel(body=body)
 
 
-def _render_results(state: dict):
+def _render_results(state: CosState):
     # Asked for rather than indexed, as everything else that redraws here does.
     # Reached before the panel exists -- or from a helper that only wanted to
     # change what is selected -- indexing it raised KeyError.
-    panel_parts = state.get('results')
+    panel_parts = state.results
     if not panel_parts:
         return
-    body = panel_parts['body']
+    body = panel_parts.body
     body.clear()
 
-    jobs = job_manager.get_jobs_for(state['owner'], kind=KIND)
+    jobs = job_manager.get_jobs_for(state.owner, kind=KIND)
     jobs.sort(key=lambda j: -j.created_at.timestamp())
 
     with body:
@@ -54,7 +55,7 @@ def _render_results(state: dict):
             _result_row(state, job, first=index == 0)
 
 
-def _result_row(state: dict, job, first: bool):
+def _result_row(state: CosState, job, first: bool):
     if not first:
         ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
     with ui.column().classes('w-full gap-0').style('padding: 12px 18px 14px;'):
@@ -145,7 +146,7 @@ def _picked_names(job, documents) -> set:
     return {name for name in job.payload['to_file'] if name not in already}
 
 
-def _toggle_document(state: dict, job, name: str, wanted: bool):
+def _toggle_document(state: CosState, job, name: str, wanted: bool):
     picked = set(job.payload.get('to_file') or [])
     if wanted:
         picked.add(name)
@@ -155,7 +156,7 @@ def _toggle_document(state: dict, job, name: str, wanted: bool):
     _render_results(state)
 
 
-def _pick_all_documents(state: dict, job, documents, wanted: bool):
+def _pick_all_documents(state: CosState, job, documents, wanted: bool):
     already = _filed_names(job)
     job.payload['to_file'] = ([d.name for d in documents if d.name not in already]
                               if wanted else [])
@@ -184,9 +185,9 @@ def _generated_pairs(job) -> List[tuple]:
     return pairs
 
 
-def _file_generated(state: dict, job):
+def _file_generated(state: CosState, job):
     """File a run's certificates in Merit, from what generated them."""
-    site_id = job.payload.get('site_id') or _site_for(state['rig'].value or '')
+    site_id = job.payload.get('site_id') or _site_for(state.rig.value or '')
     if not site_id:
         _say(state, 'No Merit site matches that rig, so there is nowhere to '
                     'file these', 'caution')
@@ -209,8 +210,8 @@ def _file_generated(state: dict, job):
     def go(choices):
         _busy(state, f'Filing {len(pairs)} certificates in Merit')
         asyncio.create_task(_run_file_rows(
-            state=state, panels=state['_panels'], pairs=pairs, site_id=site_id,
-            choices=choices, auth=session.get_auth(), owner=state['owner'],
+            state=state, panels=state.panels, pairs=pairs, site_id=site_id,
+            choices=choices, auth=session.get_auth(), owner=state.owner,
             source_job=job,
         ))
 
@@ -246,7 +247,7 @@ async def _run_file_rows(state, panels, pairs, site_id, choices, auth,
         await job_manager.submit_job(job, work)
     except Exception as exc:
         logger.error(f"Filing failed: {exc}")
-        state['busy'] = None
+        state.busy = None
         _say(state, f'Filing failed: {exc}', 'critical')
 
 
@@ -270,7 +271,7 @@ def _generated_files(job) -> List[Path]:
     return found
 
 
-def _document_list(state: dict, job, documents: List[Path]):
+def _document_list(state: CosState, job, documents: List[Path]):
     """
     Every certificate in the run: downloadable on its own, and tickable.
 

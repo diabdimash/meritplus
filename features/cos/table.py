@@ -10,7 +10,7 @@ from nicegui import ui
 from config.settings import settings
 from features.cos import fill, reader, sheet
 from features.cos.gate import DATE_COLUMNS, _missing_for
-from features.cos.state import ACCENT, _redraw_actions
+from features.cos.state import ACCENT, CosState, TablePanel, _redraw_actions
 
 #: The sheet columns, in sheet order, with the share of the width each takes.
 #: Proportional rather than fixed, so the table fills the panel instead of
@@ -36,7 +36,7 @@ SHEET_COLS = ('26px ' + ' '.join(width for _, _, width in SHOWN)
               + ' 22px 24px 26px')
 
 
-def _table_panel(state: dict) -> dict:
+def _table_panel(state: CosState) -> TablePanel:
     with ui.element('div').classes('panel w-full'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
@@ -45,11 +45,11 @@ def _table_panel(state: dict) -> dict:
             counts = ui.label().style('font-size: 0.76rem; color: var(--text-muted);')
         body = ui.column().classes('w-full gap-0 sheet-body') \
             .style(f'--sheet-cols: {SHEET_COLS};')
-    return {'heading': heading, 'counts': counts, 'body': body}
+    return TablePanel(heading=heading, counts=counts, body=body)
 
 
-def _counts_text(state: dict) -> str:
-    rows, problems = state['rows'], state['problems']
+def _counts_text(state: CosState) -> str:
+    rows, problems = state.rows, state.problems
     chosen = _chosen(state)
     joints = 'joint' if len(rows) == 1 else 'joints'
     text = (f'{len(rows)} {joints}' if len(chosen) == len(rows)
@@ -62,16 +62,16 @@ def _counts_text(state: dict) -> str:
     return text
 
 
-def _render_table(state: dict):
-    table = state.get('table')
+def _render_table(state: CosState):
+    table = state.table
     if not table:
         return
-    body = table['body']
+    body = table.body
     body.clear()
 
-    rows = state['rows']
-    problems = state['problems']
-    table['counts'].text = _counts_text(state)
+    rows = state.rows
+    problems = state.problems
+    table.counts.text = _counts_text(state)
 
     if not rows:
         with body:
@@ -86,7 +86,7 @@ def _render_table(state: dict):
     with body:
         with ui.element('div').classes('sheet-head'):
             everything = ui.checkbox(
-                value=len(state['selected']) == len(rows)).props('dense') \
+                value=len(state.selected) == len(rows)).props('dense') \
                 .tooltip('Select every joint')
             everything.on_value_change(
                 lambda event: _select_all(state, event.value))
@@ -100,7 +100,7 @@ def _render_table(state: dict):
             _table_row(state, index, entry, problems.get(index))
 
 
-def _add_row(state: dict):
+def _add_row(state: CosState):
     """
     One more joint, typed rather than uploaded.
 
@@ -108,15 +108,15 @@ def _add_row(state: dict):
     work on, and leaving it unticked would leave it out of the very next thing
     they press.
     """
-    state['rows'].append(sheet.blank_row())
-    state['selected'].add(len(state['rows']) - 1)
+    state.rows.append(sheet.blank_row())
+    state.selected.add(len(state.rows) - 1)
     _render_table(state)
-    panels = state.get('_panels')
+    panels = state.panels
     if panels:
         _redraw_actions(state, panels)
 
 
-def _remove_row(state: dict, index: int):
+def _remove_row(state: CosState, index: int):
     """
     Drop a joint.
 
@@ -124,42 +124,42 @@ def _remove_row(state: dict, index: int):
     position, so both are rebuilt around the gap rather than left pointing at
     whatever moved up into it.
     """
-    if not 0 <= index < len(state['rows']):
+    if not 0 <= index < len(state.rows):
         return
-    state['rows'].pop(index)
-    state['selected'] = {position - (1 if position > index else 0)
-                         for position in state['selected'] if position != index}
-    state['problems'] = {position - (1 if position > index else 0): value
-                         for position, value in state['problems'].items()
+    state.rows.pop(index)
+    state.selected = {position - (1 if position > index else 0)
+                         for position in state.selected if position != index}
+    state.problems = {position - (1 if position > index else 0): value
+                         for position, value in state.problems.items()
                          if position != index}
     _render_table(state)
-    panels = state.get('_panels')
+    panels = state.panels
     if panels:
         _redraw_actions(state, panels)
 
 
-def _select_all(state: dict, wanted: bool):
-    state['selected'] = set(range(len(state['rows']))) if wanted else set()
+def _select_all(state: CosState, wanted: bool):
+    state.selected = set(range(len(state.rows))) if wanted else set()
     _render_table(state)
-    panels = state.get('_panels')
+    panels = state.panels
     if panels:
         _redraw_actions(state, panels)
 
 
-def _toggle_row(state: dict, index: int, wanted: bool):
+def _toggle_row(state: CosState, index: int, wanted: bool):
     if wanted:
-        state['selected'].add(index)
+        state.selected.add(index)
     else:
-        state['selected'].discard(index)
-    counts = state.get('table', {}).get('counts')
+        state.selected.discard(index)
+    counts = state.table.counts if state.table else None
     if counts:
         counts.text = _counts_text(state)
-    panels = state.get('_panels')
+    panels = state.panels
     if panels:
         _redraw_actions(state, panels)
 
 
-def _chosen(state: dict) -> List[int]:
+def _chosen(state: CosState) -> List[int]:
     """
     The rows the buttons act on, in sheet order.
 
@@ -168,11 +168,11 @@ def _chosen(state: dict) -> List[int]:
     by position, and a shorter sheet loaded over a longer one would otherwise
     carry selections for rows that no longer exist.
     """
-    return sorted(index for index in state['selected']
-                  if index < len(state['rows']))
+    return sorted(index for index in state.selected
+                  if index < len(state.rows))
 
 
-def _table_row(state: dict, index: int, entry: Dict,
+def _table_row(state: CosState, index: int, entry: Dict,
                problems: Optional[List[str]]):
     """
     One joint, every cell editable.
@@ -192,7 +192,7 @@ def _table_row(state: dict, index: int, entry: Dict,
         classes += ' short'
     cells = {}
     with ui.element('div').classes(classes) as line:
-        ticked = ui.checkbox(value=index in state['selected']).props('dense')
+        ticked = ui.checkbox(value=index in state.selected).props('dense')
         ticked.on_value_change(
             lambda event, i=index: _toggle_row(state, i, event.value))
 
@@ -242,7 +242,7 @@ def _table_row(state: dict, index: int, entry: Dict,
                 .tooltip('Remove this joint')
 
 
-def _write_cell(state: dict, index: int, name: str, value, cell,
+def _write_cell(state: CosState, index: int, name: str, value, cell,
                 cells=None, line=None):
     """
     Put an edited cell back into the row it came from.
@@ -253,21 +253,21 @@ def _write_cell(state: dict, index: int, name: str, value, cell,
     and shows as typed, which is the signal that it will not be read as a date.
     """
     raw = str(value or '').strip()
-    if index >= len(state['rows']):
+    if index >= len(state.rows):
         return
 
     if name in DATE_COLUMNS and raw:
         parsed = reader.parse_date(raw)
-        state['rows'][index][name] = parsed if parsed else raw
+        state.rows[index][name] = parsed if parsed else raw
     else:
-        state['rows'][index][name] = raw
+        state.rows[index][name] = raw
 
     # Zones follow the buoyancy rating, in the table as much as in a fill.
     # Editing a joint from slick to ten thousand feet and leaving it certified
     # for every zone would licence exactly what the rule exists to prevent.
     if name == 'BuoyRating':
         zones = fill.zones_for(raw)
-        state['rows'][index]['Zones'] = zones
+        state.rows[index]['Zones'] = zones
         if cells and 'Zones' in cells:
             cells['Zones'].value = zones
             cells['Zones'].classes(add='edited')
@@ -278,11 +278,11 @@ def _write_cell(state: dict, index: int, name: str, value, cell,
     # that says it cannot has to change with it. Only this row is redrawn: a
     # full redraw on every keystroke would take the focus out of the cell being
     # typed in.
-    if line is not None and index not in state['problems']:
+    if line is not None and index not in state.problems:
         line.classes(remove='short')
-        if _missing_for(state['rows'][index]):
+        if _missing_for(state.rows[index]):
             line.classes(add='short')
 
-    counts = state.get('table', {}).get('counts')
+    counts = state.table.counts if state.table else None
     if counts:
         counts.text = _counts_text(state)
