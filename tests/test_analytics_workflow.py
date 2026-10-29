@@ -114,30 +114,9 @@ def test_a_confirmed_record_is_never_waiting_on_anybody():
 
 # -- what it adds up to ----------------------------------------------------
 
-def test_the_flow_is_counted_at_every_step():
-    """
-    NEW is named even at nought. It is in the workflow diagrams and not in
-    Merit's catalogue, and a step missing from the count reads as a step that
-    does not exist rather than one nothing is sitting at.
-    """
-    records = [record('DRAFT'), record('DRAFT'), record('PENDING'),
-               record('CONFIRMED'), record('REJECTED')]
-    assert w.by_state(records) == {'NEW': 0, 'DRAFT': 2, 'PENDING': 1,
-                                   'CONFIRMED': 1, 'REJECTED': 1}
-
-
 def test_a_record_in_a_state_merit_has_not_told_us_about_is_still_counted():
     """Anything not confirmed is unfinished, so nothing falls between."""
-    assert w.by_state([record('NEW')])['NEW'] == 1
     assert w.stuck([record('NEW', 40)], NOW)
-
-
-def test_the_two_kinds_can_be_counted_apart():
-    records = [record('DRAFT', kind=INSPECTIONS),
-               record('DRAFT', kind=ASSESSMENTS),
-               record('DRAFT', kind=ASSESSMENTS)]
-    assert w.by_state(records, INSPECTIONS)['DRAFT'] == 1
-    assert w.by_state(records, ASSESSMENTS)['DRAFT'] == 2
 
 
 def test_the_ages_are_a_distribution_not_a_threshold():
@@ -165,43 +144,6 @@ def test_the_threshold_can_be_moved():
     records = [record('DRAFT', 20)]
     assert w.stuck(records, NOW, days=30) == []
     assert len(w.stuck(records, NOW, days=10)) == 1
-
-
-# -- whose work it is ------------------------------------------------------
-
-def test_unfinished_work_is_attributed_to_whoever_raised_it():
-    """Merit charts nobody. Both rows name two people."""
-    records = [record('DRAFT', 30, who='Devin Kline'),
-               record('PENDING', 40, who='Devin Kline'),
-               record('DRAFT', 30, who='Peter Ma'),
-               record('CONFIRMED', 30, who='Peter Ma')]
-    assert w.waiting_on(records, NOW) == {'Devin Kline': 2, 'Peter Ma': 1}
-
-
-def test_work_with_nobody_named_is_still_counted():
-    assert w.waiting_on([record('DRAFT', 30, who='')], NOW) \
-        == {'Unattributed': 1}
-
-
-def test_nothing_stuck_means_nobody_is_waited_on():
-    assert w.waiting_on([record('CONFIRMED', 30)], NOW) == {}
-
-
-# -- what got finished -----------------------------------------------------
-
-def test_confirmed_work_is_counted_by_month():
-    records = [record('CONFIRMED', 20), record('CONFIRMED', 20),
-               record('CONFIRMED', 50, kind=ASSESSMENTS)]
-    through = w.throughput(records, NOW, months=6)
-    assert len(through['months']) == 6
-    assert sum(through[INSPECTIONS]) == 2
-    assert sum(through[ASSESSMENTS]) == 1
-
-
-def test_unfinished_work_is_not_throughput():
-    through = w.throughput([record('DRAFT', 20), record('PENDING', 20)],
-                           NOW, months=6)
-    assert sum(through[INSPECTIONS]) == 0
 
 
 # -- reading it from Merit -------------------------------------------------

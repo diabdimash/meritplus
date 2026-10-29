@@ -130,26 +130,6 @@ def _all(name: str) -> Callable[[Any], Optional[List]]:
     return reader
 
 
-def fields_of(of: str, *names: str, costly: bool = False,
-              source: str = '') -> Tuple[Field, ...]:
-    """
-    Declare plain text fields from `attribute` or `attribute as Title`.
-
-    Kept for the simple case. domain/report_fields.py declares most fields
-    one at a time, because most of them have a kind and a catalogue to say.
-    """
-    out = []
-    for name in names:
-        path, _, title = name.partition(' as ')
-        path = path.strip()
-        out.append(Field(
-            key=f'{of}.{path}',
-            title=title.strip() or path.replace('_', ' ').title(),
-            of=of, read=_get(path), costly=costly, source=source,
-            path=path))
-    return tuple(out)
-
-
 def pretty(value) -> str:
     """
     A catalogue name as a person writes it.

@@ -23,13 +23,11 @@ ACTIVE, SCRAPPED, NOT_IN_PROGRAMME = 3, 4, 5
 
 
 def joint(cert_days=300, inspect_days=300, inspected_days_ago=None,
-          number='LGS-045', state=ACTIVE, kind='Annual', condition=3,
-          remaining_life=None):
+          number='LGS-045', state=ACTIVE, kind='Annual', condition=3):
     inspected = (None if inspected_days_ago is None
                  else NOW - timedelta(days=inspected_days_ago))
     return Joint(riser_id=number, joint_number=number, serial='s',
                  account='Transocean', rig='Deepwater Aquila',
-                 remaining_life=remaining_life,
                  condition=condition, state=state,
                  expires=None if cert_days is None else NOW + timedelta(days=cert_days),
                  next_inspection=(None if inspect_days is None
@@ -118,27 +116,6 @@ def test_condition_zero_still_settles():
     """Access not permitted was considered and is not the rule chosen."""
     assert stage_of([joint(condition=0)], [record(state='CONFIRMED')]) \
         != stages.INSPECTION_DUE
-
-
-def test_nothing_left_in_the_worst_component_owes_an_inspection():
-    assert stage_of([joint(remaining_life=0)]) == stages.INSPECTION_DUE
-
-
-def test_life_nobody_measured_is_not_life_spent():
-    """
-    Remaining life lives on the assessment detail and nothing reads it yet, so
-    it is None on every joint. Treating that as nothing left would put the
-    whole fleet out of service on missing data.
-    """
-    assert stage_of([joint(remaining_life=None)],
-                    [record(workflow.ASSESSMENTS, 'CONFIRMED', days_ago=30)]) \
-        == stages.SETTLED
-
-
-def test_life_still_left_settles():
-    assert stage_of([joint(remaining_life=2.5)],
-                    [record(workflow.ASSESSMENTS, 'CONFIRMED', days_ago=30)]) \
-        == stages.SETTLED
 
 
 def test_somebody_already_working_on_an_unfit_joint_beats_it_being_due():

@@ -18,14 +18,12 @@ made, and the page says "started N days ago and not confirmed" rather than "N
 days in this state", which is a thing this cannot know.
 """
 
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence
 
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from ui import palette
 
 #: The states a record moves through, in the order the diagrams draw them.
 #: NEW is in the workflow diagrams but not in Merit's catalogue, which holds
@@ -55,9 +53,6 @@ UNFINISHED = tuple(state for state in FLOW if state != FINISHED)
 #: How long a record can sit unfinished before it is worth naming. Merit's own
 #: threshold, kept so the two agree about what "too long" means.
 STALE_DAYS = 14
-
-#: From palette.py, where the same five states are already named.
-FLOW_COLOURS = dict(palette.WORKFLOW)
 
 INSPECTIONS, ASSESSMENTS = 'inspections', 'assessments'
 
@@ -212,17 +207,6 @@ def requests_for(sites: Sequence[Dict]) -> int:
 
 # -- what it adds up to ----------------------------------------------------
 
-def by_state(records: Sequence[Record], kind: Optional[str] = None
-             ) -> Dict[str, int]:
-    """How many sit at each step of the flow."""
-    counts = {state: 0 for state in FLOW}
-    for record in records:
-        if kind and record.kind != kind:
-            continue
-        counts[record.state] = counts.get(record.state, 0) + 1
-    return counts
-
-
 def ages(records: Sequence[Record], now: datetime,
          kind: Optional[str] = None) -> Dict[str, List[int]]:
     """
@@ -251,49 +235,3 @@ def stuck(records: Sequence[Record], now: datetime,
     found = [record for record in records
              if record.stale(now, days) and (not kind or record.kind == kind)]
     return sorted(found, key=lambda record: record.started or datetime.max)
-
-
-def waiting_on(records: Sequence[Record], now: datetime,
-               days: int = STALE_DAYS) -> Dict[str, int]:
-    """
-    Whose unfinished work it is, most first.
-
-    Both rows name two people -- one who raised it, one who confirms it -- and
-    an unfinished record is waiting on whoever raised it. Merit charts nobody.
-    """
-    counts: Counter = Counter()
-    for record in stuck(records, now, days):
-        counts[record.raised_by or 'Unattributed'] += 1
-    return dict(counts.most_common())
-
-
-def throughput(records: Sequence[Record], now: datetime,
-               months: int = 6) -> Dict[str, List[int]]:
-    """
-    Confirmed work per month, by kind. What actually got finished.
-
-    Counts by when the record was started, which is the only date either row
-    carries; for work that is confirmed quickly the two are near enough.
-    """
-    labels, starts = [], []
-    year, month = now.year, now.month
-    for _ in range(months):
-        month -= 1
-        if month < 1:
-            month, year = 12, year - 1
-        starts.append(datetime(year, month, 1))
-    starts.reverse()
-    labels = [start.strftime('%b %y') for start in starts]
-
-    rows = {INSPECTIONS: [0] * months, ASSESSMENTS: [0] * months}
-    for record in records:
-        if record.state != 'CONFIRMED' or record.started is None:
-            continue
-        for index, start in enumerate(starts):
-            end = (starts[index + 1] if index + 1 < months
-                   else datetime(now.year, now.month, 1))
-            if start <= record.started < end or (
-                    index == months - 1 and record.started >= start):
-                rows[record.kind][index] += 1
-                break
-    return {'months': labels, **rows}

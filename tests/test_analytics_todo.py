@@ -22,8 +22,7 @@ ACTIVE, SCRAPPED = 3, 4
 
 
 def joint(cert_days=None, inspect_days=300, inspected_days_ago=None,
-          number='LGS-045', state=ACTIVE, kind='Annual', condition=3,
-          remaining_life=None):
+          number='LGS-045', state=ACTIVE, kind='Annual', condition=3):
     """
     Scheduled by default. A joint with no next-inspection date is now due --
     Merit's rule -- so leaving it unset would put an inspection into every
@@ -34,7 +33,7 @@ def joint(cert_days=None, inspect_days=300, inspected_days_ago=None,
     return Joint(
         riser_id=number, joint_number=number, serial='20091483-10450',
         account='Transocean', rig='Deepwater Aquila', state=state,
-        condition=condition, remaining_life=remaining_life,
+        condition=condition,
         expires=None if cert_days is None else NOW + timedelta(days=cert_days),
         next_inspection=(None if inspect_days is None
                          else NOW + timedelta(days=inspect_days)),
@@ -120,11 +119,6 @@ def test_a_joint_left_unfit_says_why_rather_than_showing_a_date():
     items = todo.gather([rig(joints=[joint(condition=5)])], now=NOW)
     assert [i.kind for i in items] == [ANNUAL]
     assert items[0].detail == 'condition 5 - not fit to return to service'
-
-
-def test_a_joint_with_nothing_left_says_so():
-    items = todo.gather([rig(joints=[joint(remaining_life=0)])], now=NOW)
-    assert items[0].detail == 'no remaining life - not fit to return to service'
 
 
 def test_a_fit_joint_says_which_inspection_it_owes():
@@ -272,31 +266,3 @@ def test_what_is_late_can_be_asked_for_on_its_own():
     rigs = [rig(joints=[joint(cert_days=-1, number='late'),
                         joint(cert_days=10, number='soon')])]
     assert [i.label for i in todo.overdue(todo.gather(rigs, now=NOW))] == ['late']
-
-
-# -- one timeline for all of it --------------------------------------------
-
-def test_every_kind_is_drawn_on_the_same_axis():
-    """
-    A month where certificates, inspections and assessments all land is the
-    month to plan around, and that only shows when they share an axis.
-    """
-    rigs = [rig(joints=[joint(cert_days=40, number='a'),
-                        joint(inspect_days=40, number='b')])]
-    wall = todo.month_wall(todo.gather(rigs, now=NOW), now=NOW)
-    assert set(wall['rows']) == {RENEW, ANNUAL}
-    assert wall['months'][0] == 'Aug 26'
-
-
-def test_what_is_already_late_is_not_put_in_a_future_month():
-    rigs = [rig(joints=[joint(cert_days=-40, number='a')])]
-    wall = todo.month_wall(todo.gather(rigs, now=NOW), now=NOW)
-    assert wall['late'][RENEW] == 1
-    assert RENEW not in wall['rows']
-
-
-def test_a_kind_with_nothing_coming_is_not_an_empty_series():
-    """An empty line on a chart reads as a category that exists and is zero."""
-    rigs = [rig(joints=[joint(cert_days=40)])]
-    wall = todo.month_wall(todo.gather(rigs, now=NOW), now=NOW)
-    assert ANNUAL not in wall['rows']

@@ -130,23 +130,6 @@ def is_access_not_permitted(code) -> bool:
         return False
 
 
-def condition_threshold_options() -> Dict[int, str]:
-    """
-    Condition grades, for a minimum condition filter.
-
-    Merit's own wording, because inventing it goes wrong: the disposition page
-    used to offer "2 - Good+" for a grade Merit defines as slight damage, on a
-    tool that decides whether a riser is fit to run.
-
-    Grade 0 is excluded. It means Access Not Permitted rather than a severity,
-    so it does not belong on a scale of "and worse".
-    """
-    return {
-        grade: f'{grade} · {condition_summary(grade) or "Grade " + str(grade)}'
-        for grade in range(1, 6)
-    }
-
-
 def anomaly_name(code) -> str:
     """None / Slight / Moderate / Fail."""
     return name_of('Anomalies', code)

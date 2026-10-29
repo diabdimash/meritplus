@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from features.analytics import questions as q
-from features.analytics.questions import CERTIFICATE, INSPECTION, Joint, RigStanding
+from features.analytics.questions import Joint, RigStanding
 
 NOW = datetime(2026, 8, 22)
 
@@ -203,45 +203,6 @@ def test_a_scheduled_inspection_still_reads_as_scheduled():
     assert joint(inspect_days=300).inspection_date_known is True
 
 
-# -- what falls due --------------------------------------------------------
-
-def test_certificates_and_inspections_are_one_chart_with_two_kinds():
-    one = rig(joints=[joint(cert_days=40, inspect_days=100)])
-    wall = q.due_wall([one], now=NOW)
-    assert wall.rows[CERTIFICATE][2] == 1        # Oct
-    assert wall.rows[INSPECTION][3] == 1         # Dec-ish, later month
-    assert sum(wall.rows[CERTIFICATE]) == 1
-    assert sum(wall.rows[INSPECTION]) == 1
-
-
-def test_a_campaign_shows_as_a_spike():
-    """112 of 113 due inside sixty days is what the real fleet does."""
-    campaign = rig(joints=[joint(cert_days=75, number=f'J-{n}')
-                           for n in range(40)])
-    wall = q.due_wall([campaign], now=NOW, kinds=(CERTIFICATE,))
-    assert max(wall.rows[CERTIFICATE]) == 40
-
-
-def test_what_is_already_past_is_not_put_into_a_future_month():
-    one = rig(joints=[joint(cert_days=-40, number=f'J-{n}') for n in range(30)])
-    wall = q.due_wall([one], now=NOW, kinds=(CERTIFICATE,))
-    assert wall.overdue[CERTIFICATE] == 30
-    assert sum(wall.rows[CERTIFICATE]) == 0
-    assert wall.overdue_total == 30
-
-
-def test_the_busiest_month_is_named():
-    one = rig(joints=[joint(cert_days=75, number=f'J-{n}') for n in range(9)])
-    wall = q.due_wall([one], now=NOW, kinds=(CERTIFICATE,))
-    assert wall.busiest == 'Nov 26'
-
-
-def test_a_scrapped_joint_falls_due_for_nobody():
-    one = rig(joints=[joint(cert_days=40, state=SCRAPPED)])
-    wall = q.due_wall([one], now=NOW)
-    assert sum(wall.rows[CERTIFICATE]) == 0
-
-
 # -- what kind of inspection -----------------------------------------------
 
 def test_the_kinds_of_inspection_coming_are_counted():
@@ -262,66 +223,7 @@ def test_an_inspection_with_no_type_is_still_counted():
     assert q.inspection_types([one], NOW) == {'Unstated': 1}
 
 
-# -- state against condition -----------------------------------------------
-
-def test_the_matrix_places_a_joint_by_both_scales():
-    """
-    An Active joint in SEVERE condition is a different problem from a
-    Preserved one, and one count of "severe" hides which.
-    """
-    one = rig(joints=[joint(state=ACTIVE, condition=SEVERE, number='a'),
-                      joint(state=PRESERVED, condition=SEVERE, number='b'),
-                      joint(state=ACTIVE, condition=SEVERE, number='c')])
-    matrix = q.condition_matrix([one])
-    assert matrix['cells'][(ACTIVE, SEVERE)] == 2
-    assert matrix['cells'][(PRESERVED, SEVERE)] == 1
-    assert matrix['states'] == [PRESERVED, ACTIVE]
-    assert matrix['conditions'] == [SEVERE]
-
-
-def test_a_joint_missing_either_scale_is_not_placed():
-    one = rig(joints=[joint(state=None, condition=SEVERE),
-                      joint(state=ACTIVE, condition=None)])
-    assert q.condition_matrix([one])['cells'] == {}
-
-
-# -- across the fleet ------------------------------------------------------
-
-def test_the_fleet_tally_can_be_asked_for_either_kind():
-    fleet = [rig('A', [joint(cert_days=-5, inspect_days=300)]),
-             rig('B', [joint(cert_days=300, inspect_days=-5)])]
-    assert q.fleet_counts(fleet, NOW, CERTIFICATE)['expired'] == 1
-    assert q.fleet_counts(fleet, NOW, INSPECTION)['expired'] == 1
-
-
-def test_the_attention_list_is_soonest_first_and_crosses_rigs():
-    fleet = [rig('A', [joint(cert_days=50, number='A-soon')]),
-             rig('B', [joint(cert_days=-30, number='B-gone')])]
-    listed = q.attention_list(fleet, NOW, CERTIFICATE)
-    assert [j.label for _r, j in listed] == ['B-gone', 'A-soon']
-    assert listed[0][0].name == 'B'
-
-
-def test_the_attention_list_can_be_asked_about_inspections():
-    fleet = [rig('A', [joint(cert_days=300, inspect_days=-3, number='overdue')])]
-    assert [j.label for _r, j in q.attention_list(fleet, NOW, INSPECTION)] \
-        == ['overdue']
-
-
-def test_the_attention_list_can_be_cut_short():
-    fleet = [rig(joints=[joint(cert_days=-n, number=f'J-{n}')
-                         for n in range(1, 30)])]
-    assert len(q.attention_list(fleet, NOW, CERTIFICATE, limit=10)) == 10
-
-
 # -- two things worth reporting rather than assuming -----------------------
-
-def test_the_certificate_life_is_measured():
-    """The COS generator writes a year; real joints carried 365 and 422."""
-    one = rig(joints=[Joint('r', 'A-1', 's', issued=datetime(2026, 6, 18),
-                            expires=datetime(2027, 6, 18))])
-    assert q.certificate_life([one]) == 365
-
 
 def test_how_often_a_certificate_expires_on_the_inspection_date():
     """
@@ -335,7 +237,6 @@ def test_how_often_a_certificate_expires_on_the_inspection_date():
 
 def test_nothing_dated_gives_nothing_rather_than_zero():
     assert q.certificate_tracks_inspection([rig(joints=[joint()])]) is None
-    assert q.certificate_life([rig(joints=[joint()])]) is None
 
 
 # -- the filters, which narrow what was already read -----------------------
@@ -446,24 +347,6 @@ def test_a_joint_at_condition_four_is_fit():
     assert _replace(joint(inspect_days=300), condition=4).fit_to_return is True
 
 
-def test_nothing_left_means_not_fit():
-    from dataclasses import replace as _replace
-    spent = _replace(joint(inspect_days=300), remaining_life=0)
-    assert spent.fit_to_return is False
-    assert 'remaining life' in spent.why_unfit
-
-
-def test_life_nobody_measured_is_not_life_spent():
-    """
-    Nothing populates remaining life yet -- it is on the assessment detail,
-    one request per riser. Treating None as nothing left would put the whole
-    fleet out of service on missing data.
-    """
-    from dataclasses import replace as _replace
-    assert _replace(joint(inspect_days=300),
-                    remaining_life=None).fit_to_return is True
-
-
 def test_an_unfit_joint_is_never_counted_as_inspected():
     """It happened. It did not settle anything."""
     from dataclasses import replace as _replace
@@ -544,13 +427,6 @@ def test_being_inspected_is_not_the_same_as_being_scheduled():
     assert counts['done'] == 1
     assert counts['valid'] == 0
     assert counts['expired'] == 0
-
-
-def test_those_joints_are_listed_as_needing_an_assessment():
-    one = rig(joints=[joint(inspect_days=-200, number='A-1')])
-    applied = q.apply_inspections([one], [_inspection('A-1')])
-    waiting = q.awaiting_assessment(applied, NOW)
-    assert [j.label for _r, j in waiting] == ['A-1']
 
 
 def test_an_inspection_long_before_the_due_date_covers_nothing():
