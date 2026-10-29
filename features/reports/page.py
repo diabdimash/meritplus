@@ -586,8 +586,8 @@ def create_reports_page():
     _restore(state)
 
     with ui.element('div').classes('rp-shell page-width'):
-        state['library'] = ui.element('section').classes('rp-card') \
-            .props('aria-label="Reports"')
+        state['library'] = ui.element('section') \
+            .classes('rp-card rp-lib-card').props('aria-label="Reports"')
         with ui.element('div').classes('rp-main'):
             state['head'] = ui.element('div')
             state['start'] = ui.element('div')
@@ -602,13 +602,16 @@ def create_reports_page():
                     state['picker'] = sitepicker.Picker(
                         roster=sites.options(), chosen=list(state['sites']),
                         on_change=lambda chosen: _resite(state, chosen),
-                        add_label='Add rig',
-                        empty_words='No rig chosen yet.')
+                        add_label='Add a rig…',
+                        empty_words='No rig yet')
                     state['picker'].draw()
                     state['run'] = ui.element('div') \
                         .classes('rp-runbar-row')
                 state['blockers'] = ui.element('div')
 
+    # Where dialogs are made. Made inside the menu that asked for one, a
+    # dialog went with the menu as it closed, and never opened.
+    state['dialogs'] = ui.element('div')
     ui.on('rp_move', lambda e: _dropped(state, getattr(e, 'args', None)))
     ui.on('rp_step', lambda e: _stepped(state, getattr(e, 'args', None)))
     _redraw(state)
@@ -699,32 +702,64 @@ def _draw_shelves(state: Dict):
     with spot:
         if not found:
             ui.html('<div class="rp-none">No report matches that.</div>')
-        for title, items in (('Your reports', theirs), ('Built in', built)):
-            if not items and title == 'Built in':
+        for title, items in (('Your reports', theirs),
+                             ('Templates', built)):
+            if not items and title == 'Templates':
                 continue
             with ui.element('div').classes('rp-shelf'):
                 ui.html(f'<div class="rp-shelf-head"><span class="rp-shelf-'
                         f'name">{title}</span><span class="rp-shelf-count">'
                         f'{len(items)}</span></div>')
+                if title == 'Templates':
+                    ui.html('<div class="rp-shelf-hint">Ship with the app and '
+                            'stay as they are. Copy one to make it yours.'
+                            '</div>')
                 if not items:
-                    ui.html('<div class="rp-none">None yet. Start one, or '
-                            'copy a built-in report.</div>')
+                    ui.html('<div class="rp-none">None yet. Start one with '
+                            'New report, or copy a template.</div>')
                 for report in items:
                     _library_item(state, report)
 
 
 def _library_item(state: Dict, report: Report):
+    """
+    One report in the list: its name, what it is in a few words -- the
+    whole sentence on hover -- and what can be done with it, there, rather
+    than only once it is open.
+    """
     chosen = state['chosen']
     on = chosen is not None and chosen.name == report.name \
         and state['view'] == 'edit'
-    item = ui.element('button').classes(f'rp-item{" on" if on else ""}') \
-        .props(f'type=button{" aria-current=true" if on else ""}')
-    item.on('click', lambda r=report: _choose(state, r))
-    with item:
-        ui.html(f'<span class="rp-item-name">{escape(report.name)}</span>'
-                f'<span class="rp-item-says">'
-                f'{escape(wording.sentence(report))}</span>', tag='span') \
-            .classes('flex flex-col')
+    built = saved.is_built_in(report.name)
+    colour = look.SOURCE_COLOURS.get(report.spine, '#5f6b7a')
+    whole = wording.sentence(report).replace(chr(34), chr(39))
+    with ui.element('div').classes(f'rp-item{" on" if on else ""}'):
+        pick = ui.element('button').classes('rp-item-pick').props(
+            f'type=button title="{whole}"'
+            + (' aria-current=true' if on else ''))
+        pick.on('click', lambda r=report: _choose(state, r))
+        with pick:
+            ui.html(f'<span class="rp-item-name"><span class="rp-dot" '
+                    f'style="background:{colour}"></span><span class="rp-'
+                    f'item-text">{escape(report.name)}</span></span>'
+                    f'<span class="rp-item-says">'
+                    f'{escape(wording.brief(report))}</span>', tag='span') \
+                .classes('flex flex-col min-w-0')
+        if built:
+            ui.button(icon='content_copy',
+                      on_click=lambda r=report: _duplicate(state, r)) \
+                .props(f'flat round dense size=sm aria-label="Copy '
+                       f'{escape(report.name)} to make it yours"') \
+                .classes('rp-item-act').tooltip('Copy to make it yours')
+            return
+        with ui.button(icon='more_vert') \
+                .props(f'flat round dense size=sm aria-label="Actions for '
+                       f'{escape(report.name)}"').classes('rp-item-act'):
+            with ui.menu().classes('rp-menu'):
+                _option_item(Option('copy', 'Duplicate'), False,
+                             lambda _, r=report: _duplicate(state, r))
+                _option_item(Option('delete', 'Delete…'), False,
+                             lambda _, r=report: _confirm_delete(state, r))
 
 
 def _find(state: Dict, wanted: Optional[str]):
@@ -771,9 +806,13 @@ def _draw_head(state: Dict):
                 title = ui.input(value=report.name) \
                     .props('borderless dense hide-bottom-space '
                            'aria-label="Report name"').classes('rp-title')
+                state['title'] = title
                 if _locked(state):
                     title.props('readonly')
                 else:
+                    with title.add_slot('append'):
+                        ui.icon('edit').classes('rp-title-pen') \
+                            .tooltip('Rename')
                     title.on('blur', lambda: _rename(state, title.value))
                     title.on('keydown.enter',
                              lambda: _rename(state, title.value))
@@ -795,9 +834,17 @@ def _draw_head(state: Dict):
                     .classes('rp-quiet-btn rp-icon-btn'):
                 with ui.menu().classes('rp-menu'):
                     _option_item(
-                        Option('delete', 'Delete report',
+                        Option('rename', 'Rename',
                                enabled=not _locked(state),
-                               why='Built-in reports ship with the app.'),
+                               why='Templates keep their names. Copy one to '
+                                   'name your own.'),
+                        False, lambda _: _start_rename(state))
+                    _option_item(Option('copy', 'Duplicate'), False,
+                                 lambda _: _duplicate(state))
+                    _option_item(
+                        Option('delete', 'Delete…',
+                               enabled=not _locked(state),
+                               why='Templates ship with the app.'),
                         False, lambda _: _confirm_delete(state))
 
 
@@ -815,8 +862,15 @@ def _rename(state: Dict, wanted: str):
     _change(state, replace(report, name=wanted))
 
 
-def _duplicate(state: Dict):
-    report = state['chosen']
+def _start_rename(state: Dict):
+    """Put the cursor in the name, all of it selected."""
+    title = state.get('title')
+    if _alive(title):
+        title.run_method('select')
+
+
+def _duplicate(state: Dict, report: Optional[Report] = None):
+    report = report or state['chosen']
     made = saved.copy_of(report, {r.name for r in state['reports']})
     _keep_new(state, made)
 
@@ -832,9 +886,10 @@ def _keep_new(state: Dict, made: Report):
     _choose(state, next(r for r in state['reports'] if r.name == made.name))
 
 
-def _confirm_delete(state: Dict):
-    report = state['chosen']
-    with ui.dialog() as dialog, ui.card().classes('rp-dlg'):
+def _confirm_delete(state: Dict, report: Optional[Report] = None):
+    report = report or state['chosen']
+    with state['dialogs'], ui.dialog() as dialog, \
+            ui.card().classes('rp-dlg'):
         dialog.on('hide', dialog.delete)
         ui.html(f'<div class="rp-dlg-title">Delete {escape(report.name)}?'
                 f'</div><div class="rp-quiet" style="margin-top:6px;">The '
@@ -844,17 +899,21 @@ def _confirm_delete(state: Dict):
             ui.button('Cancel', on_click=dialog.close) \
                 .props('flat no-caps dense').classes('rp-quiet-btn')
             ui.button('Delete', on_click=lambda: (dialog.close(),
-                                                  _delete(state))) \
+                                                  _delete(state, report))) \
                 .props('unelevated no-caps dense color=negative') \
                 .classes('rp-small-btn')
     dialog.open()
 
 
-def _delete(state: Dict):
-    report = state['chosen']
+def _delete(state: Dict, report: Optional[Report] = None):
+    report = report or state['chosen']
     saved.drop(report.name)
     state['reports'] = saved.mine()
-    _choose(state, state['reports'][0])
+    chosen = state['chosen']
+    if chosen is None or chosen.name == report.name:
+        _choose(state, state['reports'][0])
+    else:
+        _draw_shelves(state)
 
 
 # ------------------------------------------------------------------ start
@@ -1390,7 +1449,8 @@ def _edit_condition(state: Dict, place: str, at: Optional[int] = None,
         place, f'Only '
                f'{wording.plural(wording.ATTACHED.get(source, "record"))} where')
 
-    with ui.dialog() as dialog, ui.card().classes('rp-dlg'):
+    with state['dialogs'], ui.dialog() as dialog, \
+            ui.card().classes('rp-dlg'):
         ui.html(f'<div class="rp-dlg-title">{escape(where)}</div>')
         # Gone once closed, so dialogs do not pile up in the page.
         dialog.on('hide', dialog.delete)
@@ -2144,17 +2204,22 @@ def _draw_run(state: Dict):
     busy = bool(state['job'])
     with spot:
         slow = reporting.needs_detail(report, FIELDS)
-        with ui.element('span').classes(f'rp-cost{" slow" if slow else ""}'):
-            ui.icon('bolt' if slow else 'sync_alt')
-            ui.html(escape(gather.estimate(report, FIELDS,
-                                           rigs=len(state['sites'])))
-                    if state['sites'] else 'Choose a rig to see what this '
-                                           'asks Merit for', tag='span')
+        with ui.element('span').classes(
+                f'rp-cost{" slow" if slow and state["sites"] else ""}'):
+            if state['sites']:
+                ui.icon('bolt' if slow else 'sync_alt')
+                ui.html(escape(gather.estimate(report, FIELDS,
+                                               rigs=len(state['sites']))),
+                        tag='span')
+            else:
+                ui.html('Add a rig to run this', tag='span')
         run = ui.button('Run report', icon='play_arrow',
                         on_click=lambda: _run(state)) \
             .props('unelevated no-caps dense').classes('rp-small-btn rp-run')
         if blockers or busy:
             run.disable()
+    blockers = [words for words in blockers
+                if not words.startswith('Choose at least one rig')]
     if not blockers:
         return
     fixable = bool(rules.column_problems(report)

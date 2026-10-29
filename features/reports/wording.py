@@ -334,6 +334,23 @@ def a_link(link, row: str) -> str:
     return said
 
 
+def brief(report: Report) -> str:
+    """
+    A report in a few words, for the list beside the builder: "Riser rows
+    · each line · assessment + inspection · 12 columns". The sentence says
+    it whole; two lines of it cut off mid-clause said nothing either way.
+    """
+    bits = [f'{ONE_ROW.get(report.spine, report.spine).capitalize()} rows']
+    if report.expand:
+        bits.append(f'each {SPLIT.get(report.expand.over, report.expand.over)}')
+    if report.links:
+        bits.append(' + '.join(ATTACHED.get(link.source, link.source)
+                               for link in report.links))
+    many = len(report.columns)
+    bits.append(f'{many} column{"" if many == 1 else "s"}')
+    return ' · '.join(bits)
+
+
 def sentence(report: Report) -> str:
     """
     The whole definition, in one line somebody can check.

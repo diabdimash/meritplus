@@ -78,24 +78,49 @@ CSS = """
 .rp-find .q-field__control { height: 30px; min-height: 30px; }
 .rp-find .q-field__marginal { height: 30px; }
 .rp-find input { font-size: 13px; }
+/* The list stays in view while the builder scrolls. */
+@media (min-width: 961px) {
+  .rp-lib-card { position: sticky; top: 12px;
+                 max-height: calc(100vh - 24px); overflow-y: auto;
+                 overflow-x: hidden; }
+}
+/* Every level of the list may be narrower than its longest line, or that
+   line widens the panel past its card. */
+.rp-lib > div, .rp-shelf, .rp-shelf > div { min-width: 0; width: 100%; }
 .rp-shelf { display: flex; flex-direction: column; gap: 1px; }
+.rp-shelf + .rp-shelf { padding-top: 8px; border-top: 1px solid var(--border); }
+.rp-shelf-hint { font-size: 11.5px; color: var(--text-muted);
+                 padding: 0 6px 4px; line-height: 1.35; }
 .rp-shelf-head { display: flex; justify-content: space-between;
                  padding: 2px 6px 4px; }
 .rp-shelf-name { font-size: 11px; font-weight: 600; letter-spacing: .05em;
                  text-transform: uppercase; color: var(--text-muted); }
 .rp-shelf-count { font-size: 11px; color: var(--text-muted); }
-.rp-item { text-align: left; width: 100%; border: 0; background: transparent;
-           border-radius: 6px; padding: 6px 8px; font: inherit;
-           cursor: pointer; }
+.rp-item { display: flex; align-items: center; border-radius: 6px;
+           min-width: 0; }
 .rp-item:hover { background: var(--surface-sunken); }
 .rp-item.on { background: var(--accent-soft);
               box-shadow: inset 2px 0 0 var(--accent); }
-.rp-item-name { font-weight: 500; color: var(--text); font-size: 13px; }
+.rp-item-pick { flex: 1 1 auto; min-width: 0; text-align: left; border: 0;
+                background: transparent; padding: 6px 2px 6px 9px;
+                font: inherit; color: inherit; cursor: pointer;
+                display: flex; overflow: hidden; }
+.rp-item-pick > span { flex: 1 1 auto; min-width: 0; }
+.rp-item-name { display: flex; align-items: center; gap: 7px; min-width: 0;
+                font-weight: 500; color: var(--text); font-size: 13px; }
+.rp-item-name .rp-dot { flex: none; }
+.rp-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                white-space: nowrap; }
 .rp-item.on .rp-item-name { color: var(--accent); font-weight: 600; }
-.rp-item-says { font-size: 11.5px; color: var(--text-muted);
-                display: -webkit-box; -webkit-line-clamp: 2;
-                -webkit-box-orient: vertical; overflow: hidden;
-                line-height: 1.35; }
+.rp-item-says { font-size: 11.5px; color: var(--text-muted); padding-left: 15px;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                line-height: 1.4; }
+.rp-item-act.q-btn { flex: none; margin-right: 3px; opacity: 0;
+                     color: var(--text-muted) !important; }
+.rp-item-act.q-btn .q-icon { font-size: 16px; }
+.rp-item:hover .rp-item-act, .rp-item:focus-within .rp-item-act,
+.rp-item.on .rp-item-act { opacity: 1; }
+@media (hover: none) { .rp-item-act.q-btn { opacity: 1; } }
 .rp-none { font-size: 12px; color: var(--text-muted); padding: 2px 6px; }
 
 /* -------------------------------------------------------------- the head */
@@ -107,7 +132,17 @@ CSS = """
 .rp-title-row { display: flex; align-items: center; gap: 10px;
                 flex-wrap: wrap; }
 .rp-title-text { margin: 0; font-size: 19px; font-weight: 650; }
-.rp-title { width: 420px; max-width: 100%; }
+/* The name is as wide as it is, so its state sits right after it rather
+   than wherever a fixed-width box happened to end. */
+.rp-title { width: auto; max-width: 100%; }
+.rp-title .q-field__control-container { flex: 0 0 auto; }
+.rp-title input { field-sizing: content; min-width: 6ch;
+                  max-width: min(60vw, 760px); }
+.rp-title .q-field__append { padding-left: 4px; opacity: 0;
+                             transition: opacity .12s; }
+.rp-title:hover .q-field__append,
+.rp-title.q-field--focused .q-field__append { opacity: 1; }
+.rp-title-pen { font-size: 15px; color: var(--text-muted); }
 .rp-title .q-field__control { height: 32px; min-height: 32px;
                               padding: 0 6px; margin-left: -7px;
                               border-radius: 6px; }
@@ -115,9 +150,13 @@ CSS = """
 .rp-title input { font-size: 19px !important; font-weight: 650 !important;
                   color: var(--text) !important; }
 .rp-state { display: inline-flex; align-items: center; gap: 4px;
-            font-size: 12px; color: var(--positive); }
+            font-size: 11.5px; font-weight: 500; color: var(--positive);
+            padding: 2px 8px 2px 6px; border-radius: 999px;
+            background: color-mix(in srgb, var(--positive) 9%, transparent);
+            white-space: nowrap; }
 .rp-state .q-icon { font-size: 14px; }
-.rp-state.quiet { color: var(--text-muted); }
+.rp-state.quiet { color: var(--text-muted);
+                  background: var(--surface-sunken); }
 .rp-state.bad { color: var(--critical); }
 
 .rp-lock { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -395,11 +434,28 @@ CSS = """
   .rp-runbar { position: sticky; bottom: 10px; z-index: 5;
                box-shadow: 0 6px 20px rgba(20, 30, 45, .08); }
 }
-.rp-runbar-row { display: flex; flex-wrap: wrap; align-items: center;
-                 gap: 10px; }
-.rp-runbar .ndt-rigs { flex: 1 1 320px; }
+/* One line: where, then what it will ask, then go. The rig list opens
+   upward over the page, as a bar at the foot of the page should, rather than
+   inside the bar, which it stretched to three times its height. */
+.rp-runbar-row { display: flex; align-items: center; gap: 12px; }
+.rp-runbar .ndt-rigs { flex: 1 1 auto; min-width: 0; display: flex;
+                       align-items: center; gap: 6px; flex-wrap: wrap; }
+.rp-runbar .ndt-rig-empty { display: none; }
+.rp-runbar .ndt-rig-in { width: 190px; height: 30px; margin-top: 0; }
+.rp-runbar .ndt-rig-list { position: absolute; left: 0;
+                           bottom: calc(100% + 10px); width: 340px;
+                           margin: 0; z-index: 30;
+                           background: var(--surface);
+                           box-shadow: 0 12px 32px rgba(20, 30, 45, .16); }
+.rp-runbar-row > .rp-runbar-row { flex: 0 1 auto; margin-left: auto;
+                                  justify-content: flex-end; }
+@media (max-width: 760px) {
+  .rp-runbar-row { flex-wrap: wrap; }
+  .rp-runbar-row > .rp-runbar-row { margin-left: 0; width: 100%; }
+}
 .rp-cost { display: inline-flex; align-items: center; gap: 4px;
-           font-size: 12px; color: var(--text-muted); }
+           font-size: 12px; color: var(--text-muted); max-width: 420px;
+           text-align: right; line-height: 1.35; }
 .rp-cost .q-icon { font-size: 14px; }
 .rp-cost.slow { color: var(--caution); }
 .rp-run.q-btn { min-height: 30px; padding: 0 14px; }
