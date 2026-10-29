@@ -8,7 +8,6 @@ attachment that replaces rather than joins, a refusal reported as a success.
 """
 
 import copy
-from datetime import datetime
 
 from features.ndt import filing, gather
 

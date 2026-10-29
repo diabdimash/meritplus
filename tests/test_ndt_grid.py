@@ -14,8 +14,7 @@ anything.
 import re
 from types import SimpleNamespace
 
-from features.ndt import gather, grid
-
+from features.ndt import gather, grid, style
 
 def joint(files):
     got = gather.gather(files)
@@ -286,7 +285,6 @@ def test_the_browser_looks_for_the_number_before_the_row_around_it():
     way round, clicking it opened and shut the joint and never asked which
     joint it is.
     """
-    from features.ndt import report
-    wiring = report.WIRING
+    wiring = style.WIRING
     assert wiring.index("closest('[data-ndt-riser]')") \
         < wiring.index("closest('[data-ndt-open]')")

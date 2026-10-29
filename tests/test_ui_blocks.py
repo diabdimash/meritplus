@@ -12,7 +12,7 @@ import pathlib
 import re
 
 from features.bolts import look, page
-from features.ndt import report
+from features.ndt import style
 from ui import blocks
 
 SHARED = ('.ndt-panel-head', '.ndt-panel-name', '.ndt-panel-note',
@@ -40,7 +40,7 @@ def test_the_ndt_stylesheet_still_has_every_shared_rule_once():
     top level is a rule whose later copy quietly wins. (A redefinition inside
     a media query is a different thing and is allowed.)
     """
-    own = report.CSS.replace(blocks.CSS, '')
+    own = style.CSS.replace(blocks.CSS, '')
     for selector in ('.ndt-top-btn {', '.ndt-panel-head {', '.ndt-dlg-title {',
                      '.ndt-run {', '.ndt-figures {', '.ndt-look {'):
         assert '\n' + selector in blocks.CSS, selector
@@ -50,7 +50,7 @@ def test_the_ndt_stylesheet_still_has_every_shared_rule_once():
 def test_the_ndt_stylesheet_keeps_what_is_its_own():
     for selector in ('.ndt-jrow', '.ndt-file-row', '.ndt-aside-row',
                      '.ndt-weld-row', '.ndt-where-list'):
-        assert selector in report.CSS, selector
+        assert selector in style.CSS, selector
         assert selector not in blocks.CSS, selector
 
 

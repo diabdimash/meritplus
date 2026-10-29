@@ -151,9 +151,11 @@ def test_the_ndt_roster_reads_the_domain_s_riser():
 
 def test_the_ndt_choices_name_the_rig_once_several_are_read():
     from features.ndt import page
+    from features.ndt.pagestate import Page
     other = dict(ROW, id='r-2', jointNumber='2',
                  rig={'id': 'r-9', 'name': 'Aquila'})
-    said = page._riser_choices({'risers': [ROW, other, {'jointNumber': 'x'}]})
+    said = page._riser_choices(
+        Page.of(risers=[ROW, other, {'jointNumber': 'x'}]))
     assert said == {ROW['id']: '1 - 10681554-001-9   '
                                '(Deepwater Corcovado - Offshore)',
                     'r-2': '2 - 10681554-001-9   (Aquila)'}

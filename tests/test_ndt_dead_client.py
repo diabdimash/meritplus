@@ -8,9 +8,10 @@ did, the reader loop finishing late -- and NiceGUI answered with "the client
 this element belongs to has been deleted" from the first element touched.
 """
 
-from features.ndt import page
 
 
+from features.ndt import answer, pieces, rail, tomerit
+from features.ndt.pagestate import Page
 class Live:
     """An element with a page behind it."""
 
@@ -48,15 +49,15 @@ class Gone(Live):
 
 
 def test_nothing_is_alive():
-    assert page._alive(None) is False
+    assert pieces.alive(None) is False
 
 
 def test_an_element_with_a_page_is_alive():
-    assert page._alive(Live()) is True
+    assert pieces.alive(Live()) is True
 
 
 def test_an_element_whose_page_is_gone_is_not():
-    assert page._alive(Gone()) is False
+    assert pieces.alive(Gone()) is False
 
 
 def test_the_rail_survives_a_page_that_is_gone():
@@ -64,33 +65,32 @@ def test_the_rail_survives_a_page_that_is_gone():
     This is the line the traceback pointed at: `done.clear()` on the rail's
     file panel. Everything after it on the page stopped.
     """
-    state = {'sites': [], 'filenames': ['a.scn'], 'sizes': {},
-             'note_rigs': Gone(), 'step_rigs': Gone(),
-             'note_files': Gone(), 'step_files': Gone(),
-             'drop_zone': Gone(), 'file_done': Gone(), 'again': 0}
-    was = page._rig_note, page._files_note
-    page._rig_note = page._files_note = lambda st: 'said'
+    state = Page.of(filenames=['a.scn'],
+                    step_notes={'rigs': Gone(), 'files': Gone()},
+                    step_marks={'rigs': Gone(), 'files': Gone()},
+                    drop_zone=Gone(), file_done=Gone())
+    was = rail.rig_note, rail.files_note
+    rail.rig_note = rail.files_note = lambda st: 'said'
     try:
-        page._rail_notes(state)                 # and does not raise
+        rail.rail_notes(state)                 # and does not raise
     finally:
-        page._rig_note, page._files_note = was
+        rail.rig_note, rail.files_note = was
 
 
 def test_the_rail_still_draws_where_the_page_is_there():
     live = Live()
-    state = {'sites': [], 'filenames': [], 'sizes': {},
-             'note_rigs': Live(), 'step_rigs': Live(),
-             'note_files': live, 'step_files': Live(),
-             'drop_zone': Live(), 'file_done': Live(), 'again': 0}
-    was = page._rig_note, page._files_note
-    page._rig_note = page._files_note = lambda st: 'said'
+    state = Page.of(step_notes={'rigs': Live(), 'files': live},
+                    step_marks={'rigs': Live(), 'files': Live()},
+                    drop_zone=Live(), file_done=Live())
+    was = rail.rig_note, rail.files_note
+    rail.rig_note = rail.files_note = lambda st: 'said'
     try:
-        page._rail_notes(state)
+        rail.rail_notes(state)
     finally:
-        page._rig_note, page._files_note = was
+        rail.rig_note, rail.files_note = was
     assert live.text == 'said'
-    assert state['drop_zone'].shown is True
-    assert state['file_done'].cleared == 1
+    assert state.drop_zone.shown is True
+    assert state.file_done.cleared == 1
 
 
 def test_a_whole_draw_for_a_page_that_is_gone_is_skipped(caplog):
@@ -100,17 +100,17 @@ def test_a_whole_draw_for_a_page_that_is_gone_is_skipped(caplog):
     """
     import logging
     touched = []
-    was = page._rail_notes
-    page._rail_notes = lambda st: touched.append('rail')
+    was = rail.rail_notes
+    rail.rail_notes = lambda st: touched.append('rail')
     try:
         with caplog.at_level(logging.INFO, logger='RiserSuite'):
-            page._draw({'answer': Gone(), 'filenames': [], 'sites': []})
+            answer.draw(Page.of(answer=Gone(), filenames=[], sites=[]))
     finally:
-        page._rail_notes = was
+        rail.rail_notes = was
     assert touched == []
     assert any('Skipped a redraw' in r.getMessage() for r in caplog.records)
 
 
 def test_the_filing_panel_alone_is_skipped_too():
-    state = {'file_body': Gone()}
-    page._draw_filing(state)                    # and does not raise
+    state = Page.of(file_body=Gone())
+    tomerit.draw_filing(state)                    # and does not raise

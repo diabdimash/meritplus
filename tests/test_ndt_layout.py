@@ -9,8 +9,9 @@ useless.
 
 from types import SimpleNamespace
 
-from features.ndt import gather, layout
-
+from features.ndt import (answer, asides, correcting, gather, layout, pieces,
+                          rail, roster, style, table)
+from features.ndt.pagestate import Page
 
 def campaign(root='PROJECT', joints=('AMS-001', 'AMS-002'), days=('DAY1',)):
     return [f'{root}/{day}/{j}/{w}.{e}'
@@ -397,7 +398,6 @@ def test_an_unmatched_joint_keeps_the_name_the_files_gave_it():
 # -- a joint appears in both tables or neither -----------------------------
 
 def _shown(joint_ids_with_welds, joint_ids_without):
-    from features.ndt import report
     files = []
     for j in joint_ids_with_welds:
         files += [f'{j}-MW.scn', f'{j}-BOX-GW.scn']
@@ -513,20 +513,18 @@ def test_a_search_matches_a_joint_or_a_filename():
     "Which joint was that scan on" is asked at least as often as "show me
     joint 26", so the filenames are searched too.
     """
-    from features.ndt import page
     shown = _rows(['AMS-1', 'AMS-2'])
-    state = {'look': 'AMS-2'}
-    assert len(page._looked_for(state, shown)) == 1
-    state = {'look': 'AMS-1-KL.scn'}
-    assert len(page._looked_for(state, shown)) == 1
-    state = {'look': ''}
-    assert len(page._looked_for(state, shown)) == 2
+    state = Page.of(look='AMS-2')
+    assert len(table.looked_for(state, shown)) == 1
+    state = Page.of(look='AMS-1-KL.scn')
+    assert len(table.looked_for(state, shown)) == 1
+    state = Page.of(look='')
+    assert len(table.looked_for(state, shown)) == 2
 
 
 def test_a_search_that_matches_nothing_says_so_rather_than_showing_all():
-    from features.ndt import page
     shown = _rows(['AMS-1'])
-    assert page._looked_for({'look': 'nothing like this'}, shown) == []
+    assert table.looked_for(Page.of(look='nothing like this'), shown) == []
 
 
 def test_a_section_left_open_is_still_open_after_a_redraw():
@@ -534,48 +532,54 @@ def test_a_section_left_open_is_still_open_after_a_redraw():
     The page rebuilds itself whenever a correction is made, and a section
     somebody opened must not shut under them.
     """
-    from features.ndt import page
-    state = {}
-    page._folded(state, {'id': 'cal', 'open': True})
-    assert state['open']['cal'] is True
-    page._folded(state, {'id': 'cal', 'open': False})
-    assert state['open']['cal'] is False
+    state = Page.of()
+    pieces.folded(state, {'id': 'cal', 'open': True})
+    assert state.work.open['cal'] is True
+    pieces.folded(state, {'id': 'cal', 'open': False})
+    assert state.work.open['cal'] is False
 
 
 def test_nonsense_from_the_browser_does_not_raise():
-    from features.ndt import page
-    state = {}
+    state = Page.of()
     for junk in (None, 'x', 42, {}, {'id': ''}):
-        page._folded(state, junk)
-    assert state.get('open', {}) == {}
+        pieces.folded(state, junk)
+    assert state.work.open == {}
 
 
 # -- the rail, and one section for everything that did not count -----------
 
-def test_the_rail_says_what_each_step_has_been_told():
+def test_the_rail_says_what_each_step_has_been_told(tmp_path, monkeypatch):
     """
     The rail is built once and the page redraws around it, so the notes are
     their own elements. Written into the heading they would say "none chosen"
     for the rest of the session.
     """
-    from features.ndt import page
+    # A roster of its own, so the count of rigs does not depend on whatever
+    # sites.json this checkout happens to have, or on there being one.
+    import json
+    from config.settings import settings
+    roster_file = tmp_path / 'sites.json'
+    roster_file.write_text(json.dumps([
+        {'id': 's-1', 'name': 'Deepwater Corcovado', 'account': 'Transocean'},
+        {'id': 's-2', 'name': 'Noble Viking', 'account': 'Noble'}]))
+    monkeypatch.setattr(settings, 'SITES_FILE', roster_file)
+    assert rail.rig_note(Page.of(sites=[])) == '0 of 2'
     # How many of how many, because the number that matters while choosing is
     # how much is left to choose from.
     # A number either way, so an untouched step still says what it is
     # waiting for and the line does not change shape when the first rig
     # is chosen.
-    assert page._rig_note({'sites': []}).startswith('0 of')
-    assert page._rig_note({'sites': ['a']}).startswith('1 of')
-    assert page._rig_note({'sites': ['a', 'b']}).startswith('2 of')
-    assert page._files_note({'filenames': []}) == 'nothing yet'
-    assert page._files_note({'filenames': ['a', 'b']}) == '2 read'
+    assert rail.rig_note(Page.of(sites=[])).startswith('0 of')
+    assert rail.rig_note(Page.of(sites=['a'])).startswith('1 of')
+    assert rail.rig_note(Page.of(sites=['a', 'b'])).startswith('2 of')
+    assert rail.files_note(Page.of(filenames=[])) == 'nothing yet'
+    assert rail.files_note(Page.of(filenames=['a', 'b'])) == '2 read'
 
 
 def test_every_reason_a_file_did_not_count_has_a_tab_and_a_why():
-    from features.ndt import page
-    assert [k for k, _ in page.TABS] == ['lost', 'cal', 'aside']
-    for key, _label in page.TABS:
-        assert page.WHY[key], key
+    assert [k for k, _ in asides.TABS] == ['lost', 'cal', 'aside']
+    for key, _label in asides.TABS:
+        assert asides.WHY[key], key
 
 
 def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
@@ -585,12 +589,11 @@ def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
     file would both be index 2, and the dialog would correct whichever tab
     happened to be showing.
     """
-    from features.ndt import page
     cal = [gather.Aside(f'cal-{n}.scn', 'calibration run') for n in range(4)]
     aside = [gather.Aside(f'odd-{n}.txt', 'not a scan') for n in range(3)]
 
     held, offsets = [], {}
-    for key, _ in page.TABS:
+    for key, _ in asides.TABS:
         offsets[key] = len(held)
         if key != 'lost':
             held.extend({'cal': cal, 'aside': aside}[key])
@@ -604,8 +607,7 @@ def test_the_index_a_put_it_right_button_carries_is_stable_across_tabs():
 
 def _rig_picker(state):
     """The page's rig picker, with the roster stubbed."""
-    from features.ndt import page
-    import features.ndt.page as mod
+    import features.ndt.roster as mod
     real_sites = mod.sites
     # Site values rather than the id-to-label mapping: the picker shows the
     # rig's own name, and the label carries the customer in brackets after it.
@@ -614,7 +616,7 @@ def _rig_picker(state):
         Site(id='s-1', name='Deepwater Corcovado', account='Transocean'),
         Site(id='s-2', name='Noble Viking', account='Noble')])})
     try:
-        return page._rig_picker(state)
+        return roster.rig_picker(state)
     finally:
         mod.sites = real_sites
 
@@ -633,13 +635,12 @@ def test_the_page_draws_the_shared_picker():
     One picker now, so a fix to it is a fix everywhere.
     """
     from ui import sitepicker
-    from features.ndt import report
-    picker = _rig_picker({'sites': ['s-1'], 'risers': []})
+    picker = _rig_picker(Page.of(sites=['s-1']))
     assert isinstance(picker, sitepicker.Picker)
     assert picker.noun == 'rig' and picker.add_label == 'Add a rig'
     for gone in ('data-ndt-rig', 'data-ndt-unrig', 'ndtRigCount', 'ndt_rig'):
-        assert gone not in report.WIRING, gone
-    assert '.ndt-rig {' not in report.CSS, 'the stylesheet is the shared one'
+        assert gone not in style.WIRING, gone
+    assert '.ndt-rig {' not in style.CSS, 'the stylesheet is the shared one'
 
 
 def test_the_picker_shows_what_is_chosen_and_what_is_left():
@@ -652,7 +653,7 @@ def test_the_picker_shows_what_is_chosen_and_what_is_left():
     ones: a list that loses a row when you pick it makes the next pick land
     somewhere else.
     """
-    html = _picker({'sites': ['s-1'], 'risers': []})
+    html = _picker(Page.of(sites=['s-1']))
     assert 'Deepwater Corcovado' in html            # the chip
     assert 'data-sp-unpick="s-1"' in html           # and how to take it off
     assert 'data-sp-opt="s-1"' in html              # still in the list
@@ -671,8 +672,8 @@ def test_a_rig_says_how_many_joints_it_has_once_that_is_known():
     Blank until then, which is honest; a rig chosen once carries its count
     for the rest of the session, which is the case that matters.
     """
-    assert 'joints' not in _picker({'sites': [], 'risers': []})
-    html = _picker({'sites': [], 'risers': [], 'rig_joints': {'s-1': 147}})
+    assert 'joints' not in _picker(Page.of(sites=[]))
+    html = _picker(Page.of(rig_joints={'s-1': 147}))
     assert '147 joints' in html
     # And only for the rig it was read for.
     assert html.count('joints') == 1
@@ -683,13 +684,13 @@ def test_the_count_is_learned_from_the_rig_each_joint_names():
     Counted per rig rather than as one total, so reading four rigs at once
     teaches four numbers instead of one divided four ways.
     """
-    from features.ndt import page
-    import features.ndt.page as mod
+    import features.ndt.roster as mod
     from domain import Site
-    state = {'sites': ['s-1', 's-2'], 'rig_joints': {},
-             'risers': [{'rig': {'name': 'Deepwater Corcovado'}},
-                        {'rig': {'name': 'Deepwater Corcovado'}},
-                        {'rig': {'name': 'Noble Viking'}}]}
+    state = Page.of(sites=['s-1', 's-2'],
+                    rig_joints={},
+                    risers=[{'rig': {'name': 'Deepwater Corcovado'}},
+                            {'rig': {'name': 'Deepwater Corcovado'}},
+                            {'rig': {'name': 'Noble Viking'}}])
     real_ui, real_sites = mod.ui, mod.sites
     mod.ui = type('U', (), {'run_javascript': staticmethod(
         lambda *_a, **_k: None)})
@@ -697,10 +698,10 @@ def test_the_count_is_learned_from_the_rig_each_joint_names():
         Site(id='s-1', name='Deepwater Corcovado'),
         Site(id='s-2', name='Noble Viking')])})
     try:
-        page._learn_counts(state)
+        roster.learn_counts(state)
     finally:
         mod.ui, mod.sites = real_ui, real_sites
-    assert state['rig_joints'] == {'s-1': 2, 's-2': 1}
+    assert state.work.rig_joints == {'s-1': 2, 's-2': 1}
 
 
 def test_a_count_learned_later_goes_into_the_list_already_drawn():
@@ -708,19 +709,19 @@ def test_a_count_learned_later_goes_into_the_list_already_drawn():
     The list is drawn once, so the box keeps its caret; a count learned after
     that is handed to the picker to put in place, not drawn again.
     """
-    from features.ndt import page
-    import features.ndt.page as mod
+    import features.ndt.roster as mod
     from domain import Site
     told = []
-    state = {'sites': ['s-1'], 'rig_joints': {},
-             'risers': [{'rig': {'name': 'Noble Viking'}}],
-             'picker': type('P', (), {'show_counts': staticmethod(told.append)})}
+    state = Page.of(sites=['s-1'],
+                    rig_joints={},
+                    risers=[{'rig': {'name': 'Noble Viking'}}],
+                    picker=type('P', (), {'show_counts': staticmethod(told.append)}))
     real_sites = mod.sites
     mod.sites = type('S', (), {'sites': staticmethod(lambda: [
         Site(id='s-1', name='Deepwater Corcovado'),
         Site(id='s-2', name='Noble Viking')])})
     try:
-        page._learn_counts(state)
+        roster.learn_counts(state)
     finally:
         mod.sites = real_sites
     assert told == [{'s-2': 1}]
@@ -733,14 +734,14 @@ def test_the_whole_roster_is_drawn_so_typing_never_asks_the_server():
     the list destroyed the input somebody had just clicked into, so the list
     opened, the focus went, and typing did nothing at all.
     """
-    html = _picker({'sites': [], 'risers': []})
+    html = _picker(Page.of(sites=[]))
     assert html.count('ndt-rig-opt') == 2           # every rig, unfiltered
     assert 'data-sp-filter' in html                 # the box that filters them
     assert 'hidden' in html                         # shut until focused
 
 
 def test_the_picker_says_so_when_nothing_is_chosen():
-    html = _picker({'sites': [], 'risers': []})
+    html = _picker(Page.of(sites=[]))
     assert 'Nothing can be matched' in html
     assert 'ndt-rig-opt on' not in html
 
@@ -761,10 +762,9 @@ def test_the_skeleton_draws_the_whole_shape():
 # -- the table's own heading ----------------------------------------------
 
 def test_the_heading_says_how_many_joints_and_how_many_got_through():
-    from features.ndt import page
-    assert page._joints_note(31, 31) == '31 joints'
-    assert page._joints_note(1, 1) == '1 joint'
-    assert page._joints_note(10, 31) == '10 of 31 joints'
+    assert table.joints_note(31, 31) == '31 joints'
+    assert table.joints_note(1, 1) == '1 joint'
+    assert table.joints_note(10, 31) == '10 of 31 joints'
 
 
 def test_the_search_is_remembered_without_redrawing_the_table():
@@ -776,28 +776,25 @@ def test_the_search_is_remembered_without_redrawing_the_table():
     The server is told so that a redraw for some other reason -- a joint
     opened, a correction made -- comes back filtered the same way.
     """
-    from features.ndt import page
-    import features.ndt.page as mod
     drawn = []
-    real = mod._draw
-    mod._draw = lambda st: drawn.append(st)
+    real = answer.draw
+    answer.draw = lambda st: drawn.append(st)
     try:
-        state = {}
-        page._noted(state, 'look', 'ams-01')
-        page._noted(state, 'hide_done', True)
+        state = Page.of()
+        table.noted(state, 'look', 'ams-01')
+        table.noted(state, 'hide_done', True)
     finally:
-        mod._draw = real
-    assert state == {'look': 'ams-01', 'hide_done': True}
+        answer.draw = real
+    assert (state.work.look, state.work.hide_done) == ('ams-01', True)
     assert drawn == [], 'the browser is already showing it'
 
 
 # -- what did not count ----------------------------------------------------
 
 def test_the_section_says_how_much_did_not_count_and_how_much_is_put_right():
-    from features.ndt import page
-    assert page._aside_note(9, 0) == '9 files did not count'
-    assert page._aside_note(1, 0) == '1 file did not count'
-    assert page._aside_note(8, 1) == '8 files did not count · 1 put right'
+    assert asides.aside_note(9, 0) == '9 files did not count'
+    assert asides.aside_note(1, 0) == '1 file did not count'
+    assert asides.aside_note(8, 1) == '8 files did not count · 1 put right'
 
 
 def test_a_correction_taken_back_off_by_the_index_it_carried():
@@ -806,27 +803,25 @@ def test_a_correction_taken_back_off_by_the_index_it_carried():
     since have replaced, so a stale click has to do nothing rather than undo
     whichever file now holds that place.
     """
-    from features.ndt import page
-    import features.ndt.page as mod
     from features.ndt import edits as corrections
     fixes = corrections.Edits()
     fixes.dropped.add('a/notes.txt')
-    state = {'asides': [SimpleNamespace(filename='a/notes.txt')],
-             'edits': fixes}
+    state = Page.of(asides=[SimpleNamespace(filename='a/notes.txt')],
+                    edits=fixes)
     again = []
-    real = mod._rematch
-    mod._rematch = lambda st: again.append(st)
+    real = answer.rematch
+    answer.rematch = lambda st: again.append(st)
     try:
-        page._undo_one(state, '4')          # nothing at that index
+        asides.undo_one(state, '4')          # nothing at that index
         assert fixes.dropped == {'a/notes.txt'}
         assert again == []
-        page._undo_one(state, None)         # nothing at all
+        asides.undo_one(state, None)         # nothing at all
         assert fixes.dropped == {'a/notes.txt'}
-        page._undo_one(state, '0')
+        asides.undo_one(state, '0')
         assert fixes.dropped == set()
         assert len(again) == 1
     finally:
-        mod._rematch = real
+        answer.rematch = real
 
 
 # -- the two forms ---------------------------------------------------------
@@ -838,8 +833,7 @@ def test_the_choices_are_chips_that_say_which_question_they_answer():
     widgets they could not be drawn at all, which is the shape that stalled
     this page once already.
     """
-    from features.ndt import page
-    html = page._picks({'a': 'AMS-001', 'b': 'AMS-002'}, 'b', 'joint')
+    html = pieces.picks({'a': 'AMS-001', 'b': 'AMS-002'}, 'b', 'joint')
     assert 'data-ndt-field="joint"' in html
     assert html.count('ndt-pick"') == 1          # the one not chosen
     assert 'ndt-pick on"' in html                # and the one that is
@@ -852,66 +846,65 @@ def test_read_it_anyway_with_nothing_said_keeps_the_file_as_it_is():
     The answer when the parser set a file aside over a practice word: it is
     read as its own name has it, rather than moved onto some other joint.
     """
-    from features.ndt import page
-    import features.ndt.page as mod
     from features.ndt import edits as corrections
     fixes = corrections.Edits()
     fixes.dropped.add('a/one.scn')
-    state = {'fixing': SimpleNamespace(filename='a/one.scn'), 'edits': fixes,
-             'picking': {}, 'fix_dialog': None}
-    real = mod._rematch
-    mod._rematch = lambda st: None
+    state = Page.of(fixing=SimpleNamespace(filename='a/one.scn'),
+                    edits=fixes,
+                    picking={},
+                    fix_dialog=None)
+    real = answer.rematch
+    answer.rematch = lambda st: None
     try:
-        page._fix_done(state, 'keep')
+        correcting.fix_done(state, 'keep')
     finally:
-        mod._rematch = real
+        answer.rematch = real
     assert fixes.kept == {'a/one.scn'}
     assert fixes.dropped == set(), 'reading it undoes leaving it out'
 
 
 def test_the_form_applies_what_its_chips_were_told():
-    from features.ndt import page
-    import features.ndt.page as mod
     from features.ndt import edits as corrections
     fixes = corrections.Edits()
-    state = {'fixing': SimpleNamespace(filename='a/one.scn'), 'edits': fixes,
-             'picking': {'joint': 'AMS-041', 'line': 'KL'},
-             'fix_dialog': None}
-    real = mod._rematch
-    mod._rematch = lambda st: None
+    state = Page.of(fixing=SimpleNamespace(filename='a/one.scn'),
+                    edits=fixes,
+                    picking={'joint': 'AMS-041', 'line': 'KL'},
+                    fix_dialog=None)
+    real = answer.rematch
+    answer.rematch = lambda st: None
     try:
-        page._fix_done(state, 'keep')
+        correcting.fix_done(state, 'keep')
         assert fixes.joint == {'a/one.scn': 'AMS-041'}
         assert fixes.what == {'a/one.scn': 'KL'}
         assert fixes.kept == set(), 'it was placed, not merely kept'
-        page._fix_done(state, 'undo')
+        correcting.fix_done(state, 'undo')
         assert not fixes
-        page._fix_done(state, 'out')
+        correcting.fix_done(state, 'out')
         assert fixes.dropped == {'a/one.scn'}
     finally:
-        mod._rematch = real
+        answer.rematch = real
 
 
 def test_placing_a_joint_keeps_or_clears_what_was_picked():
-    from features.ndt import page
-    import features.ndt.page as mod
     from features.ndt import edits as corrections
     fixes = corrections.Edits()
-    state = {'edits': fixes, 'riser_for': 'AMS-083', 'riser_dialog': None,
-             'picking': {'riser': 'r-9'}}
-    real = mod._rematch
-    mod._rematch = lambda st: None
+    state = Page.of(edits=fixes,
+                    riser_for='AMS-083',
+                    riser_dialog=None,
+                    picking={'riser': 'r-9'})
+    real = answer.rematch
+    answer.rematch = lambda st: None
     try:
-        page._riser_done(state, 'keep')
+        correcting.riser_done(state, 'keep')
         assert fixes.riser == {'AMS-083': 'r-9'}
-        page._riser_done(state, 'clear')
+        correcting.riser_done(state, 'clear')
         assert fixes.riser == {}
         # Nothing picked and "use this joint" pressed is not a correction.
-        state['picking'] = {'riser': ''}
-        page._riser_done(state, 'keep')
+        state.work.picking = {'riser': ''}
+        correcting.riser_done(state, 'keep')
         assert fixes.riser == {}
     finally:
-        mod._rematch = real
+        answer.rematch = real
 
 
 def test_a_chip_is_remembered_without_redrawing_the_form():
@@ -919,13 +912,12 @@ def test_a_chip_is_remembered_without_redrawing_the_form():
     The browser has already lit it. Redrawing would rebuild the dialog around
     the click that opened it and lose whatever else had been chosen.
     """
-    from features.ndt import page
-    state = {}
-    page._picked(state, {'field': 'joint', 'value': 'AMS-041'})
-    page._picked(state, {'field': 'line', 'value': ''})
-    assert state['picking'] == {'joint': 'AMS-041', 'line': ''}
-    page._picked(state, 'not a dict')
-    assert state['picking'] == {'joint': 'AMS-041', 'line': ''}
+    state = Page.of()
+    correcting.chip_picked(state, {'field': 'joint', 'value': 'AMS-041'})
+    correcting.chip_picked(state, {'field': 'line', 'value': ''})
+    assert state.work.picking == {'joint': 'AMS-041', 'line': ''}
+    correcting.chip_picked(state, 'not a dict')
+    assert state.work.picking == {'joint': 'AMS-041', 'line': ''}
 
 
 # -- hidden has to mean hidden --------------------------------------------
@@ -983,11 +975,10 @@ def test_everything_the_browser_hides_is_told_to_disappear():
     so the check agreed with the bug. This reads the stylesheet instead.
     """
     import re
-    from features.ndt import report
     from ui import sitepicker
 
     # The page loads both: its own rules, and the shared rig picker's.
-    css = _bare_css(report.CSS + sitepicker.CSS)
+    css = _bare_css(style.CSS + sitepicker.CSS)
     # Every class the wiring sets `hidden` on, or renders with a hidden
     # attribute. Add to this when something new is hidden, which is the whole
     # point of the test.
@@ -1009,11 +1000,10 @@ def test_the_rule_is_not_a_blanket_one():
     that rely on outranking the browser's default themselves.
     """
     import re
-    from features.ndt import report
     from ui import sitepicker
 
     for rule in re.findall(r'([^{}]+)\{[^{}]*display:\s*none\s*!important',
-                           _bare_css(report.CSS + sitepicker.CSS)):
+                           _bare_css(style.CSS + sitepicker.CSS)):
         for one in rule.split(','):
             one = one.strip()
             if not one:
@@ -1073,17 +1063,17 @@ def test_the_chips_and_the_drop_well_do_not_share_an_attribute():
     field, so it did no harm yet, which is the worst kind of collision to
     leave lying.
     """
-    from features.ndt import dropzone, page, report
+    from features.ndt import dropzone
 
     well = dropzone._SCRIPT + dropzone.CSS
-    chips = page._picks({'a': 'AMS-001'}, '', 'joint')
+    chips = pieces.picks({'a': 'AMS-001'}, '', 'joint')
 
     assert 'data-ndt-pick' in well, 'the well still claims its own'
     assert 'data-ndt-pick' not in chips
     assert 'data-ndt-chip' in chips
     # And the shared handler reads the chips by the name only they carry.
-    assert "closest('[data-ndt-chip]')" in report.WIRING
-    assert "closest('[data-ndt-pick]')" not in report.WIRING
+    assert "closest('[data-ndt-chip]')" in style.WIRING
+    assert "closest('[data-ndt-pick]')" not in style.WIRING
 
 
 def test_no_class_is_defined_twice_with_different_rules():
@@ -1093,9 +1083,8 @@ def test_no_class_is_defined_twice_with_different_rules():
     paragraph.
     """
     import re
-    from features.ndt import report
 
-    css = _no_media(_bare_css(report.CSS))
+    css = _no_media(_bare_css(style.CSS))
     seen = {}
     for rule in re.findall(r'([^{}]*)\{([^{}]*)\}', css):
         selector, body = rule[0].strip(), rule[1]

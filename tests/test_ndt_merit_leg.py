@@ -19,6 +19,7 @@ from core import api_client
 from core.api_client import MeritAPIClient, _patience_for
 
 
+from features.ndt import style
 class _NoTiming:
     def measure(self, *_a, **_k):
         from contextlib import contextmanager
@@ -157,8 +158,7 @@ def test_the_browser_shows_how_long_merit_has_had_the_file():
     "Waiting for Merit to take it" said the same thing at five seconds and
     at five minutes. Only the number tells slow from stuck.
     """
-    from features.ndt import report
-    assert 'var handedAt = 0, ticking = null' in report.WIRING
+    assert 'var handedAt = 0, ticking = null' in style.WIRING
     assert "Math.round((Date.now() - handedAt) / 1000) + ' s)'" \
-        in report.WIRING
-    assert 'clearInterval(ticking)' in report.WIRING
+        in style.WIRING
+    assert 'clearInterval(ticking)' in style.WIRING

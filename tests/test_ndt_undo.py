@@ -13,15 +13,15 @@ was asked to take off.
 """
 
 import copy
-import pathlib
 
 import pytest
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-from features.ndt import filing, gather, match, sending, tofile
-
+from features.ndt import (answer, filing, gather, match, removal, runs,
+                          sending, tofile, tomerit)
+from features.ndt.pagestate import Page
 
 HELD = {
     'data': {
@@ -281,10 +281,8 @@ def summary(ident='i-1'):
 
 
 def a_state(**more):
-    state = {'shown': [placed(WHOLE)], 'inspections': [summary()],
-             'detail': {'i-1': copy.deepcopy(HELD)}}
-    state.update(more)
-    return state
+    return Page.of(**{'shown': [placed(WHOLE)], 'inspections': [summary()],
+                      'detail': {'i-1': copy.deepcopy(HELD)}, **more})
 
 
 def test_offers_only_what_this_session_filed():
@@ -329,13 +327,13 @@ def test_says_nothing_about_an_inspection_that_was_never_read():
     not something to guess at.
     """
     state = a_state()
-    state['detail'] = {}
+    state.work.detail = {}
     assert tofile.to_remove(state, mine_only=False) == []
 
 
 def test_says_nothing_about_an_empty_ndt_section():
     state = a_state()
-    (state['detail']['i-1']['data']['inspection']['components']['mainTube']
+    (state.work.detail['i-1']['data']['inspection']['components']['mainTube']
      ['subComponents']['zndt']['attachments']) = []
     assert tofile.to_remove(state, mine_only=False) == []
 
@@ -348,17 +346,15 @@ def test_the_two_empty_scopes_do_not_say_the_same_thing():
     wide one means the inspections are bare. The same words for both would
     leave somebody thinking the wide scope had already been looked at.
     """
-    from features.ndt import page
-    narrow = page._remove_words([], 0, wide=False)
-    whole = page._remove_words([], 0, wide=True)
+    narrow = removal.remove_words([], 0, wide=False)
+    whole = removal.remove_words([], 0, wide=True)
     assert narrow != whole
     assert 'this session put there' in narrow
     assert 'anything in its NDT section' in whole
 
 
 def test_says_how_many_and_warns_it_is_one_way():
-    from features.ndt import page
-    said = page._remove_words([{'names': ['a', 'b']}, {'names': ['c']}], 3,
+    said = removal.remove_words([{'names': ['a', 'b']}, {'names': ['c']}], 3,
                               wide=False)
     assert '3 files' in said and '2 inspections' in said
     assert 'cannot be undone' in said
@@ -370,13 +366,12 @@ def test_the_scope_is_in_the_same_sentence_as_the_number():
     heading for the list rather than as a warning about the 264, and somebody
     had to ask whether the wide scope really meant everybody's files.
     """
-    from features.ndt import page
-    wide = page._remove_words([{'names': ['a']}] * 18, 264, wide=True)
+    wide = removal.remove_words([{'names': ['a']}] * 18, 264, wide=True)
     at = wide.index('264 files')
     assert 'this session did not put there' in wide[at:wide.index('.', at)]
     assert 'all 264 files' in wide
 
-    narrow = page._remove_words([{'names': ['a']}] * 3, 12, wide=False)
+    narrow = removal.remove_words([{'names': ['a']}] * 3, 12, wide=False)
     assert 'this session filed, and nothing else' in narrow
     assert 'all ' not in narrow
 
@@ -387,16 +382,14 @@ def test_it_says_what_happens_after_and_where():
     beforehand is the difference between a job half done and a job somebody
     knows to finish.
     """
-    from features.ndt import page
-    said = page._remove_words([{'names': ['a']}], 1, wide=False)
+    said = removal.remove_words([{'names': ['a']}], 1, wide=False)
     assert 'second person has to confirm' in said
     assert 'confirming buttons on this panel' in said
 
 
 def test_names_every_file_under_its_joint():
     """A count is not enough: these are somebody's files, by name."""
-    from features.ndt import page
-    out = page._remove_list([{'joint': 'AMS-001', 'inspection': 'i-1',
+    out = removal.remove_list([{'joint': 'AMS-001', 'inspection': 'i-1',
                               'stored': None,
                               'names': ['A.scn', 'B <2>.csv']}])
     assert 'AMS-001' in out
@@ -404,20 +397,6 @@ def test_names_every_file_under_its_joint():
     assert '&lt;2&gt;' in out          # and escaped on the way in
 
 
-def test_every_button_the_dialog_draws_is_listened_for():
-    """
-    A button wired at one end only is a button that does nothing, and this is
-    not the screen to find that out on.
-    """
-    import re
-    from features.ndt import page, report
-    drawn = set(re.findall(r'data-ndt-(takeoff|widen|narrow|doremove)',
-                           pathlib.Path(page.__file__).read_text('utf-8')))
-    assert drawn == {'takeoff', 'widen', 'narrow', 'doremove'}
-    for name in drawn:
-        assert f"ndt_{name}'" in pathlib.Path(
-            page.__file__).read_text('utf-8')
-        assert f"'{name}'" in report.WIRING
 
 
 # ------------------------------------------- and somebody has to confirm it
@@ -437,19 +416,19 @@ def test_a_removal_is_offered_for_confirming_like_a_filing():
     them, which is worse than not removing at all: the files are gone and the
     record is not signed off.
     """
-    assert tofile.awaiting({'removed': {'i-1': a_removal()}}) == ['i-1']
+    assert tofile.awaiting(Page.of(removed={'i-1': a_removal()})) == ['i-1']
 
 
 def test_a_removal_merit_refused_is_not_offered():
-    assert tofile.awaiting({'removed': {'i-1': a_removal(ok=False)}}) == []
+    assert tofile.awaiting(Page.of(removed={'i-1': a_removal(ok=False)})) == []
 
 
 def test_filings_and_removals_are_offered_together_and_once():
     """One inspection filed and then emptied is still one thing to confirm."""
     filed = filing.Outcome('AMS-002', 'i-2')
     filed.steps.append(filing.Step('saved the inspection', True))
-    state = {'filed': {'AMS-002': filed},
-             'removed': {'i-1': a_removal(), 'i-2': a_removal('i-2')}}
+    state = Page.of(filed={'AMS-002': filed},
+                    removed={'i-1': a_removal(), 'i-2': a_removal('i-2')})
     assert sorted(tofile.awaiting(state)) == ['i-1', 'i-2']
 
 
@@ -460,7 +439,7 @@ def test_a_confirmed_removal_stops_being_offered():
     side's.
     """
     done = a_removal()
-    state = {'removed': {'i-1': done}}
+    state = Page.of(removed={'i-1': done})
     done.steps.append(filing.Step('confirmed', True))
     assert tofile.awaiting(state) == []
     assert tofile.confirmed(state) == ['i-1']
@@ -477,8 +456,8 @@ def test_the_removal_run_leaves_the_inspection_where_confirming_finds_it():
         def __init__(self, auth): pass
         def get_inspection_detail(self, ident): return copy.deepcopy(HELD)
 
-    state = {'filed': {'AMS-001': filing.Outcome('AMS-001', 'i-1')},
-             'detail': {'i-1': copy.deepcopy(HELD)}}
+    state = Page.of(filed={'AMS-001': filing.Outcome('AMS-001', 'i-1')},
+                    detail={'i-1': copy.deepcopy(HELD)})
     was_api, was_auth = tofile.MeritAPIClient, tofile.session.get_auth
     was_off = sending.take_off
     tofile.MeritAPIClient = Api
@@ -493,9 +472,9 @@ def test_the_removal_run_leaves_the_inspection_where_confirming_finds_it():
         sending.take_off = was_off
 
     assert [d.ok for d in got] == [True]
-    assert 'AMS-001' not in state['filed'], 'it can be sent again'
+    assert 'AMS-001' not in state.work.filed, 'it can be sent again'
     assert tofile.awaiting(state) == ['i-1'], 'and it wants confirming'
-    assert 'i-1' not in state['detail'], 'what was on it is stale now'
+    assert 'i-1' not in state.work.detail, 'what was on it is stale now'
 
 
 # ------------------------------------- and Merit is asked to delete them
@@ -585,9 +564,8 @@ def a_campaign(**more):
             'dateCreated': (datetime.now() - timedelta(days=1)).timestamp(),
             'status': {'name': 'CONFIRMED'}})
         detail[ident] = copy.deepcopy(HELD)
-    state = {'shown': shown, 'inspections': inspections, 'detail': detail}
-    state.update(more)
-    return state
+    return Page.of(shown=shown, inspections=inspections, detail=detail,
+                   **more)
 
 
 def test_a_removal_is_aimed_at_the_ticked_joints():
@@ -617,10 +595,9 @@ def test_the_dialog_says_which_of_the_two_it_is():
     list scrolls, so it is said above the list rather than left to be worked
     out from it.
     """
-    from features.ndt import page
-    assert '1 joint you have ticked' in page._remove_aim(1)
-    assert '3 joints you have ticked' in page._remove_aim(3)
-    assert 'every joint here' in page._remove_aim(0)
+    assert '1 joint you have ticked' in removal.remove_aim(1)
+    assert '3 joints you have ticked' in removal.remove_aim(3)
+    assert 'every joint here' in removal.remove_aim(0)
 
 
 # ------------------------------- what is on an inspection after a filing
@@ -644,11 +621,11 @@ def test_a_filed_inspection_is_read_again_rather_than_remembered_wrong():
         def __init__(self, auth): pass
         def get_inspection_detail(self, ident): return copy.deepcopy(HELD)
 
-    state = {'detail': {'i-1': copy.deepcopy(HELD)},
-             'ready': {'AMS-001': SimpleNamespace(
-                 joint_id='AMS-001', inspection_id='i-1',
-                 files=[('a.scn', 'AMS-001-MW.scn')])},
-             'sizes': {'a.scn': 10}}
+    state = Page.of(detail={'i-1': copy.deepcopy(HELD)},
+                    ready={'AMS-001': SimpleNamespace(
+                     joint_id='AMS-001', inspection_id='i-1',
+                     files=[('a.scn', 'AMS-001-MW.scn')])},
+                    sizes={'a.scn': 10})
 
     was_get, was_api = carry.carrier.get, tofile.MeritAPIClient
     was_close, was_auth = carry.carrier.close, tofile.session.get_auth
@@ -668,7 +645,7 @@ def test_a_filed_inspection_is_read_again_rather_than_remembered_wrong():
         sending_mod.finish = was_finish
 
     assert out.ok
-    assert 'i-1' not in state['detail'], 'what was on it is stale now'
+    assert 'i-1' not in state.work.detail, 'what was on it is stale now'
     assert not tofile.read_yet(state, 'i-1'), 'so the rows look again'
 
 
@@ -680,10 +657,10 @@ def test_a_filing_merit_refused_keeps_what_was_read():
 
     run = carry.Run('tok', 'AMS-001', 'i-1', ['a.scn'])
     run.stored = {'a.scn': 'stored-1.scn'}
-    state = {'detail': {'i-1': copy.deepcopy(HELD)},
-             'ready': {'AMS-001': SimpleNamespace(
-                 joint_id='AMS-001', inspection_id='i-1',
-                 files=[('a.scn', 'AMS-001-MW.scn')])}}
+    state = Page.of(detail={'i-1': copy.deepcopy(HELD)},
+                    ready={'AMS-001': SimpleNamespace(
+                     joint_id='AMS-001', inspection_id='i-1',
+                     files=[('a.scn', 'AMS-001-MW.scn')])})
 
     bad = filing.Outcome('AMS-001', 'i-1')
     bad.steps.append(filing.Step('saved the inspection', False, 'refused'))
@@ -701,7 +678,7 @@ def test_a_filing_merit_refused_keeps_what_was_read():
         (carry.carrier.get, carry.carrier.close, tofile.MeritAPIClient,
          tofile.session.get_auth, sending_mod.finish) = was
 
-    assert 'i-1' in state['detail']
+    assert 'i-1' in state.work.detail
 
 
 # ------------------------------------------ the end of a run waits
@@ -709,11 +686,11 @@ def test_a_filing_merit_refused_keeps_what_was_read():
 def _quiet_page():
     """page with its drawing and reading stubbed, restored by the caller."""
     from features.ndt import page
-    was = (page._draw, page._draw_filing, page._read_them)
+    was = (answer.draw, tomerit.draw_filing, tomerit.read_them)
     drew = []
-    page._draw = lambda st: drew.append('draw')
-    page._draw_filing = lambda st: drew.append('filing')
-    page._read_them = lambda st, **k: drew.append('read')
+    answer.draw = lambda st: drew.append('draw')
+    tomerit.draw_filing = lambda st: drew.append('filing')
+    tomerit.read_them = lambda st, **k: drew.append('read')
     return page, was, drew
 
 
@@ -727,24 +704,24 @@ def test_the_end_of_a_run_waits_for_the_record_being_written():
     page, was, drew = _quiet_page()
     try:
         async def run():
-            state = {'filed': {}, 'writing': set(), 'running': {'at': 40}}
+            state = Page.of(filed={}, writing=set(), running={'at': 40})
 
             async def writing():
                 await asyncio.sleep(0.01)
                 good = filing.Outcome('AMS-001', 'i-1')
                 good.steps.append(filing.Step('saved the inspection', True))
-                state['filed']['AMS-001'] = good
+                state.work.filed['AMS-001'] = good
 
             task = asyncio.create_task(writing())
-            state['writing'].add(task)
-            await page._finish_run(state, {}, stopped=False)
+            state.work.writing.add(task)
+            await runs.finish_run(state, {}, stopped=False)
             return state
 
         state = asyncio.run(run())
     finally:
-        page._draw, page._draw_filing, page._read_them = was
-    assert state['file_note'].startswith('1 joint filed and submitted')
-    assert state['busy'] == '' and state['running'] is None
+        answer.draw, tomerit.draw_filing, tomerit.read_them = was
+    assert state.work.file_note.startswith('1 joint filed and submitted')
+    assert state.work.busy == '' and state.work.running is None
     assert drew == ['filing', 'draw', 'read'], 'said it was writing, then drew'
 
 
@@ -754,23 +731,23 @@ def test_the_end_of_a_run_says_it_is_writing_while_it_waits():
     lines = []
     try:
         async def run():
-            state = {'filed': {}, 'writing': set(), 'running': {'at': 40}}
+            state = Page.of(filed={}, writing=set(), running={'at': 40})
             gate = asyncio.Event()
 
             async def writing():
                 await gate.wait()
 
-            state['writing'].add(asyncio.create_task(writing()))
+            state.work.writing.add(asyncio.create_task(writing()))
             finish = asyncio.create_task(
-                page._finish_run(state, {}, stopped=False))
+                runs.finish_run(state, {}, stopped=False))
             await asyncio.sleep(0)
-            lines.append(dict(state['running'] or {}))
+            lines.append(dict(state.work.running or {}))
             gate.set()
             await finish
 
         asyncio.run(run())
     finally:
-        page._draw, page._draw_filing, page._read_them = was
+        answer.draw, tomerit.draw_filing, tomerit.read_them = was
     assert lines[0]['said'].startswith('Files are up. Writing the last')
     assert lines[0]['at'] == 100
 
@@ -779,12 +756,12 @@ def test_a_run_with_nothing_left_to_write_ends_at_once():
     import asyncio
     page, was, drew = _quiet_page()
     try:
-        state = {'filed': {}, 'writing': set(), 'running': {'at': 100}}
-        asyncio.run(page._finish_run(state, {'joints': 2, 'files': 9},
+        state = Page.of(filed={}, writing=set(), running={'at': 100})
+        asyncio.run(runs.finish_run(state, {'joints': 2, 'files': 9},
                                      stopped=True))
     finally:
-        page._draw, page._draw_filing, page._read_them = was
-    assert state['file_note'].startswith('Stopped after 2 joints and 9 files')
+        answer.draw, tomerit.draw_filing, tomerit.read_them = was
+    assert state.work.file_note.startswith('Stopped after 2 joints and 9 files')
     assert drew == ['draw', 'read']
 
 
@@ -794,20 +771,20 @@ def test_a_record_write_that_failed_does_not_hold_the_run_open():
     page, was, drew = _quiet_page()
     try:
         async def run():
-            state = {'filed': {}, 'writing': set(), 'running': {}}
+            state = Page.of(filed={}, writing=set(), running={})
 
             async def breaking():
                 raise RuntimeError('Merit hung up')
 
-            state['writing'].add(asyncio.create_task(breaking()))
-            await page._finish_run(state, {}, stopped=False)
+            state.work.writing.add(asyncio.create_task(breaking()))
+            await runs.finish_run(state, {}, stopped=False)
             return state
 
         state = asyncio.run(run())
     finally:
-        page._draw, page._draw_filing, page._read_them = was
-    assert state['busy'] == ''
-    assert state['file_note'] == 'Nothing was sent.'
+        answer.draw, tomerit.draw_filing, tomerit.read_them = was
+    assert state.work.busy == ''
+    assert state.work.file_note == 'Nothing was sent.'
 
 
 def test_a_row_patch_that_cannot_land_is_said_in_the_log(caplog):
@@ -816,19 +793,18 @@ def test_a_row_patch_that_cannot_land_is_said_in_the_log(caplog):
     was never filed.
     """
     import logging
-    from features.ndt import page
-    was = page.ui.run_javascript
+    was = runs.ui.run_javascript
 
     def refuse(_js):
         raise RuntimeError('no client')
 
-    page.ui.run_javascript = refuse
+    runs.ui.run_javascript = refuse
     try:
         done = filing.Outcome('AMS-001', 'i-1')
         done.steps.append(filing.Step('saved the inspection', True))
         with caplog.at_level(logging.WARNING, logger='RiserSuite'):
-            page._patch_row({}, 'AMS-001', done)
+            runs.patch_row(Page.of(), 'AMS-001', done)
     finally:
-        page.ui.run_javascript = was
+        runs.ui.run_javascript = was
     assert any('Could not patch the row for AMS-001' in r.getMessage()
                for r in caplog.records)

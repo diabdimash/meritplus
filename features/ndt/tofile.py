@@ -32,24 +32,25 @@ from typing import Dict, List, Optional
 from core import session
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.ndt import (carry, filing, gather, naming, report,
-                          sending)
+from features.ndt import (carry, filing, gather, markup, naming,
+                          report, sending)
+from features.ndt.pagestate import Page
 
-def note(state: dict) -> str:
+def note(state: Page) -> str:
     """What the step says on its own heading, without being opened."""
     here = joints_here(state)
     if not here:
         return 'nothing read yet'
-    done = len(state.get('filed') or {})
+    done = len(state.work.filed or {})
     if done:
         return f'{done} of {len(here)} filed'
-    ticked = len(state.get('ticked') or set())
+    ticked = len(state.work.ticked or set())
     if ticked:
         return f'{ticked} of {len(here)} ticked'
     return f'{len(here)} joints'
 
 
-def joints_here(state: dict) -> List:
+def joints_here(state: Page) -> List:
     """
     Every joint the campaign found, finished or not.
 
@@ -71,25 +72,25 @@ def joints_here(state: dict) -> List:
     Absorbed joints are left out. They hold no files, having given them to
     the joint they turned out to be.
     """
-    here = [m for m in (state.get('shown') or []) if not m.joint.absorbed]
+    here = [m for m in (state.shown or []) if not m.joint.absorbed]
     # In the order a person counts, by the name the row shows. The matches
     # arrive in the order the gathered ids sort as text, and the rows show
     # Merit's numbers, so the list read 1, 10, 100, 101, 102, 11.
-    return sorted(here, key=lambda m: report._natural(shown_as(m)))
+    return sorted(here, key=lambda m: report.natural(shown_as(m)))
 
 
-def forget_suggestions(state: dict) -> None:
+def forget_suggestions(state: Page) -> None:
     """
     Throw away the worked-out suggestions.
 
     Called at the top of a draw and wherever the things they are worked out
     from change. Everything that changes them redraws, so this is enough.
     """
-    state.pop('_suggest', None)
-    state.pop('_suggest_at', None)
+    state.suggestions = None
+    state.suggestions_at = None
 
 
-def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
+def suggest(state: Page) -> Dict[str, List[filing.Candidate]]:
     """
     For each joint, the inspections it could go on, best first.
 
@@ -105,7 +106,7 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
     reading, all of it on the thread that answers the browser. That is what
     "trying to reconnect" was.
     """
-    found = state.get('inspections') or []
+    found = state.work.inspections or []
     # Kept against a stamp as well as thrown away by hand. The explicit
     # clearing says when the answer is stale and is the honest half; this
     # catches the case where somebody adds an inspection or reads one and
@@ -115,12 +116,12 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
     # built here is a new object every call, so its identity never matches
     # and the answer is worked out again every time. That cost twice over
     # what it should have until it was measured.
-    held = (state.get('shown'), state.get('inspections'), state.get('detail'),
-            state.get('pick'))
+    held = (state.shown, state.work.inspections, state.work.detail,
+            state.work.pick)
     stamp = tuple(len(one or ()) for one in held) + tuple(id(one)
                                                           for one in held)
-    cached = state.get('_suggest')
-    if cached is not None and state.get('_suggest_at') == stamp:
+    cached = state.suggestions
+    if cached is not None and state.suggestions_at == stamp:
         return cached
     out = {}
     for placed in joints_here(state):
@@ -134,12 +135,12 @@ def suggest(state: dict) -> Dict[str, List[filing.Candidate]]:
         out[placed.joint.id] = [_with_detail(state, c)
                                 for c in filing.candidates(found,
                                                            riser_id=riser.id)]
-    state['_suggest'] = out
-    state['_suggest_at'] = stamp
+    state.suggestions = out
+    state.suggestions_at = stamp
     return out
 
 
-def _with_detail(state: dict, one: filing.Candidate) -> filing.Candidate:
+def _with_detail(state: Page, one: filing.Candidate) -> filing.Candidate:
     """
     A candidate with its counts taken from the record rather than the search.
 
@@ -155,7 +156,7 @@ def _with_detail(state: dict, one: filing.Candidate) -> filing.Candidate:
     return one
 
 
-def detail_of(state: dict, inspection_id: str) -> Optional[Dict]:
+def detail_of(state: Page, inspection_id: str) -> Optional[Dict]:
     """
     The full inspection, if it has been read.
 
@@ -165,15 +166,15 @@ def detail_of(state: dict, inspection_id: str) -> Optional[Dict]:
     is always nought. It has to be fetched, one inspection at a time, and
     what comes back is kept here so it is fetched once.
     """
-    return (state.get('detail') or {}).get(str(inspection_id or ''))
+    return (state.work.detail or {}).get(str(inspection_id or ''))
 
 
-def read_yet(state: dict, inspection_id: str) -> bool:
+def read_yet(state: Page, inspection_id: str) -> bool:
     """Whether anybody has looked inside this one."""
     return detail_of(state, inspection_id) is not None
 
 
-def chosen_for(state: dict, joint_id: str) -> Optional[str]:
+def chosen_for(state: Page, joint_id: str) -> Optional[str]:
     """
     Which inspection a joint is going on: what somebody picked, else the best
     suggestion.
@@ -182,7 +183,7 @@ def chosen_for(state: dict, joint_id: str) -> Optional[str]:
     button; it is shown on the row rather than applied silently, so that the
     uncommon case is visible.
     """
-    picked = (state.get('pick') or {}).get(joint_id)
+    picked = (state.work.pick or {}).get(joint_id)
     if picked:
         return picked
     best = best_of(suggest(state).get(joint_id) or [])
@@ -205,7 +206,7 @@ def best_of(offered: List[filing.Candidate]) -> Optional[filing.Candidate]:
     return (major or offered)[0]
 
 
-async def look_for_inspections(state: dict) -> None:
+async def look_for_inspections(state: Page) -> None:
     """
     Ask Merit which inspections could take these scans.
 
@@ -214,13 +215,13 @@ async def look_for_inspections(state: dict) -> None:
     is what somebody wants nine times in ten and typing two dates for it is
     work.
     """
-    sites = state.get('sites') or []
+    sites = state.work.sites or []
     if not sites:
-        state['file_note'] = 'Choose a rig first.'
+        state.work.file_note = 'Choose a rig first.'
         return
     since, until = window(state)
-    state['file_note'] = 'Asking Merit...'
-    state['inspections'] = []
+    state.work.file_note = 'Asking Merit...'
+    state.work.inspections = []
     try:
         import asyncio
         auth = session.get_auth()
@@ -229,14 +230,14 @@ async def look_for_inspections(state: dict) -> None:
                 list(sites), since=since, until=until))
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f'Could not read inspections: {exc}')
-        state['file_note'] = f'Could not read inspections: {exc}'
+        state.work.file_note = f'Could not read inspections: {exc}'
         return
-    state['inspections'] = rows or []
+    state.work.inspections = rows or []
     forget_suggestions(state)
-    state['file_note'] = _found_note(state, rows or [])
+    state.work.file_note = _found_note(state, rows or [])
 
 
-def _found_note(state: dict, rows: List) -> str:
+def _found_note(state: Page, rows: List) -> str:
     if not rows:
         return ('No ad hoc or major inspections found. Only those two kinds '
                 'take NDT files.')
@@ -251,14 +252,14 @@ def _found_note(state: dict, rows: List) -> str:
             f'{placed} of {here} joints have somewhere to go.')
 
 
-def window(state: dict):
+def window(state: Page):
     """The two dates the search runs between, whichever way it was asked."""
-    if (state.get('window') or 'latest') != 'range':
+    if (state.work.window or 'latest') != 'range':
         # No floor. A campaign can be filed long after it was run, and the
         # thing being looked for is the latest inspection that exists rather
         # than the ones inside an arbitrary few months.
         return None, None
-    return _date(state.get('from')), _date(state.get('to'))
+    return _date(state.work.date_from), _date(state.work.date_to)
 
 
 def _date(raw) -> Optional[datetime]:
@@ -271,7 +272,7 @@ def _date(raw) -> Optional[datetime]:
         return None
 
 
-def plan_for(state: dict, placed) -> Optional[filing.Ready]:
+def plan_for(state: Page, placed) -> Optional[filing.Ready]:
     """
     What would go up for this joint: its files, less what the inspection
     already holds by name.
@@ -287,7 +288,7 @@ def plan_for(state: dict, placed) -> Optional[filing.Ready]:
     return filing.to_file(placed.joint, picked, weld_reports(state), held)
 
 
-def sendable(state: dict, placed) -> bool:
+def sendable(state: Page, placed) -> bool:
     """
     Whether a joint has anything to send: somewhere to go, and at least one
     file that is not already there.
@@ -306,12 +307,12 @@ def sendable(state: dict, placed) -> bool:
     if not picked:
         return False
     if not read_yet(state, picked):
-        return placed.joint.id not in (state.get('filed') or {})
+        return placed.joint.id not in (state.work.filed or {})
     plan = plan_for(state, placed)
     return bool(plan and plan.files)
 
 
-def tickable(state: dict) -> List[str]:
+def tickable(state: Page) -> List[str]:
     """
     Every joint that could actually be sent if it were ticked.
 
@@ -322,7 +323,7 @@ def tickable(state: dict) -> List[str]:
     return [m.joint.id for m in joints_here(state) if sendable(state, m)]
 
 
-def already_filed(state: dict) -> List[str]:
+def already_filed(state: Page) -> List[str]:
     """
     The ticked joints whose inspection already holds NDT files.
 
@@ -340,7 +341,7 @@ def already_filed(state: dict) -> List[str]:
     return out
 
 
-def headed_for(state: dict) -> List[str]:
+def headed_for(state: Page) -> List[str]:
     """
     Every inspection any joint here is headed for, ticked or not.
 
@@ -357,12 +358,12 @@ def headed_for(state: dict) -> List[str]:
     return out
 
 
-def still_to_read(state: dict) -> List[str]:
+def still_to_read(state: Page) -> List[str]:
     """Of those, the ones nobody has read yet."""
     return [i for i in headed_for(state) if not read_yet(state, i)]
 
 
-async def read_some(state: dict, ids: List[str]) -> str:
+async def read_some(state: Page, ids: List[str]) -> str:
     """
     Read a handful of inspections at once.
 
@@ -372,7 +373,7 @@ async def read_some(state: dict, ids: List[str]) -> str:
     using.
     """
     import asyncio
-    held = state.setdefault('detail', {})
+    held = state.work.detail
     wanted = [i for i in dict.fromkeys(ids) if i and i not in held]
     if not wanted:
         return ''
@@ -412,7 +413,7 @@ async def read_some(state: dict, ids: List[str]) -> str:
 KEEP_OTHERS = 16
 
 
-def _let_go(state: dict, held: dict, keep=()) -> None:
+def _let_go(state: Page, held: dict, keep=()) -> None:
     """
     Forget the bodies nothing on screen is headed for, oldest first, past a
     few.
@@ -438,9 +439,9 @@ def _reader(api, ident: str):
     return lambda: api.get_inspection_detail(ident)
 
 
-def to_send(state: dict) -> List:
+def to_send(state: Page) -> List:
     """The joints ticked for filing, in the order they are shown."""
-    ticked = state.get('ticked') or set()
+    ticked = state.work.ticked or set()
     return [m for m in joints_here(state)
             if m.joint.id in ticked and sendable(state, m)]
 
@@ -464,7 +465,7 @@ def _owed(joint) -> str:
     return f'{" and ".join(short)} owed'
 
 
-def weld_reports(state: dict) -> List[str]:
+def weld_reports(state: Page) -> List[str]:
     """
     The campaign's girth weld reports, if it has any.
 
@@ -477,14 +478,14 @@ def weld_reports(state: dict) -> List[str]:
     against eighteen joints anyway. The pile is the fallback for a caller
     that has not gathered yet.
     """
-    found = state.get('gathering')
+    found = state.gathering
     if found is not None:
         return [a.filename for a in found.weld_reports]
-    return [one for one in (state.get('filenames') or [])
+    return [one for one in (state.work.filenames or [])
             if naming.is_weld_report(one)]
 
 
-def open_run(state: dict, placed) -> Optional[carry.Run]:
+def open_run(state: Page, placed) -> Optional[carry.Run]:
     """
     Open the door for one joint's files and say what will come through it.
 
@@ -495,12 +496,12 @@ def open_run(state: dict, placed) -> Optional[carry.Run]:
     ready = plan_for(state, placed)
     if ready is None or not ready.files:
         return None
-    state.setdefault('ready', {})[placed.joint.id] = ready
+    state.work.ready[placed.joint.id] = ready
     return carry.carrier.open(placed.joint.id, ready.inspection_id,
                               [p for p, _n in ready.files])
 
 
-async def write_record(state: dict, token: str) -> filing.Outcome:
+async def write_record(state: Page, token: str) -> filing.Outcome:
     """
     Once the files are all on Merit, write the inspection and submit it.
 
@@ -514,7 +515,7 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
         return filing.Outcome(joint_id='', inspection_id='',
                               steps=[filing.Step('file', False,
                                                  'That run has expired.')])
-    ready = (state.get('ready') or {}).get(run.joint_id)
+    ready = (state.work.ready or {}).get(run.joint_id)
     if ready is None:
         return filing.Outcome(joint_id=run.joint_id,
                               inspection_id=run.inspection_id,
@@ -528,7 +529,7 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
         if not held:
             raise RuntimeError('Merit would not give the inspection back')
         out = await asyncio.to_thread(
-            lambda: sending.finish(api, held, run, ready, state.get('sizes')))
+            lambda: sending.finish(api, held, run, ready, state.work.sizes))
     except Exception as exc:                                  # noqa: BLE001
         logger.error(f'Filing {run.joint_id} failed: {exc}')
         out = filing.Outcome(joint_id=run.joint_id,
@@ -536,7 +537,7 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
                              steps=[filing.Step('file', False, str(exc))])
     finally:
         carry.carrier.close(token)
-    state.setdefault('filed', {})[run.joint_id] = out
+    state.work.filed[run.joint_id] = out
     if out.ok:
         # What was on that inspection is not what is on it now. Kept, the
         # copy read before the filing had the row still saying "NDT empty"
@@ -544,22 +545,22 @@ async def write_record(state: dict, token: str) -> filing.Outcome:
         # tool reading the same stale copy could not see the files it had
         # itself just put there -- so the undo did not offer the joint it
         # was written for.
-        (state.get('detail') or {}).pop(run.inspection_id, None)
+        (state.work.detail or {}).pop(run.inspection_id, None)
     return out
 
 
-def written(state: dict) -> List[filing.Outcome]:
+def written(state: Page) -> List[filing.Outcome]:
     """
     Everything this session wrote to Merit: filings and removals alike.
 
     Both leave an inspection saved and submitted, so both want confirming,
     and the buttons that offer to confirm should not care which it was.
     """
-    return (list((state.get('filed') or {}).values())
-            + list((state.get('removed') or {}).values()))
+    return (list((state.work.filed or {}).values())
+            + list((state.work.removed or {}).values()))
 
 
-def awaiting(state: dict) -> List[str]:
+def awaiting(state: Page) -> List[str]:
     """
     The inspections written and submitted, still wanting somebody to confirm.
 
@@ -579,7 +580,7 @@ def awaiting(state: dict) -> List[str]:
     return out
 
 
-def confirmed(state: dict) -> List[str]:
+def confirmed(state: Page) -> List[str]:
     """The inspections that are done with, for saying so."""
     out = []
     for done in written(state):
@@ -590,7 +591,7 @@ def confirmed(state: dict) -> List[str]:
     return out
 
 
-def filed_here(state: dict) -> Dict[str, List[str]]:
+def filed_here(state: Page) -> Dict[str, List[str]]:
     """
     What this session put on each inspection, by the name Merit stored it
     under.
@@ -600,13 +601,13 @@ def filed_here(state: dict) -> Dict[str, List[str]]:
     That is what makes an undo precise instead of a clear-out.
     """
     out: Dict[str, List[str]] = {}
-    for done in (state.get('filed') or {}).values():
+    for done in (state.work.filed or {}).values():
         if done.ok and done.stored:
             out.setdefault(done.inspection_id, []).extend(done.stored)
     return out
 
 
-def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
+def to_remove(state: Page, mine_only: bool = True) -> List[Dict]:
     """
     Every joint whose inspection has NDT files, and which files would go.
 
@@ -626,7 +627,7 @@ def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
     ticked it still covers everything, which is the clear-the-campaign case,
     and the screen says which of the two it is.
     """
-    ticked = state.get('ticked') or set()
+    ticked = state.work.ticked or set()
     ours = filed_here(state)
     out = []
     for placed in joints_here(state):
@@ -653,7 +654,7 @@ def to_remove(state: dict, mine_only: bool = True) -> List[Dict]:
     return out
 
 
-async def remove_from(state: dict, jobs: List[Dict]):
+async def remove_from(state: Page, jobs: List[Dict]):
     """
     Take the named files off, one inspection at a time.
 
@@ -684,22 +685,22 @@ async def remove_from(state: dict, jobs: List[Dict]):
         done.joint_id = job['joint']
         out.append(done)
         # What was on it is no longer what we last read.
-        (state.get('detail') or {}).pop(ident, None)
+        (state.work.detail or {}).pop(ident, None)
         # And the joint is no longer filed, so it can be sent again.
         if done.ok:
-            (state.get('filed') or {}).pop(job['joint'], None)
+            (state.work.filed or {}).pop(job['joint'], None)
         # Kept, though, and apart from the filing. A removal leaves the
         # inspection submitted and waiting exactly as a filing does, so it
         # has to reach the confirming buttons; dropping it out of the
         # filed pile alone left eighteen inspections sitting at "waiting
         # to be confirmed" with nothing on this page offering to confirm
         # them.
-        state.setdefault('removed', {})[ident] = done
+        state.work.removed[ident] = done
     forget_suggestions(state)
     return out
 
 
-async def confirm_here(state: dict, ids: List[str]):
+async def confirm_here(state: Page, ids: List[str]):
     """Confirm under the sign-in already in use."""
     import asyncio
     auth = session.get_auth()
@@ -714,7 +715,7 @@ async def confirm_here(state: dict, ids: List[str]):
     return got
 
 
-async def confirm(state: dict, email: str, password: str):
+async def confirm(state: Page, email: str, password: str):
     """
     Hand the submitted inspections to a second person to confirm.
 
@@ -761,7 +762,7 @@ def shown_as(placed) -> str:
     return str(placed.joint.id)
 
 
-def rows_html(state: dict) -> str:
+def rows_html(state: Page) -> str:
     """
     The joints, where each is going, and what happened to it.
 
@@ -770,8 +771,8 @@ def rows_html(state: dict) -> str:
     renderer, one more time.
     """
     offered = suggest(state)
-    ticked = state.get('ticked') or set()
-    filed = state.get('filed') or {}
+    ticked = state.work.ticked or set()
+    filed = state.work.filed or {}
     out = []
     every = tickable(state)
     all_on = bool(every) and set(every) <= set(ticked)
@@ -796,16 +797,16 @@ def rows_html(state: dict) -> str:
         owed = _owed(joint)
         out.append(
             f'<div class="ndt-file-row{" done" if done else ""}" '
-            f'data-ndt-frow="{report._esc(joint.id)}">'
+            f'data-ndt-frow="{markup.escape(joint.id)}">'
             f'<label class="ndt-file-tick">'
-            f'<input type="checkbox" data-ndt-tick="{report._esc(joint.id)}"'
+            f'<input type="checkbox" data-ndt-tick="{markup.escape(joint.id)}"'
             f'{" checked" if joint.id in ticked else ""}'
             f'{" disabled" if done or where is None else ""}>'
             f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
             f'</span>'
-            f'<span class="ndt-file-id">{report._esc(shown)}</span></label>'
+            f'<span class="ndt-file-id">{markup.escape(shown)}</span></label>'
             + _files_cell(state, placed)
-            + f'<span class="ndt-file-owed">{report._esc(owed)}</span>'
+            + f'<span class="ndt-file-owed">{markup.escape(owed)}</span>'
             + _where(state, where, joint.id, on_rig)
             + _said(done)
             + '</div>')
@@ -815,7 +816,7 @@ def rows_html(state: dict) -> str:
     return ''.join(out)
 
 
-def _files_cell(state: dict, placed) -> str:
+def _files_cell(state: Page, placed) -> str:
     """
     How many files, or how many would actually go.
 
@@ -832,13 +833,13 @@ def _files_cell(state: dict, placed) -> str:
     there = (f'{len(plan.skipped)} already on the inspection, left alone: '
              + ', '.join(plan.skipped))
     if not plan.files:
-        return (f'<span class="ndt-file-n on" title="{report._esc(there)}">'
+        return (f'<span class="ndt-file-n on" title="{markup.escape(there)}">'
                 f'all on it</span>')
-    return (f'<span class="ndt-file-n" title="{report._esc(there)}">'
+    return (f'<span class="ndt-file-n" title="{markup.escape(there)}">'
             f'{len(plan.files)} to send</span>')
 
 
-def _where(state: dict, where: Optional[filing.Candidate],
+def _where(state: Page, where: Optional[filing.Candidate],
            joint_id: str, on_rig: bool = True) -> str:
     if where is None:
         # The two reasons a joint has nowhere to go are different problems
@@ -857,10 +858,10 @@ def _where(state: dict, where: Optional[filing.Candidate],
     if tone == 'empty' and where.already:
         said += f' · {where.already} elsewhere on it'
     return (f'<button type="button" class="ndt-file-where {tone}" '
-            f'data-ndt-where="{report._esc(joint_id)}" '
+            f'data-ndt-where="{markup.escape(joint_id)}" '
             f'title="Click to see what is on this inspection">'
-            f'{report._esc(where.kind_name)} · {when}'
-            f'{report._esc(said)}</button>')
+            f'{markup.escape(where.kind_name)} · {when}'
+            f'{markup.escape(said)}</button>')
 
 
 def _holds(where: filing.Candidate) -> str:
@@ -880,7 +881,7 @@ def _holds(where: filing.Candidate) -> str:
     return ''
 
 
-def _looked(state: dict, where: Optional[filing.Candidate]) -> str:
+def _looked(state: Page, where: Optional[filing.Candidate]) -> str:
     """
     Whether anybody has looked inside this inspection yet.
 
@@ -919,4 +920,4 @@ def _said(done: Optional[filing.Outcome]) -> str:
     # would look, so the screen said "submitted for confirming" and stopped.
     said = (bad.said if bad else '') or (bad.what if bad else 'failed')
     return (f'<span class="ndt-file-said bad" '
-            f'title="{report._esc(said)}">{report._esc(said)}</span>')
+            f'title="{markup.escape(said)}">{markup.escape(said)}</span>')

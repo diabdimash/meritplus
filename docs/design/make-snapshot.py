@@ -17,7 +17,7 @@ import sys
 # Run from anywhere: python docs/design/make-snapshot.py
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from features.ndt import gather, grid, layout, match, report  # noqa: E402
+from features.ndt import gather, grid, layout, match, report, style  # noqa: E402,E501
 from ui import theme                                     # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent / 'ndt-current.html'
@@ -120,9 +120,9 @@ def render():
 
     ok, out = got.accounted
     return PAGE.format(
-        # theme.CSS is bare CSS; report.CSS brings its own <style>.
+        # theme.CSS is bare CSS; style.CSS brings its own <style>.
         theme='<style>' + theme.CSS + '</style>',
-        ndt=report.CSS,
+        ndt=style.CSS,
         figures=figures,
         accounted=f'{out} of {got.seen} files accounted for. Every one is '
                   f'against a joint, in the calibration list, or set aside.',
