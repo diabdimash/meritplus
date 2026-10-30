@@ -22,8 +22,7 @@ from features.cos.state import (ACCENT, KIND, CosState, ResultsPanel, _busy,
 
 
 def _results_panel(state: CosState) -> ResultsPanel:
-    with ui.element('div').classes('panel w-full') \
-            .props('data-tour=cos-results'):
+    with ui.element('div').classes('panel w-full'):
         ui.label('Output').classes('panel-header')
         body = ui.column().classes('w-full gap-0')
     return ResultsPanel(body=body)
@@ -59,7 +58,8 @@ def _render_results(state: CosState):
 def _result_row(state: CosState, job, first: bool):
     if not first:
         ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
-    with ui.column().classes('w-full gap-0').style('padding: 12px 18px 14px;'):
+    with ui.column().classes('w-full gap-0').style('padding: 12px 18px 14px;') \
+            .props('data-tour=cos-run'):
         with ui.row().classes('w-full items-center gap-3 no-wrap'):
             icon, colour = {
                 JobStatus.RUNNING: ('sync', ACCENT),
@@ -92,8 +92,7 @@ def _result_row(state: CosState, job, first: bool):
                         else 'File in Merit',
                         icon='cloud_upload',
                         on_click=lambda j=job: _file_generated(state, j))
-                    button.props('outline no-caps dense '
-                                 'data-tour=cos-file-run').style(
+                    button.props('outline no-caps dense').style(
                         f'color: {ACCENT}; height: 30px; padding: 0 12px;')
                     button.set_enabled(bool(picked))
                     if not picked:
@@ -102,7 +101,7 @@ def _result_row(state: CosState, job, first: bool):
                             if _filed_names(job) else 'Tick the ones to file')
                 ui.button(f'Download all ({len(documents)})', icon='download',
                           on_click=lambda d=documents, j=job: _download_all(d, j)) \
-                    .props('unelevated no-caps dense data-tour=cos-download') \
+                    .props('unelevated no-caps dense') \
                     .style(f'background: {ACCENT}; height: 30px; padding: 0 12px;')
 
         if job.status == JobStatus.RUNNING:

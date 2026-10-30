@@ -117,7 +117,8 @@ def _build(state: CosState) -> dict:
             with panels['setup']:
                 with group():
                     with ui.element('div').classes('setup-columns'):
-                        with ui.column().classes('gap-0 min-w-0 w-full'):
+                        with ui.column().classes('gap-0 min-w-0 w-full') \
+                                .props('data-tour=cos-common'):
                             steps['common'] = section(
                                 'Common to every certificate', 2)
                             _common_fields(state)
@@ -126,7 +127,8 @@ def _build(state: CosState) -> dict:
                             _document_fields(state)
                             _sheet_source(state)
 
-            panels['existing'] = ui.element('div').classes('w-full')
+            panels['existing'] = ui.element('div').classes('w-full') \
+                .props('data-tour=cos-existing')
             with panels['existing']:
                 with group():
                     steps['certificates'] = section('The certificates', 2)
@@ -137,8 +139,7 @@ def _build(state: CosState) -> dict:
                 # sentence do not fit across a laptop, and a status message
                 # pushed off the end of the row is a status message nobody
                 # reads.
-                state.footer = ui.element('div').classes('w-full') \
-                    .props('data-tour=cos-footer')
+                state.footer = ui.element('div').classes('w-full')
 
     panels['table'] = ui.element('div').classes('w-full')
     with panels['table']:

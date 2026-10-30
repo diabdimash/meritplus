@@ -109,3 +109,14 @@ def test_the_tour_lights_what_the_page_draws(monkeypatch):
 
     made = drawn_page(monkeypatch, page, create)
     assert missing(made, tour.STEPS) == []
+
+
+def test_the_tours_examples_build():
+    """The examples are counted by the report's own statistics."""
+    from features.disposition import tour
+    samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
+    assert samples and all(samples.values())
+    finished = samples['What went into it']
+    assert 'Worst grade per joint' in finished
+    assert 'class="stat-bar"' in finished
+    assert 'Rigs' in finished and 'Sites' not in finished

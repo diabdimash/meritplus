@@ -44,14 +44,16 @@ def _manage_templates(state: CosState):
     body = {}
 
     with ui.dialog() as dialog, ui.card().classes('p-0').style(
-            'width: 660px; max-width: 94vw;'):
+            'width: 660px; max-width: 94vw;') \
+            .props('data-tour=cos-templates-window'):
         with ui.column().classes('w-full gap-0'):
             with ui.row().classes('w-full items-center justify-between no-wrap').style(
                     'padding: 16px 22px 14px; border-bottom: 1px solid var(--border);'):
                 ui.label('Certificate templates').style(
                     'font-size: 0.98rem; font-weight: 620;')
                 ui.button(icon='close', on_click=dialog.close).props(
-                    'flat dense size=sm').style('color: var(--text-faint);')
+                    'flat dense size=sm data-tour=cos-templates-close') \
+                    .style('color: var(--text-faint);')
 
             listing = ui.column().classes('w-full gap-0').style(
                 'padding: 4px 22px 8px; max-height: 50vh; overflow-y: auto;')

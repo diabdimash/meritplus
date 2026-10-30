@@ -39,7 +39,7 @@ def draw(state: PageState):
             _draw_fold(state, report)
             return
         with ui.element('section').classes('rp-card') \
-                .props('aria-labelledby="what-h" data-tour=rp-builder'):
+                .props('aria-labelledby="what-h"'):
             with ui.element('div').classes('rp-card-head ruled'):
                 ui.html('<h2 id="what-h" class="rp-h">What the report is</h2>')
                 ui.html('<span class="rp-note">Greyed choices say why '

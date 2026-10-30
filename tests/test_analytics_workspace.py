@@ -1683,12 +1683,43 @@ def test_the_tour_lights_what_the_page_draws(monkeypatch):
 def test_what_the_tour_says_appears_later_is_there_once_it_does():
     from features.analytics import tour
     from tour_check import found
+    from features.analytics import merit
     rack = drawn(lambda: workspace.draw(full_state(ws_picked='r-1')))
     table = drawn(lambda: workspace.draw(full_state(ws_view='table')))
-    later = {'.ws-head-right .ws-btn.quiet': rack,
-             '.ws-link-row': rack, '.ws-key': rack,
-             '.ws-picked': rack, '.ws-shape': rack, '.ws-table': table}
+    opened = drawn(lambda: workspace.draw(full_state(
+        ws_inventory=True, ws_numbers=True,
+        merit={'inspections_due': merit.Tally(
+            'inspections_due', 'Inspections due', 3)})))
+    later = {'.ws-head-right .ws-btn.quiet': rack, '.ws-merit': rack,
+             '[data-tour="analytics-strip"]': rack, '.ws-matrix': opened,
+             '.ws-numbers': opened, '.ws-shelf, .ws-table': rack,
+             '.ws-picked': rack}
     steps = {s.target: s for s in tour.STEPS if s.absent}
     assert set(later) <= set(steps), 'each is a step said to come later'
     assert [target for target, made in later.items()
             if not found(made, target)] == []
+    assert found(table, '.ws-table')
+    # What the tour clicks to open a panel is there once something is read.
+    assert [s.show for s in steps.values()
+            if s.show and not found(rack, s.show)] == []
+
+
+def test_the_tour_opens_only_panels_that_fold_open():
+    from features.analytics import tour
+    shown = {s.show for s in tour.STEPS if s.show}
+    assert shown == {'.ws-link-row', tour.INVENTORY}
+    assert all(s.hide == s.show for s in tour.STEPS if s.show)
+    # Merit's numbers is never opened by the tour: opening it reads Merit.
+    assert not any('numbers' in s.show for s in tour.STEPS)
+
+
+def test_every_tour_example_builds_from_the_workspace_code():
+    from features.analytics import tour
+    samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
+    assert len(samples) == 5 and all(samples.values())
+    assert 'ws-stage' in samples['The jobs owed']
+    assert 'ws-cell on' in samples['Inventory by condition']
+    assert 'Inspections due' in samples["Merit's numbers"]
+    assert 'class="jt' in samples['The fleet, as a rack or a table']
+    assert 'ws-row' in samples['The fleet, as a rack or a table']
+    assert 'ws-picked' in samples['One joint in full']

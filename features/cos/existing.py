@@ -27,15 +27,13 @@ from ui.controls import hint, row
 def _existing_source(state: CosState):
     with row('Rig'):
         state.site = ui.select(options=sites.options(), with_input=True) \
-            .props('outlined dense hide-bottom-space use-input '
-                   'data-tour=cos-site').classes('w-full')
+            .props('outlined dense hide-bottom-space use-input').classes('w-full')
         hint('The certificates are filed against the joints on this rig')
 
     async def receive(event: events.UploadEventArguments):
         await _load_certificate(state, event)
 
-    with ui.element('div').classes('drop-zone w-full').style('margin-top: 10px;') \
-            .props('data-tour=cos-certificates'):
+    with ui.element('div').classes('drop-zone w-full').style('margin-top: 10px;'):
         ui.upload(on_upload=receive, auto_upload=True, multiple=True,
                   label='Drop the certificates here, or browse') \
             .props('accept=".pdf,.docx" flat bordered hide-upload-btn') \

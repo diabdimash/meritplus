@@ -54,7 +54,8 @@ def tables(state: Page, found: gather.Gathering):
     every = answer.shown_joints(state)
     shown = looked_for(state, every)
     look = str(state.work.look or '')
-    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+    with ui.element('div').classes('panel w-full').style('min-width: 0') \
+            .props('data-tour=ndt-joints'):
         # Plain markup, not Quasar controls. Both of these live inside the
         # panel the page redraws, and a control that is destroyed and rebuilt
         # loses the caret in it: typing in the search box moved the focus

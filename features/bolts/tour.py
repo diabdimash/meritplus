@@ -2,112 +2,174 @@
 The guided tour of the Bolts & Inserts page, step by step; see ui/tour.py.
 
 The page has two halves behind one switch. The Inspections half is what a
-new person sees, so its steps light it straight away; the Assets half is
-built underneath and hidden, so its steps say where the switch is when the
-tour is taken on the other half. The results on either side only exist after
-a read, and those steps say so.
+new person sees, so its steps light it straight away; the Assets steps click
+the switch over to Assets and back again, which only changes which half is
+showing -- each keeps what it was doing. The results on either side only
+exist after a read, so those steps carry an example drawn by the page's own
+markup code from made-up inspections and assets.
 """
+
+from datetime import datetime
 
 from ui.tour import Step
 
 AFTER_FIND = 'Appears after "Find inspections" has finished.'
-ASSETS = ('Shown when the switch at the top of the page is on Assets.')
-INSPECTIONS = ('Shown when the switch at the top of the page is on '
-               'Inspections.')
+INSPECTIONS = 'Shown when the switch at the top of the page is on Inspections.'
+ASSETS = 'Shown when the switch at the top of the page is on Assets.'
 AFTER_SHEET = ('Appears on the Assets side once the assets are read and a '
                'filled sheet has been brought back.')
+
+TO_ASSETS = '[data-bi-mode="assets"]'
+TO_INSPECTIONS = '[data-bi-mode="inspections"]'
+
+RIGS = ['Northern Kestrel - Offshore', 'Polar Merlin - Offshore']
+SINCE, UNTIL = datetime(2025, 1, 1), datetime(2025, 12, 31, 23, 59, 59)
+#: What the example group was narrowed by: confirmed and rejected left out.
+OFF = {'status': {'CONFIRMED', 'REJECTED'}, 'kind': set(), 'type': set(),
+       'person': set()}
+LEFT_OUT = 'tour-3'
+
+
+def _found():
+    from features.bolts import finder
+    rows = (
+        ('PE 42-015', 'E200 3412 0115', 0, 'Annual', 'DRAFT',
+         datetime(2025, 11, 18), 'J. Okafor', 0),
+        ('PE 42-021', 'E200 3412 0121', 0, 'Annual', 'PENDING',
+         datetime(2025, 11, 18), 'J. Okafor', 0),
+        ('IN 10-007', 'E200 5530 0007', 1, 'Visual', 'DRAFT',
+         datetime(2025, 9, 2), 'M. Lindqvist', 1),
+        ('PE 42-033', 'E200 3412 0133', 0, 'Visual', 'DRAFT',
+         datetime(2025, 6, 24), 'M. Lindqvist', 1),
+        ('IN 10-012', 'E200 5530 0012', 1, 'Annual', 'PENDING',
+         datetime(2025, 3, 11), 'J. Okafor', 0),
+    )
+    return [finder.Found(
+        id=f'tour-{n}', serial=serial, rfid=rfid, site=RIGS[rig],
+        site_id=f'rig-{rig}', asset_type=kind, kind=type_, status=status,
+        when=when, created_by=who, confirmed_by='')
+        for n, (serial, rfid, kind, type_, status, when, who, rig)
+        in enumerate(rows, start=1)]
+
+
+def _breaks() -> str:
+    from features.bolts import page
+    return page._breaks_html(_found(), RIGS)
+
+
+def _rows() -> str:
+    from features.bolts import page
+    return page._rows_html(_found(), {LEFT_OUT}, 'when', True)
+
+
+def _bars() -> str:
+    from features.bolts import page
+    return ('<div class="panel w-full">'
+            + page._bar_html(4, 1, True, 12, '') + '</div>'
+            '<div class="panel w-full" style="margin-top:10px">'
+            + page._bar_html(5, 0, False, 12, '') + '</div>')
+
+
+def _check() -> str:
+    from features.bolts import finder, page
+    group = [r for r in _found() if r.id != LEFT_OUT]
+    said = finder.describe(group, RIGS, SINCE, UNTIL, OFF, (),
+                           finder.facets(_found()))
+    return ('<div class="ndt-dlg" style="min-width:0">'
+            + page._check_html(said, len(group), 1)
+            + '<input class="bi-serial" type="text" value="4" style="margin-top:8px" '
+              'aria-label="The number, typed back">'
+              '<div class="bi-typed ok">That matches. The button below is '
+              'live.</div>'
+              '<div class="ndt-dlg-acts"><button type="button" '
+              'class="ndt-only">Cancel</button><button type="button" '
+              'class="ndt-top-btn bi-danger">Delete 4 inspections</button>'
+              '</div></div>')
+
+
+def _plan() -> str:
+    from features.bolts import assets, changes, fields, sheet
+    by = fields.by_key()
+    marking, rfid, material = (by['markinginformation'], by['rfid'],
+                               by['boltinsertmaterial'])
+    first = changes.Planned(
+        serial='PE 42-015', asset_id='tour-a1', site=RIGS[0], line=3,
+        asked={}, changes=[
+            changes.Change(marking, 'PE42', 'PE 42-015 H'),
+            changes.Change(material, '4140', '4340')])
+    second = changes.Planned(
+        serial='IN 10-007', asset_id='tour-a2', site=RIGS[0], line=4,
+        asked={}, changes=[changes.Change(rfid, '', 'E200 5530 0007')])
+    same = changes.Planned(
+        serial='PE 42-021', asset_id='tour-a3', site=RIGS[0], line=5,
+        asked={}, nothing_to_do=True)
+    plan = changes.Plan(matched=[first, second, same],
+                        unmatched=[sheet.Row(6, 'PE 99-001')])
+    gone = {changes.mark(first, first.changes[1])}
+    wanted = changes.without(plan, gone)
+    return ('<div class="panel w-full">'
+            + assets._plan_body_html(
+                plan, wanted, ['Northern Kestrel'],
+                assets._plan_lines(plan, gone),
+                assets._plan_notes(plan, sheet.Read(True)), False, len(gone))
+            + assets._plan_bar_html(len(wanted.to_do), len(gone), True)
+            + '</div>')
+
 
 STEPS = (
     Step(
         title='Delete inspections, or edit assets from a sheet',
-        body='Two jobs on bolts and inserts that Merit only does one record '
-             'at a time. Inspections: name a group of them precisely, then '
-             'delete it. Assets: change fields on many of them at once from '
-             'a spreadsheet.\n\n'
-             'Both of them write to Merit. Deleting cannot be undone, and a '
-             'change to an asset is saved straight into Merit, so each ends '
-             'with you typing the number back before anything is sent. '
-             'Finding, reading and exporting only read.',
-        points=('Choose the rigs and the dates',
-                'Narrow the group by status, kind, type, person and serial',
-                'Find the inspections, check the rows, untick any to keep',
+        body='Two bulk jobs on bolts and inserts that Merit only does one '
+             'record at a time. Inspections: name a group of them precisely, '
+             'then delete it. Assets: change fields on many of them at once '
+             'from a spreadsheet.\n\n'
+             'Both write to Merit and neither has an undo, so each ends with '
+             'you typing the number back before anything is sent. Finding, '
+             'reading and exporting only read.',
+        points=('Choose the rigs and dates, and narrow the group',
+                'Find the inspections and check the rows',
                 'Delete, after typing the number back',
-                'Or, on the Assets side: read the assets, fill in a sheet, '
-                'bring it back and apply it'),
+                'Or on Assets: read the assets, fill in a sheet, bring it '
+                'back and apply it'),
     ),
     Step(
         section='The two halves',
         title='Inspections or Assets',
         target='.bi-modes',
-        body='The switch chooses which half of the page you are working in. '
-             'Inspections is for deleting inspections; Assets is for '
-             'changing the bolts and inserts themselves. Switching keeps '
-             'what each half was doing, so you can go back and forth '
-             'without losing anything.',
-        points=('Start over appears on the right of this row once something '
-                'has been found or read',
-                'Start over clears only the half that is showing, and stops '
-                'a delete or a change that is running first',
-                'A run that is stopped finishes the request already sent; '
-                'what was done by then stays done'),
+        body='Chooses which half of the page you work in. Switching keeps '
+             'what each half was doing.\n\n'
+             'Start over appears at the right of this row once something is '
+             'found or read. It stops any delete or change still running, '
+             'then clears only the half that is showing. What was done by '
+             'then stays done.',
     ),
     Step(
         section='Which inspections',
-        title='Choose the rigs',
-        target='[data-tour="bolts-rigs"]',
+        title='Choose the rigs and the dates',
+        target='[data-tour="bolts-which"]',
         elsewhere=INSPECTIONS,
-        body='Type in the box to find a rig and tick it. Each chosen rig '
-             'shows as a chip; its × takes it off again. Under the Find '
-             'button the page then says roughly how many inspections those '
-             'rigs hold, from one small count asked of Merit.',
-        points=('Several rigs can be done in one go',
-                'Changing the rigs throws away what was found, and anything '
-                'you had unticked, so the rows always belong to the rigs '
-                'named here',
-                'The panel heading counts the rigs chosen'),
-    ),
-    Step(
-        section='Which inspections',
-        title='Inspected between',
-        target='[data-tour="bolts-dates"]',
-        elsewhere=INSPECTIONS,
-        body='Type a date in either box or pick one from the calendar icon. '
-             'Both ends are included. Leave both empty for any date, or use '
-             'a preset: Any date, Last 30 days, Last 12 months or Last 3 '
-             'years.',
-        points=('Dates narrow what was found here. They never ask Merit '
-                'again, so changing them is instant',
+        body='Tick one or more rigs, then set a date range if you want one; '
+             'both ends are included and the presets fill both boxes. Dates, '
+             'and everything below them, only narrow what was found, so '
+             'changing them never asks Merit again.',
+        points=('Changing the rigs throws away what was found, and anything '
+                'you had unticked',
                 'An inspection with no date is never in the group, with a '
-                'range or without one. The line under the presets says how '
-                'many were left out that way'),
+                'range or without. The line under the presets counts them'),
     ),
     Step(
-        section='Narrow the group',
-        title='Leave out by status, kind, type or person',
+        section='Which inspections',
+        title='Narrow the group',
         target='[data-tour="bolts-narrow"]',
         elsewhere=INSPECTIONS,
-        body='Every chip starts in. Click one to leave everything carrying '
-             'it out of the group; click it again to put it back. "all" '
-             'beside a heading puts that whole heading back.',
-        points=('Status: Draft, Pending, Confirmed, Rejected',
-                'Kind: Bolt or Insert',
-                'Inspection type and Created by are filled in from what a '
-                'find brings back',
-                'After a find each chip carries how many inspections have it',
-                'The panel heading says "everything", or how many things are '
-                'narrowed',
-                'Any change here puts back the rows you had unticked by hand, '
-                'because the group has changed shape'),
-    ),
-    Step(
-        section='Narrow the group',
-        title='Serial begins with',
-        target='[data-bi-serial]',
-        elsewhere=INSPECTIONS,
-        body='Keep only the inspections whose serial starts with what you '
-             'type. Separate several with commas, as in "PE 42, IN 10". '
-             'Case and spaces are ignored, so "pe42" finds "PE 42-015". '
-             'Leave it empty for every serial.',
+        body='Every chip starts in. Click one to leave out everything '
+             'carrying it, again to put it back; "all" puts a whole heading '
+             'back. Inspection type and Created by fill in after a find.\n\n'
+             'Serial begins with keeps only the serials that start with what '
+             'you type; separate several with commas. Case and spaces are '
+             'ignored, so "pe42" finds "PE 42-015".',
+        points=('Any change here puts back the rows you had unticked by '
+                'hand',),
     ),
     Step(
         section='Find',
@@ -115,74 +177,49 @@ STEPS = (
         target='[data-tour="bolts-find"]',
         elsewhere=INSPECTIONS,
         body='Reads every bolt and insert inspection on the chosen rigs from '
-             'Merit, once. Finding deletes nothing. Everything after it -- '
-             'dates, narrowing, sorting, unticking -- is worked out on this '
-             'page without asking Merit again.',
-        points=('Greyed until a rig is chosen',
-                'Says "Find again" after the first find; press it to see '
-                'what the rigs hold now'),
+             'Merit, once. It deletes nothing. "Find again" shows what the '
+             'rigs hold now.',
     ),
     Step(
         section='Results',
         title='What the group holds',
         target='.bi-breaks',
         absent=AFTER_FIND,
-        body='Four breakdowns of the group as the dates and the narrowing '
-             'leave it: by rig, by kind, by inspection type and by status. '
-             'Read them before deleting; a status or a rig you did not '
-             'expect shows up here first.',
+        sample=_breaks,
+        body='The group as the dates and the narrowing leave it, by rig, '
+             'kind, inspection type and status. Check it before deleting: a '
+             'rig or a status you did not expect shows up here first.',
     ),
     Step(
         section='Results',
-        title='Every row in the group',
+        title='Every row, and the ones to keep',
         target='.bi-rows',
         absent=AFTER_FIND,
-        body='One row per inspection, every one drawn however many there '
-             'are. Click a column heading to sort by it, and again to turn '
-             'it round. Newest first to begin with.',
-        points=('Inspected, Rig, Serial, RFID, Kind, Type, Status, Created by',
-                'The search box above finds a serial, RFID, rig, person or '
-                'date. It only changes what is shown, never what will be '
-                'deleted',
-                'The foot says how many rows there are'),
-    ),
-    Step(
-        section='Results',
-        title='Untick rows to keep them',
-        target='.bi-rhead .bi-tick',
-        absent=AFTER_FIND,
-        body='A ticked row will be deleted. Untick one to leave it alone; it '
-             'stays on the list, struck through. The tick in the heading '
-             'leaves every row out, or puts them all back.',
-        points=('"Put N back" appears in the panel heading once something is '
-                'left out',
-                'Changing the dates or the narrowing puts every row back'),
+        sample=_rows,
+        body='One row per inspection in the group. A ticked row will be '
+             'deleted; untick one to keep it, and it stays listed, struck '
+             'through. The tick in the heading does every row, and "Put N '
+             'back" returns them.',
+        points=('Click a column heading to sort by it, again to reverse',
+                'The search box only changes what is shown, never what will '
+                'be deleted'),
     ),
     Step(
         section='Results',
         title='The number, and the whole-list check',
         target='[data-tour="bolts-results"] .bi-bar',
         absent=AFTER_FIND,
-        body='The big number is how many inspections are in the group now, '
-             'after anything unticked. It is the number the delete button '
-             'carries and the one you will type.\n\n'
-             'Merit hands its answer over a page at a time, and the page '
-             'checks it got every page. If Merit did not confirm the list is '
-             'whole, the number says how many arrived, a warning says why, '
-             'and Delete is not offered at all, only "Read it again".',
-        points=('Deleting part of a group and calling the rig clean is the '
-                'one outcome this page refuses to risk',),
-    ),
-    Step(
-        section='Results',
-        title='Export these rows',
-        target='[data-bi-export]',
-        absent=AFTER_FIND,
-        body='Downloads the ticked rows of the group as an Excel workbook, '
-             'to keep a record of what is about to go or to check it with '
-             'somebody first. It writes nothing to Merit.',
-        points=('Inspected, Site, Serial, RFID, Kind, Inspection, Status, '
-                'Created by, Confirmed by and the Merit id',),
+        sample=_bars,
+        body='The big number is how many will be deleted: the group, less '
+             'anything unticked. It is the number on the Delete button and '
+             'the one you will type.\n\n'
+             'If Merit did not confirm it handed over the whole list, a '
+             'warning says so and Delete is replaced by "Read it again". '
+             'Deleting part of a group and calling the rig clean is the one '
+             'result this page refuses to risk.',
+        points=('"Export these rows" saves the ticked rows as an Excel '
+                'workbook, to keep a record of what is about to go. It '
+                'writes nothing',),
     ),
     Step(
         section='Delete',
@@ -190,163 +227,78 @@ STEPS = (
         target='[data-bi-delete]',
         absent='Appears after a find, when Merit has confirmed the list is '
                'whole.',
-        body='Deletes the inspections in the group from Merit, for good. '
-             'This cannot be undone.\n\n'
-             'The button opens a check first. It says in one sentence what is '
-             'about to go, with every choice the group was made with, and how '
-             'many rows were left out by hand. Type the number back exactly '
-             'and only then does the delete button come alive.',
-        points=('Commas in the number are fine: 1,204 or 1204',
-                'Cancel closes it and nothing is sent'),
-    ),
-    Step(
-        section='Delete',
-        title='While it deletes, and after',
-        target='[data-tour="bolts-results"] .bi-stats',
-        absent='Appears once a delete has been started.',
-        body='Inspections are deleted one at a time, with a bar and the '
-             'counts moving: deleted, refused, to go and roughly how many '
-             'minutes are left. Anything Merit refuses is listed with '
-             'Merit\'s own reason.\n\n'
-             'Stop ends the run after the inspection being deleted; what was '
-             'deleted by then stays deleted.',
-        points=('Afterwards: how many were deleted, refused, not attempted, '
-                'and how many undated ones were left untouched',
-                'Every deletion is written to the server log with its id, '
-                'serial and rig',
-                'The page does not assume the rig is clear: Find again shows '
-                'what Merit holds now'),
+        sample=_check,
+        body='Deletes the group from Merit for good. This cannot be undone.'
+             '\n\n'
+             'The button opens a check that restates every choice the group '
+             'was made with and how many rows you left out. Its delete button '
+             'stays dead until you type the number exactly; commas are fine. '
+             'Cancel sends nothing.',
+        points=('Inspections go one at a time. Stop ends the run after the '
+                'one in hand; what was deleted stays deleted',
+                'Anything Merit refuses is listed with Merit\'s reason, and '
+                'every deletion is written to the server log',
+                'Afterwards press Find again: the page does not assume the '
+                'rig is clear'),
     ),
     Step(
         section='Assets',
-        title='Choose the rigs and read the assets',
+        title='Assets: read the rigs first',
         target='[data-tour="bolts-assets-rigs"]',
+        show=TO_ASSETS,
+        hide=TO_INSPECTIONS,
         elsewhere=ASSETS,
-        body='Choose the rigs, then "Read the assets" reads every bolt and '
-             'insert on them from Merit. Reading changes nothing. The right '
-             'hand side then says how many assets there are, bolts and '
-             'inserts counted apart.',
-        points=('If a sheet is already in hand, choosing the rigs reads them '
-                'straight away',
-                'Changing the rigs throws away what was read',
-                'If Merit did not confirm every asset arrived, a warning says '
-                'so and nothing can be applied until a read completes, '
-                'because a sheet against half a list edits the wrong half '
-                'of a rig'),
+        body='Choose the rigs and press "Read the assets": every bolt and '
+             'insert on them is read from Merit. Reading changes nothing.',
+        points=('Changing the rigs throws away what was read',
+                'If Merit did not confirm every asset arrived, nothing can be '
+                'applied until a read completes: a sheet against half a list '
+                'edits the wrong half of a rig'),
     ),
     Step(
-        section='The sheet',
-        title='Get a sheet',
-        target='[data-tour="bolts-sheet"] .ba-acts',
+        section='Assets',
+        title='Get a sheet, fill it in, bring it back',
+        target='[data-tour="bolts-sheet"]',
+        show=TO_ASSETS,
+        hide=TO_INSPECTIONS,
         elsewhere=ASSETS,
-        body='Two downloads, neither of which writes anything. "These N '
-             'assets" appears after a read: one row per asset, with its '
-             'serial, rig and what the read already knows filled in. "Blank, '
-             'with the columns" is the headings only.',
-        points=('The second row of the sheet says what each column takes',
-                'Columns: Kind, Marking, RFID, Material, Riser manufacturer, '
-                'Riser model, Manufactured, Part number, Heat number, '
-                'Coating, Colour, Min and Max hardness, Hardness units, '
-                'Nominal diameter and length, Flange position, Tag two, '
-                'Status',
-                'The steps are numbered and tick themselves off as they are '
-                'done'),
-    ),
-    Step(
-        section='The sheet',
-        title='Fill in what should change',
-        target='.ba-rules',
-        elsewhere=ASSETS,
-        body='This part happens in Excel. Put the serial in the first '
-             'column and only what should change in the others.',
+        body='Download a sheet, either with the assets just read already in '
+             'it or blank with the columns. Fill in only what should change '
+             'and choose the filled .xlsx. Its rows are matched to the assets '
+             'by serial, and each match is read in full from Merit to compare '
+             'against. Still only reading.',
         points=('Serial says which asset a row is about; the sheet never '
                 'changes a serial',
-                'A blank cell leaves that field as it is',
-                'A cell holding just - clears the field',
+                'A blank cell leaves the field alone; a cell holding just - '
+                'clears it',
                 'A cell that already says what Merit holds is not a change',
-                'The Site column, and any column this page does not know, '
-                'is ignored and named when the sheet comes back'),
+                'The Site column (the rig), and any column this page does '
+                'not know, is '
+                'ignored and named under the button'),
     ),
     Step(
-        section='The sheet',
-        title='Bring it back',
-        target='[data-ba-pick]',
-        elsewhere=ASSETS,
-        body='Choose the filled .xlsx. It is matched to the assets read, by '
-             'serial, and each matched asset is then read in full from Merit '
-             'to compare against. That is still only reading.',
-        points=('Under the button: the file, how many rows have something '
-                'to change, which columns are being filled in and which are '
-                'ignored',
-                'Rows with no serial are skipped, and cells that could not '
-                'be read are counted',
-                'The sheet needs a Serial column; one without it is refused '
-                'and the page says why',
-                'Brought back with rigs chosen but not yet read, it starts '
-                'the read itself'),
-    ),
-    Step(
-        section='The sheet',
-        title='What the sheet asks',
+        section='Assets',
+        title='Check the changes, then apply them',
         target='[data-tour="bolts-assets-results"] .bi-sentence',
         absent=AFTER_SHEET,
+        sample=_plan,
         body='One sentence says how many changes, on how many assets, to '
-             'which fields, on which rigs. Under it is one line per change: '
-             'serial, rig, field, what Merit holds now and what it becomes.',
-        points=('Rows that already match Merit, serials that are not assets '
-                'on these rigs and serials that name more than one asset are '
-                'said under the sentence',
-                '"Not used, and why" at the foot lists each one by its line '
-                'on the sheet'),
-    ),
-    Step(
-        section='The sheet',
-        title='Untick changes to leave them out',
-        target='.ba-head',
-        absent=AFTER_SHEET,
-        body='Every change starts ticked. Untick a line to leave that one '
-             'change out; the tick in the heading leaves them all out or '
-             'puts them all back. The number on the bar below counts the '
-             'assets still to change.',
-        points=('"Put N back" appears once something is left out',
-                'The search finds a serial, field or value. It only changes '
-                'what is shown, never what will be written'),
-    ),
-    Step(
-        section='Apply',
-        title='Change the assets in Merit',
-        target='[data-ba-apply]',
-        absent=AFTER_SHEET,
-        body='Writes the ticked changes to Merit. It stays greyed unless the '
-             'read was whole. The check before it repeats the sentence and '
-             'asks you to type the number of assets (not changes) back.\n\n'
-             'Each asset is then read fresh, changed on a full copy, saved '
-             'and read back. If anything moved that was not asked for, the '
-             'run stops on that asset and nothing further is sent.',
-        points=('There is no undo here. The workbook of what changed keeps '
-                'every field\'s value from before',),
-    ),
-    Step(
-        section='Apply',
-        title='While it changes, and after',
-        target='[data-tour="bolts-assets-results"] .bi-stats',
-        absent='Appears once a run of changes has been started.',
-        body='The counts move as each asset is done: changed and checked, '
-             'not changed, to go. Stop ends it after the asset in hand.\n\n'
-             'Afterwards the page says how many were changed and checked, how '
-             'many were not and why: refused by Merit, not given back to '
-             'check, or saved with something else moving too.',
-        points=('"Download what changed": serial, site, field, before, after, '
-                'result and note for every change',
-                'Every change is also written to the server log',
-                'Read again to see what the assets hold now'),
+             'which fields, then one line per change: what Merit holds now '
+             'and what it becomes. Untick a line to leave that change out. '
+             'What the sheet asked and could not have is listed under "Not '
+             'used, and why".\n\n'
+             '"Change N..." writes the ticked changes to Merit after you type '
+             'the number of assets, not changes. Each asset is read fresh, '
+             'changed, saved and read back; if anything moved that was not '
+             'asked for, the run stops there and nothing further is sent.',
+        points=('There is no undo. "Download what changed" afterwards keeps '
+                'every field\'s value from before',
+                'Greyed unless the read of the assets was whole'),
     ),
     Step(
         title='That\'s the page',
-        body='Choose a rig and press "Find inspections" to start, or flip '
-             'the switch to Assets to work from a sheet. Nothing is deleted '
-             'or changed until you have typed the number back. The "Take the '
-             'tour" button by the page title brings this back whenever you '
-             'want it.',
+        body='Choose a rig and press "Find inspections", or switch to Assets '
+             'to work from a sheet. Nothing is deleted or changed until you '
+             'type the number back.',
     ),
 )

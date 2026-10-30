@@ -107,7 +107,8 @@ def _strip(state: dict, placed, shown):
     # in two took the strip from six segments to as many as ten, and a fixed
     # division of a fixed width turns "Annual inspection soon" into an
     # ellipsis. A second row is cheaper than a label nobody can read.
-    with ui.element('div').classes('ws-strip'):
+    with ui.element('div').classes('ws-strip') \
+            .props('data-tour=analytics-strip'):
         for key, count in drawn:
             _segment(state, key, count, picked == key)
         _segment(state, NOTHING, settled, picked == NOTHING, quiet=True)

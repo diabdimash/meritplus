@@ -269,3 +269,15 @@ def test_the_tour_lights_what_the_page_draws(own, tmp_path, monkeypatch):
     # these, both risers: a renamed anchor is caught here all the same.
     split = next(s for s in tour.STEPS if s.title == 'Split rows')
     assert found(made, split.target)
+
+
+def test_the_tour_examples_are_drawn_by_the_page_code():
+    """The condition dialog, the column chooser and a run's results."""
+    from features.reports import tour
+    samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
+    assert len(samples) == 3
+    assert 'Only assessments where' in samples['Making a condition']
+    columns = samples['Add a column']
+    assert 'Joint Number' in columns and 'Link an inspection first.' in columns
+    rows = samples['Check the rows, then download']
+    assert 'DAQ-014' in rows and '03-Feb-26' in rows

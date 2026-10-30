@@ -1,263 +1,369 @@
 """
 The guided tour of the NDT File Loader, step by step; see ui/tour.py.
 
-Most of the page only exists once files have been read, and the filing panel
-only does anything once a rig is chosen too, so those steps say what brings
-their part up when the tour is taken on an empty page.
+Most of the page only exists once a campaign folder has been dropped, so
+those steps carry an example drawn by the page's own row, chip and dialog
+code from a made-up campaign of three joints: what the card shows is what a
+drop will show.
 
-A few targets name a second selector after a comma. The browser lights the
-first of them that is on screen, so a step about the drop target lights the
-whole "The files" card once the target has stood down after a drop.
+The drop target names a second selector after a comma. The browser lights
+the first of them that is on screen, so once the target has stood down
+after a drop the step lights the whole "The files" card.
 """
+
+import re
+from datetime import datetime
+from functools import wraps
 
 from ui.tour import Step
 
 AFTER_DROP = 'Appears once a campaign folder has been dropped and read.'
 
-#: The three settings live in a fold that starts shut.
-IN_SETUP = ('Inside "How to read them" in the rail, which appears once '
-            'files are read. Click its heading to open it.')
+#: Where the made-up campaign sits, as a crew would leave it.
+_TOP = 'Aquila NDT/Nights/'
+
+_HOOKS = re.compile(r'\sdata-[\w-]+(?:="[^"]*")?(?=[\s>])')
+
+
+def _example(draw):
+    """
+    An example, with the attributes the page's scripts look for taken off.
+
+    The page finds its rows and buttons by their data-ndt-* attributes, and
+    a made-up row in the tour card must not be one of them.
+    """
+    @wraps(draw)
+    def drawn() -> str:
+        return _HOOKS.sub('', draw())
+    return drawn
+
+
+def _names():
+    """The made-up drop: three joints, one short a kill line, one a choke
+    export, with a repeat scan, two weld scans and the odd stray file."""
+    from features.ndt import gather
+    out = []
+    for joint in ('014', '015', '016'):
+        for what in gather.OWED:
+            if joint == '015' and what == 'KL':
+                continue
+            out.append(f'{_TOP}AMS-DAQ-{joint}-{what}.scn')
+            if not (joint == '016' and what == 'CK'):
+                out.append(f'{_TOP}AMS-DAQ-{joint}-{what}.csv')
+    return out + [f'{_TOP}AMS-DAQ-014-MW-S2.scn',
+                  f'{_TOP}AMS-DAQ-014-GW-BOX.scn',
+                  f'{_TOP}AMS-DAQ-014-GW-PIN.scn',
+                  f'{_TOP}AMS-DAQ-CAL1-MW.scn',
+                  f'{_TOP}AMS-DAQ-TEST-MW.scn',
+                  f'{_TOP}scan log.txt',
+                  f'{_TOP}AMS Girth Weld Report.xlsx']
+
+
+def _campaign():
+    """The made-up drop read, and its joints placed on a made-up rig."""
+    from features.ndt import gather, match
+    found = gather.gather(_names())
+    placed = [match.Match(joint=j, how='by number', riser=match.Riser(
+        id=f'tour-{j.id[-3:]}', number=j.id[-3:],
+        serial=f'1105360-{j.id[-3:]}', rig='Deepwater Aquila'))
+        for j in found.joints]
+    return found, placed
+
+
+@_example
+def _setup() -> str:
+    from features.ndt import layout, markup, report
+    names = _names() + [f'Aquila NDT/Old scans/AMS-DAQ-{n}-MW.scn'
+                        for n in ('009', '010')]
+    plan = layout.Plan(skip={'Aquila NDT/Old scans'})
+    shapes = ''.join(
+        f'<button type="button" class="ndt-shape">{markup.escape(shape)}'
+        f'<span>{layout.matching(names, shape)}</span></button>'
+        for shape, _times in layout.shapes(names))
+    return ('<div class="ndt-sub">How joints are labelled</div>'
+            '<input class="ndt-pattern" type="text" placeholder="AMS-###">'
+            '<p class="ndt-found">Found in these files:</p>'
+            f'<div class="ndt-shapes">{shapes}</div>'
+            '<div class="ndt-sub-row" style="margin-top:12px">'
+            '<span class="ndt-sub">Folders to ignore</span>'
+            '<span class="ndt-sub-note">1 folder ignored</span></div>'
+            '<div class="ndt-treebox"><ul class="ndt-tree">'
+            + ''.join(report._branch(kid, plan, 0)
+                      for kid in layout.tree(names).children)
+            + '</ul></div>')
+
+
+def _fig(number, label, note='', tone='') -> str:
+    return (f'<div class="ndt-fig {tone}"><div class="ndt-fig-n">{number}'
+            f'</div><div class="ndt-fig-l">{label}</div>'
+            f'<div class="ndt-fig-note">{note}</div></div>')
+
+
+@_example
+def _figures() -> str:
+    from features.ndt import gather, grid, report
+    found, placed = _campaign()
+    tally = report.counts(placed, found)
+    figs = [_fig(f'{tally["complete"]} of {tally["joints"]}',
+                 'joints complete', f'{tally["unfinished"]} unfinished',
+                 'owed')]
+    for what in gather.OWED:
+        owed = tally[f'{what}_owed']
+        figs.append(_fig(owed or tally[what],
+                         f'{grid.HEADS[what]} owed' if owed
+                         else grid.HEADS[what],
+                         'scan or export' if owed else 'all in',
+                         'owed' if owed else ''))
+    figs.append(_fig(tally['welds'], 'girth welds',
+                     f'on {tally["welded"]} joint'))
+    _ok, out = found.accounted
+    return (f'<div class="ndt-figures">{"".join(figs)}</div>'
+            f'<div class="ndt-acct">{out} of {found.seen} files accounted '
+            'for. Every one is against a joint, in the calibration list, or '
+            'set aside.</div>')
+
+
+@_example
+def _table() -> str:
+    from features.ndt import grid
+    _found, placed = _campaign()
+    # Narrower than the answer column, so drawn smaller to keep all six
+    # columns in the card.
+    return ('<div style="zoom:.8"><div class="ndt-grid">'
+            + grid.heading('joint', False) + grid.rows(placed)
+            + '</div></div>' + grid.LEGEND)
+
+
+@_example
+def _asides() -> str:
+    from features.ndt import edits, report
+    found, _placed = _campaign()
+    sizes = {a.filename: 0 if a.filename.endswith('.txt') else 48_300_000
+             for a in found.review}
+    tabs = ''.join(
+        f'<button class="ndt-tab{" on" if on else ""}" type="button">'
+        f'{label}<span>{n}</span></button>'
+        for label, n, on in (('Calibration runs', len(found.calibrations),
+                              False),
+                             ('Set aside', len(found.review), True)))
+    rows = ''.join(report._aside_row(a, edits.Edits(), at, sizes)
+                   for at, a in enumerate(found.review))
+    return (f'<div class="ndt-tabs" style="padding-top:0">{tabs}</div>'
+            '<div class="ndt-aside-body">'
+            f'<div class="ndt-aside-list">{rows}</div></div>')
+
+
+@_example
+def _fix() -> str:
+    from features.ndt import correcting, pieces
+    found, _placed = _campaign()
+    item = next(a for a in found.review if 'TEST' in a.filename)
+    joints = {j.id: j.id for j in found.joints}
+    return ('<div class="ndt-dlg" style="min-width:0">'
+            f'<div class="ndt-dlg-file">{item.shown}</div>'
+            f'<p class="ndt-dlg-said">{item.folder}</p>'
+            f'<p class="ndt-dlg-said">{item.why}</p>'
+            '<div class="ndt-dlg-block"><div class="ndt-sub">Which joint is '
+            'it</div>' + pieces.picks(joints, 'AMS-DAQ-015', 'joint',
+                                      rows=True) + '</div>'
+            '<div class="ndt-dlg-block"><div class="ndt-sub">Which line is '
+            'it</div>' + pieces.picks(correcting.type_choices(), 'KL',
+                                      'line', word=True) + '</div>'
+            '<div class="ndt-dlg-acts">'
+            '<button type="button" class="ndt-top-btn">Leave it out</button>'
+            '<button type="button" class="ndt-top-btn go">Read it anyway'
+            '</button></div></div>')
+
+
+@_example
+def _filing() -> str:
+    from features.ndt import filing, pagestate, tofile
+    _found, placed = _campaign()
+    when = datetime(2026, 2, 3)
+    going = {
+        '014': (filing.Candidate('tour-a', filing.MAJOR, 'confirmed', when),
+                '11 files', filing.Outcome('014', 'tour-a', steps=[
+                    filing.Step('saved', True)])),
+        '015': (filing.Candidate('tour-b', filing.MAJOR, 'confirmed', when,
+                                 already=5, already_here=5),
+                '3 to send', None),
+        '016': (filing.Candidate('tour-c', filing.ADHOC, 'draft', when),
+                '7 files', None),
+    }
+    state = pagestate.Page.of(detail={'tour-a': {}, 'tour-b': {}})
+    rows = [
+        '<div class="ndt-file-row head"><label class="ndt-file-tick">'
+        '<input type="checkbox"><span class="ndt-file-id">Joint</span>'
+        '</label><span class="ndt-file-n">Files</span>'
+        '<span class="ndt-file-owed">Owed</span>'
+        '<span class="ndt-file-where head">Inspection</span>'
+        '<span class="ndt-file-said"></span></div>']
+    for one in placed:
+        number = one.riser.number
+        where, files, done = going[number]
+        rows.append(
+            f'<div class="ndt-file-row{" done" if done else ""}">'
+            '<label class="ndt-file-tick"><input type="checkbox"'
+            f'{"" if done else " checked"}{" disabled" if done else ""}>'
+            f'<span class="ndt-dot {"done" if one.joint.complete else "part"}">'
+            f'</span><span class="ndt-file-id">{number}</span></label>'
+            f'<span class="ndt-file-n">{files}</span>'
+            f'<span class="ndt-file-owed">{tofile._owed(one.joint)}</span>'
+            + tofile._where(state, where, one.joint.id)
+            + tofile._said(done) + '</div>')
+    rows.append(
+        '<div class="ndt-file-row"><label class="ndt-file-tick">'
+        '<input type="checkbox" disabled><span class="ndt-dot part"></span>'
+        '<span class="ndt-file-id">AMS-DAQ-091</span></label>'
+        '<span class="ndt-file-n">4 files</span>'
+        '<span class="ndt-file-owed">3 lines owed</span>'
+        + tofile._where(state, None, 'AMS-DAQ-091', on_rig=False)
+        + tofile._said(None) + '</div>')
+    return f'<div class="ndt-aside-list">{"".join(rows)}</div>'
+
+
+@_example
+def _confirm() -> str:
+    return ('<div class="ndt-doing flat"><span class="ndt-doing-said">'
+            '2 inspections submitted, waiting to be confirmed.</span>'
+            '<span class="ndt-doing-acts">'
+            '<button type="button" class="ndt-top-btn">Confirm as me</button>'
+            '<button type="button" class="ndt-top-btn go">Confirm as someone '
+            'else</button></span></div>')
+
+
+@_example
+def _remove() -> str:
+    from features.ndt import removal
+    jobs = [{'joint': '014', 'names': ['AMS-DAQ-014-MW.scn',
+                                       'AMS-DAQ-014-MW.csv',
+                                       'AMS-DAQ-014-BR.scn']},
+            {'joint': '016', 'names': ['AMS-DAQ-016-KL.scn']}]
+    files = sum(len(one['names']) for one in jobs)
+    return ('<div class="ndt-dlg" style="min-width:0">'
+            '<div class="ndt-dlg-title">Remove NDT files from Merit</div>'
+            f'<p class="ndt-dlg-said">{removal.remove_words(jobs, files, False)}'
+            f'</p><p class="ndt-dlg-said">{removal.remove_aim(0)}</p>'
+            + removal.remove_list(jobs)
+            + '<div class="ndt-dlg-acts">'
+            '<button type="button" class="ndt-top-btn apart">Show everything '
+            'in NDT</button>'
+            '<button type="button" class="ndt-top-btn">Cancel</button>'
+            f'<button type="button" class="ndt-top-btn go">Remove {files} '
+            'files</button></div></div>')
+
 
 STEPS = (
     Step(
         title='Sort an NDT campaign onto its joints',
-        body='An NDT campaign comes back as hundreds of scan files in '
-             'whatever folders the crew made. This page reads their names, '
-             'sorts every file onto the riser joint and tube it belongs to, '
-             'and shows which joints are finished. Then it files the scans '
-             'onto those joints\' inspections in Merit.\n\n'
+        body='Reads the names of a campaign\'s scan files, sorts each onto '
+             'the riser joint and tube it belongs to, shows which joints are '
+             'finished, and files the scans onto those joints\' inspections '
+             'in Merit.\n\n'
              'Reading, sorting, correcting and exporting never write to '
-             'Merit. Only sending, removing and confirming do, and each '
-             'happens only when you press its button.',
+             'Merit. Only Send, Remove and Confirm do, each when you press '
+             'it.',
         points=('Choose the rigs the campaign was run on',
-                'Drop the campaign folder, or bring back a list of paths '
-                'in a spreadsheet',
-                'Check how the names were read, and put right anything '
-                'read wrongly',
-                'See which joints are finished, tube by tube, and export '
-                'them to Excel',
-                'Tick the joints to file, send them to Merit, and confirm'),
+                'Drop the campaign folder',
+                'Check the joints, and put right anything read wrongly',
+                'Tick the joints, send them to Merit, and confirm'),
     ),
     Step(
         section='Which rigs',
         title='Choose the rigs',
         target='[data-tour="ndt-rigs"]',
-        body='Type in the box to find a rig and click it in the list. Each '
-             'chosen rig shows as a chip; its × takes it off again. Every '
-             'joint Merit holds on these rigs is read, and the filenames '
-             'are matched against them.',
-        points=('Joints are read in every state, scrapped and out of '
-                'program included, so an old scan still finds its joint',
-                'Changing the rigs reads the joints again from scratch: a rig '
-                'taken off stops being matched against',
-                'Once a rig has been read, its joint count shows beside it in '
-                'the list, and the line under the box says how many joints '
-                'were read',
-                'Without a rig the files are still read and counted, but '
-                'nothing is matched to Merit and nothing can be filed'),
+        body='Type to find a rig and click it; the × on its chip takes it '
+             'off. Every joint Merit holds on these rigs is read, in every '
+             'state, and the filenames are matched against them.',
+        points=('Without a rig the files are still read and counted, but '
+                'nothing is matched to Merit and nothing can be filed',),
     ),
     Step(
         section='The files',
         title='Drop the campaign folder',
         target='.ndt-drop, [data-tour="ndt-files"]',
-        body='Drag the whole folder here, subfolders and all, or use '
-             '"Choose a folder" or "Choose files". Only the names and sizes '
-             'are read; nothing is uploaded at this point.',
-        points=('.scn and .wld files are scans, .csv files are data exports',
-                'Several drops add up. A path already read is not counted '
-                'twice, and the card says how many were already seen',
-                'Once read, the card shows how many files, their total size, '
-                'how many folders and when. Check the size against the '
-                'folder: a half-copied campaign shows up here first',
-                '"Start again" forgets the files and every correction. The '
-                'rigs and the reading settings stay',
-                'The browser keeps hold of the dropped files until the tab is '
-                'closed. They are what gets sent to Merit later'),
-    ),
-    Step(
-        section='The files',
-        title='Or start from a spreadsheet',
-        target='[data-ndt-fromxl], [data-tour="ndt-files"]',
-        body='"From a spreadsheet" reads a workbook exported from this page, '
-             'or the empty template, instead of a folder. Put one path per '
-             'row in the Path column of its Files sheet.',
-        points=('Takes .xlsx and .xlsm files',
-                'Where the Joint or Line column disagrees with what the path '
-                'says, it is taken as a correction',
-                'Rows without a path are skipped, and the page says how many',
-                'A workbook holds names, not files. It can be read, corrected '
-                'and exported, but filing to Merit needs the folder dropped'),
+        body='Drag the whole folder here, subfolders and all, or use "Choose '
+             'a folder". Only the names and sizes are read; nothing is '
+             'uploaded until you send.',
+        points=('Several drops add up, and a file already read is not '
+                'counted twice',
+                'Check the file count and size against the folder: a '
+                'half-copied campaign shows up here first',
+                '"From a spreadsheet" reads a workbook from this page, or the '
+                'empty "Excel template", one path per row. A workbook holds '
+                'names, not files: it can be checked and corrected, but '
+                'filing to Merit needs the folder dropped',
+                'The browser holds the dropped files until the tab closes. '
+                'After a reload, drop the folder again before sending',
+                '"Start again" forgets the files and every correction'),
     ),
     Step(
         section='Reading the names',
-        title='How a filename is read',
-        body='The filename is the record. A name like '
-             'CLIENT-RIG-JOINT-MW.scn says which joint it is and which '
-             'tube; folders are only looked at when the name cannot say.',
-        points=('MW is the main tube, BR the booster (Mud Boost in Merit), '
-                'CK the choke line and KL the kill line',
-                'GW is a girth weld, taken at BOX, MID or PIN',
-                'A scan number such as S2 or SCN2 marks a repeat scan; a name '
-                'without one is the first',
-                'CAL marks a calibration run, and TEST or ELEM a practice '
-                'scan. Both are kept and listed, and neither counts',
-                'With no joint in the name, the nearest folder that looks '
-                'like one is used. The filename always wins over a folder',
-                'A file named like "Girth Weld Report" is taken as the '
-                'campaign\'s girth weld report'),
+        title='Name files so they read',
+        body='The filename is read, not the folder. Name each scan '
+             'CLIENT-RIG-JOINT-LINE, like AMS-DAQ-014-MW.scn (.scn or '
+             '.wld), and its data export the same with .csv. A tube only '
+             'counts once both are in.',
+        points=('Lines: MW main tube, BR booster (Mud Boost in Merit), CK '
+                'choke, KL kill',
+                'Girth welds: GW and where, like AMS-DAQ-014-GW-BOX.scn, with '
+                'BOX, MID or PIN',
+                'A repeat scan adds S2, S3 and so on',
+                'CAL marks a calibration run, TEST or ELEM a practice scan. '
+                'Both are kept and never counted',
+                'Put "Girth Weld Report" in the report\'s name, so it is '
+                'found and filed on every welded joint'),
     ),
     Step(
         section='How to read them',
-        title='How joints are labelled',
+        title='When names are read wrongly',
         target='[data-ndt-fold="setup"]',
         absent='Appears in the rail once files are read.',
-        body='Every setting here has a working default, so this step starts '
-             'done and folded, with what is set written on its heading. '
-             'Click the heading to open it.\n\n'
-             'The label pattern fixes a whole campaign at once: given one, '
-             'every path is searched for that label and nothing else about '
-             'the name is used.',
-        points=('Type a pattern like AMS-### and press Enter. # is a run of '
-                'digits, * any run of letters or digits, the rest is literal',
-                'The patterns found in the drop are offered with how many '
-                'files carry each. Click one to use it, again to take it off',
-                'Files without that label are set aside, where they can be '
-                'put right',
-                'Left empty, each name is worked out on its own'),
-    ),
-    Step(
-        section='How to read them',
-        title='Folders to ignore',
-        target='[data-tour="ndt-folders"]',
-        absent=IN_SETUP,
-        body='The drop as a folder tree. "ignore" on a folder leaves out '
-             'everything under it; the number beside each folder is how many '
-             'files that would leave out.',
-        points=('By the folder\'s place in the tree, not its name: two '
-                'folders with the same name are ignored separately',
-                'Done before the levels below are worked out, so a stray '
-                'folder cannot change what they look like',
-                '"use it" puts one folder back, "Use them all again" puts '
-                'back every one'),
-    ),
-    Step(
-        section='How to read them',
-        title='What the levels are',
-        target='[data-tour="ndt-levels"]',
-        absent=IN_SETUP,
-        body='Each depth of folders, with how many there are and a sample of '
-             'their names. Say what a level is when the guess is wrong.',
-        points=('Only "the joint" and "the scan type" change how a file is '
-                'read, and only when the filename cannot say',
-                '"looks like the joints" marks the level the page guessed '
-                'names the joints',
-                'The day and the project are labels and change nothing'),
+        sample=_setup,
+        body='Every setting here has a working default, and what is set is '
+             'written on its heading. Change them only when the joints come '
+             'out wrong.',
+        points=('Label pattern: type one like AMS-### (# digits, * letters '
+                'or digits) and press Enter, or click one found in the drop. '
+                'Only that label is then looked for, and files without it are '
+                'set aside',
+                'Folders to ignore: "ignore" leaves out everything under that '
+                'folder. The number is how many files that is',
+                'What the levels are: say which folder level is the joint or '
+                'the scan type, for names that do not say'),
     ),
     Step(
         section='The joints',
         title='What is owed',
-        target='.ndt-figures',
-        body='The counts for the whole campaign, leading with the work left. '
-             'A tube only counts when its scan and its data export are both '
-             'in.',
-        points=('Joints complete: all four tubes have both files',
-                'Main tube, Booster, Choke and Kill: how many joints still owe '
-                'that tube, or how many are in when none are owed',
-                'Girth welds are counted but never owed, because how many a '
-                'joint needs cannot be told from a filename',
-                'The line underneath checks that every file is against a '
-                'joint, in the calibration list or set aside. If it says '
-                'files went missing, do not trust the counts'),
+        target='[data-tour="ndt-figures"]',
+        absent=AFTER_DROP,
+        sample=_figures,
+        body='The campaign\'s counts, leading with the work left: how many '
+             'joints are complete, and how many still owe each tube.',
+        points=('Girth welds are counted but never owed: how many a joint '
+                'needs cannot be told from names',
+                'The line underneath checks that every file came out '
+                'somewhere. If it says files went missing, do not trust the '
+                'counts'),
     ),
     Step(
         section='The joints',
         title='Every joint, tube by tube',
-        target='.ndt-grid',
-        body='One row per joint, with a cell for each tube and the girth '
-             'welds at the end, so a gap shows without reading anything.',
-        points=('S is the scan and D the data export. S2 means two scans '
-                'arrived for that tube',
-                'Green: scan and export in. Amber: one half owed. Dashed red: '
-                'nothing received',
-                'BOX, MID and PIN light up where a girth weld scan was taken',
-                'The dot before a joint shows the worst of its four tubes',
-                'With a rig chosen, a joint is named by its Merit number, and '
-                'files typed two ways that reach the same Merit joint become '
-                'one row',
-                'Click the Joint heading to sort; click it again to turn the '
-                'order round'),
-    ),
-    Step(
-        section='The joints',
-        title='Open a joint',
-        target='[data-ndt-row]',
+        target='[data-tour="ndt-joints"]',
         absent=AFTER_DROP,
-        body='Click a joint\'s name or any of its cells to open it: every '
-             'tube and each girth weld place as a row, with the scan file and '
-             'data export written out. Click again to close it.',
-        points=('BOX, MID and PIN each get a row even when nothing was taken '
-                'there',
-                'Repeat files are listed dimmed under the one that counts',
-                'When the files spelt the joint several ways, the spellings '
-                'are listed under the table',
-                'An open joint stays open while you make corrections'),
-    ),
-    Step(
-        section='The joints',
-        title='Find a joint, or only the unfinished',
-        target='[data-ndt-look]',
-        absent=AFTER_DROP,
-        body='Type a joint as the files wrote it, a Merit number, a serial, '
-             'a rig or any part of a filename. "Only unfinished" hides the '
-             'complete joints.',
-        points=('They only change what is shown. The heading says how many '
-                'of the joints are showing',
-                'Nothing matching says so in the table, with the search and '
-                'the filter still there to undo'),
-    ),
-    Step(
-        section='The joints',
-        title='Export to Excel',
-        target='[data-ndt-toxl]',
-        body='"To Excel" writes what the table shows to a workbook. Before '
-             'anything is read the same button is "Excel template", an empty '
-             'workbook to fill in by hand.',
-        points=('Files sheet: one row per file, with its joint, line, kind, '
-                'name, path and size',
-                'Joints sheet: one row per joint, with its Merit number, '
-                'serial, rig, state, the lines owed and the girth welds',
-                'Fill in the Path column of the template and bring it back '
-                'through "From a spreadsheet"'),
-    ),
-    Step(
-        section='Corrections',
-        title='Change which Merit joint it is',
-        target='[data-ndt-riser]',
-        absent='Appears once a rig is chosen and files are read.',
-        body='Joints are placed by the joint number in their names, matched '
-             'against the joints on the chosen rigs (005 and 5 agree). Where '
-             'a match is wrong, click the joint\'s number in the table to '
-             'choose another.',
-        points=('The chooser lists every joint on the chosen rigs, with the '
-                'current one lit and the files this joint holds',
-                '"Use this joint" files the pile against it whatever the '
-                'names say. "Clear" goes back to matching by name',
-                'Where several Merit joints share a number and nothing tells '
-                'them apart, the joint is left for you to choose'),
-    ),
-    Step(
-        section='Corrections',
-        title='Girth weld report',
-        target='[data-tour="ndt-welds"]',
-        absent=AFTER_DROP,
-        body='The campaign\'s girth weld report is one file that goes onto '
-             'every joint with a girth weld, so it has a slot of its own '
-             'under the table.',
-        points=('Found by its name. The heading says how many joints it '
-                'would go on',
-                '"Not it" takes a file off the slot',
-                '"Choose a file" or "Change" picks one from the files nothing '
-                'else could read. Choosing one takes off any other'),
+        sample=_table,
+        body='One row per joint, one cell per tube. S is the scan and D the '
+             'data export; S2 means two scans arrived. Green is both in, '
+             'amber one half owed, dashed red nothing received. BOX, MID and '
+             'PIN light where a girth weld was scanned.',
+        points=('Click a joint to open it: every tube and weld with its '
+                'filenames, repeats dimmed under the one that counts',
+                'With a rig chosen a joint shows its Merit number, and files '
+                'spelling it two ways become one row',
+                'Find a joint by number, serial or any part of a filename. '
+                '"Only unfinished" hides the complete ones',
+                '"To Excel" writes what the table shows: one sheet of files, '
+                'one of joints and what each owes'),
     ),
     Step(
         section='Corrections',
@@ -265,97 +371,74 @@ STEPS = (
         target='[data-ndt-fold="aside"]',
         absent='Appears once files are read, when any of them did not count '
                'towards a joint.',
-        body='Every file that counted towards nothing, kept and listed with '
-             'the reason. Each tab shows how many it holds.',
-        points=('Not on this rig: joints no chosen rig has. "Which joint is '
-                'it?" places one; "Not a joint" moves its files to Set aside',
-                'Calibration runs: kept because they were in the folder, '
-                'never counted',
-                'Set aside: files nothing could read, each with why and its '
-                'size. "empty" means a file of no bytes'),
+        sample=_asides,
+        body='Every file that counted towards nothing is kept here with the '
+             'reason, under a tab for each kind.',
+        points=('Not on this rig: joints no chosen rig has, or a number '
+                'several Merit joints share. "Which joint is it?" places one; '
+                '"Not a joint" sets its files aside',
+                'Calibration runs: kept, never counted',
+                'Set aside: files nothing could read, each saying why. '
+                '"empty" is a file of no bytes'),
     ),
     Step(
         section='Corrections',
-        title='Put a file right',
+        title='Put it right',
         target='[data-ndt-fix]',
-        absent='Appears beside each file in the Set aside and Calibration '
-               'runs tabs.',
-        body='Opens the file with its folder and why it did not count. '
-             'Choose which joint it is and which line, then "Read it '
-             'anyway"; or "Leave it out".',
-        points=('"Read it anyway" with nothing chosen reads it as its own '
-                'name says, for a file set aside over a word like TEST',
-                'Corrections are kept apart from the files and applied on '
-                'every read, so "Undo" on any one changes the counts back',
-                'A bar shows how many have been put right; "Undo all" takes '
-                'every correction back'),
-    ),
-    Step(
-        section='File to Merit',
-        title='File to Merit',
-        target='[data-tour="ndt-tomerit"]',
-        absent=AFTER_DROP,
-        body='The one part of the page that writes to Merit. Nothing is '
-             'filed until you tick joints and press "Send ticked joints".',
-        points=('Only major and ad hoc inspections take NDT files',
-                'With a rig chosen and files read, Merit is asked by itself. '
-                'Each joint is offered its latest major inspection, or its '
-                'latest ad hoc when it has no major',
-                '"Between dates" looks within two dates instead; press "Find '
-                'inspections" once they are set',
-                'What each inspection already holds is read in the '
-                'background, and the panel says how far it has got'),
+        absent='Appears beside each file under Set aside and Calibration '
+               'runs.',
+        sample=_fix,
+        body='Choose which joint and which line the file is, then "Read it '
+             'anyway"; or "Leave it out". With nothing chosen, "Read it '
+             'anyway" reads it as its name says, for a file set aside over a '
+             'word like TEST.',
+        points=('A joint matched to the wrong Merit joint: click its number '
+                'in the table and choose the right one. "Clear" goes back to '
+                'matching by name',
+                'Corrections never change the files. "Undo" on one, or "Undo '
+                'all", puts the counts back',
+                'Under the table, the girth weld report slot: "Not it" takes '
+                'a file off, "Choose a file" picks one'),
     ),
     Step(
         section='File to Merit',
         title='Where each joint goes',
-        target='[data-ndt-frow]',
+        target='[data-tour="ndt-tomerit"]',
         absent=AFTER_DROP,
-        body='One row per joint: how many files, what it still owes, and the '
-             'inspection its files would go on. Click the inspection to see '
-             'every major and ad hoc inspection on that joint, what each '
-             'already holds, and to choose another.',
-        points=('"not checked", "NDT empty" or how many files are already in '
-                'its NDT section',
-                '"3 to send" when the inspection already holds some of the '
-                'files by name; "all on it" when it holds every one',
+        sample=_filing,
+        body='The only part of the page that writes to Merit. Each joint is '
+             'offered its latest major inspection, or its latest ad hoc when '
+             'it has no major: only those two kinds take NDT files. Click the '
+             'inspection to see what each one holds and choose another.',
+        points=('"NDT empty", "not checked", or how many files its NDT '
+                'section already holds',
+                '"3 to send": the inspection already holds the rest by name, '
+                'and they are left alone',
                 '"no major or ad hoc inspection" and "not on a chosen rig" '
-                'are the two reasons a joint cannot be sent',
-                'Unfinished joints can still be filed; what they owe is on '
-                'the row'),
+                'cannot be sent',
+                '"Between dates" looks within two dates instead; press "Find '
+                'inspections" once both are set',
+                'Unfinished joints can be filed; what they owe is on the row'),
     ),
     Step(
         section='File to Merit',
         title='Tick and send',
         target='[data-ndt-send]',
         absent=AFTER_DROP,
-        body='Tick the joints to file (the box in the heading ticks every '
-             'joint that has somewhere to go and something to send) and '
-             'press "Send ticked joints". For each joint, every file is '
-             'uploaded, then the inspection is saved with them added to the '
-             'main tube\'s NDT section, then submitted for confirming.',
+        body='Tick the joints (the box in the heading ticks every one that '
+             'can go) and press "Send ticked joints". For each joint its '
+             'files are uploaded, then the inspection is saved with them in '
+             'the main tube\'s NDT section and submitted for confirming.',
         points=('An inspection is saved only once all of that joint\'s files '
                 'got there',
-                'A file with the same name as one already on the inspection '
-                'is left alone, and a warning names joints going onto '
-                'inspections that already hold NDT files',
                 'The girth weld report goes on every joint sent that has a '
                 'girth weld',
-                'Files go from this browser. If the tab was closed or reloaded '
-                'since the drop, drop the folder again before sending'),
-    ),
-    Step(
-        section='File to Merit',
-        title='While it sends',
-        target='.ndt-run',
-        absent='Appears while joints are being sent.',
-        body='The line says which joint is going, how many files and '
-             'megabytes are up, and how fast. Each row then says what came '
-             'of it: "filed, waiting to be confirmed", "confirmed", or '
-             'Merit\'s reason for refusing.',
-        points=('"Stop" stops after the file that is going now',
-                'What already went up stays on Merit. The joints not reached '
-                'stay ticked, so sending again carries on'),
+                'A warning names joints going onto inspections that already '
+                'hold NDT files',
+                '"Stop" stops after the current file. What went up stays on '
+                'Merit, and the joints not reached stay ticked to send again',
+                'Each row then says "filed, waiting to be confirmed" or '
+                'Merit\'s reason for refusing'),
     ),
     Step(
         section='File to Merit',
@@ -363,37 +446,35 @@ STEPS = (
         target='[data-ndt-confirmme]',
         absent='Appears once something filed or removed here is waiting to '
                'be confirmed.',
+        sample=_confirm,
         body='Filed inspections wait for a second person to confirm them. '
-             '"Confirm as me" confirms them under your own sign-in; "Confirm '
-             'as someone else" asks for the approver\'s Merit email and '
-             'password.',
-        points=('The approver\'s sign-in is used once and not stored',
-                'It is refused if it is the account that filed the scans'),
+             '"Confirm as me" confirms under your own sign-in, for when you '
+             'are the approver. "Confirm as someone else" asks for the '
+             'approver\'s Merit email and password.',
+        points=('"Confirm as someone else" refuses the account that filed '
+                'the scans: the approver has to be another person',
+                'The approver\'s sign-in is used once and not stored'),
     ),
     Step(
         section='File to Merit',
         title='Remove NDT files',
         target='[data-ndt-takeoff]',
         absent=AFTER_DROP,
-        body='Takes files back off the inspections. It first lists every '
-             'file it would remove, under its joint, and does nothing until '
-             'you press "Remove".',
-        points=('First, only what this session filed. "Show everything in '
-                'NDT" widens it to every file in the NDT section, whoever put '
-                'it there',
-                'Aimed at the ticked joints, or at every joint when none is '
+        sample=_remove,
+        body='Takes NDT files back off the inspections. It lists every file '
+             'it would remove first, and does nothing until you press '
+             '"Remove".',
+        points=('At first only what this session filed. "Show everything in '
+                'NDT" widens it to every file there, whoever put it there',
+                'Aimed at the ticked joints, or every joint when none is '
                 'ticked',
-                'Each inspection is saved and submitted again, so it needs '
-                'confirming again',
-                'The files are deleted from the inspection. It cannot be '
-                'undone from here'),
+                'Each inspection is submitted again and needs confirming '
+                'again',
+                'The files are deleted from Merit. It cannot be undone'),
     ),
     Step(
         title='That\'s the page',
-        body='Choose a rig and drop the campaign folder to start. Your files '
-             'and corrections are kept for this browser session, so a '
-             'dropped connection does not lose them.\n\n'
-             'The "Take the tour" button by the page title brings this back '
-             'whenever you want it.',
+        body='Choose a rig and drop the campaign folder to start. Files and '
+             'corrections are kept for this browser session.',
     ),
 )

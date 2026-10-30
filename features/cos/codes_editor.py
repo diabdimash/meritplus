@@ -38,7 +38,8 @@ def _edit_codes(state: CosState):
     redraw = {}
 
     with ui.dialog() as dialog, ui.card().classes('p-0') \
-            .style('width: 720px; max-width: 94vw;'):
+            .style('width: 720px; max-width: 94vw;') \
+            .props('data-tour=cos-codes-window'):
         with ui.column().classes('w-full gap-0'):
             with ui.row().classes('w-full items-center justify-between no-wrap') \
                     .style('padding: 16px 22px 14px;'
@@ -46,7 +47,7 @@ def _edit_codes(state: CosState):
                 ui.label('Certificate number codes') \
                     .style('font-size: 0.98rem; font-weight: 620;')
                 ui.button(icon='close', on_click=dialog.close) \
-                    .props('flat dense size=sm') \
+                    .props('flat dense size=sm data-tour=cos-codes-close') \
                     .style('color: var(--text-faint);')
 
             with ui.column().classes('w-full gap-0') \

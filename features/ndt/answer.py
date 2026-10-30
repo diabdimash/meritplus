@@ -186,7 +186,8 @@ def _headline(state: Page, found: gather.Gathering):
     tally = report.counts(shown, found)
     ok, out = found.accounted
 
-    with ui.element('div').classes('panel w-full').style('overflow: hidden'):
+    with ui.element('div').classes('panel w-full').style('overflow: hidden') \
+            .props('data-tour=ndt-figures'):
         with ui.element('div').classes('ndt-figures'):
             _figure(f'{tally["complete"]} of {tally["joints"]}',
                     'joints complete',

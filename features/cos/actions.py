@@ -59,15 +59,12 @@ def _render_actions(state: CosState, panels: dict):
                 .props('data-tour=cos-fill')
             _action('Fill everything', 'auto_fix_high',
                     lambda: _fill(state, panels, overwrite=True), has_rows,
-                    'Recompute every column except the one naming the joint') \
-                .props('data-tour=cos-fill-all')
+                    'Recompute every column except the one naming the joint')
             _action('Add joint', 'add', lambda: _add_row(state), True,
-                    'A row to type into, with no spreadsheet') \
-                .props('data-tour=cos-add')
+                    'A row to type into, with no spreadsheet')
             _action('Blank sheet', 'file_download',
                     lambda: _download_template(state), True,
-                    'An empty workbook laid out the way this one reads them') \
-                .props('data-tour=cos-blank')
+                    'An empty workbook laid out the way this one reads them')
             _action('Download sheet', 'download',
                     lambda: _download_sheet(state), has_rows,
                     'The whole workbook, with the gaps closed') \
@@ -80,8 +77,7 @@ def _render_actions(state: CosState, panels: dict):
             picked = _picked_certificates(state)
             _primary(f'File {len(picked)} in Merit' if len(picked) != 1
                      else 'File 1 in Merit', 'cloud_upload',
-                     lambda: _upload(state, panels), bool(picked)) \
-                .props('data-tour=cos-file-certificates')
+                     lambda: _upload(state, panels), bool(picked))
 
 
 def _action(label, icon, on_click, enabled: bool, tip: str = ''):

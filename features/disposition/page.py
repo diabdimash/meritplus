@@ -124,10 +124,15 @@ def _report_form() -> dict:
             with _group():
                 steps['format'] = _section('Which report', 1)
                 controls['format'] = ChoiceCards(FORMATS)
+                # For the tour, which switches to Transocean to show its
+                # options and back to HMH after.
+                for name, card in controls['format']._cards.items():
+                    card.props(f'data-tour=disp-{name.lower()}')
 
             with _group():
                 with ui.element('div').classes('setup-columns'):
-                    with ui.column().classes('gap-0 min-w-0 w-full'):
+                    with ui.column().classes('gap-0 min-w-0 w-full') \
+                            .props('data-tour=disp-inspections'):
                         steps['inspections'] = _section(
                             'Which inspections', 2)
                         controls.update(_sites_row())
@@ -184,8 +189,7 @@ def _draw_steps(form: dict):
 
 
 def _sites_row() -> dict:
-    with _row('Rigs') as here:
-        here.props('data-tour=disp-sites')
+    with _row('Rigs'):
         with ui.row().classes('w-full items-center gap-1 no-wrap'):
             select = ui.select(options=sites.options(), multiple=True,
                                with_input=True) \
@@ -219,8 +223,7 @@ def _period_row() -> dict:
 
     Typing two dates to mean "the last three months" is work the page can do.
     """
-    with _row('Inspected') as here:
-        here.props('data-tour=disp-period')
+    with _row('Inspected'):
         with ui.row().classes('w-full items-center gap-2 no-wrap'):
             start = _date_input()
             ui.label('to').classes('form-hint')
@@ -280,8 +283,7 @@ def _types_row() -> dict:
     Three checkboxes in a row read as three unrelated questions. A cell is
     either lit or it is not, and the set of lit ones is the answer.
     """
-    with _row('Types') as here:
-        here.props('data-tour=disp-types')
+    with _row('Types'):
         types = Segmented({name: name for name in TYPES}, multiple=True)
     return {'types': types}
 
@@ -463,7 +465,7 @@ def _job_entry(job, first: bool, opened: bool = True):
             if job.status == JobStatus.COMPLETED and job.result:
                 ui.button('Download', icon='download',
                           on_click=lambda j=job: _download(j)) \
-                    .props('flat dense no-caps size=sm data-tour=disp-download') \
+                    .props('flat dense no-caps size=sm') \
                     .style(f'color: {ACCENT};')
 
         if job.status == JobStatus.RUNNING:
@@ -499,7 +501,7 @@ def _job_figures(job):
     if not job.summary:
         return
     with ui.row().classes('items-baseline gap-x-7 gap-y-1 flex-wrap') \
-            .style('padding: 13px 0 0 31px;').props('data-tour=disp-figures'):
+            .style('padding: 13px 0 0 31px;'):
         for label, value in job.summary.items():
             with ui.row().classes('items-baseline gap-1.5 no-wrap'):
                 ui.label(str(value)).style(

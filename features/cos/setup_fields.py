@@ -32,8 +32,7 @@ def _common_fields(state: CosState):
     that is nearly right is the way to find that out too late.
     """
     with row('Customer'):
-        with ui.row().classes('w-full items-center gap-1 no-wrap') \
-                .props('data-tour=cos-customer'):
+        with ui.row().classes('w-full items-center gap-1 no-wrap'):
             # A customer need not be in Merit at all. Merit holds accounts,
             # and an account is opened when somebody gets round to it; a
             # certificate is written for whoever the work was done for. Any
@@ -55,8 +54,7 @@ def _common_fields(state: CosState):
         state.rig = ui.select(
             options=_known_and_merit(codes.rigs(), _merit_sites()),
             with_input=True) \
-            .props('outlined dense hide-bottom-space use-input options-dense '
-                   'data-tour=cos-rig') \
+            .props('outlined dense hide-bottom-space use-input options-dense') \
             .classes('w-full')
         state.rig_note = hint()
 
@@ -77,8 +75,7 @@ def _common_fields(state: CosState):
 
     with row('Riser type'):
         state.riser_type = ui.input() \
-            .props('outlined dense hide-bottom-space data-tour=cos-riser') \
-            .classes('w-full')
+            .props('outlined dense hide-bottom-space').classes('w-full')
 
     with row('Project no'):
         state.project = ui.input() \
@@ -97,8 +94,7 @@ def _document_fields(state: CosState):
     with row('Template'):
         generator = COSGenerator()
         offered = templates.names()
-        with ui.row().classes('w-full items-center no-wrap gap-2') \
-                .props('data-tour=cos-template'):
+        with ui.row().classes('w-full items-center no-wrap gap-2'):
             state.template = ui.select(
                 options=offered or ['No template found'],
                 value=offered[0] if offered else None) \
@@ -110,9 +106,9 @@ def _document_fields(state: CosState):
                 .style('color: var(--text-faint);') \
                 .tooltip('Add or remove certificate templates')
 
-    with row('Numbering'):
-        with ui.row().classes('items-center gap-2 no-wrap') \
-                .props('data-tour=cos-numbering'):
+    with row('Numbering') as numbering:
+        numbering.props('data-tour=cos-numbering')
+        with ui.row().classes('items-center gap-2 no-wrap'):
             hint('Year')
             state.year = ui.number(value=datetime.now().year, format='%d') \
                 .props('outlined dense hide-bottom-space').style('width: 76px;')
@@ -122,8 +118,7 @@ def _document_fields(state: CosState):
         state.number_note = ui.element('div').style('margin-top: 6px;')
 
     with row('Output'):
-        with ui.row().classes('items-center gap-4 no-wrap') \
-                .props('data-tour=cos-formats'):
+        with ui.row().classes('items-center gap-4 no-wrap'):
             state.pdf = ui.checkbox('PDF', value=True).props('dense') \
                 .style('font-size: 0.82rem; margin-left: -7px;')
             state.word = ui.checkbox('Word', value=False).props('dense') \

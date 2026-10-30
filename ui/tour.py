@@ -231,8 +231,16 @@ CSS = """
   border-bottom: 1px solid var(--border); background: var(--surface);
 }
 .tour-sample-body {
-  padding: 10px; pointer-events: none; user-select: none;
-  max-height: 260px; overflow: hidden; zoom: .85;
+  position: relative; padding: 10px; pointer-events: none;
+  user-select: none; max-height: min(540px, 52vh); overflow: hidden;
+  zoom: .85;
+}
+/* Taller than the room for it: faded out at the foot, so the cut reads as
+   "and so on" rather than as something broken. */
+.tour-sample-body.clipped::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0;
+  height: 48px; background: linear-gradient(transparent,
+                                            var(--surface-sunken));
 }
 .tour-foot {
   display: flex; align-items: center; gap: 8px; margin-top: 10px;
@@ -303,11 +311,16 @@ JS = """<script>
     }
     return null;
   }
+  /* Clicked after the click that moved the tour has finished: pressed from
+     inside Next's own click, the page's "a click landed outside me" rules
+     saw that same click next and shut what had just been opened. */
   function press(selector) {
-    if (!selector) { return; }
+    if (!selector) { return false; }
     var el = find(selector);
     if (!el) { try { el = document.querySelector(selector); } catch (e) {} }
-    if (el) { el.click(); }
+    if (!el) { return false; }
+    setTimeout(function () { el.click(); }, 0);
+    return true;
   }
 
   T.offer = function (k) {
@@ -399,8 +412,7 @@ JS = """<script>
     card.classList.add('moving');
     lit = find(step.target) || unfold(step.target);
     if (lit || !step.target) { ready(step); return; }
-    if (step.show && !shown) {
-      press(step.show);
+    if (step.show && !shown && press(step.show)) {
       shown = {show: step.show, hide: step.hide};
     }
     if (!shown) { ready(step); return; }
@@ -466,6 +478,10 @@ JS = """<script>
       shows.innerHTML = step.sample;
       box.appendChild(shows);
       inner.appendChild(box);
+      setTimeout(function () {
+        shows.classList.toggle('clipped',
+                               shows.scrollHeight > shows.clientHeight + 2);
+      }, 0);
     }
     if (step.target && !lit && (step.absent || step.elsewhere)) {
       inner.appendChild(make('div', 'tour-absent',

@@ -385,3 +385,26 @@ def test_the_tour_lights_what_the_page_draws(monkeypatch):
     # its steps carry `elsewhere`, which `missing` looks for all the same.
     assert [s for s in tour.STEPS if s.elsewhere == tour.ASSETS]
     assert missing(made, tour.STEPS) == []
+
+
+def test_the_tour_switches_to_assets_and_back_with_the_switch():
+    from features.bolts import tour
+    shown = [s for s in tour.STEPS if s.show]
+    assert shown and all(s.show == '[data-bi-mode="assets"]'
+                         and s.hide == '[data-bi-mode="inspections"]'
+                         for s in shown)
+    keys = dict(page.MODES)
+    assert 'assets' in keys and 'inspections' in keys
+
+
+def test_every_tour_example_is_drawn_by_the_page_code():
+    from features.bolts import tour
+    samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
+    assert len(samples) == 5
+    assert all(samples.values())
+    assert 'bi-breaks' in samples['What the group holds']
+    assert 'bi-row out' in samples['Every row, and the ones to keep']
+    assert 'Read it again' in samples['The number, and the whole-list check']
+    assert 'This cannot be undone' in \
+        samples['Delete, with the number typed back']
+    assert 'ba-change out' in samples['Check the changes, then apply them']

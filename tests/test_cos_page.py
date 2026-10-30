@@ -243,3 +243,52 @@ def test_the_tour_lights_what_the_page_draws(drawn):
     client, _state = drawn
     made = SimpleNamespace(all=lambda: list(client.elements.values()))
     assert missing(made, tour.STEPS) == []
+
+
+def test_the_windows_the_tour_opens_draw_what_it_lights_and_save_nothing(
+        drawn, monkeypatch):
+    from core import api_client
+    from features.cos import templates_dialog, tour
+    from tour_check import found
+    client, state = drawn
+
+    def refused(*_a, **_k):
+        raise AssertionError('opening a window must not save or reach Merit')
+    monkeypatch.setattr(codes, 'save', refused)
+    monkeypatch.setattr(api_client, 'MeritAPIClient', refused)
+
+    made = SimpleNamespace(all=lambda: list(client.elements.values()))
+    opens = {'[data-tour="cos-codes"]': codes_editor._edit_codes,
+             '[data-tour="cos-templates"]': templates_dialog._manage_templates}
+    windows = [s for s in tour.STEPS if s.show in opens]
+    assert len(windows) == 2
+    for step in windows:
+        assert not found(made, step.target)
+        opens[step.show](state)
+        assert found(made, step.target) and found(made, step.hide), step.title
+
+
+def test_switching_mode_for_the_tour_keeps_the_joints_and_the_fields(drawn):
+    from features.cos.state import FROM_SHEET
+    client, state = drawn
+    state.rows = [joint(SerialNum='a'), joint(SerialNum='b')]
+    state.selected = {1}
+    _after_change(state)
+    state.customer.value = 'Transocean'
+
+    state.mode_cards.select(EXISTING)
+    state.mode_cards.select(FROM_SHEET)
+
+    assert [r['SerialNum'] for r in state.rows] == ['a', 'b']
+    assert state.selected == {1} and state.customer.value == 'Transocean'
+    assert len(elements(client, cls='sheet-row')) == 2
+
+
+def test_the_tour_examples_are_drawn():
+    from features.cos import tour
+    samples = [s for s in tour.STEPS if s.sample]
+    assert len(samples) == 2
+    for step in samples:
+        assert 'COS Letter_' in step.sample_html() or \
+            'Filing' in step.sample_html()
+        assert step.sample_html().strip()

@@ -42,8 +42,7 @@ def _tool_card(feature):
     """
     available = feature.is_built
     card = ui.element('div').classes('panel w-full') \
-        .style('display: flex; flex-direction: column; height: 100%;') \
-        .props(f'data-tour={"home-tool" if available else "home-later"}')
+        .style('display: flex; flex-direction: column; height: 100%;')
 
     if available:
         card.style('cursor: pointer;')

@@ -251,7 +251,8 @@ HELD = ('right', 'facets_el', 'find_el', 'date_note', 'scope_note',
 
 def _form(state: Dict):
     form: Dict = state.setdefault('form', {})
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=bolts-which'):
         # The head is elements, not one block of markup: the note and the
         # acts change from background tasks, and a task cannot run a script
         # in a page. An element it holds it can write to.
@@ -260,13 +261,13 @@ def _form(state: Dict):
             state['scope_note'] = ui.label('').classes('ndt-panel-note')
             state['reset_el'] = ui.element('span').classes('ndt-panel-acts')
         with ui.element('div').classes('bi-body'):
-            with ui.element('div').props('data-tour=bolts-rigs'):
+            with ui.element('div'):
                 ui.html('<div class="bi-label">Rigs</div>')
                 state['picker'] = sitepicker.Picker(
                     sites.options(), [],
                     lambda chosen: _sites_changed(state, chosen))
                 state['picker'].draw()
-            with ui.element('div').props('data-tour=bolts-dates'):
+            with ui.element('div'):
                 ui.html('<div class="bi-label">Inspected between</div>')
                 with ui.element('div').classes('bi-dates'):
                     form['since'] = _date_input()
@@ -733,8 +734,11 @@ def _draw_right(state: Dict):
 
 
 def _draw_breaks(state: Dict):
-    group = _group(state)
-    names = _site_names(state)
+    ui.html(_breaks_html(_group(state), _site_names(state)))
+
+
+def _breaks_html(group: List[finder.Found], names: List[str]) -> str:
+    """The four breakdowns of the group, as markup."""
     cells = []
     for label, pairs in (
             ('By rig', [(n, sum(1 for r in group if r.site == n))
@@ -752,19 +756,24 @@ def _draw_breaks(state: Dict):
         cells.append(f'<div class="bi-break"><div class="bi-break-label">'
                      f'{label}</div><div class="bi-break-rows">{rows}</div>'
                      '</div>')
-    ui.html('<div class="panel w-full" style="overflow:hidden">'
+    return ('<div class="panel w-full" style="overflow:hidden">'
             '<div class="bi-breaks">' + ''.join(cells) + '</div></div>')
 
 
 def _draw_rows(state: Dict):
-    group = _ordered(_group(state), state['sort'], state['down'])
-    gone = state['excluded']
+    ui.html(_rows_html(_ordered(_group(state), state['sort'], state['down']),
+                       state['excluded'], state['sort'], state['down']))
+
+
+def _rows_html(group: List[finder.Found], gone, sort: str,
+               down: bool) -> str:
+    """The rows panel, as markup: `group` already in the order shown."""
     total = len(group)
     head = ''.join(
-        f'<button type="button" class="{"on" if key == state["sort"] else ""}" '
+        f'<button type="button" class="{"on" if key == sort else ""}" '
         f'data-bi-sort="{key}"><span>{label}</span>'
-        + (f'<span>{"&#9662;" if state["down"] else "&#9652;"}</span>'
-           if key == state['sort'] else '') + '</button>'
+        + (f'<span>{"&#9662;" if down else "&#9652;"}</span>'
+           if key == sort else '') + '</button>'
         for key, label in HEADS)
     all_on = not any(r.id in gone for r in group)
     rows = []
@@ -798,7 +807,7 @@ def _draw_rows(state: Dict):
     note = ('A ticked row will be deleted. Untick to leave it alone. '
             'Searching never changes the group.')
     n_out = len(gone)
-    ui.html(
+    return (
         '<div class="panel w-full" style="min-width:0">'
         '<div class="ndt-panel-head"><span class="ndt-panel-name">The rows'
         '</span><span class="ndt-panel-note">'
@@ -832,16 +841,20 @@ def _draw_bar(state: Dict):
     if not _alive(bar):
         return
     bar.clear()
-    n = len(_deletable(state))
-    n_out = len(state['excluded'])
-    whole = state['whole']
+    with bar:
+        ui.html(_bar_html(len(_deletable(state)), len(state['excluded']),
+                          state['whole'], len(state['rows']),
+                          state['trouble']))
+
+
+def _bar_html(n: int, n_out: int, whole: bool, counted: int,
+              trouble: str) -> str:
+    """The number, and what can be done to it, as markup."""
     words = ('in the group, after ' + f'{n_out:,} left out by hand'
              if n_out else 'inspections in this group')
     if not whole:
-        words += f', of {len(state["rows"]):,} Merit counted'
-    with bar:
-        ui.html(
-            f'<div class="bi-bar"><span class="bi-big">{n:,}</span>'
+        words += f', of {counted:,} Merit counted'
+    return (f'<div class="bi-bar"><span class="bi-big">{n:,}</span>'
             f'<span class="bi-bar-words">{html.escape(words)}</span>'
             '<span class="bi-bar-acts">'
             '<button type="button" class="ndt-top-btn" data-bi-export'
@@ -854,7 +867,7 @@ def _draw_bar(state: Dict):
             + '</span></div>'
             + ('' if whole else
                '<div class="ndt-warn" style="margin:0 16px 14px">'
-               + html.escape(state['trouble'] or
+               + html.escape(trouble or
                              'Merit did not confirm this is every row.')
                + ' Deleting what did arrive would empty part of the group '
                'and leave the rest, so deleting is withheld until a read '
@@ -939,14 +952,7 @@ def _confirm(state: Dict):
     n = len(group)
     n_out = len(state['excluded'])
     with ui.dialog() as dialog, ui.element('div').classes('ndt-dlg'):
-        ui.html('<div class="ndt-dlg-title"><span class="bi-mark bad" '
-                'style="width:22px;height:22px;font-size:.8rem;margin-right:8px">'
-                '!</span>This cannot be undone</div>'
-                f'<p class="ndt-dlg-said">{html.escape(_sentence(state))}</p>'
-                + (f'<p class="ndt-dlg-said">{n_out:,} row'
-                   f'{" has" if n_out == 1 else "s have"} been left out by '
-                   f'hand, so {n:,} will be deleted.</p>' if n_out else '')
-                + f'<p class="ndt-dlg-said">Type <b>{n:,}</b> to confirm.</p>')
+        ui.html(_check_html(_sentence(state), n, n_out))
         typed = ui.input(placeholder=str(n)) \
             .props('outlined dense hide-bottom-space')
         note = ui.html('<div class="bi-typed">The delete button stays inert '
@@ -976,6 +982,18 @@ def _confirm(state: Dict):
 
         typed.on_value_change(typed_changed)
     dialog.open()
+
+
+def _check_html(sentence: str, n: int, n_out: int) -> str:
+    """The check before deleting: what goes, and the number to type."""
+    return ('<div class="ndt-dlg-title"><span class="bi-mark bad" '
+            'style="width:22px;height:22px;font-size:.8rem;margin-right:8px">'
+            '!</span>This cannot be undone</div>'
+            f'<p class="ndt-dlg-said">{html.escape(sentence)}</p>'
+            + (f'<p class="ndt-dlg-said">{n_out:,} row'
+               f'{" has" if n_out == 1 else "s have"} been left out by '
+               f'hand, so {n:,} will be deleted.</p>' if n_out else '')
+            + f'<p class="ndt-dlg-said">Type <b>{n:,}</b> to confirm.</p>')
 
 
 def _delete_all(state: Dict, group: List[finder.Found]):

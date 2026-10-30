@@ -121,8 +121,12 @@ def _numbers_disc(state: dict):
 
 def _disc(state: dict, key: str, label: str):
     on = bool(state.get(key))
+    # The tour's handle on each panel's button: ws_inventory is
+    # analytics-inventory.
+    name = key[3:] if key.startswith('ws_') else key
     button = _html(f'<button class="ws-disc{" on" if on else ""}" '
-                     f'type="button">{html.escape(label)} '
+                     f'type="button" data-tour="analytics-{name}">'
+                     f'{html.escape(label)} '
                      f'{_caret(on)}'
                      f'</button>')
     button.on('click', lambda: _again(state, **{key: not on}))

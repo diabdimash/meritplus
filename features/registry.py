@@ -81,8 +81,11 @@ class Feature:
 FEATURES = [
     Feature(
         title='Disposition Report',
-        description='Generate comprehensive riser disposition reports with '
-                    'inspection data and condition assessments',
+        description='Write an Excel disposition report, in the HMH or '
+                    'Transocean layout, from the inspections on your chosen '
+                    "rigs and dates: each joint's condition and notes, with "
+                    'photographs in the Transocean layout. It only reads '
+                    'Merit.',
         icon='assessment',
         colour=disposition.ACCENT,
         slug='disposition',
@@ -91,8 +94,10 @@ FEATURES = [
     ),
     Feature(
         title='COS Generator',
-        description='Generate Certificate of Service documents and upload them '
-                    'directly to the system',
+        description='Make a certificate of service for every joint on a joint '
+                    'list from a Word template, filling gaps from Merit if '
+                    'you want, and file them in Merit against their joints. '
+                    'Also files certificates made elsewhere.',
         icon='upload_file',
         colour=cos.ACCENT,
         slug='cos',
@@ -101,8 +106,10 @@ FEATURES = [
     ),
     Feature(
         title='Databook Uploader',
-        description='Upload and manage riser databooks with batch processing '
-                    'and validation',
+        description="File a rig's data book PDFs, or a zip of them, in Merit: "
+                    'each file is matched to its joint by its name or its '
+                    'contents, and you check the matches before anything is '
+                    'sent.',
         icon='cloud_upload',
         colour=databook.ACCENT,
         slug='databook',
@@ -111,8 +118,10 @@ FEATURES = [
     ),
     Feature(
         title='Bolts & Inserts',
-        description='Find bolt and insert inspections by site, kind and '
-                    'date, and delete them in bulk',
+        description='Delete bolt and insert inspections in bulk, picked out '
+                    'by rig, date, status, kind and who created them. Or '
+                    'change fields on many bolts and inserts at once from a '
+                    'spreadsheet.',
         icon='sym_o_home_improvement_and_tools',
         colour='#7a6a2c',
         slug='bolts',
@@ -121,16 +130,17 @@ FEATURES = [
     ),
     Feature(
         title='Assessment Creator',
-        description='Create and manage riser joint assessments with guided '
-                    'workflows and data validation',
+        description='Create riser joint assessments in Merit with guided '
+                    'steps and checks on the data.',
         icon='edit_note',
         colour='#6b4c9a',
         status='coming_soon',
     ),
     Feature(
         title='NDT File Loader',
-        description='Sort a campaign of scan files onto the joints they '
-                    'belong to, and file them against the inspection',
+        description="Sort an NDT campaign's scan files onto the joints and "
+                    'tubes they belong to, see which joints are complete, and '
+                    "file the scans onto those joints' inspections in Merit.",
         icon='sym_o_infrared',
         colour='#2b7a8c',
         slug='ndt',
@@ -139,8 +149,9 @@ FEATURES = [
     ),
     Feature(
         title='Inspection Gap Analysis',
-        description='Compare every joint on a site against its own '
-                    'previous inspection, and export what moved',
+        description="Compare each joint's newest inspection on a rig with the "
+                    'one before, part by part, to see what got worse, and '
+                    'export it to Excel. It only reads Merit.',
         icon='compare_arrows',
         colour='#4a4a8a',
         slug='gap',
@@ -149,8 +160,10 @@ FEATURES = [
     ),
     Feature(
         title='Analytics Dashboard',
-        description='Fleet condition and what needs doing, from Merit\'s own '
-                    'answers rather than a second opinion',
+        description='See which joints on your rigs are owed an inspection, '
+                    'assessment or certificate, and when, and how much of the '
+                    'fleet is in certificate. Exports to Excel; it only reads '
+                    'Merit.',
         icon='bar_chart',
         colour=analytics.ACCENT,
         slug='analytics',
@@ -159,8 +172,9 @@ FEATURES = [
     ),
     Feature(
         title='Report Builder',
-        description='Any report, as a spreadsheet: pick what one row is, '
-                    'what hangs off it and which columns to show',
+        description='Build and save your own report, choosing what each row '
+                    'is, which records it pulls in and which columns it '
+                    'shows, then run it on any rigs as an Excel workbook.',
         icon='table_view',
         colour='#4a7c6f',
         slug='reports',

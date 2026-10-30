@@ -209,16 +209,30 @@ def test_the_tour_lights_what_a_drop_brings_up(built):
     """
     The steps that wait for a drop find their part once there is one.
 
-    All but two: changing a Merit joint needs a rig to have been read, and
-    confirming needs something to have been filed.
+    All but one: confirming needs something to have been filed.
     """
     from types import SimpleNamespace as Made
     from tour_check import found
     from features.ndt import tour
     drop(built, WHOLE + ['odd.txt'])
     made = Made(all=lambda: list(built.client.elements.values()))
-    later = {'[data-ndt-riser]', '[data-ndt-confirmme]'}
+    later = {'[data-ndt-confirmme]'}
     unlit = [s.title for s in tour.STEPS
              if s.target and s.target not in later
              and not found(made, s.target)]
     assert unlit == []
+
+
+def test_every_tour_example_builds_from_the_page_s_own_drawing():
+    """
+    Each example is drawn by the page's code from made-up data, and leaves
+    off the attributes the page's scripts find their rows by.
+    """
+    from features.ndt import tour
+    drawn = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
+    assert len(drawn) == 8
+    for title, html in drawn.items():
+        assert html.strip(), title
+        assert 'data-ndt-' not in html, title
+    assert 'ndt-jrow' in drawn['Every joint, tube by tube']
+    assert 'ndt-file-row' in drawn['Where each joint goes']

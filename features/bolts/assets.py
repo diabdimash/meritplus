@@ -818,8 +818,19 @@ def _draw_read_summary(state: Dict):
 def _draw_plan(state: Dict):
     a = state['assets']
     plan = a['plan']
-    read = a['sheet']
     gone = a['left_out']
+    lines = _plan_lines(plan, gone)
+    notes = _plan_notes(plan, a['sheet'])
+    all_on = not gone
+    n_out = len(gone)
+    with ui.element('div').classes('panel w-full'):
+        _draw_plan_body(state, plan, lines, notes, all_on, n_out)
+        a['plan_bar'] = ui.element('div')
+        _draw_plan_bar(state)
+
+
+def _plan_lines(plan, gone) -> List[str]:
+    """One line of markup per change, struck through where left out."""
     lines = []
     for p in plan.to_do:
         for c in p.changes:
@@ -848,7 +859,11 @@ def _draw_plan(state: Dict):
                 f'<span class="now" title="{html.escape(now)}">'
                 f'{html.escape(now)}</span>'
                 '</div>')
-    all_on = not gone
+    return lines
+
+
+def _plan_notes(plan, read) -> List[str]:
+    """What on the sheet could not be used, a line each."""
     notes = []
     for row in plan.unmatched:
         notes.append(f'line {row.line}: {row.serial} is not an asset on '
@@ -859,17 +874,20 @@ def _draw_plan(state: Dict):
     for p in plan.already_so:
         notes.append(f'line {p.line}: {p.serial} already says what Merit '
                      'holds; nothing to change')
-    n_out = len(gone)
-    with ui.element('div').classes('panel w-full'):
-        _draw_plan_body(state, plan, lines, notes, all_on, n_out)
-        a['plan_bar'] = ui.element('div')
-        _draw_plan_bar(state)
+    return notes
 
 
 def _draw_plan_body(state, plan, lines, notes, all_on, n_out):
     """Everything above the bar: the head, the sentence, the changes."""
     a = state['assets']
-    ui.html(
+    ui.html(_plan_body_html(plan, _wanted(a), _site_names(a), lines, notes,
+                            all_on, n_out))
+
+
+def _plan_body_html(plan, wanted, site_names, lines, notes, all_on,
+                    n_out) -> str:
+    """The head, the sentence and the changes, as markup."""
+    return (
         '<div class="ndt-panel-head">'
         '<span class="ndt-panel-name">What the sheet asks</span>'
         f'<span class="ndt-panel-note">{plan.change_count:,} change'
@@ -884,7 +902,7 @@ def _draw_plan_body(state, plan, lines, notes, all_on, n_out):
            f'Put {n_out} back</button>' if n_out else '')
         + '</span></div>'
         f'<p class="bi-sentence" style="padding:12px 16px 6px">'
-        f'{html.escape(changes.sentence(_wanted(a), _site_names(a)))}</p>'
+        f'{html.escape(changes.sentence(wanted, site_names))}</p>'
         + (('<div class="ba-asides">' + ''.join(
             f'<div>{html.escape(one)}</div>'
             for one in changes.asides(plan)) + '</div>')
@@ -921,20 +939,24 @@ def _draw_plan_bar(state: Dict):
     if not _alive(bar) or a.get('plan') is None:
         return
     wanted = _wanted(a)
-    n = len(wanted.to_do)
-    n_out = len(a['left_out'])
     bar.clear()
     with bar:
-        ui.html(
-            f'<div class="bi-bar"><span class="bi-big">{n:,}</span>'
-            '<span class="bi-bar-words">assets to change'
-            + (f', after {n_out:,} change{"" if n_out == 1 else "s"} left '
-               'out by hand' if n_out else '') + '</span>'
-            '<span class="bi-bar-acts">'
-            + (f'<button type="button" class="ndt-top-btn bi-danger" '
-               f'data-ba-apply{"" if n and a["whole"] else " disabled"}>'
-               f'Change {n:,}...</button>')
-            + '</span></div>')
+        ui.html(_plan_bar_html(len(wanted.to_do), len(a['left_out']),
+                               a['whole']))
+
+
+def _plan_bar_html(n: int, n_out: int, whole: bool) -> str:
+    """The number of assets to change, and the button, as markup."""
+    return (
+        f'<div class="bi-bar"><span class="bi-big">{n:,}</span>'
+        '<span class="bi-bar-words">assets to change'
+        + (f', after {n_out:,} change{"" if n_out == 1 else "s"} left '
+           'out by hand' if n_out else '') + '</span>'
+        '<span class="bi-bar-acts">'
+        + (f'<button type="button" class="ndt-top-btn bi-danger" '
+           f'data-ba-apply{"" if n and whole else " disabled"}>'
+           f'Change {n:,}...</button>')
+        + '</span></div>')
 
 
 def _draw_run(state: Dict):

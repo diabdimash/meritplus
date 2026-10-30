@@ -187,7 +187,7 @@ class ReportStatistics:
         if self.risers:
             figures['Risers'] = len(self.risers)
         if self.sites:
-            figures['Sites'] = len(self.sites)
+            figures['Rigs'] = len(self.sites)
         total_subs = sum(self.sub_conditions.values())
         if total_subs:
             figures['Assessments'] = total_subs
