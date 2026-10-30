@@ -1020,3 +1020,9 @@ def test_the_two_steps_are_the_two_that_are_gated():
     same reason.
     """
     assert page.STEPS == (('site_step', 1), ('read_step', 2))
+
+
+def test_the_tour_lights_what_the_page_draws(the_page):
+    from features.gap import tour
+    from tour_check import missing
+    assert missing(the_page, tour.STEPS) == []

@@ -39,7 +39,7 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from domain import catalog
 from domain import comparison as compare
-from features.gap import export, look
+from features.gap import export, look, tour
 from ui import blocks, inspection_form, record_window, sitepicker
 from ui.controls import step_html
 from ui.layout import app_shell, require_sign_in
@@ -140,7 +140,8 @@ def create_gap_page():
         return
     app_shell('Inspection Gap Analysis',
               'Compare each joint on a rig against its own previous '
-              'inspection, and export what moved.', current='/gap')
+              'inspection, and export what moved.', current='/gap',
+              tour=tour.STEPS)
     # The picker's stylesheet carries the tick box as well as the picker, and
     # this page draws its own ticks in its own markup from the same rules.
     # The inspection form's own assets, because a joint's dates open it
@@ -231,21 +232,22 @@ def _site_panel(state: Dict):
             ui.html('<span class="ndt-panel-name">Which rig</span>')
             state['site_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
-            ui.html('<div class="ig-label">Rigs</div>')
-            # The house picker, the same one the NDT loader and the bolts
-            # page use. It draws itself, and tells us after.
-            state['picker'] = sitepicker.Picker(
-                sites.options(), [],
-                lambda chosen: _sites_changed(state, chosen),
-                empty_words='No rig chosen. Nothing can be compared.')
-            state['picker'].draw()
+            with ui.element('div').props('data-tour=gap-rigs'):
+                ui.html('<div class="ig-label">Rigs</div>')
+                # The house picker, the same one the NDT loader and the
+                # bolts page use. It draws itself, and tells us after.
+                state['picker'] = sitepicker.Picker(
+                    sites.options(), [],
+                    lambda chosen: _sites_changed(state, chosen),
+                    empty_words='No rig chosen. Nothing can be compared.')
+                state['picker'].draw()
             # Quasar, and outside anything that redraws: a checkbox rebuilt
             # under the pointer loses the click that was being made.
             state['confirmed_box'] = ui.checkbox(
                 'Confirmed inspections only',
                 value=True,
                 on_change=lambda e: _confirmed_changed(state, e.value)) \
-                .props('dense size=xs')
+                .props('dense size=xs data-tour=gap-confirmed')
             ui.html('<div class="ig-note faint">Rejected ones are never '
                     'used. Untick to include drafts and pending.</div>')
 
@@ -257,7 +259,8 @@ def _read_panel(state: Dict):
             ui.html('<span class="ndt-panel-name">Read and compare</span>')
             state['find_note'] = ui.label('').classes('ndt-panel-note')
         with ui.element('div').classes('ig-body'):
-            state['find_el'] = ui.element('div').classes('ig-find')
+            state['find_el'] = ui.element('div').classes('ig-find') \
+                .props('data-tour=gap-read')
 
 
 def _draw_find(state: Dict):

@@ -20,12 +20,13 @@ by being declared, exactly as it already appears on the overview.
 
 import html
 from contextlib import contextmanager
-from typing import Optional
+from typing import Optional, Sequence
 
 from nicegui import ui
 
 from core import session
 from ui import theme
+from ui import tour as tour_ui
 
 # features.registry is imported inside _nav() rather than here. The registry
 # imports every page, and the pages import this module, so importing it at the
@@ -33,12 +34,14 @@ from ui import theme
 # use -- a cycle that stays hidden until something imports a page directly.
 
 
-def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None):
+def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None,
+              tour: Sequence[tour_ui.Step] = ()):
     """
     Draw the sidebar, and the page heading if one is given.
 
     `current` marks the active navigation entry, defaulting to the browser's
-    path so a page rarely passes it.
+    path so a page rarely passes it. `tour` is the page's guided tour, from
+    its own tour.py; see ui/tour.py.
 
     The heading is laid out in `.page-width`, the same block a page wraps its
     body in. It used to be laid out against the full content area while every
@@ -90,10 +93,24 @@ def app_shell(title: str = '', subtitle: str = '', current: Optional[str] = None
         # a card, which is the wrong place for it and has since gone. A label
         # renders a div, so every page had a title that reads as a title and
         # announces as nothing.
-        with ui.column().classes('gap-0 mb-6 w-full page-width'):
-            ui.html(f'<h1 class="page-title">{html.escape(title)}</h1>')
-            if subtitle:
-                ui.label(subtitle).classes('page-subtitle')
+        with ui.element('div').classes('page-head mb-6 w-full page-width'):
+            with ui.column().classes('gap-0 page-head-words'):
+                ui.html(f'<h1 class="page-title">{html.escape(title)}</h1>')
+                if subtitle:
+                    ui.label(subtitle).classes('page-subtitle')
+            if tour:
+                # The tour's button is by the title, in the same place on
+                # every page, and the card takes the tool's own colour.
+                tour_ui.offer(tour, current or '/', _colour_of(current))
+
+
+def _colour_of(route: Optional[str]) -> str:
+    """The tool's accent, as its sidebar entry and its card carry it."""
+    from features import registry  # deferred; see the note at the imports
+    for feature in registry.built():
+        if feature.route == route:
+            return feature.colour
+    return ''
 
 
 def _profile():
