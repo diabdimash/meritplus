@@ -12,8 +12,9 @@ file, the templates folder and the cached rig list -- and saves nothing.
 
 What a finished run looks like, and the window that asks what a filing is
 recorded as, only exist after a run or a "File in Merit" press. Their steps
-carry an example drawn with the page's own classes and colours from made-up
-certificates.
+carry an example from made-up certificates. The run is drawn in the page, in
+the Output panel where a real one appears; the filing window only ever opens
+as a window, so its example is shown in the tour's card.
 """
 
 from ui.tour import Step
@@ -35,22 +36,65 @@ def _sheet(**step) -> Step:
 
 
 # -- examples ------------------------------------------------------------------
+#
+# The output panel is drawn in the page, inside the real one, from markup
+# that matches what NiceGUI and Quasar render for results._result_row: a
+# ui.column is a div.nicegui-column, a ui.row a div.nicegui-row, a ui.label a
+# plain div, and the buttons, icons and checkboxes Quasar's own markup. Every
+# control in it has tabindex -1: it is looked at, not used.
+
+#: Where the output panel is on the page; its example replaces the empty one.
+OUTPUT = '[data-tour="cos-output"]'
+
 
 def _icon(name: str, colour: str, size: str = '1.1rem') -> str:
     return (f'<i class="q-icon notranslate material-icons" aria-hidden="true" '
             f'style="font-size: {size}; color: {colour};">{name}</i>')
 
 
-def _box(ticked: bool = True) -> str:
-    """A checkbox as the page's dense ones look."""
-    from features.cos.state import ACCENT
-    fill = (f'background: {ACCENT}; border-color: {ACCENT};' if ticked
-            else 'background: var(--surface);')
-    mark = (_icon('check', '#fff', '0.7rem') if ticked else '')
-    return ('<span style="display: inline-flex; align-items: center; '
-            'justify-content: center; width: 14px; height: 14px; flex: none; '
-            f'border: 1.5px solid var(--border-strong); border-radius: 3px; '
-            f'{fill}">{mark}</span>')
+def _q_icon(name: str, classes: str, style: str) -> str:
+    """A ui.icon, as Quasar draws it."""
+    return (f'<i class="q-icon notranslate material-icons {classes}" '
+            f'aria-hidden="true" role="presentation" style="{style}">'
+            f'{name}</i>')
+
+
+def _q_button(label: str, icon: str, design: str, style: str) -> str:
+    """
+    A dense, no-caps ui.button in the primary colour, as Quasar draws it:
+    `design` is the Quasar prop it was given, outline, unelevated or flat.
+    """
+    design = {'outline': 'q-btn--outline text-primary',
+              'flat': 'q-btn--flat text-primary',
+              'unelevated': 'q-btn--unelevated bg-primary text-white'}[design]
+    inside = (f'<i class="q-icon on-left notranslate material-icons" '
+              f'aria-hidden="true" role="img">{icon}</i>'
+              f'<span class="block">{label}</span>' if label else
+              f'<i class="q-icon notranslate material-icons" '
+              f'aria-hidden="true" role="img">{icon}</i>')
+    return (f'<button class="q-btn q-btn-item non-selectable no-outline '
+            f'{design} q-btn--rectangle q-btn--actionable q-focusable '
+            f'q-hoverable q-btn--no-uppercase q-btn--dense" tabindex="-1" '
+            f'type="button" style="{style}">'
+            '<span class="q-focus-helper"></span>'
+            '<span class="q-btn__content text-center col items-center '
+            f'q-anchor--skip justify-center row">{inside}</span></button>')
+
+
+def _q_checkbox(ticked: bool = True) -> str:
+    """A dense ui.checkbox with no label, as Quasar draws it."""
+    state = 'truthy' if ticked else 'falsy'
+    return ('<div class="q-checkbox cursor-pointer no-outline row inline '
+            'no-wrap items-center q-checkbox--dense" tabindex="-1" '
+            f'role="checkbox" aria-checked="{str(ticked).lower()}">'
+            '<div class="q-checkbox__inner relative-position non-selectable '
+            f'q-checkbox__inner--{state}" aria-hidden="true">'
+            '<div class="q-checkbox__bg absolute">'
+            '<svg class="q-checkbox__svg fit absolute-full" '
+            'viewBox="0 0 24 24"><path class="q-checkbox__truthy" fill="none" '
+            'd="M1.73,12.91 8.1,19.28 22.79,4.59"></path>'
+            '<path class="q-checkbox__indet" d="M4,14H20V10H4"></path></svg>'
+            '</div></div></div>')
 
 
 def _button(label: str, icon: str, solid: bool) -> str:
@@ -76,61 +120,84 @@ def _documents() -> list:
 
 
 def _run() -> str:
-    """The output panel after a generate run and a filing run, as drawn."""
+    """
+    The output panel after a run of four and a filing of three of them, as
+    results._render_results draws it: newest first, so the filing on top.
+
+    The filing sent the first three; Merit took two and refused the third,
+    which is why the run below has two in Merit and two still to file.
+    """
     from features.cos.state import ACCENT
     documents = _documents()
     filed = sum(1 for _n, _s, done in documents if done)
     to_file = len(documents) - filed
+    small = 'height: 30px; padding: 0 12px;'
 
     def heading(icon, colour, name, said, buttons=''):
-        return ('<div style="display: flex; align-items: center; gap: 12px;">'
-                f'{_icon(icon, colour, "1.3rem")}'
-                '<div style="flex: 1; min-width: 0;">'
+        return ('<div class="nicegui-row w-full items-center gap-3 no-wrap">'
+                + _q_icon(icon, 'text-lg', f'color: {colour};')
+                + '<div class="nicegui-column gap-0 min-w-0" '
+                  'style="flex: 1;">'
                 f'<div style="font-size: 0.85rem; font-weight: 540;">{name}'
                 '</div><div style="font-size: 0.76rem; '
                 f'color: var(--text-muted);">{said}</div></div>{buttons}</div>')
 
-    lines = ''.join(
-        '<div style="display: flex; align-items: center; gap: 8px; '
-        'padding: 3px 0;">'
-        + (_icon('check_circle', 'var(--positive)', '0.9rem') if done
-           else _box())
-        + '<span style="font-size: 0.76rem; flex: 1; min-width: 0; '
-          'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;'
-        + (' color: var(--text-muted);' if done else '') + f'">{name}</span>'
-        f'<span style="font-size: 0.72rem; color: var(--text-faint);">'
-        f'{size}</span>{_icon("download", ACCENT, "0.9rem")}</div>'
-        for name, size, done in documents)
-
-    generated = (
-        '<div style="padding: 12px 18px 14px;">'
-        + heading('check_circle', 'var(--positive)',
-                  f'{len(documents)} certificates', documents[-1][0],
-                  _button(f'File {to_file} in Merit', 'cloud_upload', False)
-                  + _button(f'Download all ({len(documents)})', 'download',
-                            True))
-        + '<div style="display: flex; align-items: center; gap: 8px; '
-          f'padding: 8px 0 2px 31px;">{_box()}<span style="font-size: '
-          f'0.74rem; color: var(--text-muted);">{to_file} of {to_file} to '
-          f'file, {filed} already in Merit</span></div>'
-        + f'<div style="padding: 4px 0 0 31px;">{lines}</div></div>')
+    def line(name, size, done):
+        mark = (_q_icon('check_circle', 'text-sm',
+                        'color: var(--positive);') if done
+                else _q_checkbox())
+        return ('<div class="nicegui-row w-full items-center gap-2 no-wrap" '
+                f'style="padding: 3px 0;">{mark}'
+                '<div style="font-size: 0.76rem; flex: 1; min-width: 0; '
+                'overflow: hidden;text-overflow: ellipsis; white-space: '
+                'nowrap;' + ('color: var(--text-muted);' if done else '')
+                + f'">{name}</div>'
+                '<div style="font-size: 0.72rem; color: var(--text-faint);">'
+                f'{size}</div>'
+                # size=xs: Quasar writes it as the button's font size.
+                + _q_button('', 'download', 'flat',
+                            f'color: {ACCENT}; font-size: 8px;')
+                + '</div>')
 
     summary = ''.join(
-        '<span style="display: inline-flex; align-items: baseline; gap: 6px;'
-        ' margin-right: 22px;"><span style="font-size: 0.95rem; '
-        f'font-weight: 620; color: {ACCENT};">{value}</span>'
-        '<span style="font-size: 0.74rem; color: var(--text-muted);">'
-        f'{label}</span></span>'
+        '<div class="nicegui-row items-baseline gap-1.5 no-wrap">'
+        '<div style="font-size: 0.95rem; font-weight: 620; '
+        f'color: {ACCENT};">{value}</div>'
+        f'<div style="font-size: 0.74rem; color: var(--text-muted);">'
+        f'{label}</div></div>'
         for label, value in (('Filed', 2), ('Refused', 1)))
     filing = (
-        '<div style="border-top: 1px solid var(--border); '
-        'padding: 12px 18px 14px;">'
+        '<div class="nicegui-column w-full gap-0" '
+        'style="padding: 12px 18px 14px;">'
         + heading('error_outline', 'var(--caution)',
-                  '3 certificates to Merit', '30 Oct 2026 at 09:42')
-        + f'<div style="padding: 10px 0 0 31px;">{summary}</div></div>')
+                  '3 certificates to Merit', documents[2][0])
+        + '<div class="nicegui-row items-baseline gap-x-6 flex-wrap" '
+          f'style="padding: 10px 0 0 31px;">{summary}</div></div>')
 
-    return ('<div class="panel w-full"><div class="panel-header">Output</div>'
-            f'{generated}{filing}</div>')
+    generated = (
+        '<div class="nicegui-column w-full gap-0" '
+        'style="padding: 12px 18px 14px;">'
+        + heading('check_circle', 'var(--positive)',
+                  f'{len(documents)} certificates', documents[-1][0],
+                  _q_button(f'File {to_file} in Merit', 'cloud_upload',
+                            'outline', f'color: {ACCENT}; {small}')
+                  + _q_button(f'Download all ({len(documents)})', 'download',
+                              'unelevated', f'background: {ACCENT}; {small}'))
+        + '<div class="nicegui-row w-full items-center gap-2 no-wrap" '
+          f'style="padding: 8px 0 2px 31px;">{_q_checkbox()}'
+          '<div style="font-size: 0.74rem; color: var(--text-muted);">'
+          f'{to_file} of {to_file} to file, {filed} already in Merit</div>'
+          '</div>'
+        + '<div class="nicegui-column w-full gap-0" style="padding: 4px 0 0 '
+          '31px; max-height: 210px; overflow-y: auto;">'
+        + ''.join(line(*d) for d in documents) + '</div></div>')
+
+    # What the panel holds, header and all: drawn inside the real panel.
+    return ('<div class="panel-header">Output</div>'
+            '<div class="nicegui-column w-full gap-0">'
+            f'{filing}'
+            '<div style="width: 100%; border-top: 1px solid var(--border);">'
+            f'</div>{generated}</div>')
 
 
 def _filing_window() -> str:
@@ -356,6 +423,7 @@ STEPS = (
         target='[data-tour="cos-run"]',
         absent=AFTER_RUN,
         sample=_run,
+        sample_at=OUTPUT,
         body='Every run from this page in this session, newest first, '
              'generating and filing alike. "Download all" gives a run as one '
              'zip; each certificate has its own arrow too.',

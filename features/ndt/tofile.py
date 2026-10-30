@@ -775,17 +775,8 @@ def rows_html(state: Page) -> str:
     filed = state.work.filed or {}
     out = []
     every = tickable(state)
-    all_on = bool(every) and set(every) <= set(ticked)
-    out.append(
-        '<div class="ndt-file-row head">'
-        '<label class="ndt-file-tick">'
-        f'<input type="checkbox" data-ndt-tickall{" checked" if all_on else ""}'
-        f'{" disabled" if not every else ""}>'
-        f'<span class="ndt-file-id">Joint</span></label>'
-        '<span class="ndt-file-n">Files</span>'
-        '<span class="ndt-file-owed">Owed</span>'
-        '<span class="ndt-file-where head">Inspection</span>'
-        '<span class="ndt-file-said"></span></div>')
+    out.append(head_row(bool(every) and set(every) <= set(ticked),
+                        bool(every)))
     for placed in joints_here(state):
         joint = placed.joint
         done = filed.get(joint.id)
@@ -793,30 +784,56 @@ def rows_html(state: Page) -> str:
         where = next((c for c in offered.get(joint.id, []) if c.id == picked),
                      None)
         on_rig = getattr(placed, 'placed', False)
-        shown = shown_as(placed)
-        owed = _owed(joint)
-        out.append(
-            f'<div class="ndt-file-row{" done" if done else ""}" '
-            f'data-ndt-frow="{markup.escape(joint.id)}">'
-            f'<label class="ndt-file-tick">'
-            f'<input type="checkbox" data-ndt-tick="{markup.escape(joint.id)}"'
-            f'{" checked" if joint.id in ticked else ""}'
-            f'{" disabled" if done or where is None else ""}>'
-            f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
-            f'</span>'
-            f'<span class="ndt-file-id">{markup.escape(shown)}</span></label>'
-            + _files_cell(state, placed)
-            + f'<span class="ndt-file-owed">{markup.escape(owed)}</span>'
-            + _where(state, where, joint.id, on_rig)
-            + _said(done)
-            + '</div>')
+        out.append(file_row(placed, joint.id in ticked, done, where is None,
+                            _files_cell(state, placed),
+                            _where(state, where, joint.id, on_rig)))
     if len(out) == 1:
         return ('<div class="ndt-aside-none">Nothing read yet. Drop the '
                 'campaign folder in.</div>')
     return ''.join(out)
 
 
+def head_row(all_on: bool, any_tickable: bool) -> str:
+    """The list's heading, with the box that ticks every joint that can go."""
+    return ('<div class="ndt-file-row head">'
+            '<label class="ndt-file-tick">'
+            f'<input type="checkbox" data-ndt-tickall'
+            f'{" checked" if all_on else ""}'
+            f'{" disabled" if not any_tickable else ""}>'
+            f'<span class="ndt-file-id">Joint</span></label>'
+            '<span class="ndt-file-n">Files</span>'
+            '<span class="ndt-file-owed">Owed</span>'
+            '<span class="ndt-file-where head">Inspection</span>'
+            '<span class="ndt-file-said"></span></div>')
+
+
+def file_row(placed, ticked: bool, done: Optional[filing.Outcome],
+             nowhere: bool, files: str, where: str) -> str:
+    """One joint: its tick, its files, what it owes, where it goes, how it went."""
+    joint = placed.joint
+    return (f'<div class="ndt-file-row{" done" if done else ""}" '
+            f'data-ndt-frow="{markup.escape(joint.id)}">'
+            f'<label class="ndt-file-tick">'
+            f'<input type="checkbox" data-ndt-tick="{markup.escape(joint.id)}"'
+            f'{" checked" if ticked else ""}'
+            f'{" disabled" if done or nowhere else ""}>'
+            f'<span class="ndt-dot {"done" if joint.complete else "part"}">'
+            f'</span>'
+            f'<span class="ndt-file-id">{markup.escape(shown_as(placed))}'
+            f'</span></label>'
+            + files
+            + f'<span class="ndt-file-owed">{markup.escape(_owed(joint))}'
+              f'</span>'
+            + where
+            + _said(done)
+            + '</div>')
+
+
 def _files_cell(state: Page, placed) -> str:
+    return files_cell(placed.joint, plan_for(state, placed))
+
+
+def files_cell(joint, plan: Optional[filing.Ready]) -> str:
     """
     How many files, or how many would actually go.
 
@@ -825,8 +842,6 @@ def _files_cell(state: Page, placed) -> str:
     the eight are in the tooltip. "All on it" is the joint that cannot be
     ticked, saying why.
     """
-    joint = placed.joint
-    plan = plan_for(state, placed)
     if plan is None or not plan.skipped:
         return (f'<span class="ndt-file-n">{joint.files} '
                 f'file{"" if joint.files == 1 else "s"}</span>')

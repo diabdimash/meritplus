@@ -402,9 +402,29 @@ def test_every_tour_example_is_drawn_by_the_page_code():
     samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
     assert len(samples) == 5
     assert all(samples.values())
-    assert 'bi-breaks' in samples['What the group holds']
-    assert 'bi-row out' in samples['Every row, and the ones to keep']
-    assert 'Read it again' in samples['The number, and the whole-list check']
+    # The three results steps share one example of the whole column.
+    column = samples['What the group holds']
+    assert column == samples['Every row, and the ones to keep'] \
+        == samples['The number, and the whole-list check']
+    assert all(w in column for w in ('bi-breaks', 'bi-row out', 'bi-bar',
+                                     'Delete 4...'))
     assert 'This cannot be undone' in \
         samples['Delete, with the number typed back']
-    assert 'ba-change out' in samples['Check the changes, then apply them']
+    plan = samples['Check the changes, then apply them']
+    assert 'ba-change out' in plan and 'bi-sentence' in plan \
+        and 'assets on Northern Kestrel' in plan
+
+
+def test_tour_examples_drawn_in_the_page_answer_to_none_of_its_hooks():
+    from features.bolts import tour
+    drawn = [s for s in tour.STEPS if s.sample_at]
+    assert {s.sample_at for s in drawn} == {tour.RESULTS, tour.ASSET_RESULTS}
+    # On the Assets side the switch has to be over for the column to show.
+    assert all(s.show == tour.TO_ASSETS for s in drawn
+               if s.sample_at == tour.ASSET_RESULTS)
+    for s in drawn:
+        markup = s.sample_html()
+        assert 'data-bi-' not in markup and 'data-ba-' not in markup
+        assert 'data-hay' not in markup
+        assert markup.count('<button ') == markup.count('tabindex="-1"') \
+            - markup.count('<input ')

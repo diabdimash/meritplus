@@ -134,6 +134,23 @@ def test_the_tours_example_rows_are_drawn_by_the_matcher():
     assert 'no joint on this rig is named in the file' in rows
 
 
+def test_the_tours_example_is_drawn_in_the_data_books_panel():
+    """
+    Drawn where the list goes, with the panel's own head and counts, and the
+    list itself named as the real one is once it has files, so the step
+    lights the same part on the page and in the example.
+    """
+    from features.databook import tour
+    step = next(s for s in tour.STEPS if s.sample)
+    assert step.sample_at == '[data-tour="db-books"]'
+    assert step.target == '[data-tour="db-sheet"]'
+    shown = step.sample_html()
+    assert shown.count('data-tour="db-sheet"') == 1
+    assert '5 files, 2 without a joint' in shown
+    assert shown.count('class="q-checkbox ') == 6
+    assert 'tabindex="0"' not in shown
+
+
 def test_choosing_the_joint_a_doubtful_file_shows_accepts_it(monkeypatch):
     """
     A file naming two joints shows the first in its box. Choosing that same

@@ -123,13 +123,18 @@ def _disc(state: dict, key: str, label: str):
     on = bool(state.get(key))
     # The tour's handle on each panel's button: ws_inventory is
     # analytics-inventory.
-    name = key[3:] if key.startswith('ws_') else key
-    button = _html(f'<button class="ws-disc{" on" if on else ""}" '
-                     f'type="button" data-tour="analytics-{name}">'
-                     f'{html.escape(label)} '
-                     f'{_caret(on)}'
-                     f'</button>')
+    button = _html(_disc_html(key, label, on))
     button.on('click', lambda: _again(state, **{key: not on}))
+
+
+def _disc_html(key: str, label: str, on: bool) -> str:
+    """One panel's button, as markup."""
+    name = key[3:] if key.startswith('ws_') else key
+    return (f'<button class="ws-disc{" on" if on else ""}" '
+            f'type="button" data-tour="analytics-{name}">'
+            f'{html.escape(label)} '
+            f'{_caret(on)}'
+            f'</button>')
 
 
 def _cell_chip(state: dict):
@@ -187,19 +192,23 @@ def _matrix(state: dict, placed):
 
 def _matrix_cell(state: dict, kept: str, grade: int, count: int, most: int):
     on = state.get('ws_cell') == [kept, grade]
-    share = 0.16 + 0.74 * (count / most) if count else 0.0
-    tint = palette.condition(grade) + f'{round(share * 255):02x}'
-    cell = _html(
-        f'<button class="ws-cell{" on" if on else ""}'
-        f'{" empty" if not count else ""}" type="button" '
-        f'style="background:{tint};'
-        f'color:{"var(--ink)" if share > 0.45 else "var(--muted)"}">'
-        f'{count if count else "·"}</button>')
+    cell = _html(_cell_html(grade, count, most, on))
     if count:
         cell.tooltip(f'{count} joints · {kept} · '
                      f'{questions.condition_words(grade) or grade}')
         cell.on('click', lambda: _again(
             state, ws_cell=None if on else [kept, grade], ws_picked=None))
+
+
+def _cell_html(grade: int, count: int, most: int, on: bool) -> str:
+    """One count in the inventory, as markup: tinted by grade, shaded by count."""
+    share = 0.16 + 0.74 * (count / most) if count else 0.0
+    tint = palette.condition(grade) + f'{round(share * 255):02x}'
+    return (f'<button class="ws-cell{" on" if on else ""}'
+            f'{" empty" if not count else ""}" type="button" '
+            f'style="background:{tint};'
+            f'color:{"var(--ink)" if share > 0.45 else "var(--muted)"}">'
+            f'{count if count else "·"}</button>')
 
 
 def _numbers(state: dict):
@@ -298,14 +307,7 @@ def _merit_row(state, key, tally):
     else:
         beside = ''
 
-    row = _html(
-        f'<button class="ws-number{"" if live else " flat"}" type="button">'
-        f'<span class="ws-number-k">{html.escape(words)}'
-        f'<span class="ws-number-u">{html.escape(unit)}</span></span>'
-        f'<span class="ws-number-v">{html.escape(said)}'
-        f'<span class="ws-number-mine">{html.escape(beside)}</span>'
-        f'<span class="ws-number-go">{"›" if live else ""}</span>'
-        f'</span></button>')
+    row = _html(_number_html(words, unit, said, beside, live))
     row.tooltip(
         (ask.means if ask else '')
         + f' · Merit counts {said} {unit}'
@@ -331,6 +333,18 @@ def _merit_row(state, key, tally):
                ws_view='table', ws_picked=None)
 
     row.on('click', open_it)
+
+
+def _number_html(words: str, unit: str, said: str, beside: str,
+                 live: bool) -> str:
+    """One of Merit's figures, as markup."""
+    return (f'<button class="ws-number{"" if live else " flat"}" type="button">'
+            f'<span class="ws-number-k">{html.escape(words)}'
+            f'<span class="ws-number-u">{html.escape(unit)}</span></span>'
+            f'<span class="ws-number-v">{html.escape(said)}'
+            f'<span class="ws-number-mine">{html.escape(beside)}</span>'
+            f'<span class="ws-number-go">{"›" if live else ""}</span>'
+            f'</span></button>')
 
 
 def _merit_joints(tally):

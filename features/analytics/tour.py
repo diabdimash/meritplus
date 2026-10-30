@@ -2,14 +2,17 @@
 The guided tour of the Analytics Dashboard, step by step; see ui/tour.py.
 
 Before the first read the card is a grey outline, so the parts that only
-mean anything after a read -- the strip, the fleet, a picked joint, Merit's
-figures, the inventory -- carry an example drawn with the workspace's own
-classes and drawing code from made-up joints. Two folded panels are opened
-by their own buttons for their steps and shut again after: those buttons
-only fold a panel open. "Merit's numbers" is not opened, because opening it
+mean anything after a read -- the strip, the inventory, Merit's figures, the
+fleet, a picked joint -- carry an example drawn from made-up joints with the
+workspace's own markup code, or its markup written out where the workspace
+builds the part from elements. Each is drawn in the card itself, in the grey
+place its real part takes after a read. Two folded panels are opened by
+their own buttons for their steps and shut again after: those buttons only
+fold a panel open. "Merit's numbers" is not opened, because opening it
 starts fetching from Merit.
 """
 
+import html
 import re
 from datetime import datetime, timedelta
 
@@ -21,10 +24,35 @@ AFTER_PICK = ('Appears once a joint is picked: click one in the rack, the '
 
 INVENTORY = '[data-tour="analytics-inventory"]'
 
+#: Where each part stands in the card, read or not. The strip's grey copy is
+#: held in a block of its own (frame._skeleton); the rest are the card's own.
+JOBS_AT = '[data-tour="analytics-jobs"]'
+DISCS_AT = '.ws-discs'
+FLEET_AT = '.ws-fleet'
+RAIL_AT = '.ws-rail-inner'
+
 RIG = 'Northern Kestrel'
 
-#: A card around an example, so it has the workspace's own colours.
-_CARD = '<div class="ws-card" style="box-shadow:none">'
+#: What the page's own scripts and the tour answer to. An example drawn among
+#: the card's parts must not: a flange or a part of the large drawing would
+#: pick a joint, a `data-riser` row or `data-sort` heading is caught by the
+#: workspace's delegated click, and a panel button's `data-tour` is what the
+#: tour itself presses to open that panel.
+_HOOKS = re.compile(
+    r'\s(?:onclick="[^"]*"|data-(?:riser|sort|field|name)="[^"]*"'
+    r'|data-tour="analytics-(?:inventory|numbers|key|timing)")')
+
+
+def _quiet(markup: str) -> str:
+    """The workspace's markup without its hooks, and out of the tab order."""
+    markup = _HOOKS.sub('', markup)
+    return (markup.replace('<button ', '<button tabindex="-1" ')
+            .replace('<input ', '<input tabindex="-1" '))
+
+
+def _bare(markup: str) -> str:
+    """What `common._html` puts on the page: the markup in a `ws-bare` div."""
+    return f'<div class="ws-bare">{markup}</div>'
 
 
 def _joints():
@@ -46,12 +74,33 @@ def _joints():
             serial=f'RJ-50210-{n:03d}', rig=RIG, condition=grade, state=3,
             expires=now + timedelta(days=due + 200),
             next_inspection=now + timedelta(days=due),
-            inspection_type='Annual')
+            inspection_type='Annual',
+            last_annual=now - timedelta(days=330 - due),
+            last_major=now - timedelta(days=1400 - due))
         out.append((stages.Placed(RIG, joint, stage), buoyant))
     return out
 
 
+# -- the strip -----------------------------------------------------------
+
+def _segment(key: str, count: int, quiet: bool = False) -> str:
+    """One segment, as `strip._segment` builds it."""
+    from features.analytics.workspace import strip
+    tint = strip._job_colour(key)
+    words = 'Settled, nothing owed' if quiet else strip._job_words(key)
+    return (f'<div class="ws-stage{" quiet" if quiet else ""}" '
+            f'style="border-top-color: '
+            f'{tint if not quiet else "var(--line)"};">'
+            f'<div class="ws-stage-count">{count}</div>'
+            '<span class="ws-stage-name">'
+            + ('' if quiet else _bare(f'<span class="ws-dot" '
+                                      f'style="border-color:{tint}"></span>'))
+            + f'<div class="ws-stage-label">{html.escape(words)}</div>'
+            '</span></div>')
+
+
 def _strip() -> str:
+    """The strip as a read draws it, in place of its grey copy."""
     from features.analytics import todo
     from features.analytics.workspace import strip
     owed = ((f'{todo.RENEW}|{strip.LATE}', 3),
@@ -59,54 +108,62 @@ def _strip() -> str:
             (f'{todo.MAJOR}|{strip.LATE}', 2),
             (f'{todo.ANNUAL}|{strip.SOON}', 9),
             (todo.ASSESS, 4), (todo.FINISH, 2))
-    cells = ''.join(
-        f'<div class="ws-stage" style="border-top-color:'
-        f'{strip._job_colour(key)}"><div class="ws-stage-count">{n}</div>'
-        f'<span class="ws-stage-name"><span class="ws-dot" style="'
-        f'border-color:{strip._job_colour(key)}"></span>'
-        f'<div class="ws-stage-label">{strip._job_words(key)}</div></span>'
-        '</div>' for key, n in owed)
-    return (_CARD + '<div class="ws-strip">' + cells
-            + '<div class="ws-stage quiet" style="border-top-color:'
-              'var(--line)"><div class="ws-stage-count">61</div>'
-              '<span class="ws-stage-name"><div class="ws-stage-label">'
-              'Settled, nothing owed</div></span></div></div></div>')
+    return _quiet('<div class="ws-strip" data-tour="analytics-strip">'
+                  + ''.join(_segment(key, n) for key, n in owed)
+                  + _segment(strip.NOTHING, 61, quiet=True)
+                  + '</div>')
+
+
+# -- the folded panels ---------------------------------------------------
+
+def _disc_row(opened: str, chip: str = '') -> str:
+    """The row of panel buttons, `opened` showing as open."""
+    from features.analytics.workspace import panels
+    return ('<div class="ws-disc-row">'
+            + _bare(panels._disc_html('ws_inventory', 'Inventory by condition',
+                                      opened == 'inventory'))
+            + _bare(panels._disc_html('ws_numbers', "Merit's numbers",
+                                      opened == 'numbers'))
+            + _bare(panels._disc_html('ws_key', 'What the joints show', False))
+            + chip + '</div>')
 
 
 def _matrix() -> str:
+    """The inventory open, one cell clicked, as `panels._matrix` draws it."""
     from features.analytics import questions
-    from ui import palette
+    from features.analytics.workspace import panels
     counts = {'Active': (88, 41, 9, 2, 1), 'Preserved': (12, 6, 0, 1, 0),
               'In Repair': (0, 2, 3, 1, 1)}
-    most = 88
+    picked = ('Active', 4)
+    most = max(n for row in counts.values() for n in row)
     head = ''.join(f'<div class="ws-matrix-col">'
                    f'{questions.condition_words(g) or g}</div>'
                    for g in range(1, 6))
     rows = ''
     for state, row in counts.items():
         rows += f'<div class="ws-matrix-row">{state}</div>'
-        for grade, n in enumerate(row, start=1):
-            share = 0.16 + 0.74 * (n / most) if n else 0.0
-            tint = palette.condition(grade) + f'{round(share * 255):02x}'
-            on = ' on' if (state, grade) == ('Active', 3) else ''
-            rows += (f'<button class="ws-cell{on}{"" if n else " empty"}" '
-                     f'type="button" style="background:{tint};color:'
-                     f'{"var(--ink)" if share > 0.45 else "var(--muted)"}">'
-                     f'{n if n else "·"}</button>')
-    return (_CARD + '<div style="padding:10px 14px 14px">'
-            '<div class="ws-disc-row"><span class="ws-cell-chip">'
-            f'<div>Active · {questions.condition_words(3)}</div>'
-            '<button class="ws-x" type="button">×</button></span></div>'
-            '<div class="ws-panel"><div class="ws-panel-head">'
-            '<div class="ws-panel-words">Every joint read from Merit, by '
-            'state and condition</div><div class="ws-panel-hint">click the '
-            'cell again to clear</div></div>'
-            '<div class="ws-matrix" style="grid-template-columns: 126px '
-            'repeat(5, minmax(0, 1fr));"><span></span>'
-            + head + rows + '</div></div></div></div>')
+        rows += ''.join(
+            _bare(panels._cell_html(grade, n, most,
+                                    (state, grade) == picked))
+            for grade, n in enumerate(row, start=1))
+    chip = ('<span class="ws-cell-chip">'
+            f'<div>{picked[0]} · '
+            f'{questions.condition_words(picked[1]) or picked[1]}</div>'
+            + _bare('<button class="ws-x" type="button" '
+                    'aria-label="Clear">×</button>') + '</span>')
+    return _quiet(
+        _disc_row('inventory', chip)
+        + '<div class="ws-panel"><div class="ws-panel-head">'
+        '<div class="ws-panel-words">Every joint read from Merit, by state '
+        'and condition</div><div class="ws-panel-hint">click the cell again '
+        'to clear</div></div>'
+        '<div class="ws-matrix" style="grid-template-columns: 126px '
+        'repeat(5, minmax(0, 1fr));"><span></span>'
+        + head + rows + '</div></div>')
 
 
 def _numbers() -> str:
+    """Merit's numbers open, as `panels._numbers` draws them."""
     from features.analytics import merit
     from features.analytics.workspace import panels
     said = {'assessments_new_draft': (14, 9), 'assessments_pending': (6, 6),
@@ -116,95 +173,153 @@ def _numbers() -> str:
     def row(key):
         ask = merit.BY_KEY[key]
         total, joints = said[key]
-        beside = f'on {joints} joints' if joints else ''
-        return (f'<div class="ws-bare"><button class="ws-number" '
-                f'type="button"><span class="ws-number-k">{ask.words}'
-                f'<span class="ws-number-u">'
-                f'{panels.UNIT.get(ask.source, "joints")}</span></span>'
-                f'<span class="ws-number-v">{total}<span '
-                f'class="ws-number-mine">{beside}</span><span '
-                f'class="ws-number-go">›</span></span></button></div>')
+        unit = panels.UNIT.get(ask.source, 'joints')
+        beside = f'on {joints} joints' if joints and unit != 'joints' else ''
+        return _bare(panels._number_html(ask.words, unit, str(total), beside,
+                                         True))
 
     groups = (('Assessments', ('assessments_new_draft', 'assessments_pending',
                                'assessments_due')),
               ('Inspections', ('inspections_draft', 'inspections_pending',
                                'inspections_due')))
-    return (_CARD + '<div style="padding:0 14px 12px">'
-            '<div class="ws-numbers">' + ''.join(
-                f'<div><div class="ws-numbers-head"><div class="ws-eyebrow">'
-                f'{group}</div></div>' + ''.join(row(k) for k in keys)
-                + '</div>' for group, keys in groups)
-            + '</div></div></div>')
+    return _quiet(
+        _disc_row('numbers')
+        + '<div class="ws-numbers">' + ''.join(
+            f'<div><div class="ws-numbers-head"><div class="ws-eyebrow">'
+            f'{group}</div></div>' + ''.join(row(k) for k in keys) + '</div>'
+            for group, keys in groups)
+        + '</div>')
 
+
+# -- the fleet -----------------------------------------------------------
 
 def _fleet() -> str:
+    """The fleet as a rack, its default view, as `fleet._fleet` draws it."""
+    from features.analytics import stages
     from features.analytics.joint_icon import flange
-    from features.analytics.workspace import fleet
+    from features.analytics.workspace import common, fleet
     joints = _joints()
-    now = datetime.now()
-    # Without the flange's own click: an example is looked at, not used.
+    shown = [one for one, _b in joints]
+    buoyant = {one.joint.riser_id: b for one, b in joints}
+    # One job owed by each joint that owes anything, as the strip counts.
+    owing = {one.joint.riser_id for one in shown if one.stage in stages.OWED}
+    words = fleet._fleet_words({'ws_jobs': {'tour': owing}}, shown, shown)
     shelf = ''.join(
         '<div class="ws-jt">'
-        + re.sub(r'\sonclick="[^"]*"', '',
-                 flange(one, False, pup=not buoyant, buoyant=buoyant))
-        + '</div>' for one, buoyant in joints)
-    rows = ''.join(fleet._row_html({}, one, now) for one, _b in joints[1:5])
-    return (_CARD + '<div style="padding:12px 16px">'
-            '<div class="ws-shelf" style="margin-bottom:14px">'
-            f'<div class="ws-shelf-head"><div class="ws-shelf-rig">{RIG}'
-            '</div><div class="ws-shelf-note">6 joints · 5 owe something'
-            '</div></div>'
-            f'<div class="ws-shelf-body">{shelf}</div></div>'
-            f'<table class="ws-table"><thead><tr>{fleet._headings({})}'
-            f'</tr></thead><tbody>{rows}</tbody></table></div></div>')
+        + _bare(flange(one, False, pup=not buoyant[one.joint.riser_id],
+                       buoyant=buoyant[one.joint.riser_id]))
+        + '</div>' for one in fleet._ordered({}, shown, datetime.now()))
+    return _quiet(
+        '<div class="ws-fleet-head">'
+        + _bare('<h2 class="ws-h2">The fleet as a rack</h2>')
+        + f'<div class="ws-fleet-count">{html.escape(words)}</div></div>'
+        '<div class="ws-fleet-body"><div class="ws-shelf">'
+        f'<div class="ws-shelf-head"><div class="ws-shelf-rig">{RIG}</div>'
+        f'<div class="ws-shelf-note">{len(shown)} joints · '
+        f'{common._owed(shown)} owe something</div></div>'
+        f'<div class="ws-shelf-body">{shelf}</div></div></div>')
 
+
+# -- a picked joint ------------------------------------------------------
 
 def _picked() -> str:
+    """The rail with a joint picked, as `rail._picked_joint` draws it."""
+    from domain.assessment import Anomaly, Assessment
     from features.analytics import stages
-    from features.analytics.joint_icon import ring
-    from features.analytics.workspace.common import _badge_html
-    from features.analytics.workspace.rail import _stage_words
+    from features.analytics.joint_icon import big_svg
+    from features.analytics.riser_facts import date
+    from features.analytics.workspace import common, rail
     from ui import palette
     one, _b = _joints()[3]
-    tint = stages.COLOURS[one.stage]
-    lines = {'Choke Line': 4, 'Kill Line': 2, 'Mud Boost': 3,
-             'Hydraulic Line 1': 2, 'Hydraulic Line 2': 1, 'Main Tube': 3}
-    body = ring(150, 75, 75, 38,
-                lambda part: palette.condition(lines.get(part, 3)), True,
-                palette.condition(3))
-    shape = (f'<svg viewBox="-12 -12 174 174" width="128" height="128">{body}'
-             f'<text x="75" y="85" text-anchor="middle" font-size="30" '
-             f'font-weight="700" fill="{palette.condition(3)}">3</text></svg>')
-    records = ''.join(
-        f'<div class="ws-rec" style="border-left-color:{colour}">'
-        f'<span class="ws-rec-what"><div class="ws-rec-kind">{kind}</div>'
-        f'<div class="ws-rec-who">{who}</div></span>'
-        f'<span class="ws-rec-when"><div class="ws-rec-state" style="color:'
-        f'{colour}">{said}</div><div class="ws-rec-date">{when}</div></span>'
-        '</div>' for kind, who, said, when, colour in (
-            ('Annual', 'J. Okafor', 'Pending', '21 Oct 26',
-             palette.condition(3)),
-            ('Annual', 'M. Lindqvist', 'Confirmed', '14 Oct 25',
-             palette.condition(1))))
-    return (_CARD.replace('box-shadow:none', 'box-shadow:none;width:330px')
-            + '<div class="ws-picked"><div class="ws-picked-top">'
-            '<div class="ws-picked-who"><div class="ws-picked-name">'
-            f'<div class="ws-picked-joint">Joint {one.label}</div>'
-            f'{_badge_html(one.joint.condition)}</div>'
-            f'<div class="ws-picked-rig">{RIG}</div></div>'
-            '<button class="ws-x big" type="button">×</button></div></div>'
-            f'<div class="ws-band" style="border-left-color:{tint};'
-            f'background:{tint}12"><div class="ws-band-top"><span '
-            f'class="ws-dot big" style="border-color:{tint}"></span>'
-            f'<div class="ws-band-word" style="color:{tint}">'
-            f'{_stage_words(one)}</div></div><div class="ws-band-means">'
-            f'{stages.MEANS[one.stage]}</div></div>'
-            f'<div class="ws-shape" style="display:flex;justify-content:'
-            f'center;padding:8px 0">{shape}</div>'
-            '<div class="ws-records" style="padding-bottom:12px">'
-            '<div class="ws-records-head"><div class="ws-eyebrow">Inspections'
-            '</div><div class="ws-records-n">2</div></div>'
-            + records + '</div></div>')
+    joint = one.joint
+    rid = joint.riser_id
+    # What picking it fetches from Merit -- the length, the buoyancy and the
+    # newest assessment's grade per line -- made up, so the drawing has lines.
+    state = {
+        'proto_shapes': {rid: {'length': 75, 'buoyancy': 1}},
+        'proto_assess': {rid: Assessment(id='tour-a', riser_id=rid, anomalies=[
+            Anomaly('Choke Line', 3, 4), Anomaly('Kill Line', 2, 2),
+            Anomaly('Mud Boost', 3, 2), Anomaly('Hydraulic Line 1', 2, 1),
+            Anomaly('Hydraulic Line 2', 1, 1), Anomaly('Main Tube', 4, 3)])}}
+    tint = stages.COLOURS.get(one.stage, palette.FAINT)
+    badge = common._badge_html(joint.condition).replace(' ws-sm', '')
+    facts = ''.join(f'<div><div class="ws-eyebrow">{label}</div>'
+                    f'<div class="ws-picked-fact">{html.escape(value)}</div>'
+                    '</div>' for label, value in rail._facts(state, joint))
+    sheet = ''.join(
+        f'<div class="ws-sheet-row"><div class="ws-sheet-k">{label}</div>'
+        '<span class="ws-sheet-vs">'
+        + (f'<div class="ws-sheet-note">{html.escape(note)}</div>'
+           if note else '')
+        + f'<div class="ws-sheet-v">{html.escape(str(value))}</div></span>'
+        '</div>' for label, value, note in (
+            ('Serial', joint.serial or '-', ''),
+            ('Certificate', date(joint.expires), ''),
+            ('Next due', date(joint.next_inspection), joint.due_words or ''),
+            ('Last major', date(joint.last_major), ''),
+            ('Last annual', date(joint.last_annual), '')))
+    now = datetime.now()
+
+    def record(kind, who, said, when):
+        colour = (palette.CONDITION[5] if said == 'REJECTED'
+                  else palette.condition(3)
+                  if said in ('PENDING', 'DRAFT', 'NEW')
+                  else palette.condition(1))
+        return (f'<div class="ws-rec" style="border-left-color: {colour};">'
+                f'<span class="ws-rec-what"><div class="ws-rec-kind">{kind}'
+                f'</div><div class="ws-rec-who">{who}</div></span>'
+                f'<span class="ws-rec-when"><div class="ws-rec-state" '
+                f'style="color: {colour};">{said.title()}</div>'
+                f'<div class="ws-rec-date">{date(when)}</div></span></div>')
+
+    def records(title, rows):
+        return ('<div class="ws-records"><div class="ws-records-head">'
+                f'<div class="ws-eyebrow">{title}</div>'
+                f'<div class="ws-records-n">{len(rows)}</div></div>'
+                + ''.join(record(*r) for r in rows) + '</div>')
+
+    switch = ''.join(
+        f'<div style="padding: 4px 13px; cursor: pointer; '
+        f'font-size: 0.72rem; font-weight: {620 if on else 500}; '
+        f'background: {palette.ACCENT if on else "transparent"}; '
+        f'color: {"#fff" if on else "var(--text-muted)"};">'
+        f'<div>{label}</div></div>'
+        for label, on in (('Worst', True), ('Box', False), ('Pin', False),
+                          ('Life', False)))
+    unfit = ('' if joint.fit_to_return else
+             f'<div class="ws-band-unfit">'
+             f'{html.escape(joint.why_unfit or "Not fit to return to service")}'
+             '</div>')
+    return _quiet(
+        '<div class="ws-picked"><div class="ws-picked-top">'
+        '<div class="ws-picked-who"><div class="ws-picked-name">'
+        f'<div class="ws-picked-joint">Joint {html.escape(one.label)}</div>'
+        f'{_bare(badge)}</div><div class="ws-picked-rig">{RIG}</div></div>'
+        + _bare('<button class="ws-x big" type="button" '
+                'aria-label="Clear selection">×</button>')
+        + f'</div><div class="ws-picked-facts">{facts}</div></div>'
+        f'<div class="ws-band" style="border-left-color: {tint}; '
+        f'background: {tint}12;"><div class="ws-band-top">'
+        + _bare(f'<span class="ws-dot big" style="border-color:{tint}">'
+                '</span>')
+        + f'<div class="ws-band-word" style="color: {tint};">'
+        f'{html.escape(rail._stage_words(one))}</div></div>'
+        f'<div class="ws-band-means">{stages.MEANS.get(one.stage, "")}</div>'
+        f'{unfit}</div>'
+        '<div class="ws-shape"><div class="w-full" style="display: flex; '
+        'justify-content: center; padding: 10px 0 0;">'
+        f'<div>{big_svg(state, one)}</div></div>'
+        '<div class="nicegui-row row items-center gap-0 no-wrap" '
+        'style="margin: 4px auto 2px; border: 1px solid var(--border); '
+        'border-radius: 8px; overflow: hidden; width: fit-content;">'
+        f'{switch}</div></div>'
+        f'<div class="ws-sheet">{sheet}</div>'
+        + records('Inspections', (
+            ('Annual', 'J. Okafor', 'PENDING', now - timedelta(days=9)),
+            ('Annual', 'M. Lindqvist', 'CONFIRMED', now - timedelta(days=372))))
+        + records('Assessments', (
+            ('Assessment', 'R. Haugen', 'CONFIRMED',
+             now - timedelta(days=360)),)))
 
 
 STEPS = (
@@ -278,6 +393,7 @@ STEPS = (
         target='[data-tour="analytics-strip"]',
         absent=AFTER_READ,
         sample=_strip,
+        sample_at=JOBS_AT,
         body='One segment per kind of job, with how many joints owe it: '
              'certificates expired or expiring, inspections due (past the '
              'date) or soon (within the horizon), assessments due, unfinished '
@@ -312,6 +428,7 @@ STEPS = (
         hide=INVENTORY,
         absent=AFTER_READ,
         sample=_matrix,
+        sample_at=DISCS_AT,
         body='Every joint on the ticked rigs, before any narrowing, counted '
              'by state and condition. The colour says how bad, the shade how '
              'many.\n\n'
@@ -326,6 +443,7 @@ STEPS = (
         target='.ws-numbers',
         absent='Appears after a read, once "Merit\'s numbers" is opened.',
         sample=_numbers,
+        sample_at=DISCS_AT,
         body='Merit\'s own six dashboard figures, as a customer sees them in '
              'Merit. They can differ from the strip, which is this page\'s '
              'own reckoning. Opening the panel starts reading the joints '
@@ -361,6 +479,7 @@ STEPS = (
         target='.ws-shelf, .ws-table',
         absent=AFTER_READ,
         sample=_fleet,
+        sample_at=FLEET_AT,
         body='The rack has a shelf per rig, each joint drawn as its flange '
              'seen down the bore; the table has a line per joint, sorted by '
              'any heading (a third click puts it back). Click either to pick '
@@ -388,9 +507,10 @@ STEPS = (
     Step(
         section='The rail',
         title='One joint in full',
-        target='.ws-picked',
+        target='.ws-rail-inner:has(.ws-picked)',
         absent=AFTER_PICK,
         sample=_picked,
+        sample_at=RAIL_AT,
         body='The rail turns into the picked joint: its condition, rig and '
              'stage in words, its facts, the flange drawn large, and every '
              'inspection and assessment on it, newest first. The × brings '

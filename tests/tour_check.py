@@ -64,6 +64,10 @@ def _in_tag(tag: str, classes, attrs) -> bool:
 def found(made, selector: str) -> bool:
     """Whether every compound of `selector` is somewhere in the drawing."""
     first = selector.split(',')[0]
+    # `a:has(b)` is read as `a b`: both must be drawn. Other pseudo-classes
+    # say nothing about whether a thing is on the page, and are dropped.
+    first = re.sub(r':has\(([^()]*)\)', r' \1', first)
+    first = re.sub(r':[\w-]+(\([^()]*\))?', '', first)
     compounds = [c for c in re.split(r'\s*>\s*|\s+', first.strip()) if c]
     elements = made.all()
     tags = [tag for one in elements

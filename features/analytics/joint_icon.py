@@ -172,6 +172,37 @@ def big_flange(state: dict, found):
     views of one picture rather than three pictures -- same shape, same
     positions, so the eye can compare them without moving.
     """
+    joint = found.joint
+    lines = per_line(state, joint)
+    side = state.get('proto_side') or 'worst'
+    showing_life = side == 'life'
+    known = any(any(v is not None for v in line.values())
+                for line in lines.values())
+
+    with ui.element('div').classes('w-full').style(
+            'display: flex; justify-content: center; padding: 10px 0 0;'):
+        ui.html(big_svg(state, found))
+
+    _line_switch(state, side)
+
+    if not known:
+        trouble = (state.get('proto_assess') or {}).get(joint.riser_id)
+        ui.label(trouble.replace('failed: ', 'could not read Merit - ')
+                 if isinstance(trouble, str) and trouble.startswith('failed')
+                 else 'overall condition, no record read yet').style(
+            'font-size: 0.68rem; color: var(--text-faint); text-align: center;'
+            'display: block; line-height: 1.35; padding-bottom: 2px;')
+    elif showing_life:
+        missing = [label for label, part, _b, _a in AUX_LINES
+                   if (lines.get(part) or {}).get('life') is None]
+        if missing:
+            ui.label('Never scanned: ' + ', '.join(missing)).style(
+                'font-size: 0.66rem; color: var(--text-faint);'
+                'text-align: center; display: block; padding-bottom: 2px;')
+
+
+def big_svg(state: dict, found) -> str:
+    """The large drawing itself, as markup: `big_flange` without its frame."""
     import math
 
     joint = found.joint
@@ -246,30 +277,11 @@ def big_flange(state: dict, found):
         hits.append(_hit(hx, hy, 13, part, showing_life))
     hits.append(_hit(75, 75, 24, 'Main Tube', showing_life))
 
-    with ui.element('div').classes('w-full').style(
-            'display: flex; justify-content: center; padding: 10px 0 0;'):
-        ui.html(f'<svg viewBox="{view}" width="196" height="196">'
-                f'{body}{"".join(labels)}{"".join(letters)}'
-                f'<text x="75" y="82" text-anchor="middle" font-size="30" '
-                f'font-weight="700" fill="{ring_colour}">{centre}</text>'
-                f'{"".join(hits)}</svg>')
-
-    _line_switch(state, side)
-
-    if not known:
-        trouble = (state.get('proto_assess') or {}).get(joint.riser_id)
-        ui.label(trouble.replace('failed: ', 'could not read Merit - ')
-                 if isinstance(trouble, str) and trouble.startswith('failed')
-                 else 'overall condition, no record read yet').style(
-            'font-size: 0.68rem; color: var(--text-faint); text-align: center;'
-            'display: block; line-height: 1.35; padding-bottom: 2px;')
-    elif showing_life:
-        missing = [label for label, part, _b, _a in AUX_LINES
-                   if (lines.get(part) or {}).get('life') is None]
-        if missing:
-            ui.label('Never scanned: ' + ', '.join(missing)).style(
-                'font-size: 0.66rem; color: var(--text-faint);'
-                'text-align: center; display: block; padding-bottom: 2px;')
+    return (f'<svg viewBox="{view}" width="196" height="196">'
+            f'{body}{"".join(labels)}{"".join(letters)}'
+            f'<text x="75" y="82" text-anchor="middle" font-size="30" '
+            f'font-weight="700" fill="{ring_colour}">{centre}</text>'
+            f'{"".join(hits)}</svg>')
 
 
 def _js_arg(value) -> str:

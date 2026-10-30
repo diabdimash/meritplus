@@ -182,53 +182,61 @@ def _headline(state: Page, found: gather.Gathering):
     campaign both say the same thing anyway. Colour only where there is work,
     because six amber numbers say no more than one does.
     """
-    shown = shown_joints(state)
-    tally = report.counts(shown, found)
-    ok, out = found.accounted
-
+    tally = report.counts(shown_joints(state), found)
     with ui.element('div').classes('panel w-full').style('overflow: hidden') \
             .props('data-tour=ndt-figures'):
         with ui.element('div').classes('ndt-figures'):
-            _figure(f'{tally["complete"]} of {tally["joints"]}',
-                    'joints complete',
-                    f'{tally["unfinished"]} unfinished'
-                    if tally['unfinished'] else 'all of them',
-                    'owed' if tally['unfinished'] else '')
-            for what in gather.OWED:
-                owed = tally[f'{what}_owed']
-                _figure(str(owed) if owed else str(tally[what]),
-                        f'{grid.HEADS[what]} owed' if owed
-                        else grid.HEADS[what],
-                        'scan or export' if owed else 'all in',
-                        'owed' if owed else '')
-            _figure(str(tally['welds']), 'girth welds',
-                    f'on {tally["welded"]} joint'
-                    f'{"" if tally["welded"] == 1 else "s"}')
-
-        # What the folder rules left out, and nothing else. `seen` is the
-        # pile after both the ignored folders and the files dropped by hand
-        # have gone, so subtracting it alone counted the hand-dropped ones
-        # here and again in the clause below: three files with one dropped
-        # read "2 of 2 accounted for, 1 in folders you left out, 1 left out
-        # by hand", which is one file twice and a folder rule nobody made.
-        skipped = len(state.work.filenames) - found.seen - found.dropped
-        note = (f'{out} of {found.seen} files accounted for'
-                + (f', {skipped} in folders you left out' if skipped else '')
-                + (f', {found.dropped} left out by hand'
-                   if found.dropped else '') + '.')
-        if ok:
-            ui.html(f'<div class="ndt-acct">{markup.escape(note)} Every one is '
-                    f'against a joint, in the calibration list, or set '
-                    f'aside.</div>')
-        else:
-            ui.html(f'<div class="ndt-acct bad">{markup.escape(note)} '
-                    f'{found.seen - out} went missing, which is a bug in this '
-                    f'tool. Do not trust the counts above.</div>')
+            for one in figures(tally):
+                ui.html(one)
+        ui.html(accounted(found, len(state.work.filenames)))
 
 
-def _figure(number: str, label: str, note: str = '', tone: str = ''):
+def figures(tally) -> List[str]:
+    """The figures across the top, each as its own markup."""
+    out = [figure(f'{tally["complete"]} of {tally["joints"]}',
+                  'joints complete',
+                  f'{tally["unfinished"]} unfinished'
+                  if tally['unfinished'] else 'all of them',
+                  'owed' if tally['unfinished'] else '')]
+    for what in gather.OWED:
+        owed = tally[f'{what}_owed']
+        out.append(figure(str(owed) if owed else str(tally[what]),
+                          f'{grid.HEADS[what]} owed' if owed
+                          else grid.HEADS[what],
+                          'scan or export' if owed else 'all in',
+                          'owed' if owed else ''))
+    out.append(figure(str(tally['welds']), 'girth welds',
+                      f'on {tally["welded"]} joint'
+                      f'{"" if tally["welded"] == 1 else "s"}'))
+    return out
+
+
+def accounted(found: gather.Gathering, dropped: int) -> str:
+    """The line under the figures: every file came out somewhere, or not."""
+    ok, out = found.accounted
+    # What the folder rules left out, and nothing else. `seen` is the
+    # pile after both the ignored folders and the files dropped by hand
+    # have gone, so subtracting it alone counted the hand-dropped ones
+    # here and again in the clause below: three files with one dropped
+    # read "2 of 2 accounted for, 1 in folders you left out, 1 left out
+    # by hand", which is one file twice and a folder rule nobody made.
+    skipped = dropped - found.seen - found.dropped
+    note = (f'{out} of {found.seen} files accounted for'
+            + (f', {skipped} in folders you left out' if skipped else '')
+            + (f', {found.dropped} left out by hand'
+               if found.dropped else '') + '.')
+    if ok:
+        return (f'<div class="ndt-acct">{markup.escape(note)} Every one is '
+                f'against a joint, in the calibration list, or set '
+                f'aside.</div>')
+    return (f'<div class="ndt-acct bad">{markup.escape(note)} '
+            f'{found.seen - out} went missing, which is a bug in this '
+            f'tool. Do not trust the counts above.</div>')
+
+
+def figure(number: str, label: str, note: str = '', tone: str = '') -> str:
     """One number, what it counts, and what is left of it."""
-    ui.html(f'<div class="ndt-fig {tone}">'
+    return (f'<div class="ndt-fig {tone}">'
             f'<div class="ndt-fig-n">{markup.escape(number)}</div>'
             f'<div class="ndt-fig-l">{markup.escape(label)}</div>'
             + (f'<div class="ndt-fig-note">{markup.escape(note)}</div>'

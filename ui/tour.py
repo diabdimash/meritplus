@@ -254,7 +254,8 @@ CSS = """
 /* A sample drawn in the page itself, where the real part will be. */
 .tour-example { position: relative; pointer-events: none; user-select: none; }
 .tour-example::before {
-  content: 'Example'; position: absolute; top: 6px; right: 8px; z-index: 2;
+  /* On the top edge, not inside: inside, it sat on a panel's own buttons. */
+  content: 'Example'; position: absolute; top: -9px; right: 14px; z-index: 2;
   padding: 2px 8px; border-radius: 999px; font-size: .62rem;
   font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   color: #fff; background: var(--tour-colour, #1f3a5f);
@@ -441,7 +442,10 @@ JS = """<script>
     (function wait() {
       if (mine !== turn || !root) { return; }
       lit = find(step.target) || unfold(step.target);
-      if (lit || Date.now() - asked > 2500) { ready(step); return; }
+      /* A step drawing an example is ready once the place for it shows:
+         its part never will, until the example is drawn. */
+      var place_ = step.sample && step.sample_at && find(step.sample_at);
+      if (lit || place_ || Date.now() - asked > 2500) { ready(step); return; }
       setTimeout(wait, 80);
     })();
   }
@@ -451,6 +455,15 @@ JS = """<script>
   function putExample(step) {
     var at_ = find(step.sample_at);
     if (!at_) { return null; }
+    /* Only where the area is still empty. If it holds any real part a step
+       drawn there lights -- results from a read somebody has made -- the
+       made-up example is never put over them; the card says what to do. */
+    var real = steps.some(function (s) {
+      if (s.sample_at !== step.sample_at || !s.target) { return false; }
+      var hit = find(s.target);
+      return hit && at_.contains(hit);
+    });
+    if (real) { return null; }
     var el = make('div', 'tour-example');
     el.setAttribute('aria-hidden', 'true');
     el.style.setProperty('--tour-colour',
@@ -638,20 +651,33 @@ JS = """<script>
 
   function place(s) {
     var vw = window.innerWidth, vh = window.innerHeight;
-    var cw = card.offsetWidth, ch = card.offsetHeight, left, top;
+    /* Its whole height, not as cut down below: deciding by the cut-down
+       height would undo the cut on the next frame. */
+    var cw = card.offsetWidth, ch = card.scrollHeight, left, top;
+    var cap = '';
     if (s.none) {
       left = (vw - cw) / 2; top = (vh - ch) / 2;
     } else {
       var sr = s.l + s.w, sb = s.t + s.h;
-      /* Below if it fits, then above, then beside, then over the bottom
-         of the screen: the card must never cover the part it explains
-         when there is anywhere else to put it. */
-      if (sb + GAP + ch <= vh) { top = sb + GAP; left = s.l; }
-      else if (s.t - GAP - ch >= 0) { top = s.t - GAP - ch; left = s.l; }
+      var below = vh - sb - GAP - 16, above = s.t - GAP - 16;
+      /* Below if it fits, then above, then beside; then the larger of
+         above and below with the card scrolling inside itself; and only
+         then over the bottom of the screen. The card must never cover the
+         part it explains when there is anywhere else to put it. */
+      if (ch <= below) { top = sb + GAP; left = s.l; }
+      else if (ch <= above) { top = s.t - GAP - ch; left = s.l; }
       else if (sr + GAP + cw <= vw) { left = sr + GAP; top = s.t; }
       else if (s.l - GAP - cw >= 0) { left = s.l - GAP - cw; top = s.t; }
+      else if (Math.max(below, above) >= 220) {
+        var room = Math.max(below, above);
+        cap = room + 'px';
+        left = s.l;
+        top = below >= above ? sb + GAP : s.t - GAP - room;
+        ch = room;
+      }
       else { left = (vw - cw) / 2; top = vh - ch - 16; }
     }
+    card.style.maxHeight = cap;
     card.style.left = Math.round(Math.min(Math.max(16, left),
                                           vw - cw - 16)) + 'px';
     card.style.top = Math.round(Math.min(Math.max(16, top),

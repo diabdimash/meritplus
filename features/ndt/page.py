@@ -93,7 +93,10 @@ def create_ndt_page():
             # A column with a gap, like the rail beside it. Left as a
             # plain div the three panels sat flush against each other
             # and read as one long panel with rules through it.
-            state.answer = ui.element('div').classes('ndt-answer')
+            # Named for the guided tour, which draws its example of a read
+            # campaign here while the page is still empty.
+            state.answer = ui.element('div').classes('ndt-answer') \
+                .props('data-tour=ndt-answer')
 
     # Whatever was read before the reload is still here; put it back on screen.
     answer.rematch(state) if state.work.filenames else answer.draw(state)

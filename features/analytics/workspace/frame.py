@@ -60,7 +60,10 @@ def _skeleton(state: dict):
     waiting for its data -- and it says where every part of the answer will
     appear, which is worth something before the first read.
     """
-    with ui.element('div').classes('ws-strip ws-strip-skel'):
+    # Held in a plain block of its own so the tour can draw the real strip
+    # where this one stands, rather than as one cell of this one's grid.
+    with ui.element('div').props('data-tour=analytics-jobs'), \
+            ui.element('div').classes('ws-strip ws-strip-skel'):
         for _ in range(4):
             with ui.element('div').classes('ws-stage ws-skel-stage'):
                 _bar(34, 22)

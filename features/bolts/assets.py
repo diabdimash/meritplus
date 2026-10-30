@@ -794,21 +794,28 @@ def _draw_right(state: Dict):
 
 def _draw_read_summary(state: Dict):
     a = state['assets']
-    n = len(a['rows'])
+    ui.html(_summary_html(a['rows'], _site_names(a), a['whole'],
+                          a['trouble']))
+
+
+def _summary_html(rows: List[Dict], site_names: List[str], whole: bool,
+                  trouble: str) -> str:
+    """How many assets were read, of which kinds, as markup."""
+    n = len(rows)
     kinds = {}
-    for row in a['rows']:
+    for row in rows:
         kinds[row.get('assetType')] = kinds.get(row.get('assetType'), 0) + 1
     words = ', '.join(f'{c:,} {fields.shown(fields.FIELDS[0], k).lower()}s'
                       for k, c in sorted(kinds.items(),
                                          key=lambda kv: str(kv[0])))
-    ui.html('<div class="panel w-full"><div class="bi-bar">'
+    return ('<div class="panel w-full"><div class="bi-bar">'
             f'<span class="bi-big">{n:,}</span><span class="bi-bar-words">'
-            f'assets on {html.escape(" and ".join(_site_names(a)))}'
+            f'assets on {html.escape(" and ".join(site_names))}'
             + (f' ({html.escape(words)})' if words else '') + '</span></div>'
-            + ('' if a['whole'] else
+            + ('' if whole else
                '<div class="ndt-warn" style="margin:0 16px 14px">'
-               + html.escape(a['trouble'] or 'Merit did not confirm this is '
-                                             'every asset.')
+               + html.escape(trouble or 'Merit did not confirm this is '
+                                        'every asset.')
                + ' A sheet against a short list would edit the wrong half '
                'of a rig, so nothing can be applied until a read '
                'completes.</div>')

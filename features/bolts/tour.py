@@ -6,9 +6,12 @@ new person sees, so its steps light it straight away; the Assets steps click
 the switch over to Assets and back again, which only changes which half is
 showing -- each keeps what it was doing. The results on either side only
 exist after a read, so those steps carry an example drawn by the page's own
-markup code from made-up inspections and assets.
+markup code from made-up inspections and assets, and drawn in the page
+itself, in the results column where the real ones will be. The check before
+deleting is a window with no place on the page, so it is shown in the card.
 """
 
+import re
 from datetime import datetime
 
 from ui.tour import Step
@@ -52,22 +55,37 @@ def _found():
         in enumerate(rows, start=1)]
 
 
-def _breaks() -> str:
+#: The page's own hooks on its rows, ticks and buttons. An example drawn
+#: among the real panels must not answer to them: the row search and the
+#: heading tick scan the whole document for `data-bi-row`/`data-ba-row`,
+#: and a click on a `data-bi-*` button would ask the server to act.
+_HOOKS = re.compile(r'\sdata-(?:b[ia]-[\w-]+|hay)(?:="[^"]*")?')
+
+
+def _quiet(markup: str) -> str:
+    """The page's markup without its hooks, and out of the tab order."""
+    markup = _HOOKS.sub('', markup)
+    return (markup.replace('<button ', '<button tabindex="-1" ')
+            .replace('<input ', '<input tabindex="-1" '))
+
+
+def _results() -> str:
+    """
+    The right-hand column as a find leaves it: the breakdowns, the rows and
+    the bar, each from the page's own markup code, in a column laid out as
+    the real one (`bi-col`) lays out its panels.
+    """
     from features.bolts import page
-    return page._breaks_html(_found(), RIGS)
-
-
-def _rows() -> str:
-    from features.bolts import page
-    return page._rows_html(_found(), {LEFT_OUT}, 'when', True)
-
-
-def _bars() -> str:
-    from features.bolts import page
-    return ('<div class="panel w-full">'
-            + page._bar_html(4, 1, True, 12, '') + '</div>'
-            '<div class="panel w-full" style="margin-top:10px">'
-            + page._bar_html(5, 0, False, 12, '') + '</div>')
+    found = _found()
+    n_out = 1
+    return _quiet(
+        '<div class="bi-col">'
+        + page._breaks_html(found, RIGS)
+        + page._rows_html(page._ordered(found, 'when', True), {LEFT_OUT},
+                          'when', True)
+        + '<div class="panel w-full">'
+        + page._bar_html(len(found) - n_out, n_out, True, len(found), '')
+        + '</div></div>')
 
 
 def _check() -> str:
@@ -107,13 +125,22 @@ def _plan() -> str:
                         unmatched=[sheet.Row(6, 'PE 99-001')])
     gone = {changes.mark(first, first.changes[1])}
     wanted = changes.without(plan, gone)
-    return ('<div class="panel w-full">'
-            + assets._plan_body_html(
-                plan, wanted, ['Northern Kestrel'],
-                assets._plan_lines(plan, gone),
-                assets._plan_notes(plan, sheet.Read(True)), False, len(gone))
-            + assets._plan_bar_html(len(wanted.to_do), len(gone), True)
-            + '</div>')
+    names = ['Northern Kestrel']
+    # What was read, 26 bolts and 12 inserts, above what the sheet asks.
+    read = [{'assetType': 0}] * 26 + [{'assetType': 1}] * 12
+    return _quiet(
+        '<div class="bi-col">'
+        + assets._summary_html(read, names, True, '')
+        + '<div class="panel w-full">'
+        + assets._plan_body_html(
+            plan, wanted, names, assets._plan_lines(plan, gone),
+            assets._plan_notes(plan, sheet.Read(True)), False, len(gone))
+        + '<div>' + assets._plan_bar_html(len(wanted.to_do), len(gone), True)
+        + '</div></div></div>')
+
+
+RESULTS = '[data-tour="bolts-results"]'
+ASSET_RESULTS = '[data-tour="bolts-assets-results"]'
 
 
 STEPS = (
@@ -185,7 +212,8 @@ STEPS = (
         title='What the group holds',
         target='.bi-breaks',
         absent=AFTER_FIND,
-        sample=_breaks,
+        sample=_results,
+        sample_at=RESULTS,
         body='The group as the dates and the narrowing leave it, by rig, '
              'kind, inspection type and status. Check it before deleting: a '
              'rig or a status you did not expect shows up here first.',
@@ -195,7 +223,8 @@ STEPS = (
         title='Every row, and the ones to keep',
         target='.bi-rows',
         absent=AFTER_FIND,
-        sample=_rows,
+        sample=_results,
+        sample_at=RESULTS,
         body='One row per inspection in the group. A ticked row will be '
              'deleted; untick one to keep it, and it stays listed, struck '
              'through. The tick in the heading does every row, and "Put N '
@@ -209,7 +238,8 @@ STEPS = (
         title='The number, and the whole-list check',
         target='[data-tour="bolts-results"] .bi-bar',
         absent=AFTER_FIND,
-        sample=_bars,
+        sample=_results,
+        sample_at=RESULTS,
         body='The big number is how many will be deleted: the group, less '
              'anything unticked. It is the number on the Delete button and '
              'the one you will type.\n\n'
@@ -280,8 +310,11 @@ STEPS = (
         section='Assets',
         title='Check the changes, then apply them',
         target='[data-tour="bolts-assets-results"] .bi-sentence',
+        show=TO_ASSETS,
+        hide=TO_INSPECTIONS,
         absent=AFTER_SHEET,
         sample=_plan,
+        sample_at=ASSET_RESULTS,
         body='One sentence says how many changes, on how many assets, to '
              'which fields, then one line per change: what Merit holds now '
              'and what it becomes. Untick a line to leave that change out. '

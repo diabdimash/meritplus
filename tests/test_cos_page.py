@@ -292,3 +292,12 @@ def test_the_tour_examples_are_drawn():
         assert 'COS Letter_' in step.sample_html() or \
             'Filing' in step.sample_html()
         assert step.sample_html().strip()
+    run, window = samples
+    # The run is drawn in the Output panel itself, and nothing in it can be
+    # reached from the keyboard; the window only opens as one, so its
+    # example stays in the card.
+    assert run.sample_at == tour.OUTPUT and not window.sample_at
+    html = run.sample_html()
+    assert 'Download all (4)' in html and 'File 2 in Merit' in html
+    assert html.count('<button') == html.count('tabindex="-1"') - \
+        html.count('q-checkbox ')

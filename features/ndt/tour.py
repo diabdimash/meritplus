@@ -2,9 +2,12 @@
 The guided tour of the NDT File Loader, step by step; see ui/tour.py.
 
 Most of the page only exists once a campaign folder has been dropped, so
-those steps carry an example drawn by the page's own row, chip and dialog
-code from a made-up campaign of three joints: what the card shows is what a
-drop will show.
+those steps carry an example, drawn by the page's own markup code from a
+made-up campaign of four joints, and drawn in the page itself, where the
+real part will be: the answer column as a drop leaves it, in place of the
+empty one, and the reading settings under "The files", where they appear.
+Each step lights its own part of the example. The two forms that only ever
+open in a window are shown in the card.
 
 The drop target names a second selector after a comma. The browser lights
 the first of them that is on screen, so once the target has stood down
@@ -21,26 +24,46 @@ AFTER_DROP = 'Appears once a campaign folder has been dropped and read.'
 
 #: Where the made-up campaign sits, as a crew would leave it.
 _TOP = 'Aquila NDT/Nights/'
+#: A folder of an older campaign, dropped with it and ignored.
+_OLD = 'Aquila NDT/Old scans'
 
-_HOOKS = re.compile(r'\sdata-[\w-]+(?:="[^"]*")?(?=[\s>])')
+#: Where the examples are drawn: the answer column, and just after the
+#: rail's "The files" card, which is where the reading settings appear.
+ANSWER = '[data-tour="ndt-answer"]'
+FILES = '[data-tour="ndt-files"]'
+
+#: Every data-* attribute but the tour's own. The page's scripts find their
+#: rows, boxes and folds by these -- the filter counts [data-ndt-row], a fold
+#: opening reports itself by data-ndt-fold -- and a made-up row must not be
+#: one of them. data-tour stays: it is what each step lights.
+_HOOKS = re.compile(r'\sdata-(?!tour=)[\w-]+(?:="[^"]*")?(?=[\s>])')
+#: What a keyboard could otherwise reach inside the example.
+_FOCUS = re.compile(r'<(button|input|select|summary)\b')
 
 
 def _example(draw):
-    """
-    An example, with the attributes the page's scripts look for taken off.
-
-    The page finds its rows and buttons by their data-ndt-* attributes, and
-    a made-up row in the tour card must not be one of them.
-    """
+    """An example, with the page's hooks taken off and nothing focusable."""
     @wraps(draw)
     def drawn() -> str:
-        return _HOOKS.sub('', draw())
+        return _FOCUS.sub(r'<\1 tabindex="-1"', _HOOKS.sub('', draw()))
     return drawn
 
 
+def _html(content: str) -> str:
+    """What `ui.html` draws: its markup inside a div of its own."""
+    return f'<div>{content}</div>'
+
+
+def _hint(text: str) -> str:
+    """What `ui.controls.hint` draws."""
+    from features.ndt import markup
+    return f'<div class="form-hint">{markup.escape(text)}</div>'
+
+
 def _names():
-    """The made-up drop: three joints, one short a kill line, one a choke
-    export, with a repeat scan, two weld scans and the odd stray file."""
+    """The made-up drop: four joints, one short a kill line, one a choke
+    export, one the rig does not have, with a repeat scan, two weld scans,
+    the odd stray file and a folder of old scans."""
     from features.ndt import gather
     out = []
     for joint in ('014', '015', '016'):
@@ -50,119 +73,267 @@ def _names():
             out.append(f'{_TOP}AMS-DAQ-{joint}-{what}.scn')
             if not (joint == '016' and what == 'CK'):
                 out.append(f'{_TOP}AMS-DAQ-{joint}-{what}.csv')
-    return out + [f'{_TOP}AMS-DAQ-014-MW-S2.scn',
+    return out + [f'{_TOP}AMS-DAQ-091-MW.scn',
+                  f'{_TOP}AMS-DAQ-091-MW.csv',
+                  f'{_TOP}AMS-DAQ-014-MW-S2.scn',
                   f'{_TOP}AMS-DAQ-014-GW-BOX.scn',
                   f'{_TOP}AMS-DAQ-014-GW-PIN.scn',
                   f'{_TOP}AMS-DAQ-CAL1-MW.scn',
                   f'{_TOP}AMS-DAQ-TEST-MW.scn',
                   f'{_TOP}scan log.txt',
-                  f'{_TOP}AMS Girth Weld Report.xlsx']
+                  f'{_TOP}AMS Girth Weld Report.xlsx'] + [
+        f'{_OLD}/AMS-DAQ-{n}-MW.scn' for n in ('009', '010')]
+
+
+def _plan():
+    from features.ndt import layout
+    return layout.Plan(skip={_OLD})
 
 
 def _campaign():
-    """The made-up drop read, and its joints placed on a made-up rig."""
+    """
+    The made-up drop read, and its joints placed on a made-up rig: three of
+    them, and 091 said not to be on it the way the matching says so.
+    """
     from features.ndt import gather, match
-    found = gather.gather(_names())
-    placed = [match.Match(joint=j, how='by number', riser=match.Riser(
-        id=f'tour-{j.id[-3:]}', number=j.id[-3:],
-        serial=f'1105360-{j.id[-3:]}', rig='Deepwater Aquila'))
-        for j in found.joints]
-    return found, placed
+    found = gather.gather(_names(), None, _plan())
+    out = []
+    for j in found.joints:
+        number = j.id[-3:]
+        if number == '091':
+            looked = ' or '.join(list(match._endings(j.id))[:3])
+            out.append(match.Match(
+                joint=j, how=f'no joint on this rig answers to {looked}'))
+            continue
+        out.append(match.Match(joint=j, how='joint number', riser=match.Riser(
+            id=f'tour-{number}', number=number,
+            serial=f'1105360-{number}', rig='Deepwater Aquila')))
+    return found, out
+
+
+def _fold(key: str, name: str, note: str, body: str, step: str = '',
+          flush: bool = False) -> str:
+    """What `pieces.fold` draws, open, named for the tour and nothing else."""
+    from features.ndt import markup
+    return (f'<details class="ndt-fold w-full" data-tour="ndt-{key}" open>'
+            '<summary>'
+            + (_html(f'<span class="ndt-step">{markup.escape(step)}</span>')
+               if step else '')
+            + _html(f'<span class="ndt-fold-name">{markup.escape(name)}'
+                    '</span>')
+            + _html(f'<span class="ndt-fold-note">{markup.escape(note)}'
+                    '</span>')
+            + '</summary>'
+            f'<div class="ndt-fold-body{" flush" if flush else ""}">{body}'
+            '</div></details>')
+
+
+def _select(label: str) -> str:
+    """A shut Quasar select, outlined and dense, as `ui.select` draws one."""
+    from features.ndt import markup
+    return ('<label class="q-field row no-wrap items-start q-field--outlined '
+            'q-select q-field--auto-height q-select--without-input '
+            'q-select--without-chips q-select--single q-field--float '
+            'q-field--dense" style="min-width: 168px">'
+            '<div class="q-field__inner relative-position col self-stretch">'
+            '<div class="q-field__control relative-position row no-wrap">'
+            '<div class="q-field__control-container col relative-position '
+            'row no-wrap q-anchor--skip"><div class="q-field__native row '
+            f'items-center"><span>{markup.escape(label)}</span></div></div>'
+            '<div class="q-field__append q-field__marginal row no-wrap '
+            'items-center q-anchor--skip"><i class="q-icon notranslate '
+            'material-icons q-select__dropdown-icon" aria-hidden="true">'
+            'arrow_drop_down</i></div></div></div></label>')
 
 
 @_example
 def _setup() -> str:
-    from features.ndt import layout, markup, report
-    names = _names() + [f'Aquila NDT/Old scans/AMS-DAQ-{n}-MW.scn'
-                        for n in ('009', '010')]
-    plan = layout.Plan(skip={'Aquila NDT/Old scans'})
-    shapes = ''.join(
-        f'<button type="button" class="ndt-shape">{markup.escape(shape)}'
-        f'<span>{layout.matching(names, shape)}</span></button>'
-        for shape, _times in layout.shapes(names))
-    return ('<div class="ndt-sub">How joints are labelled</div>'
-            '<input class="ndt-pattern" type="text" placeholder="AMS-###">'
-            '<p class="ndt-found">Found in these files:</p>'
-            f'<div class="ndt-shapes">{shapes}</div>'
-            '<div class="ndt-sub-row" style="margin-top:12px">'
-            '<span class="ndt-sub">Folders to ignore</span>'
-            '<span class="ndt-sub-note">1 folder ignored</span></div>'
-            '<div class="ndt-treebox"><ul class="ndt-tree">'
-            + ''.join(report._branch(kid, plan, 0)
-                      for kid in layout.tree(names).children)
-            + '</ul></div>')
+    """The "How to read them" fold, as `reading.draw_setup` draws it."""
+    from features.ndt import layout, markup, pagestate, reading, report
+    names, plan = _names(), _plan()
+    found = layout.survey(layout.keep(names, plan))
+    skipped = len(plan.skip)
+    levels = []
+    for level in found.levels:
+        role = plan.roles.get(level.depth, '')
+        guess = ('<div class="text-xs" style="color: #2f7d5f;">looks like '
+                 'the joints</div>'
+                 if found.joint_depth == level.depth and not role else '')
+        levels.append(
+            '<div class="form-row w-full">'
+            f'<div class="form-label">Level {level.depth + 1}</div>'
+            '<div class="nicegui-column gap-1 w-full min-w-0">'
+            '<div style="display: flex; gap: 12px; align-items: center; '
+            'flex-wrap: wrap; width: 100%;">'
+            + _select(layout.ROLES.get(role, role))
+            + f'<div class="text-xs ndt-dim">{level.count} folder'
+              f'{"" if level.count == 1 else "s"}: '
+              f'{markup.escape(level.sample)}</div>'
+            + guess + '</div></div></div>')
+    named = [d for d, r in plan.roles.items() if r in layout.READ_FROM]
+    body = (
+        _html(reading.LABELLED)
+        + _html(reading.pattern_html(plan.joint_shape))
+        + _html(reading.FOUND)
+        + _html(reading.shapes_html(names, layout.shapes(names),
+                                    plan.joint_shape))
+        + _hint(reading.SHAPE_HINT)
+        + '<div class="ndt-block">'
+        + _html(reading.sub_row(
+            'Folders to ignore',
+            f'{skipped} folder{"" if skipped == 1 else "s"} ignored'))
+        + _html('<div class="ndt-treebox"><ul class="ndt-tree">'
+                + ''.join(report._branch(kid, plan, 0)
+                          for kid in layout.tree(names).children)
+                + '</ul></div>')
+        + _hint(reading.IGNORE_HINT)
+        + _html('<button type="button" class="ndt-shape">Use them all '
+                'again</button>')
+        + '</div><div class="ndt-block">'
+        + _html(reading.sub_row('What the levels are', f'{len(named)} named'))
+        + ''.join(levels)
+        + _hint(reading.LEVELS_HINT)
+        + '</div>')
+    note = reading.setup_note(pagestate.Page.of(plan=plan))
+    return _fold('setup', 'How to read them', note, body, step='3')
 
 
-def _fig(number, label, note='', tone='') -> str:
-    return (f'<div class="ndt-fig {tone}"><div class="ndt-fig-n">{number}'
-            f'</div><div class="ndt-fig-l">{label}</div>'
-            f'<div class="ndt-fig-note">{note}</div></div>')
+#: When the made-up inspections were raised.
+_WHEN = datetime(2026, 2, 3)
+
+
+def _filing(found, every) -> str:
+    """
+    The "File to Merit" panel after Merit was asked and 014 was filed: one
+    joint filed and waiting to be confirmed, two ticked to go, one that
+    cannot go anywhere.
+    """
+    from features.ndt import filing, pagestate, report, tofile, tomerit
+    reports = [a.filename for a in found.weld_reports]
+    rows = sorted(every, key=lambda m: report.natural(tofile.shown_as(m)))
+    by = {m.joint.id[-3:]: m for m in every}
+
+    def plan(number, held=()):
+        return filing.to_file(by[number].joint, f'tour-{number}', reports,
+                              list(held))
+
+    # 014 went up and was read again since, so all of it is on there; 015
+    # was filed once before, by name three of its files are there already.
+    on_014 = [n for _p, n in plan('014').files]
+    on_015 = [n for _p, n in plan('015').files][:3] + ['AMS-DAQ-015-CK.wld',
+                                                       'old log.txt']
+    going = {
+        '014': (filing.Candidate('tour-014', filing.MAJOR, 'confirmed', _WHEN,
+                                 already=len(on_014),
+                                 already_here=len(on_014)),
+                plan('014', on_014),
+                filing.Outcome('014', 'tour-014',
+                               steps=[filing.Step('saved', True)])),
+        '015': (filing.Candidate('tour-015', filing.MAJOR, 'confirmed', _WHEN,
+                                 already=5, already_here=5),
+                plan('015', on_015), None),
+        '016': (filing.Candidate('tour-016', filing.ADHOC, 'draft', _WHEN),
+                None, None),
+    }
+    ticked = {'015', '016'}
+    read = pagestate.Page.of(detail={c.id: {} for c, _p, _d in
+                                     going.values()})
+    lines = [tofile.head_row(True, True)]
+    for one in rows:
+        number = one.joint.id[-3:]
+        where, ready, done = going.get(number, (None, None, None))
+        lines.append(tofile.file_row(
+            one, number in ticked, done, where is None,
+            tofile.files_cell(one.joint, ready),
+            tofile._where(read, where, one.joint.id, one.placed)))
+    found_note = (f'{len(going)} inspections found. {len(going)} of '
+                  f'{len(every)} joints have somewhere to go.')
+    return (
+        '<div class="panel w-full" style="min-width: 0" '
+        'data-tour="ndt-tomerit">'
+        + _html(tomerit.head_html(f'1 of {len(every)} filed', ''))
+        + '<div style="padding: 12px 16px 0">'
+        + _html(tomerit.when_html('latest')) + _hint(found_note) + '</div>'
+        # The run line is left out: hidden until a run, and the run writes
+        # into the first one it finds.
+        + '<div style="padding: 12px 16px 16px">'
+        + _html(tomerit.occupied_html([by['015'].joint.id]))
+        + _html(f'<div class="ndt-aside-list">{"".join(lines)}</div>')
+        + _html(tomerit.confirm_html(1))
+        + '</div></div>')
 
 
 @_example
-def _figures() -> str:
-    from features.ndt import gather, grid, report
-    found, placed = _campaign()
-    tally = report.counts(placed, found)
-    figs = [_fig(f'{tally["complete"]} of {tally["joints"]}',
-                 'joints complete', f'{tally["unfinished"]} unfinished',
-                 'owed')]
-    for what in gather.OWED:
-        owed = tally[f'{what}_owed']
-        figs.append(_fig(owed or tally[what],
-                         f'{grid.HEADS[what]} owed' if owed
-                         else grid.HEADS[what],
-                         'scan or export' if owed else 'all in',
-                         'owed' if owed else ''))
-    figs.append(_fig(tally['welds'], 'girth welds',
-                     f'on {tally["welded"]} joint'))
-    _ok, out = found.accounted
-    return (f'<div class="ndt-figures">{"".join(figs)}</div>'
-            f'<div class="ndt-acct">{out} of {found.seen} files accounted '
-            'for. Every one is against a joint, in the calibration list, or '
-            'set aside.</div>')
+def _answer() -> str:
+    """
+    The answer column as the made-up drop leaves it: the figures, the joints
+    (014 opened), the girth weld report, what did not count (on its "Set
+    aside" tab) and the filing panel, each drawn as `answer.draw` draws it.
+    """
+    from features.ndt import answer, asides, edits, report, table, welds
+    found, every = _campaign()
+    names = _names()
+    tally = report.counts(every, found)
 
+    figures = (
+        '<div class="panel w-full" style="overflow: hidden" '
+        'data-tour="ndt-figures"><div class="ndt-figures">'
+        + ''.join(_html(one) for one in answer.figures(tally)) + '</div>'
+        + _html(answer.accounted(found, len(names))) + '</div>')
 
-@_example
-def _table() -> str:
-    from features.ndt import grid
-    _found, placed = _campaign()
-    # Narrower than the answer column, so drawn smaller to keep all six
-    # columns in the card.
-    return ('<div style="zoom:.8"><div class="ndt-grid">'
-            + grid.heading('joint', False) + grid.rows(placed)
-            + '</div></div>' + grid.LEGEND)
+    ordered = report.in_order(every, 'joint', False)
+    joints = (
+        '<div class="panel w-full" style="min-width: 0" '
+        'data-tour="ndt-joints">'
+        + _html(table.head_html(len(every), len(every), '', False))
+        + '<div style="min-width: 0">'
+        + _html(table.grid_html(ordered, 'joint', False, {'AMS-DAQ-014'}))
+        + '</div></div>')
 
+    reports = found.weld_reports
+    welded = sum(1 for m in every if m.joint.welds)
+    weld = (
+        '<div class="panel w-full" style="min-width: 0">'
+        + _html(welds.head_html(reports, welded, len(every)))
+        + '<div style="padding: 12px 16px 16px">'
+        + _html(welds.rows_html(reports)) + '</div></div>')
 
-@_example
-def _asides() -> str:
-    from features.ndt import edits, report
-    found, _placed = _campaign()
+    lost = [m for m in every if not m.placed]
+    piles = {'lost': lost, 'cal': found.calibrations, 'aside': found.review}
     sizes = {a.filename: 0 if a.filename.endswith('.txt') else 48_300_000
              for a in found.review}
-    tabs = ''.join(
-        f'<button class="ndt-tab{" on" if on else ""}" type="button">'
-        f'{label}<span>{n}</span></button>'
-        for label, n, on in (('Calibration runs', len(found.calibrations),
-                              False),
-                             ('Set aside', len(found.review), True)))
-    rows = ''.join(report._aside_row(a, edits.Edits(), at, sizes)
+    tabs = ''.join(_html(asides.tab_html(key, label, len(piles[key]),
+                                         key == 'aside'))
+                   for key, label in asides.TABS if piles[key])
+    rows = ''.join(report._aside_row(a, edits.Edits(), at + len(piles['cal']),
+                                     sizes)
                    for at, a in enumerate(found.review))
-    return (f'<div class="ndt-tabs" style="padding-top:0">{tabs}</div>'
-            '<div class="ndt-aside-body">'
-            f'<div class="ndt-aside-list">{rows}</div></div>')
+    aside = _fold(
+        'aside', 'Did not count',
+        asides.aside_note(sum(len(v) for v in piles.values()), 0),
+        f'<div class="ndt-tabs">{tabs}</div>'
+        '<div class="ndt-aside-body">' + _html(asides.said_html('aside'))
+        + _html(f'<div class="ndt-aside-list">{rows}</div>') + '</div>',
+        flush=True)
+
+    # The column's own layout, kept so the panels stand apart as they do on
+    # the page: the example is one item of the real column, not five.
+    return ('<div class="ndt-answer">' + figures + joints + weld + aside
+            + _filing(found, every) + '</div>')
 
 
 @_example
 def _fix() -> str:
-    from features.ndt import correcting, pieces
-    found, _placed = _campaign()
+    """The "put it right" window, as `correcting.show_fix` draws it."""
+    from features.ndt import correcting, markup, pieces
+    found, _every = _campaign()
     item = next(a for a in found.review if 'TEST' in a.filename)
     joints = {j.id: j.id for j in found.joints}
-    return ('<div class="ndt-dlg" style="min-width:0">'
-            f'<div class="ndt-dlg-file">{item.shown}</div>'
-            f'<p class="ndt-dlg-said">{item.folder}</p>'
-            f'<p class="ndt-dlg-said">{item.why}</p>'
+    # Drawn in the card, so the window's own least width is let go.
+    return ('<div class="ndt-dlg" style="min-width:0"><div>'
+            f'<div class="ndt-dlg-file">{markup.escape(item.shown)}</div>'
+            f'<p class="ndt-dlg-said">{markup.escape(item.folder)}</p>'
+            f'<p class="ndt-dlg-said">{markup.escape(item.why)}</p>'
             '<div class="ndt-dlg-block"><div class="ndt-sub">Which joint is '
             'it</div>' + pieces.picks(joints, 'AMS-DAQ-015', 'joint',
                                       rows=True) + '</div>'
@@ -172,85 +343,30 @@ def _fix() -> str:
             '<div class="ndt-dlg-acts">'
             '<button type="button" class="ndt-top-btn">Leave it out</button>'
             '<button type="button" class="ndt-top-btn go">Read it anyway'
-            '</button></div></div>')
-
-
-@_example
-def _filing() -> str:
-    from features.ndt import filing, pagestate, tofile
-    _found, placed = _campaign()
-    when = datetime(2026, 2, 3)
-    going = {
-        '014': (filing.Candidate('tour-a', filing.MAJOR, 'confirmed', when),
-                '11 files', filing.Outcome('014', 'tour-a', steps=[
-                    filing.Step('saved', True)])),
-        '015': (filing.Candidate('tour-b', filing.MAJOR, 'confirmed', when,
-                                 already=5, already_here=5),
-                '3 to send', None),
-        '016': (filing.Candidate('tour-c', filing.ADHOC, 'draft', when),
-                '7 files', None),
-    }
-    state = pagestate.Page.of(detail={'tour-a': {}, 'tour-b': {}})
-    rows = [
-        '<div class="ndt-file-row head"><label class="ndt-file-tick">'
-        '<input type="checkbox"><span class="ndt-file-id">Joint</span>'
-        '</label><span class="ndt-file-n">Files</span>'
-        '<span class="ndt-file-owed">Owed</span>'
-        '<span class="ndt-file-where head">Inspection</span>'
-        '<span class="ndt-file-said"></span></div>']
-    for one in placed:
-        number = one.riser.number
-        where, files, done = going[number]
-        rows.append(
-            f'<div class="ndt-file-row{" done" if done else ""}">'
-            '<label class="ndt-file-tick"><input type="checkbox"'
-            f'{"" if done else " checked"}{" disabled" if done else ""}>'
-            f'<span class="ndt-dot {"done" if one.joint.complete else "part"}">'
-            f'</span><span class="ndt-file-id">{number}</span></label>'
-            f'<span class="ndt-file-n">{files}</span>'
-            f'<span class="ndt-file-owed">{tofile._owed(one.joint)}</span>'
-            + tofile._where(state, where, one.joint.id)
-            + tofile._said(done) + '</div>')
-    rows.append(
-        '<div class="ndt-file-row"><label class="ndt-file-tick">'
-        '<input type="checkbox" disabled><span class="ndt-dot part"></span>'
-        '<span class="ndt-file-id">AMS-DAQ-091</span></label>'
-        '<span class="ndt-file-n">4 files</span>'
-        '<span class="ndt-file-owed">3 lines owed</span>'
-        + tofile._where(state, None, 'AMS-DAQ-091', on_rig=False)
-        + tofile._said(None) + '</div>')
-    return f'<div class="ndt-aside-list">{"".join(rows)}</div>'
-
-
-@_example
-def _confirm() -> str:
-    return ('<div class="ndt-doing flat"><span class="ndt-doing-said">'
-            '2 inspections submitted, waiting to be confirmed.</span>'
-            '<span class="ndt-doing-acts">'
-            '<button type="button" class="ndt-top-btn">Confirm as me</button>'
-            '<button type="button" class="ndt-top-btn go">Confirm as someone '
-            'else</button></span></div>')
+            '</button></div></div></div>')
 
 
 @_example
 def _remove() -> str:
-    from features.ndt import removal
-    jobs = [{'joint': '014', 'names': ['AMS-DAQ-014-MW.scn',
-                                       'AMS-DAQ-014-MW.csv',
-                                       'AMS-DAQ-014-BR.scn']},
-            {'joint': '016', 'names': ['AMS-DAQ-016-KL.scn']}]
+    """The removal window over what this session filed: 014's files."""
+    from features.ndt import filing, removal
+    found, every = _campaign()
+    j014 = next(m.joint for m in every if m.joint.id.endswith('014'))
+    jobs = [{'joint': '014', 'names': [n for _p, n in filing.to_file(
+        j014, '', [a.filename for a in found.weld_reports]).files]}]
     files = sum(len(one['names']) for one in jobs)
-    return ('<div class="ndt-dlg" style="min-width:0">'
+    # Drawn in the card, so the window's own least width is let go.
+    return ('<div class="ndt-dlg" style="min-width:0"><div>'
             '<div class="ndt-dlg-title">Remove NDT files from Merit</div>'
             f'<p class="ndt-dlg-said">{removal.remove_words(jobs, files, False)}'
-            f'</p><p class="ndt-dlg-said">{removal.remove_aim(0)}</p>'
+            f'</p><p class="ndt-dlg-said">{removal.remove_aim(2)}</p>'
             + removal.remove_list(jobs)
             + '<div class="ndt-dlg-acts">'
             '<button type="button" class="ndt-top-btn apart">Show everything '
             'in NDT</button>'
             '<button type="button" class="ndt-top-btn">Cancel</button>'
             f'<button type="button" class="ndt-top-btn go">Remove {files} '
-            'files</button></div></div>')
+            'files</button></div></div></div>')
 
 
 STEPS = (
@@ -317,9 +433,11 @@ STEPS = (
     Step(
         section='How to read them',
         title='When names are read wrongly',
-        target='[data-ndt-fold="setup"]',
+        target='[data-tour="ndt-setup"]',
         absent='Appears in the rail once files are read.',
         sample=_setup,
+        sample_at=FILES,
+        sample_how='after',
         body='Every setting here has a working default, and what is set is '
              'written on its heading. Change them only when the joints come '
              'out wrong.',
@@ -337,7 +455,8 @@ STEPS = (
         title='What is owed',
         target='[data-tour="ndt-figures"]',
         absent=AFTER_DROP,
-        sample=_figures,
+        sample=_answer,
+        sample_at=ANSWER,
         body='The campaign\'s counts, leading with the work left: how many '
              'joints are complete, and how many still owe each tube.',
         points=('Girth welds are counted but never owed: how many a joint '
@@ -351,7 +470,8 @@ STEPS = (
         title='Every joint, tube by tube',
         target='[data-tour="ndt-joints"]',
         absent=AFTER_DROP,
-        sample=_table,
+        sample=_answer,
+        sample_at=ANSWER,
         body='One row per joint, one cell per tube. S is the scan and D the '
              'data export; S2 means two scans arrived. Green is both in, '
              'amber one half owed, dashed red nothing received. BOX, MID and '
@@ -368,10 +488,11 @@ STEPS = (
     Step(
         section='Corrections',
         title='What did not count',
-        target='[data-ndt-fold="aside"]',
+        target='[data-tour="ndt-aside"]',
         absent='Appears once files are read, when any of them did not count '
                'towards a joint.',
-        sample=_asides,
+        sample=_answer,
+        sample_at=ANSWER,
         body='Every file that counted towards nothing is kept here with the '
              'reason, under a tab for each kind.',
         points=('Not on this rig: joints no chosen rig has, or a number '
@@ -405,7 +526,8 @@ STEPS = (
         title='Where each joint goes',
         target='[data-tour="ndt-tomerit"]',
         absent=AFTER_DROP,
-        sample=_filing,
+        sample=_answer,
+        sample_at=ANSWER,
         body='The only part of the page that writes to Merit. Each joint is '
              'offered its latest major inspection, or its latest ad hoc when '
              'it has no major: only those two kinds take NDT files. Click the '
@@ -423,8 +545,10 @@ STEPS = (
     Step(
         section='File to Merit',
         title='Tick and send',
-        target='[data-ndt-send]',
+        target='[data-tour="ndt-send"]',
         absent=AFTER_DROP,
+        sample=_answer,
+        sample_at=ANSWER,
         body='Tick the joints (the box in the heading ticks every one that '
              'can go) and press "Send ticked joints". For each joint its '
              'files are uploaded, then the inspection is saved with them in '
@@ -443,10 +567,11 @@ STEPS = (
     Step(
         section='File to Merit',
         title='Confirm what was filed',
-        target='[data-ndt-confirmme]',
+        target='[data-tour="ndt-confirm"]',
         absent='Appears once something filed or removed here is waiting to '
                'be confirmed.',
-        sample=_confirm,
+        sample=_answer,
+        sample_at=ANSWER,
         body='Filed inspections wait for a second person to confirm them. '
              '"Confirm as me" confirms under your own sign-in, for when you '
              'are the approver. "Confirm as someone else" asks for the '

@@ -12,6 +12,43 @@ from features.ndt.pagestate import Page
 from ui.controls import hint, row
 
 
+#: The words and markup of the section, kept here so the guided tour's
+#: example of it says what the section says.
+LABELLED = '<div class="ndt-sub">How joints are labelled</div>'
+FOUND = '<p class="ndt-found">Found in these files:</p>'
+SHAPE_HINT = ('# is a run of digits, * is any run of letters or digits, and '
+              'everything else is literal. Leave it empty to work each name '
+              'out on its own, which is what happens now.')
+IGNORE_HINT = ('Ignoring a folder leaves out everything under it. This happens '
+               'before the levels below are worked out, so a folder that is '
+               'not part of this campaign cannot change what they look like.')
+LEVELS_HINT = ('Only "the joint" and "the scan type" change how a file is '
+               'read, and only when the filename cannot say. Everything else '
+               'here is a label. The filename always wins over a folder.')
+
+
+def pattern_html(shape: str) -> str:
+    return (f'<input class="ndt-pattern" type="text" placeholder="AMS-###" '
+            f'aria-label="Label pattern" data-ndt-shape '
+            f'value="{markup.escape(shape or "")}">')
+
+
+def shapes_html(names, found, chosen: str) -> str:
+    """The label shapes found in the drop, each with how many files carry it."""
+    return '<div class="ndt-shapes">' + ''.join(
+        f'<button type="button" class="ndt-shape'
+        f'{" on" if shape == chosen else ""}" '
+        f'data-ndt-useshape="{markup.escape(shape)}">{markup.escape(shape)}'
+        f'<span>{layout.matching(names, shape)}</span></button>'
+        for shape, _times in found) + '</div>'
+
+
+def sub_row(name: str, note: str) -> str:
+    return (f'<div class="ndt-sub-row"><span class="ndt-sub">'
+            f'{markup.escape(name)}</span><span class="ndt-sub-note">'
+            f'{markup.escape(note)}</span></div>')
+
+
 def setup_note(state: Page) -> str:
     """
     What the setup section says while it is shut.
@@ -55,7 +92,7 @@ def draw_setup(state: Page):
     # is unfinished.
     with pieces.fold(state, 'setup', 'How to read them', setup_note(state),
                      step='3', done=True):
-        ui.html('<div class="ndt-sub">How joints are labelled</div>')
+        ui.html(LABELLED)
         _shape(state)
         with ui.element('div').classes('ndt-block'):
             _ignore(state, shape)
@@ -86,23 +123,14 @@ def _shape(state: Page):
     # input reporting every keystroke. Every change re-reads the whole drop,
     # and re-reading three thousand six hundred names per character typed is
     # work nobody asked for on the way to a pattern that is not finished yet.
-    ui.html(f'<input class="ndt-pattern" type="text" placeholder="AMS-###" '
-            f'aria-label="Label pattern" data-ndt-shape '
-            f'value="{markup.escape(plan.joint_shape or "")}">')
+    ui.html(pattern_html(plan.joint_shape))
 
     found = layout.shapes(names)
     if found:
-        ui.html('<p class="ndt-found">Found in these files:</p>')
-        ui.html('<div class="ndt-shapes">' + ''.join(
-            f'<button type="button" class="ndt-shape'
-            f'{" on" if shape == plan.joint_shape else ""}" '
-            f'data-ndt-useshape="{markup.escape(shape)}">{markup.escape(shape)}'
-            f'<span>{layout.matching(names, shape)}</span></button>'
-            for shape, _times in found) + '</div>')
+        ui.html(FOUND)
+        ui.html(shapes_html(names, found, plan.joint_shape))
 
-    hint('# is a run of digits, * is any run of letters or digits, and '
-         'everything else is literal. Leave it empty to work each name out '
-         'on its own, which is what happens now.')
+    hint(SHAPE_HINT)
 
     if plan.joint_shape:
         hits = layout.matching(names, plan.joint_shape)
@@ -131,12 +159,9 @@ def _ignore(state: Page, shape):
     skipped = state.work.plan.skip
     left = (f'{len(skipped)} folder{"" if len(skipped) == 1 else "s"} ignored'
             if skipped else 'all folders read')
-    ui.html('<div class="ndt-sub-row"><span class="ndt-sub">Folders to '
-            f'ignore</span><span class="ndt-sub-note">{left}</span></div>')
+    ui.html(sub_row('Folders to ignore', left))
     report.tree_html(state.tree, state.work.plan)
-    hint('Ignoring a folder leaves out everything under it. This happens '
-         'before the levels below are worked out, so a folder that is not '
-         'part of this campaign cannot change what they look like.')
+    hint(IGNORE_HINT)
     if skipped:
         ui.html('<button type="button" class="ndt-shape" data-ndt-useall>'
                 'Use them all again</button>')
@@ -171,9 +196,7 @@ def _structure(state: Page, found):
     """
     plan = state.work.plan
     named = [d for d, r in plan.roles.items() if r in layout.READ_FROM]
-    ui.html('<div class="ndt-sub-row"><span class="ndt-sub">What the levels '
-            f'are</span><span class="ndt-sub-note">'
-            f'{len(named)} named</span></div>')
+    ui.html(sub_row('What the levels are', f'{len(named)} named'))
     if found is None or not found.levels:
         hint('Nothing left to describe.')
         return
@@ -199,9 +222,7 @@ def _structure(state: Page, found):
                     ui.label('looks like the joints') \
                         .classes('text-xs').style('color: #2f7d5f;')
 
-    hint('Only "the joint" and "the scan type" change how a file is read, and '
-         'only when the filename cannot say. Everything else here is a label. '
-         'The filename always wins over a folder.')
+    hint(LEVELS_HINT)
 
 
 def _role(state: Page, depth: int, value):

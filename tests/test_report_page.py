@@ -275,9 +275,32 @@ def test_the_tour_examples_are_drawn_by_the_page_code():
     """The condition dialog, the column chooser and a run's results."""
     from features.reports import tour
     samples = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
-    assert len(samples) == 3
+    assert len(samples) == 4
     assert 'Only assessments where' in samples['Making a condition']
     columns = samples['Add a column']
     assert 'Joint Number' in columns and 'Link an inspection first.' in columns
-    rows = samples['Check the rows, then download']
+    rows = samples['Check the rows']
     assert 'DAQ-014' in rows and '03-Feb-26' in rows
+    assert samples['How the run went, and the file'] == rows
+
+
+def test_what_a_run_leaves_is_drawn_where_the_spreadsheet_is():
+    """
+    In the page, over the shape of the file: the status card and the
+    spreadsheet with its tabs, each lit by its own step. The dialog and the
+    menu only ever open as such, so theirs stay in the card.
+    """
+    import re
+    from features.reports import tour
+    placed = {s.title: s.sample_at for s in tour.STEPS if s.sample}
+    assert placed == {'Making a condition': '', 'Add a column': '',
+                      'How the run went, and the file': tour.RESULTS,
+                      'Check the rows': tour.RESULTS}
+    html = tour._result()
+    assert '<section class="rp-card rp-status ok">' in html
+    assert 'data-tour="rp-sheet"' in html and 'class="rp-tabs"' in html
+    # The page's drag script finds columns and grips by these, by key.
+    assert 'data-rp-col' not in html and 'data-rp-grip' not in html
+    # Nothing in it is reached from the keyboard.
+    tags = re.findall(r'<(?:button|[^>]*tabindex)[^>]*>', html)
+    assert tags and all('tabindex="-1"' in t for t in tags)

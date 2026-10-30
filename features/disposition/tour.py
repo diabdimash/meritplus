@@ -7,8 +7,10 @@ HMH card to put the page back; choosing a card only hides and shows rows, so
 everything else on the form is kept.
 
 What a report found only exists once one has run, so those steps carry an
-example: the rows of the list as the page lays them out, and figures and
-bars counted by the report's own statistics from made-up inspections.
+example drawn in the reports list itself, where its reports will be: made-up
+jobs, one in each state, laid out as the page's _job_entry lays them out,
+with the finished one's figures and bars counted by the report's own
+statistics and attached to it as the report attaches them.
 """
 
 from collections import Counter
@@ -19,7 +21,9 @@ from ui.tour import Step
 
 AFTER_GENERATE = 'Appears after "Generate report" has been pressed.'
 
-_MUTED = 'font-size: .76rem; color: var(--text-muted);'
+#: The reports list in the page, where the example is drawn in place of
+#: "Reports you generate will appear here".
+LIST = '[data-tour="disp-report-list"]'
 
 
 def _statistics():
@@ -38,94 +42,211 @@ def _statistics():
     return stats
 
 
-def _figures(summary) -> str:
+def _jobs():
+    """
+    One report in each state, in the order the page's _jobs sorts them:
+    running first, then finished newest first, then failed.
+    """
+    from core.job_manager import Job, JobStatus
+    running = Job(id='tour-1', name='Transocean Disposition Report',
+                  status=JobStatus.RUNNING)
+    running.progress.update(43, 100, 'Fetched 40/120 inspections...')
+
+    newest = Job(id='tour-2', name='HMH Disposition Report',
+                 status=JobStatus.COMPLETED,
+                 result='Deepwater_Aquila_Deepwater_Orion_HMH_Disposition.xlsx',
+                 created_at=datetime(2026, 10, 30, 9, 14))
+    # As hmh.py and cvd.py attach them when a report finishes.
+    _statistics().publish(newest)
+    newest.record('Filtered out', 23)
+
+    older = Job(id='tour-3', name='Transocean Disposition Report',
+                status=JobStatus.COMPLETED,
+                result='Deepwater_Orion_Disposition.xlsx',
+                created_at=datetime(2026, 10, 28, 16, 2))
+    for label, value in (('Inspections', 41), ('Risers', 37), ('Rigs', 1),
+                         ('Assessments', 902), ('Period', 'Jul to Sep 2026')):
+        older.record(label, value)
+
+    failed = Job(id='tour-4', name='HMH Disposition Report',
+                 status=JobStatus.FAILED,
+                 error='No inspections found for the selected rigs')
+    return [running, newest, older, failed]
+
+
+#: The made-up workbooks' sizes: the page reads them off disk.
+_SIZES = {'tour-2': '412.6 KB', 'tour-3': '1.8 MB'}
+
+
+# What NiceGUI draws for the elements _job_entry is built of.
+
+def _styled(style):
+    return f' style="{style}"' if style else ''
+
+
+def _row(classes, inner, style=''):
+    return (f'<div class="nicegui-row row {classes}"{_styled(style)}>'
+            f'{inner}</div>')
+
+
+def _column(classes, inner, style=''):
+    return (f'<div class="nicegui-column {classes}"{_styled(style)}>'
+            f'{inner}</div>')
+
+
+def _label(text, style):
+    return f'<div style="{style}">{escape(str(text))}</div>'
+
+
+def _icon(name, classes, style=''):
+    return (f'<i class="q-icon notranslate material-icons {classes}" '
+            f'aria-hidden="true" role="presentation"{_styled(style)}>'
+            f'{name}</i>')
+
+
+def _download_button():
+    """ui.button('Download', icon='download'), flat dense no-caps size=sm."""
     from features.disposition.page import ACCENT
-    return ('<div style="display: flex; flex-wrap: wrap; gap: 4px 28px; '
-            'align-items: baseline;">' + ''.join(
-                f'<span style="display: inline-flex; gap: 6px; '
-                f'align-items: baseline;"><b style="font-size: .95rem; '
-                f'font-weight: 620; color: {ACCENT};">{escape(str(v))}</b>'
-                f'<span style="font-size: .74rem; color: var(--text-muted);">'
-                f'{escape(label)}</span></span>'
-                for label, v in summary.items()) + '</div>')
+    return ('<button class="q-btn q-btn-item non-selectable no-outline '
+            'q-btn--flat q-btn--rectangle q-btn--actionable q-focusable '
+            'q-hoverable q-btn--no-uppercase q-btn--dense" type="button" '
+            f'tabindex="-1" style="font-size: 10px; color: {ACCENT};">'
+            '<span class="q-focus-helper"></span>'
+            '<span class="q-btn__content text-center col items-center '
+            'q-anchor--skip justify-center row">'
+            + _icon('download', 'on-left')
+            + '<span class="block">Download</span></span></button>')
+
+
+def _progress(value):
+    """ui.linear_progress(size='4px'), rounded color=primary, mt-3."""
+    return ('<div class="q-linear-progress text-primary rounded-borders mt-3" '
+            'role="progressbar" aria-valuemin="0" aria-valuemax="1" '
+            f'aria-valuenow="{value}" style="font-size: 4px; '
+            '--q-linear-progress-speed: 2100ms;">'
+            '<div class="q-linear-progress__track absolute-full '
+            'q-linear-progress__track--with-transition '
+            'q-linear-progress__track--light" '
+            'style="transform: scale3d(1,1,1);"></div>'
+            '<div class="q-linear-progress__model absolute-full '
+            'q-linear-progress__model--with-transition '
+            'q-linear-progress__model--determinate" '
+            f'style="transform: scale3d({value},1,1);"></div></div>')
+
+
+def _subtitle(job) -> str:
+    from core.job_manager import JobStatus
+    muted = 'font-size: 0.76rem; color: var(--text-muted);'
+    if job.status in (JobStatus.RUNNING, JobStatus.QUEUED):
+        return _label(job.progress.message or 'Waiting to start', muted)
+    if job.status == JobStatus.FAILED:
+        return _label(job.error or 'Generation failed',
+                      'font-size: 0.76rem; color: var(--critical);')
+    size = _SIZES.get(job.id, '')
+    return _row('items-baseline gap-3 no-wrap',
+                _label(job.created_at.strftime('%d %b %Y at %H:%M'), muted)
+                + (_label(size, 'font-size: 0.76rem; color: var(--text-faint);')
+                   if size else ''))
+
+
+def _figures(job) -> str:
+    from features.disposition.page import ACCENT
+    if not job.summary:
+        return ''
+    return _row(
+        'items-baseline gap-x-7 gap-y-1 flex-wrap',
+        ''.join(_row('items-baseline gap-1.5 no-wrap',
+                     _label(value, f'font-size: 0.95rem; font-weight: 620; '
+                                   f'color: {ACCENT};'
+                                   'font-variant-numeric: tabular-nums;')
+                     + _label(label, 'font-size: 0.74rem; '
+                                     'color: var(--text-muted);'))
+                for label, value in job.summary.items()),
+        'padding: 13px 0 0 31px;')
 
 
 def _breakdown(name, bands) -> str:
-    """One distribution, laid out as the page's _breakdown lays it out."""
-    total = sum(b.count for b in bands)
-    bar = ''.join(f'<div style="width: {b.count / total * 100:.4f}%; '
-                  f'background: {b.colour};"></div>' for b in bands)
+    total = sum(band.count for band in bands)
+    head = _row('w-full items-baseline justify-between no-wrap',
+                _label(name, 'font-size: 0.71rem; font-weight: 600; '
+                             'letter-spacing: 0.04em;'
+                             'text-transform: uppercase; '
+                             'color: var(--text-faint);')
+                + _label(total, 'font-size: 0.72rem; '
+                                'color: var(--text-faint);'
+                                'font-variant-numeric: tabular-nums;'))
+    bar = ''.join(f'<div style="width: {band.count / total * 100:.4f}%;'
+                  f'background: {band.colour};"></div>' for band in bands)
     legend = ''.join(
-        f'<span style="display: inline-flex; gap: 6px; align-items: center;">'
-        f'<span class="stat-dot" style="background: {b.colour};"></span>'
-        f'<span style="font-size: .74rem; color: var(--text-muted);">'
-        f'{escape(b.label)}</span><b style="font-size: .74rem; '
-        f'font-weight: 620;">{b.count}</b></span>' for b in bands)
-    return ('<div style="display: flex; flex-direction: column; gap: 6px;">'
-            '<div style="display: flex; justify-content: space-between; '
-            'font-size: .71rem; font-weight: 600; letter-spacing: .04em; '
-            'text-transform: uppercase; color: var(--text-faint);">'
-            f'<span>{escape(name)}</span><span>{total}</span></div>'
-            f'<div class="stat-bar">{bar}</div>'
-            f'<div class="stat-legend">{legend}</div></div>')
+        _row('items-center gap-1.5 no-wrap',
+             f'<div class="stat-dot" style="background: {band.colour};">'
+             '</div>'
+             + _label(band.label, 'font-size: 0.74rem; '
+                                  'color: var(--text-muted);')
+             + _label(band.count, 'font-size: 0.74rem; font-weight: 620; '
+                                  'color: var(--text);'
+                                  'font-variant-numeric: tabular-nums;'))
+        for band in bands)
+    return _column('w-full gap-1.5',
+                   head + f'<div class="stat-bar">{bar}</div>'
+                   f'<div class="stat-legend">{legend}</div>')
 
 
-def _finished() -> str:
-    """What a finished report shows: its figures, then its bars."""
-    stats = _statistics()
-    summary = dict(stats.headline())
-    summary['Filtered out'] = 23
-    grid = ''.join(_breakdown(name, bands)
-                   for name, bands in stats.breakdowns().items())
-    return (_figures(summary)
-            + '<div class="stat-grid" style="grid-template-columns: '
-              'repeat(2, minmax(0, 1fr)); gap: 16px 28px; '
-              f'padding-top: 14px;">{grid}</div>')
+def _breakdowns(job) -> str:
+    """As _job_breakdowns: the bands with something in them, two a row."""
+    ready = [(name, [band for band in bands if band.count > 0])
+             for name, bands in job.breakdowns.items()]
+    ready = [(name, bands) for name, bands in ready if bands]
+    if not ready:
+        return ''
+    return ('<div class="stat-grid" style="padding: 18px 0 2px 31px;">'
+            + ''.join(_breakdown(name, bands) for name, bands in ready)
+            + '</div>')
 
 
-def _entry(icon, colour, name, below, extra='', download=False) -> str:
-    from features.disposition.page import ACCENT
-    button = (f'<span style="display: inline-flex; gap: 4px; '
-              f'align-items: center; font-size: .8rem; color: {ACCENT};">'
-              f'<i class="material-icons" style="font-size: 1rem;">download'
-              f'</i>Download</span>') if download else ''
-    return ('<div style="padding: 11px 14px; border-top: 1px solid '
-            'var(--border);">'
-            '<div style="display: flex; gap: 12px; align-items: center;">'
-            f'<i class="material-icons" style="font-size: 1.15rem; '
-            f'color: {colour};">{icon}</i>'
-            '<div style="flex: 1; min-width: 0;">'
-            f'<div style="font-size: .85rem; font-weight: 540;">{name}</div>'
-            f'{below}</div>{button}</div>{extra}</div>')
+def _entry(job, first: bool, opened: bool) -> str:
+    """One report, as the page's _job_entry draws it."""
+    from core.job_manager import JobStatus
+    from features.disposition import page
+    icon, colour = {
+        JobStatus.RUNNING: ('sync', page.ACCENT),
+        JobStatus.QUEUED: ('schedule', 'var(--text-faint)'),
+        JobStatus.COMPLETED: ('check_circle', 'var(--positive)'),
+        JobStatus.FAILED: ('cancel', 'var(--critical)'),
+    }[job.status]
+    top = _row(
+        'w-full items-center gap-3 no-wrap',
+        _icon(icon, 'text-lg', f'color: {colour};')
+        + _column('gap-0 min-w-0',
+                  _label(page._job_name(job),
+                         'font-size: 0.85rem; font-weight: 540; '
+                         'overflow: hidden;text-overflow: ellipsis; '
+                         'white-space: nowrap;')
+                  + _subtitle(job), 'flex: 1;')
+        + (_download_button() if job.status == JobStatus.COMPLETED
+           and job.result else ''))
+    below = ''
+    if job.status == JobStatus.RUNNING:
+        below = _progress(round(job.progress.percentage / 100, 4))
+    if job.status == JobStatus.COMPLETED:
+        below = _figures(job) + (_breakdowns(job) if opened else '')
+    # No data-tour=disp-report on the entries: "Your reports" is about the
+    # whole list, so with nothing of that name in the example all of it is
+    # lit. On a page with reports the first real one is.
+    divider = ('' if first else '<div style="width: 100%; border-top: 1px '
+               'solid var(--border);"></div>')
+    return divider + _column('w-full gap-0', top + below,
+                             'padding: 13px 18px 16px;')
 
 
 def _reports() -> str:
-    """The list with one report of each kind in it."""
-    from features.disposition.page import ACCENT
-    running = _entry(
-        'sync', ACCENT, 'Transocean Disposition Report',
-        f'<div style="{_MUTED}">Fetched 40/120</div>',
-        extra=('<div style="margin: 10px 0 0 31px; height: 4px; '
-               'border-radius: 2px; background: var(--surface-sunken);">'
-               f'<div style="width: 43%; height: 100%; border-radius: 2px; '
-               f'background: {ACCENT};"></div></div>'))
-    done = _entry(
-        'check_circle', 'var(--positive)',
-        'Deepwater_Aquila_Deepwater_Orion_HMH_Disposition.xlsx',
-        f'<div style="{_MUTED}">30 Oct 2026 at 09:14 '
-        '<span style="color: var(--text-faint); margin-left: 10px;">'
-        '412.6 KB</span></div>',
-        extra=('<div style="padding: 10px 0 0 31px;">'
-               + _figures({'Inspections': 118, 'Risers': 96, 'Rigs': 2,
-                           'Period': 'Jan to Sep 2026'}) + '</div>'),
-        download=True)
-    failed = _entry(
-        'cancel', 'var(--critical)', 'HMH Disposition Report',
-        '<div style="font-size: .76rem; color: var(--critical);">'
-        'No inspections found for the selected rigs</div>')
-    return ('<div class="panel" style="padding: 0;">'
-            '<div class="panel-header" style="padding: 10px 14px;">Reports'
-            f'</div>{running}{done}{failed}</div>')
+    """The list as the page draws it with these reports in it."""
+    from core.job_manager import JobStatus
+    jobs = _jobs()
+    # Only the newest finished report opens out, as on the page.
+    opened = next(job.id for job in jobs if job.status == JobStatus.COMPLETED)
+    return ''.join(_entry(job, first=index == 0, opened=job.id == opened)
+                   for index, job in enumerate(jobs))
 
 
 STEPS = (
@@ -226,6 +347,7 @@ STEPS = (
         target='[data-tour="disp-report"]',
         absent=AFTER_GENERATE,
         sample=_reports,
+        sample_at=LIST,
         body='Every report started in this browser, running ones first. A '
              'running report shows how far it has got; a failed one says '
              'why in red.',
@@ -238,7 +360,8 @@ STEPS = (
         title='What went into it',
         target='.stat-grid',
         absent='Appears under the newest finished report.',
-        sample=_finished,
+        sample=_reports,
+        sample_at=LIST,
         body='Counted from what was written into the workbook. Hover a bar '
              'segment for Merit\'s full wording.',
         points=('Filtered out: inspections Merit holds for those rigs that '

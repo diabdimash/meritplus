@@ -111,7 +111,8 @@ def lay_out(state: PageState):
             state.start = ui.element('div')
             state.builder = ui.element('div')
             state.status = ui.element('div')
-            state.sheet = ui.element('div')
+            # Where the tour draws what a run leaves, over the file's shape.
+            state.sheet = ui.element('div').props('data-tour=rp-results')
             state.runbar = ui.element('section').classes('rp-runbar') \
                 .props('aria-label="Run on"')
             with state.runbar:

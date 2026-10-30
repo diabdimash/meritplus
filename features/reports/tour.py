@@ -6,8 +6,11 @@ the library, the definition, the spreadsheet and the run bar are there from
 the start. The condition dialog and the column chooser are not opened for
 their steps: on a template, which is what a first visit opens on, neither
 can be, so they are shown as examples drawn with the page's own classes and
-its own column groups. What a run leaves is an example too, its rows written
-by the page's own preview code from made-up joints.
+its own column groups, in the tour's card: they only ever open as a dialog
+and a menu. What a run leaves is an example too, drawn in the page where
+the spreadsheet is: the status card over the spreadsheet with its tabs and
+rows, as a run leaves them, the rows written by the page's own preview code
+from made-up joints. Its two steps share it, each lighting its own card.
 """
 
 from html import escape
@@ -113,8 +116,52 @@ def _columns() -> str:
             'Find a column</div></div>' + ''.join(out) + '</div>')
 
 
+#: Where the spreadsheet is on the page: what a run leaves is drawn there,
+#: in place of the shape of the file the page shows before one.
+RESULTS = '[data-tour="rp-results"]'
+
+
+def _q_button(text: str, icon: str, props: str, classes: str,
+              more: str = '') -> str:
+    """
+    A ui.button as Quasar draws it, from the props the page gives it:
+    flat or unelevated, round, dense, size=xs. Never reached from the
+    keyboard: it is looked at, not used.
+    """
+    said = props.split()
+    design = 'unelevated' if 'unelevated' in said else 'flat'
+    colour = 'bg-primary text-white' if design == 'unelevated' \
+        else 'text-primary'
+    kinds = (f'q-btn--{design} '
+             + ('q-btn--round' if 'round' in said else 'q-btn--rectangle')
+             + f' {colour} q-btn--actionable q-focusable q-hoverable'
+             + (' q-btn--no-uppercase' if 'no-caps' in said else '')
+             + (' q-btn--dense' if 'dense' in said else ''))
+    size = ' style="font-size: 8px;"' if 'size=xs' in said else ''
+    inside = (f'<i class="q-icon{" on-left" if text else ""} notranslate '
+              f'material-icons" aria-hidden="true" role="img">{icon}</i>'
+              + (f'<span class="block">{escape(text)}</span>' if text
+                 else ''))
+    return (f'<button class="q-btn q-btn-item non-selectable no-outline '
+            f'{kinds} {classes}" tabindex="-1" type="button"{more}{size}>'
+            '<span class="q-focus-helper"></span><span class="q-btn__content '
+            'text-center col items-center q-anchor--skip justify-center row">'
+            f'{inside}</span></button>')
+
+
 def _result() -> str:
-    """What a run on two rigs leaves, one rig's tab open."""
+    """
+    What a run on two rigs leaves, one rig's tab open: the status card
+    (status._status_done) over the spreadsheet card (sheet_view.draw), as
+    the page draws them, with the rows written by the page's own
+    preview.rows_html from made-up joints.
+
+    Drawn where the spreadsheet is, in the place of the shape of the file:
+    the status card has a slot of its own just above, empty until a run,
+    so the two are spaced as the page spaces its slots. The drag hooks are
+    left off the headers (data-rp-col, data-rp-grip): the page's script
+    looks for them by key, and would take these for the real columns.
+    """
     from datetime import datetime
     from domain.report_fields import FIELDS, SOURCE_TITLES
     from features.reports import look, preview, wording
@@ -128,39 +175,92 @@ def _result() -> str:
 
     rows = [row('DAQ-007', '1105360-007', datetime(2026, 2, 3), 'Confirmed'),
             row('DAQ-014', '1105360-014', datetime(2025, 9, 18), 'Confirmed'),
-            row('DAQ-022', '1105360-022')]
+            row('DAQ-022', '1105360-022'),
+            row('DAQ-031', '1105360-031', datetime(2026, 1, 12), 'Confirmed'),
+            row('DAQ-038', '1105360-038', datetime(2025, 11, 4), 'Pending')]
     body = preview.rows_html({'heads': heads, 'merge': []},
                              [{'block': n, 'cells': c}
                               for n, c in enumerate(rows)])
-    header = ''.join(
-        f'<th class="rp-col" scope="col"><div class="rp-th"><span class='
-        f'"rp-th-text"><span class="rp-th-title">{escape(FIELDS[k].title)}'
-        f'</span><span class="rp-th-from"><span class="rp-dot" style='
-        f'"background:{look.SOURCE_COLOURS[FIELDS[k].source]}"></span>'
-        f'{escape(SOURCE_TITLES[FIELDS[k].source])}</span></span></div></th>'
-        for k in keys)
+
+    # The status card, as status._status_card draws a finished run.
+    said = ' · '.join((
+        'Run today at 09:42', '61 reads from Merit',
+        f'{wording.counted(37, wording.ONE_ROW["risers"])} with no '
+        f'{wording.ATTACHED["assessments"]}'))
+    status = (
+        '<section class="rp-card rp-status ok">'
+        '<div class="rp-status-icon"><i class="q-icon notranslate '
+        'material-icons" aria-hidden="true" role="presentation">'
+        'check_circle</i></div>'
+        '<div class="rp-status-text"><div><div class="rp-status-big">'
+        f'1,284 rows from 2 rigs</div><div class="rp-status-small">'
+        f'{escape(said)}</div></div></div>'
+        + _q_button('Run again', 'refresh', 'flat no-caps dense',
+                    'rp-quiet-btn')
+        + _q_button('Download .xlsx', 'download', 'unelevated no-caps dense',
+                    'rp-small-btn')
+        + '</section>')
+
+    # The spreadsheet card, as sheet_view.draw draws it after a run on a
+    # report of somebody's own.
+    sources = []
+    for key in keys:
+        if FIELDS[key].source not in sources:
+            sources.append(FIELDS[key].source)
+    legend = ''.join(
+        f'<li><span class="rp-dot" style="background:'
+        f'{look.SOURCE_COLOURS.get(s, "#5f6b7a")}"></span>'
+        f'{escape(SOURCE_TITLES.get(s, s))}</li>' for s in sources)
+
+    def header(key) -> str:
+        found = FIELDS[key]
+        colour = look.SOURCE_COLOURS.get(found.source, '#5f6b7a')
+        return (
+            f'<th class="rp-col" scope="col" title="{escape(found.about)}">'
+            '<div class="rp-th"><span><span class="rp-grip" tabindex="-1" '
+            f'role="button" title="Drag to move"><span class="material-icons">'
+            'drag_indicator</span></span></span>'
+            f'<span class="rp-th-text"><span class="rp-th-title">'
+            f'{escape(found.title)}</span><span class="rp-th-from"><span '
+            f'class="rp-dot" style="background:{colour}"></span>'
+            f'{escape(SOURCE_TITLES.get(found.source, "Unknown"))}</span>'
+            '</span>'
+            + _q_button('', 'more_vert', 'flat round dense size=xs',
+                        'rp-th-menu',
+                        f' aria-label="Column options: {escape(found.title)}"')
+            + '</div></th>')
+
     rigs = ['Deepwater Aquila', 'Tidal Action']
     tabs = ''.join(
-        f'<button type="button" class="rp-tab{" on" if tab == rigs[0] else ""}"'
-        f'><span>{escape(tab)}</span></button>'
+        f'<button class="rp-tab{" on" if tab == rigs[0] else ""}" '
+        f'type="button" role="tab" aria-selected='
+        f'"{str(tab == rigs[0]).lower()}" tabindex="-1">'
+        f'<span>{escape(tab)}</span></button>'
         for tab in preview.workbook_sheets(rigs))
-    said = ' · '.join(('Run today at 09:42', '61 reads from Merit',
-                       f'{wording.counted(37, "riser")} with no assessment'))
-    return (
-        '<section class="rp-card rp-status ok"><div class="rp-status-icon">'
-        '<i class="material-icons">check_circle</i></div>'
-        '<div class="rp-status-text"><div class="rp-status-big">1,284 rows '
-        f'from 2 rigs</div><div class="rp-status-small">{escape(said)}</div>'
-        '</div>' + _button('Run again') + _button('Download .xlsx', True)
-        + '</section>'
-        '<section class="rp-card" style="margin-top:10px">'
-        f'<div class="rp-tabs" style="border-top:0">{tabs}</div>'
+    sheet = (
+        '<section class="rp-card" data-tour="rp-sheet">'
+        '<div class="rp-card-head"><div><div class="flex items-baseline '
+        'gap-2"><h2 class="rp-h">Spreadsheet</h2><span class="rp-note">'
+        f'{len(keys)} columns · drag a header to move it</span></div></div>'
+        '<div><ul class="rp-legend" aria-label="Where each column comes '
+        f'from">{legend}</ul></div></div>'
+        f'<div class="rp-tabs" role="tablist">{tabs}</div>'
         '<div class="rp-sheet-wrap"><table class="rp-sheet"><thead><tr>'
-        f'{header}<th class="rp-th-add"></th></tr></thead>'
-        f'<tbody>{body}</tbody></table></div>'
-        f'<div class="rp-sheet-foot"><span>Showing the first '
+        + ''.join(header(k) for k in keys)
+        + '<th class="rp-th-add" scope="col">'
+        + _q_button('Add column', 'add', 'flat no-caps dense', 'rp-add',
+                    ' aria-haspopup="menu"')
+        + f'</th></tr></thead><tbody>{body}</tbody></table></div>'
+        '<div class="rp-sheet-foot"><div><span>Showing the first '
         f'{PREVIEW_PER_RIG} of 702 rows — the download has them all.</span>'
+        '</div><div><span>Sheets: '
+        f'{escape(", ".join(preview.workbook_sheets(rigs)))}</span></div>'
         '</div></section>')
+
+    # The two slots, the status's and the spreadsheet's, spaced as the
+    # page spaces them (.rp-main and its slots in look.py).
+    return ('<div style="display:flex;flex-direction:column;gap:16px;'
+            f'min-width:0">{status}{sheet}</div>')
 
 
 STEPS = (
@@ -347,19 +447,32 @@ STEPS = (
     ),
     Step(
         section='Results',
-        title='Check the rows, then download',
+        title='How the run went, and the file',
         target='.rp-status.ok',
         absent=AFTER_RUN,
         sample=_result,
-        body=f'How many rows came back, how many reads it took, and how many '
-             f'rows had no linked record. The table is only a preview: the '
-             f'first {PREVIEW} rows, and {PREVIEW_PER_RIG} on each rig\'s '
-             f'tab. "Download .xlsx" has every row.',
-        points=('The tabs follow the workbook: Summary, a sheet per rig, and '
-                'All Rigs',
-                'No rows says which conditions matched nothing',
+        sample_at=RESULTS,
+        body='How many rows came back, how many reads it took, and how many '
+             'rows had no linked record. "Download .xlsx" is the workbook, '
+             'with every row.',
+        points=('No rows says which conditions matched nothing',
                 'Run again reads Merit afresh. Files are cleared from the '
                 'server after a while, and then Run again makes a new one'),
+    ),
+    Step(
+        section='Results',
+        title='Check the rows',
+        target='[data-tour="rp-sheet"]:has(.rp-tabs)',
+        absent=AFTER_RUN,
+        sample=_result,
+        sample_at=RESULTS,
+        body=f'The spreadsheet fills with the rows that came back. It is '
+             f'only a preview: the first {PREVIEW} rows, and '
+             f'{PREVIEW_PER_RIG} on each rig\'s tab. The download has them '
+             f'all.',
+        points=('The tabs follow the workbook: Summary, a sheet per rig, and '
+                'All Rigs',
+                'Summary counts the rows on each rig'),
     ),
     Step(
         title='That\'s the page',

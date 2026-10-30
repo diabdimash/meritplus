@@ -22,7 +22,9 @@ from features.cos.state import (ACCENT, KIND, CosState, ResultsPanel, _busy,
 
 
 def _results_panel(state: CosState) -> ResultsPanel:
-    with ui.element('div').classes('panel w-full'):
+    # The tour draws its example of a finished run in here.
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=cos-output'):
         ui.label('Output').classes('panel-header')
         body = ui.column().classes('w-full gap-0')
     return ResultsPanel(body=body)

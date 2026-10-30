@@ -35,15 +35,7 @@ def weld_slot(state: Page, found: gather.Gathering):
     reports = found.weld_reports
 
     with ui.element('div').classes('panel w-full').style('min-width: 0'):
-        ui.html('<div class="ndt-panel-head">'
-                '<span class="ndt-panel-name">Girth weld report</span>'
-                f'<span class="ndt-panel-note">'
-                f'{markup.escape(weld_note(reports, welded, len(shown)))}'
-                '</span>'
-                '<span class="ndt-panel-acts">'
-                '<button type="button" class="ndt-only" data-ndt-weldpick>'
-                + ('Change' if reports else 'Choose a file')
-                + '</button></span></div>')
+        ui.html(head_html(reports, welded, len(shown)))
 
         with ui.element('div').style('padding: 12px 16px 16px'):
             if not reports:
@@ -52,17 +44,35 @@ def weld_slot(state: Page, found: gather.Gathering):
                      'joint that has a weld. Files nothing else could read '
                      'are what you can choose from.')
                 return
-            ui.html(''.join(
-                f'<div class="ndt-weld-row">'
-                f'<span class="ndt-weld-name">{markup.escape(a.shown)}</span>'
-                f'<span class="ndt-weld-where">{markup.escape(weld_where(a))}'
-                f'</span>'
-                f'<button type="button" class="ndt-weld-off" '
-                f'data-ndt-weldoff="{markup.escape(a.filename)}">Not it</button>'
-                f'</div>' for a in reports))
+            ui.html(rows_html(reports))
             if not welded:
                 hint('No joint here has a girth weld, so this goes nowhere '
                      'as things stand.')
+
+
+def head_html(reports, welded: int, joints: int) -> str:
+    """The slot's heading, with the way to choose or change the file."""
+    return ('<div class="ndt-panel-head">'
+            '<span class="ndt-panel-name">Girth weld report</span>'
+            f'<span class="ndt-panel-note">'
+            f'{markup.escape(weld_note(reports, welded, joints))}'
+            '</span>'
+            '<span class="ndt-panel-acts">'
+            '<button type="button" class="ndt-only" data-ndt-weldpick>'
+            + ('Change' if reports else 'Choose a file')
+            + '</button></span></div>')
+
+
+def rows_html(reports) -> str:
+    """Each report in the slot, where it came from, and "Not it"."""
+    return ''.join(
+        f'<div class="ndt-weld-row">'
+        f'<span class="ndt-weld-name">{markup.escape(a.shown)}</span>'
+        f'<span class="ndt-weld-where">{markup.escape(weld_where(a))}'
+        f'</span>'
+        f'<button type="button" class="ndt-weld-off" '
+        f'data-ndt-weldoff="{markup.escape(a.filename)}">Not it</button>'
+        f'</div>' for a in reports)
 
 
 def weld_note(reports, welded: int, joints: int) -> str:

@@ -348,7 +348,8 @@ def _clashing(state: dict) -> Dict[str, List[str]]:
 # ------------------------------------------------------------- the table
 
 def _table_panel(state: dict) -> dict:
-    with ui.element('div').classes('panel w-full'):
+    # For the tour, which draws an example list in here until files arrive.
+    with ui.element('div').classes('panel w-full').props('data-tour=db-books'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             ui.label('Data books').classes('panel-header') \
@@ -377,6 +378,12 @@ def _render_table(state: dict):
     body = table['body']
     body.clear()
     table['counts'].text = _counts_text(state)
+
+    # What the tour's "Check each match" lights: the list, once it has files.
+    if state['rows']:
+        body.props('data-tour=db-sheet')
+    else:
+        body.props(remove='data-tour')
 
     if not state['rows']:
         with body:

@@ -375,7 +375,11 @@ def _results_panel(owner: str) -> dict:
                 .style('padding: 0; border: none;')
             refresh = ui.button(icon='refresh').props('flat dense size=sm') \
                 .tooltip('Refresh')
-        body = ui.column().classes('w-full gap-0')
+        # Stretched, so the tour's example of a finished list, drawn in here
+        # in place of the empty line, is the list's width as reports are.
+        body = ui.column().classes('w-full gap-0') \
+            .style('align-items: stretch;') \
+            .props('data-tour=disp-report-list')
 
     handles = {'body': body, 'owner': owner, 'signature': None}
     refresh.on('click', lambda: _render_results(handles))

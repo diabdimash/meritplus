@@ -133,13 +133,10 @@ def did_not_count(state: Page, found: gather.Gathering):
             for key, label in TABS:
                 if not piles[key]:
                     continue
-                ui.html(f'<button class="ndt-tab{" on" if key == tab else ""}" '
-                        f'type="button" data-ndt-tab="{key}">'
-                        f'{markup.escape(label)}'
-                        f'<span>{len(piles[key])}</span></button>')
+                ui.html(tab_html(key, label, len(piles[key]), key == tab))
 
         with ui.element('div').classes('ndt-aside-body'):
-            ui.html(f'<p class="ndt-aside-said">{markup.escape(WHY[tab])}</p>')
+            ui.html(said_html(tab))
             if not piles[tab]:
                 ui.html('<div class="ndt-aside-list"><div class="ndt-aside-'
                         'none">Nothing left here. Every one has been put '
@@ -150,6 +147,17 @@ def did_not_count(state: Page, found: gather.Gathering):
                 report.aside_table(list(piles[tab]), state.work.edits,
                                    offsets[tab], state.work.sizes)
             _corrections_note(state)
+
+
+def tab_html(key: str, label: str, many: int, on: bool) -> str:
+    return (f'<button class="ndt-tab{" on" if on else ""}" '
+            f'type="button" data-ndt-tab="{key}">{markup.escape(label)}'
+            f'<span>{many}</span></button>')
+
+
+def said_html(tab: str) -> str:
+    """What the list under a tab is, over it."""
+    return f'<p class="ndt-aside-said">{markup.escape(WHY[tab])}</p>'
 
 
 def aside_note(total: int, done: int) -> str:

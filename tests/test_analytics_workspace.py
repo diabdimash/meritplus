@@ -1708,7 +1708,7 @@ def test_what_the_tour_says_appears_later_is_there_once_it_does():
     later = {'.ws-head-right .ws-btn.quiet': rack, '.ws-merit': rack,
              '[data-tour="analytics-strip"]': rack, '.ws-matrix': opened,
              '.ws-numbers': opened, '.ws-shelf, .ws-table': rack,
-             '.ws-picked': rack}
+             '.ws-rail-inner:has(.ws-picked)': rack}
     steps = {s.target: s for s in tour.STEPS if s.absent}
     assert set(later) <= set(steps), 'each is a step said to come later'
     assert [target for target, made in later.items()
@@ -1736,5 +1736,32 @@ def test_every_tour_example_builds_from_the_workspace_code():
     assert 'ws-cell on' in samples['Inventory by condition']
     assert 'Inspections due' in samples["Merit's numbers"]
     assert 'class="jt' in samples['The fleet, as a rack or a table']
-    assert 'ws-row' in samples['The fleet, as a rack or a table']
+    assert 'ws-shelf' in samples['The fleet, as a rack or a table']
     assert 'ws-picked' in samples['One joint in full']
+    assert 'ws-sheet' in samples['One joint in full']
+
+
+def test_tour_examples_are_drawn_where_their_parts_stand_in_the_grey_card():
+    from features.analytics import tour
+    from tour_check import found
+    unread = drawn(lambda: workspace.draw({'sites': FakeSelect({}, [])}))
+    read = drawn(lambda: workspace.draw(full_state()))
+    drawn_at = {s.title: s.sample_at for s in tour.STEPS if s.sample}
+    assert all(drawn_at.values()), 'every example is drawn in the card'
+    assert [at for at in drawn_at.values() if not found(unread, at)] == []
+    # Read, the rail, the panels and the fleet keep their places, so a
+    # part not drawn yet (a picked joint, Merit's numbers) is shown there.
+    assert all(found(read, at) for at in (tour.DISCS_AT, tour.FLEET_AT,
+                                          tour.RAIL_AT))
+
+
+def test_tour_examples_answer_to_none_of_the_pages_hooks():
+    from features.analytics import tour
+    for s in tour.STEPS:
+        if not s.sample_at:
+            continue
+        markup = s.sample_html()
+        assert 'onclick=' not in markup and 'data-riser' not in markup
+        assert 'data-sort' not in markup
+        assert tour.INVENTORY.split('"')[1] not in markup
+        assert markup.count('<button ') == markup.count('tabindex="-1"')

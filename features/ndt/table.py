@@ -61,22 +61,8 @@ def tables(state: Page, found: gather.Gathering):
         # loses the caret in it: typing in the search box moved the focus
         # somewhere else on every character. They filter in the browser now
         # and tell the server after, so a redraw is not on the path at all.
-        ui.html(
-            '<div class="ndt-panel-head">'
-            '<span class="ndt-panel-name">The joints</span>'
-            f'<span class="ndt-panel-note" data-ndt-jcount>'
-            f'{joints_note(len(shown), len(every))}</span>'
-            '<span class="ndt-panel-acts">'
-            f'<input class="ndt-look" type="text" data-ndt-look '
-            f'placeholder="Find a joint or a file" '
-            f'aria-label="Find a joint or a file" '
-            f'value="{markup.escape(look)}">'
-            f'<button type="button" class="ndt-only'
-            f'{" on" if state.work.hide_done else ""}" data-ndt-only>'
-            'Only unfinished</button>'
-            '<button type="button" class="ndt-only" data-ndt-toxl>'
-            'To Excel</button>'
-            '</span></div>')
+        ui.html(head_html(len(shown), len(every), look,
+                          state.work.hide_done))
 
         with ui.element('div').style('min-width: 0'):
             if not state.matches:
@@ -86,6 +72,26 @@ def tables(state: Page, found: gather.Gathering):
                          'listed twice, because only the roster can say they '
                          'are one.')
             _grid(state, shown)
+
+
+def head_html(shown: int, every: int, look: str, hide_done: bool) -> str:
+    """The table's heading: its count, the search, the filter, the export."""
+    return (
+        '<div class="ndt-panel-head">'
+        '<span class="ndt-panel-name">The joints</span>'
+        f'<span class="ndt-panel-note" data-ndt-jcount>'
+        f'{joints_note(shown, every)}</span>'
+        '<span class="ndt-panel-acts">'
+        f'<input class="ndt-look" type="text" data-ndt-look '
+        f'placeholder="Find a joint or a file" '
+        f'aria-label="Find a joint or a file" '
+        f'value="{markup.escape(look)}">'
+        f'<button type="button" class="ndt-only'
+        f'{" on" if hide_done else ""}" data-ndt-only>'
+        'Only unfinished</button>'
+        '<button type="button" class="ndt-only" data-ndt-toxl>'
+        'To Excel</button>'
+        '</span></div>')
 
 
 def _grid(state: Page, shown):
@@ -100,13 +106,19 @@ def _grid(state: Page, shown):
     wanted = [m for m in shown
               if not state.work.hide_done or not m.joint.complete]
     ordered = report.in_order(wanted, state.work.order, state.work.down)
+    ui.html(grid_html(ordered, state.work.order, state.work.down,
+                      state.work.opened))
+
+
+def grid_html(ordered, order: str, down: bool, opened) -> str:
+    """The rows, their heading and the key under them, as one markup."""
     # The empty state is drawn inside the table rather than in place of it, so
     # the search box and the filter that emptied it are still on screen to be
     # undone. Hidden rather than left out when there is something to show:
     # the browser decides which of the two is up, without asking.
-    ui.html('<div class="ndt-scroll"><div class="ndt-grid">'
-            + grid.heading(state.work.order, state.work.down)
-            + grid.rows(ordered, state.work.opened)
+    return ('<div class="ndt-scroll"><div class="ndt-grid">'
+            + grid.heading(order, down)
+            + grid.rows(ordered, opened)
             + '<div class="ndt-nohit"' + ('' if not ordered else ' hidden')
             + '><b>No joint matches</b><span>Clear the search, or turn off '
             '"only unfinished".</span></div>'

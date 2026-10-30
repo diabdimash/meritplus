@@ -216,7 +216,7 @@ def test_the_tour_lights_what_a_drop_brings_up(built):
     from features.ndt import tour
     drop(built, WHOLE + ['odd.txt'])
     made = Made(all=lambda: list(built.client.elements.values()))
-    later = {'[data-ndt-confirmme]'}
+    later = {'[data-tour="ndt-confirm"]'}
     unlit = [s.title for s in tour.STEPS
              if s.target and s.target not in later
              and not found(made, s.target)]
@@ -230,9 +230,35 @@ def test_every_tour_example_builds_from_the_page_s_own_drawing():
     """
     from features.ndt import tour
     drawn = {s.title: s.sample_html() for s in tour.STEPS if s.sample}
-    assert len(drawn) == 8
+    assert len(drawn) == 9
     for title, html in drawn.items():
         assert html.strip(), title
-        assert 'data-ndt-' not in html, title
+        assert not re.search(r'\sdata-(?!tour=)', html), title
+        assert 'zoom' not in html, title
+        # Nothing in an example can be reached from the keyboard.
+        for tag in re.findall(r'<(?:button|input|summary)\b[^>]*>', html):
+            assert 'tabindex="-1"' in tag, (title, tag)
     assert 'ndt-jrow' in drawn['Every joint, tube by tube']
     assert 'ndt-file-row' in drawn['Where each joint goes']
+
+
+def test_the_examples_in_the_page_hold_the_part_each_step_lights():
+    """
+    Drawn where the real part will be, the example has to hold the part:
+    the step lights it there, or else lights the whole example. One answer
+    column is shared by the steps about its panels and buttons.
+    """
+    from types import SimpleNamespace as Made
+    from tour_check import found
+    from features.ndt import tour
+    placed = [s for s in tour.STEPS if s.sample_at]
+    assert {s.sample_at for s in placed} == {tour.ANSWER, tour.FILES}
+    for s in placed:
+        drawn = Made(all=lambda h=s.sample_html(): [
+            Made(content=h, classes=[], props={})])
+        assert found(drawn, s.target), s.title
+    shared = {s.sample for s in placed if s.sample_at == tour.ANSWER}
+    assert len(shared) == 1
+    # The two windows stay in the card: they have no place on the page.
+    assert {s.title for s in tour.STEPS if s.sample and not s.sample_at} \
+        == {'Put it right', 'Remove NDT files'}

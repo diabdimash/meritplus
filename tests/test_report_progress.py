@@ -120,3 +120,22 @@ def test_the_tours_examples_build():
     assert 'Worst grade per joint' in finished
     assert 'class="stat-bar"' in finished
     assert 'Rigs' in finished and 'Sites' not in finished
+    assert 'Filtered out' in finished
+
+
+def test_the_tours_example_is_one_list_drawn_in_the_reports_list():
+    """
+    Both report steps draw the same list where the reports go; only the
+    newest finished report opens out, and no entry is named as a report for
+    the tour, so "Your reports" lights the whole list.
+    """
+    from features.disposition import tour
+    steps = [s for s in tour.STEPS if s.sample]
+    assert {s.title for s in steps} == {'Your reports', 'What went into it'}
+    assert {s.sample_at for s in steps} == {'[data-tour="disp-report-list"]'}
+    shown = steps[0].sample_html()
+    assert all(s.sample_html() == shown for s in steps)
+    assert shown.count('class="stat-grid"') == 1
+    assert 'data-tour' not in shown
+    assert 'Fetched 40/120' in shown and 'class="q-linear-progress' in shown
+    assert shown.count('>Download<') == 2

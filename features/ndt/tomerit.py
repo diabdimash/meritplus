@@ -27,22 +27,7 @@ def to_merit(state: Page):
     busy = state.work.busy or ''
     with ui.element('div').classes('panel w-full').style('min-width: 0') \
             .props('data-tour=ndt-tomerit'):
-        ui.html('<div class="ndt-panel-head">'
-                '<span class="ndt-panel-name">File to Merit</span>'
-                f'<span class="ndt-panel-note">{markup.escape(tofile.note(state))}'
-                '</span>'
-                '<span class="ndt-panel-acts">'
-                '<button type="button" class="ndt-only" data-ndt-look-insp'
-                + (' disabled' if busy else '') + '>'
-                + ('Looking...' if busy == 'inspections'
-                   else 'Find inspections') + '</button>'
-                '<button type="button" class="ndt-only" data-ndt-takeoff'
-                + (' disabled' if busy else '') + '>Remove NDT files</button>'
-                '<button type="button" class="ndt-top-btn go" data-ndt-send'
-                + (' disabled' if busy else '') + '>'
-                + ('Sending...' if busy == 'send' else 'Send ticked joints')
-                + '</button>'
-                '</span></div>')
+        ui.html(head_html(tofile.note(state), busy))
 
         with ui.element('div').style('padding: 12px 16px 0'):
             _when_fields(state)
@@ -58,10 +43,7 @@ def to_merit(state: Page):
                         '</span><span>Taking files off the inspections and '
                         'submitting them again...</span></div>')
             else:
-                said = state.work.file_note or (
-                    'Only ad hoc and major inspections take NDT files. Tick '
-                    'the joints to file, and send them.')
-                hint(said)
+                hint(state.work.file_note or FILE_NOTE)
 
         running = state.work.running or {}
         ui.html(
@@ -82,6 +64,30 @@ def to_merit(state: Page):
             unread_note(state)
             _occupied_note(state)
             _filing_body(state)
+
+
+#: What the panel says under its heading until Merit has been asked.
+FILE_NOTE = ('Only ad hoc and major inspections take NDT files. Tick the '
+             'joints to file, and send them.')
+
+
+def head_html(note: str, busy: str) -> str:
+    """The panel's heading: what it holds, and the three things it does."""
+    off = ' disabled' if busy else ''
+    return ('<div class="ndt-panel-head">'
+            '<span class="ndt-panel-name">File to Merit</span>'
+            f'<span class="ndt-panel-note">{markup.escape(note)}</span>'
+            '<span class="ndt-panel-acts">'
+            f'<button type="button" class="ndt-only" data-ndt-look-insp{off}>'
+            + ('Looking...' if busy == 'inspections'
+               else 'Find inspections') + '</button>'
+            f'<button type="button" class="ndt-only" data-ndt-takeoff{off}>'
+            'Remove NDT files</button>'
+            '<button type="button" class="ndt-top-btn go" data-ndt-send '
+            f'data-tour="ndt-send"{off}>'
+            + ('Sending...' if busy == 'send' else 'Send ticked joints')
+            + '</button>'
+            '</span></div>')
 
 
 def unread_note(state: Page):
@@ -126,7 +132,11 @@ def _occupied_note(state: Page):
     over = tofile.already_filed(state)
     if not over or state.work.busy:
         return
-    ui.html('<div class="ndt-warn">'
+    ui.html(occupied_html(over))
+
+
+def occupied_html(over) -> str:
+    return ('<div class="ndt-warn">'
             f'<b>{len(over)} of the ticked joints</b> are going onto an '
             'inspection whose NDT section already holds files: '
             f'{markup.escape(", ".join(over[:4]))}'
@@ -170,8 +180,12 @@ def _when_fields(state: Page):
     have to do, and a year of inspections is a list nobody can read. So the
     common answer is a button and the uncommon one is still there.
     """
-    which = state.work.window or 'latest'
-    ui.html(
+    ui.html(when_html(state.work.window or 'latest', state.work.date_from,
+                      state.work.date_to))
+
+
+def when_html(which: str, date_from: str = '', date_to: str = '') -> str:
+    return (
         '<div class="ndt-when">'
         f'<button type="button" class="ndt-shape'
         f'{" on" if which != "range" else ""}" '
@@ -179,10 +193,10 @@ def _when_fields(state: Page):
         f'<button type="button" class="ndt-shape{" on" if which == "range" else ""}" '
         f'data-ndt-when="range">Between dates</button>'
         + ('<input type="date" data-ndt-from '
-           f'value="{markup.escape(state.work.date_from or "")}" '
+           f'value="{markup.escape(date_from or "")}" '
            'aria-label="From">'
            '<input type="date" data-ndt-to '
-           f'value="{markup.escape(state.work.date_to or "")}" aria-label="To">'
+           f'value="{markup.escape(date_to or "")}" aria-label="To">'
            if which == 'range' else '')
         + '</div>')
 
@@ -213,19 +227,23 @@ def _confirm_row(state: Page):
                     'confirmed. Nothing is left waiting.</span></div>')
         result_line(state)
         return
-    busy = state.work.busy == 'confirm'
-    ui.html(
-        '<div class="ndt-doing">'
-        f'<span class="ndt-doing-said">{len(waiting)} inspection'
-        f'{"" if len(waiting) == 1 else "s"} submitted, waiting to be '
+    ui.html(confirm_html(len(waiting), state.work.busy == 'confirm'))
+    result_line(state)
+
+
+def confirm_html(waiting: int, busy: bool = False) -> str:
+    off = ' disabled' if busy else ''
+    return (
+        '<div class="ndt-doing" data-tour="ndt-confirm">'
+        f'<span class="ndt-doing-said">{waiting} inspection'
+        f'{"" if waiting == 1 else "s"} submitted, waiting to be '
         'confirmed.</span>'
         '<span class="ndt-doing-acts">'
         f'<button type="button" class="ndt-top-btn" data-ndt-confirmme'
-        f'{" disabled" if busy else ""}>Confirm as me</button>'
+        f'{off}>Confirm as me</button>'
         f'<button type="button" class="ndt-top-btn go" data-ndt-approve'
-        f'{" disabled" if busy else ""}>Confirm as someone else</button>'
+        f'{off}>Confirm as someone else</button>'
         '</span></div>')
-    result_line(state)
 
 
 def result_line(state: Page):

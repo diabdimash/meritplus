@@ -57,6 +57,10 @@ def fold(state: Page, key: str, name: str, note: str = '',
     is_open = opened.get(key, not shut_by_default)
     panel = ui.element('details').classes('ndt-fold w-full')
     panel._props['data-ndt-fold'] = key
+    # Named for the guided tour as well. The tour's example of a fold keeps
+    # this and drops the one above, which the browser reports a fold's
+    # opening and shutting by: a made-up fold must not report anything.
+    panel._props['data-tour'] = f'ndt-{key}'
     if is_open:
         panel._props['open'] = True
     with panel:
