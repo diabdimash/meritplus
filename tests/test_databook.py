@@ -123,3 +123,35 @@ def test_the_tour_lights_what_the_page_draws(monkeypatch):
 
     made = drawn_page(monkeypatch, page, page.create_databook_page)
     assert missing(made, tour.STEPS) == []
+
+
+def test_the_tours_example_rows_are_drawn_by_the_matcher():
+    """The example list is built from identify's own words for each match."""
+    from features.databook import tour
+    rows = next(s for s in tour.STEPS if s.sample).sample_html()
+    assert rows.count('class="sheet-row"') == 5
+    assert 'names more than one joint (DAQ-021, DAQ-022)' in rows
+    assert 'no joint on this rig is named in the file' in rows
+
+
+def test_choosing_the_joint_a_doubtful_file_shows_accepts_it(monkeypatch):
+    """
+    A file naming two joints shows the first in its box. Choosing that same
+    joint returned early -- "it is already that joint" -- and left the row
+    unaccepted, unfileable, until another joint was picked and then this one.
+    """
+    from features.databook import identify, page
+    monkeypatch.setattr(page, '_render_table', lambda state: None)
+    monkeypatch.setattr(page, '_render_actions', lambda state, panels: None)
+    one = identify.Joint('r1', 'S-1', 'J-001')
+    two = identify.Joint('r2', 'S-2', 'J-002')
+    state = {'joints': [one, two], 'rows': [
+        {'match': identify.Match(joint=one, identifier='J-001',
+                                 where='the filename', others=[two])}]}
+    assert state['rows'][0]['match'].state == 'ambiguous'
+
+    page._joint_picked(state, 0, 'r1')
+
+    match = state['rows'][0]['match']
+    assert match.state == 'matched' and match.joint is one
+    assert match.where == 'what you chose'

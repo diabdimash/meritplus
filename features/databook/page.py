@@ -348,7 +348,7 @@ def _clashing(state: dict) -> Dict[str, List[str]]:
 # ------------------------------------------------------------- the table
 
 def _table_panel(state: dict) -> dict:
-    with ui.element('div').classes('panel w-full').props('data-tour=db-table'):
+    with ui.element('div').classes('panel w-full'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             ui.label('Data books').classes('panel-header') \
@@ -466,7 +466,11 @@ def _joint_picked(state: dict, index: int, riser_id):
     if index >= len(state['rows']) or not riser_id:
         return
     entry = state['rows'][index]
-    if entry['match'].joint and entry['match'].joint.riser_id == riser_id:
+    # Nothing to do only when the joint is already the accepted answer. A
+    # file naming several joints shows the first in the box, and choosing
+    # that one is how somebody says "this one": skipped, it stayed unaccepted.
+    if (entry['match'].state == 'matched'
+            and entry['match'].joint.riser_id == riser_id):
         return
     joint = next((j for j in state['joints'] if j.riser_id == riser_id), None)
     if not joint:
