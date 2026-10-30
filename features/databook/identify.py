@@ -107,7 +107,7 @@ class Match:
             named = ', '.join(sorted({j.label for j in [self.joint] + self.others
                                       if j}))
             return f'names more than one joint ({named})'
-        return 'no joint on this site is named in the file'
+        return 'no joint on this rig is named in the file'
 
 
 def joints_from(risers: Sequence[Dict]) -> List[Joint]:

@@ -61,7 +61,7 @@ def test_the_answer_says_what_it_matched_and_where():
 def test_a_name_with_nothing_known_in_it_is_unidentified():
     found = name('Scan_0042.pdf', read_inside=False)
     assert found.state == 'unidentified'
-    assert 'no joint on this site is named' in found.why
+    assert 'no joint on this rig is named' in found.why
 
 
 def test_a_serial_from_another_site_is_not_a_match():

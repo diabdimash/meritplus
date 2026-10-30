@@ -157,7 +157,7 @@ class DispositionModule:
             found_in_merit = len(inspections)
             
             if not inspections:
-                raise Exception("No inspections found for selected sites")
+                raise Exception("No inspections found for the selected rigs")
             
             inspections = self._filter_by_type_and_status(
                 inspections,

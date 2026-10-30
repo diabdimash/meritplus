@@ -35,6 +35,7 @@ from core import session, sites
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
 from domain import catalog
+from features.disposition import tour
 from features.disposition.cvd import DispositionModule
 from features.disposition.hmh import HMHDispositionModule
 from features.disposition.request import ReportRequest
@@ -88,7 +89,8 @@ def create_disposition_page():
         return
 
     app_shell('Disposition Report',
-              'Generate riser disposition reports from Merit inspections')
+              'Generate riser disposition reports from Merit inspections',
+              tour=tour.STEPS)
 
     # Signing in happens on /login, so the page binds its own dependencies on
     # arrival rather than waiting for a callback that fires on another screen.
@@ -137,7 +139,8 @@ def _report_form() -> dict:
 
             with _group():
                 with ui.row().classes('w-full items-center justify-between '
-                                      'gap-4 no-wrap'):
+                                      'gap-4 no-wrap') \
+                        .props('data-tour=disp-generate'):
                     controls['status'] = ui.element('div') \
                         .classes('status status-neutral')
                     controls['generate'] = ui.button('Generate report',
@@ -181,7 +184,8 @@ def _draw_steps(form: dict):
 
 
 def _sites_row() -> dict:
-    with _row('Sites'):
+    with _row('Rigs') as here:
+        here.props('data-tour=disp-sites')
         with ui.row().classes('w-full items-center gap-1 no-wrap'):
             select = ui.select(options=sites.options(), multiple=True,
                                with_input=True) \
@@ -215,7 +219,8 @@ def _period_row() -> dict:
 
     Typing two dates to mean "the last three months" is work the page can do.
     """
-    with _row('Inspected'):
+    with _row('Inspected') as here:
+        here.props('data-tour=disp-period')
         with ui.row().classes('w-full items-center gap-2 no-wrap'):
             start = _date_input()
             ui.label('to').classes('form-hint')
@@ -275,7 +280,8 @@ def _types_row() -> dict:
     Three checkboxes in a row read as three unrelated questions. A cell is
     either lit or it is not, and the set of lit ones is the answer.
     """
-    with _row('Types'):
+    with _row('Types') as here:
+        here.props('data-tour=disp-types')
         types = Segmented({name: name for name in TYPES}, multiple=True)
     return {'types': types}
 
@@ -290,13 +296,17 @@ def _detail_rows(fmt: ChoiceCards) -> dict:
     riser may keep running, so the vocabulary here is Merit's and never this
     app's. Higher grades are worse, hence "and worse" rather than "and above".
     """
-    _, notes, notes_meaning = _threshold_row('Show notes for damage graded')
+    notes_row, notes, notes_meaning = _threshold_row(
+        'Show notes for damage graded')
+    notes_row.props('data-tour=disp-notes')
     joints_row, joint, joint_meaning = _threshold_row('Include joints graded')
+    joints_row.props('data-tour=disp-joints')
 
     # Only HMH keeps the latest inspection per riser; only Transocean embeds
     # images. Both used to be offered for either format and silently ignored by
     # one of them.
-    with ui.column().classes('gap-0 w-full').style('padding-top: 4px;'):
+    with ui.column().classes('gap-0 w-full').style('padding-top: 4px;') \
+            .props('data-tour=disp-switches'):
         latest = ui.checkbox('Only the latest inspection of each riser',
                              value=False).props('dense') \
             .style('font-size: 0.82rem; margin-left: -6px;')
@@ -355,7 +365,8 @@ def _results_panel(owner: str) -> dict:
     Holds the owning session id rather than resolving it per redraw: the redraw
     runs on a timer, and a background redraw should not depend on request state.
     """
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=disp-reports'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             ui.label('Reports').classes('panel-header') \
@@ -431,7 +442,8 @@ def _job_entry(job, first: bool, opened: bool = True):
     if not first:
         ui.element('div').style('width: 100%; border-top: 1px solid var(--border);')
 
-    with ui.column().classes('w-full gap-0').style('padding: 13px 18px 16px;'):
+    with ui.column().classes('w-full gap-0').style('padding: 13px 18px 16px;') \
+            .props('data-tour=disp-report'):
         with ui.row().classes('w-full items-center gap-3 no-wrap'):
             icon, colour = {
                 JobStatus.RUNNING: ('sync', ACCENT),
@@ -451,7 +463,8 @@ def _job_entry(job, first: bool, opened: bool = True):
             if job.status == JobStatus.COMPLETED and job.result:
                 ui.button('Download', icon='download',
                           on_click=lambda j=job: _download(j)) \
-                    .props('flat dense no-caps size=sm').style(f'color: {ACCENT};')
+                    .props('flat dense no-caps size=sm data-tour=disp-download') \
+                    .style(f'color: {ACCENT};')
 
         if job.status == JobStatus.RUNNING:
             ui.linear_progress(value=job.progress.percentage / 100,
@@ -486,7 +499,7 @@ def _job_figures(job):
     if not job.summary:
         return
     with ui.row().classes('items-baseline gap-x-7 gap-y-1 flex-wrap') \
-            .style('padding: 13px 0 0 31px;'):
+            .style('padding: 13px 0 0 31px;').props('data-tour=disp-figures'):
         for label, value in job.summary.items():
             with ui.row().classes('items-baseline gap-1.5 no-wrap'):
                 ui.label(str(value)).style(
