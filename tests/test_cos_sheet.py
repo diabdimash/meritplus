@@ -102,6 +102,40 @@ def test_writing_back_keeps_the_workbook_and_changes_only_the_cells(filled, tmp_
     assert reread.rows[1] == filled.rows[1]
 
 
+def test_a_joint_taken_out_does_not_shift_the_ones_below_it(filled, tmp_path):
+    """
+    Written back by position, the joints after a removed one went into the
+    rows of the ones before them: the second joint's fill landed on the
+    first joint's row.
+    """
+    assert len(filled) >= 3
+    rows = [dict(row) for row in filled.rows]
+    del rows[0]
+    rows[0]['BuoyRating'] = "8000'"
+
+    reread = sheet.read(sheet.write(filled, rows, tmp_path / 'less.xlsx'))
+
+    assert reread.rows[0] == filled.rows[0], 'the removed joint is left as it was'
+    assert reread.rows[1]['SerialNum'] == filled.rows[1]['SerialNum']
+    assert reread.rows[1]['BuoyRating'] == "8000'"
+    assert reread.rows[2] == filled.rows[2]
+
+
+def test_a_joint_added_by_hand_goes_below_the_sheet(filled, tmp_path):
+    rows = [dict(row) for row in filled.rows]
+    added = sheet.blank_row()
+    added.update(SerialNum='HAND-1', CustomerRefNum='J-999')
+    rows.insert(1, added)
+
+    reread = sheet.read(sheet.write(filled, rows, tmp_path / 'more.xlsx'))
+
+    assert len(reread) == len(filled) + 1
+    assert [r['SerialNum'] for r in reread.rows[:-1]] == \
+        [r['SerialNum'] for r in filled.rows]
+    assert reread.rows[-1]['SerialNum'] == 'HAND-1'
+    assert reread.rows[-1][sheet.SHEET_ROW] > max(filled.row_numbers)
+
+
 def test_the_uploaded_workbook_is_never_the_one_written_to(filled, tmp_path):
     before = WORKBOOK.read_bytes()
     sheet.write(filled, [dict(r) for r in filled.rows], tmp_path / 'copy.xlsx')

@@ -51,6 +51,11 @@ HEADER_ROW = 5
 #: Either of these identifies a joint, so a row with neither is not a row.
 KEY_COLUMNS = ('C', 'E')
 
+#: The worksheet row a joint was read from, carried on the joint itself. The
+#: table can lose a joint or gain one by hand, and written back by position
+#: the joints below a removed one went into the rows of the ones above.
+SHEET_ROW = '_sheet_row'
+
 
 @dataclass
 class Sheet:
@@ -90,8 +95,10 @@ def read(path) -> Sheet:
         values = {letter: worksheet[f'{letter}{number}'].value for letter in COLUMNS}
         if not any(_present(values[letter]) for letter in KEY_COLUMNS):
             continue
-        sheet.rows.append({COLUMNS[letter]: _clean(value)
-                           for letter, value in values.items()})
+        row = {COLUMNS[letter]: _clean(value)
+               for letter, value in values.items()}
+        row[SHEET_ROW] = number
+        sheet.rows.append(row)
         sheet.row_numbers.append(number)
 
     workbook.close()
@@ -110,6 +117,11 @@ def write(sheet: Sheet, rows: List[Dict], destination) -> Path:
     Cells whose value has not changed are left untouched, which keeps any
     formatting the customer's own template applies to a cell that was already
     filled in.
+
+    Each joint goes back to the row it was read from (`SHEET_ROW`). A joint
+    added by hand has none and goes below the last row of the sheet; a joint
+    taken out of the table leaves its row as the customer wrote it, because
+    this hands back their workbook with gaps closed, not with rows deleted.
     """
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +132,16 @@ def write(sheet: Sheet, rows: List[Dict], destination) -> Path:
         else workbook.active
 
     written = 0
-    for row, number in zip(rows, sheet.row_numbers):
+    # Below the last row holding anything in these columns, not max_row: a
+    # template that formats a thousand empty rows has a max_row of a thousand.
+    below = next((n for n in range(worksheet.max_row, sheet.header_row, -1)
+                  if any(_present(worksheet[f'{letter}{n}'].value)
+                         for letter in COLUMNS)), sheet.header_row)
+    for row in rows:
+        number = row.get(SHEET_ROW)
+        if not isinstance(number, int):
+            below += 1
+            number = below
         for letter, name in COLUMNS.items():
             value = row.get(name)
             cell = worksheet[f'{letter}{number}']

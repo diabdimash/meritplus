@@ -25,15 +25,17 @@ from ui.controls import hint, row
 
 
 def _existing_source(state: CosState):
-    with row('Site'):
+    with row('Rig'):
         state.site = ui.select(options=sites.options(), with_input=True) \
-            .props('outlined dense hide-bottom-space use-input').classes('w-full')
-        hint('The certificates are filed against the joints on this site')
+            .props('outlined dense hide-bottom-space use-input '
+                   'data-tour=cos-site').classes('w-full')
+        hint('The certificates are filed against the joints on this rig')
 
     async def receive(event: events.UploadEventArguments):
         await _load_certificate(state, event)
 
-    with ui.element('div').classes('drop-zone w-full').style('margin-top: 10px;'):
+    with ui.element('div').classes('drop-zone w-full').style('margin-top: 10px;') \
+            .props('data-tour=cos-certificates'):
         ui.upload(on_upload=receive, auto_upload=True, multiple=True,
                   label='Drop the certificates here, or browse') \
             .props('accept=".pdf,.docx" flat bordered hide-upload-btn') \
@@ -198,7 +200,7 @@ async def _load_certificate(state: CosState, event: events.UploadEventArguments)
 def _upload(state: CosState, panels: dict):
     site_id = state.site.value
     if not site_id:
-        _say(state, 'Choose the site to file them against', 'caution')
+        _say(state, 'Choose the rig to file them against', 'caution')
         return
 
     picked = _picked_certificates(state)
@@ -211,16 +213,21 @@ def _upload(state: CosState, panels: dict):
         return
     ready = [state.files[index] for index in sorted(picked)]
 
-    # Marked before the run, not after. Merit takes a second per
-    # certificate and the button is live for all of it; pressing it again
-    # files a second copy of the same document against the same riser, and
-    # nothing here can take that back.
-    for certificate in ready:
-        certificate.filed = True
     def go(choices):
-        _busy(state, f'Filing {len(ready)} certificates in Merit')
+        # Marked at the confirm, before the run, not after. Merit takes a
+        # second per certificate and the button is live for all of it;
+        # pressing it again files a second copy of the same document
+        # against the same riser, and nothing here can take that back. Not
+        # at the button press: marked then, a Cancel in the window left
+        # them filed that never were, and they could not be filed again.
+        going = [certificate for certificate in ready if not certificate.filed]
+        if not going:
+            return
+        for certificate in going:
+            certificate.filed = True
+        _busy(state, f'Filing {len(going)} certificates in Merit')
         asyncio.create_task(_run_upload(
-            state=state, panels=panels, ready=ready, site_id=site_id,
+            state=state, panels=panels, ready=going, site_id=site_id,
             choices=choices, auth=session.get_auth(), owner=state.owner,
         ))
 

@@ -172,3 +172,38 @@ def test_everything_already_filed_still_says_that_instead(monkeypatch):
     state.site = type('V', (), {'value': 'site-1'})()
     existing._upload(state, {})
     assert said and 'already been filed' in said[0]
+
+
+def test_cancelling_the_filing_window_files_nothing_and_leaves_them_fileable(
+        monkeypatch):
+    """
+    They were marked filed at the button press, before the window asking
+    what they are filed as had been answered. Cancel there, and they read
+    as filed though nothing was sent, and could not be ticked again.
+    """
+    monkeypatch.setattr(existing, '_busy', lambda s, what: None)
+    started = []
+    monkeypatch.setattr(existing, '_run_upload',
+                        lambda **k: started.append(k['ready']))
+    monkeypatch.setattr(existing.asyncio, 'create_task', lambda work: work)
+    monkeypatch.setattr(existing.session, 'get_auth', lambda: None)
+    held = {}
+    monkeypatch.setattr(existing, '_filing_details',
+                        lambda s, count, go, sample=None: held.update(go=go))
+
+    state = a_state()
+    drop(state, Cert('a'), Cert('b'))
+    state.site = type('V', (), {'value': 'site-1'})()
+    state.owner = 'me'
+    existing._upload(state, {})
+
+    # The window is open and has not been answered: cancelled, in effect.
+    assert not any(c.filed for c in state.files)
+    assert existing._picked_certificates(state) == {0, 1}
+
+    held['go']({'issuer': 'x'})
+    assert all(c.filed for c in state.files), 'marked once it is confirmed'
+    assert [c.name for c in started[0]] == ['a', 'b']
+
+    held['go']({'issuer': 'x'})
+    assert len(started) == 1, 'a second confirm files nothing twice'
