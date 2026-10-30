@@ -101,6 +101,19 @@ def test_the_check_tells_a_drawn_part_from_a_missing_one():
         'a part hidden by a mode is still looked for; one drawn later is not'
 
 
+def test_a_step_that_opens_a_window_needs_its_opener_on_the_page():
+    from nicegui import ui
+
+    def draw():
+        ui.html('<button data-codes-open>Codes</button>')
+    made = drawn(draw)
+    steps = (Step(title='opens', body='.', target='.codes-dialog',
+                  show='[data-codes-open]', hide='.codes-close'),
+             Step(title='no opener', body='.', target='.codes-dialog',
+                  show='[data-gone]'))
+    assert missing(made, steps) == ['no opener']
+
+
 def test_a_note_for_a_hidden_part_reaches_the_browser():
     said = json.loads(tour.as_json([Step(title='a', body='b', target='.x',
                                          elsewhere='On the Assets side.')]))
@@ -129,3 +142,9 @@ def test_every_page_has_a_tour(name, module):
             assert re.fullmatch(r'[\w\s.#>\[\]="\'\-:(),*]+', step.target), \
                 f'{name}: {step.target!r}'
     assert not steps[0].target, f'{name}: the first step is an opening word'
+    for step in steps:
+        # A sample is the page's own markup with made-up data, to look at.
+        assert not re.search(r'<script|\son\w+\s*=|javascript:',
+                             step.sample_html(), re.I), \
+            f'{name}: {step.title!r}'
+        assert not step.hide or step.show, f'{name}: hide without show'

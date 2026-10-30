@@ -80,6 +80,21 @@ def found(made, selector: str) -> bool:
 
 
 def missing(made, steps: Sequence[Step]) -> List[str]:
-    """The titles of steps said to be on the page that are not."""
-    return [s.title for s in steps
-            if s.target and not s.absent and not found(made, s.target)]
+    """
+    The titles of steps said to be on the page that are not.
+
+    A step that opens a window to light (`show`) needs what it clicks to be
+    on the page; what it lights is drawn by the click, so it is looked for
+    only when the step says it is drawn already and hidden (`elsewhere`).
+    """
+    out = []
+    for s in steps:
+        if not s.target or s.absent:
+            continue
+        if s.show:
+            if not found(made, s.show) or (s.elsewhere
+                                           and not found(made, s.target)):
+                out.append(s.title)
+        elif not found(made, s.target):
+            out.append(s.title)
+    return out

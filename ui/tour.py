@@ -4,28 +4,34 @@ A guided tour of a page: one part lit at a time, with a card saying what it is.
 A page lists its steps once, in its own `tour.py`, and hands them to
 ``app_shell(..., tour=STEPS)``. The shell puts a "Take the tour" button by the
 page title and the tour runs in the browser from there: nothing goes back to
-the server while somebody steps through it, so it costs the app nothing and
-cannot disturb what the page is doing.
+the server while somebody steps through it, except what a step's `show`
+click asks for -- opening a window, switching a mode -- which the page would
+do for the same click from a person.
 
-A step names the part it explains with a CSS selector. Much of a page only
-exists once something has been read -- results, a table, a summary -- so a
-step whose part is not on screen yet is not skipped: its card is shown in the
-middle instead, with `absent` saying what brings that part up. The tour is
-the same length every time it is taken, and the empty page is the one a new
-person sees.
+A step names the part it explains with a CSS selector. Where that part is
+behind a window or another mode, `show` names what to click to bring it up
+and `hide` what puts the page back, so the step lights the real thing. Where
+it only exists once something has been read -- results, a table -- the card
+stands in the middle with `absent` saying what brings it up, and `sample`
+can show what it looks like.
+
+The light follows its part every frame rather than being placed once: the
+page scrolls smoothly under it and content moves as it loads, and a light
+placed at the start of either is left pointing at where the part was.
 
 The tour opens by itself the first time a browser visits a page, once. That
 is remembered in the browser's own storage, and where storage is refused the
 tour simply waits for its button rather than opening on every visit.
 
-Every word is put on the page as text, never as markup, so a step cannot
-break the page whatever it says.
+The words of a step go on the page as text, never as markup. A `sample` is
+markup, written in a page's own tour.py from its own drawing code or
+classes, with made-up data and nothing typed by a person in it.
 """
 
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple, Union
 
 from nicegui import ui
 
@@ -51,8 +57,25 @@ class Step:
     #: another tab or another mode, e.g. 'Shown while "Generate" is chosen.'
     #: Unlike `absent`, the tests still look for it on the page as it opens.
     elsewhere: str = ''
+    #: Clicked when the step opens and `target` is not showing, to bring it
+    #: up: the button that opens a window, the card of another mode. Only
+    #: ever something that opens or switches -- never a button that reads,
+    #: runs, saves, files or deletes.
+    show: str = ''
+    #: Clicked when the tour leaves the step, if `show` was clicked for it,
+    #: to put the page back: the window's close button, the mode it was in.
+    #: Steps in a row with the same `show` share one click and one `hide`.
+    hide: str = ''
+    #: Markup for an example of the part, shown in the card when the part is
+    #: not on the page: rows as the page draws them, with made-up data. May
+    #: be a function, called when the page is drawn, so a tour can use its
+    #: page's own drawing code without importing the page as it loads.
+    sample: Union[str, Callable[[], str]] = ''
     #: A word or two over the heading, naming the part of the page this is in.
     section: str = ''
+
+    def sample_html(self) -> str:
+        return self.sample() if callable(self.sample) else self.sample
 
 
 def _key(path: str) -> str:
@@ -69,7 +92,9 @@ def as_json(steps: Sequence[Step]) -> str:
     """
     said = [{'title': s.title, 'body': s.body, 'target': s.target or '',
              'points': list(s.points), 'absent': s.absent,
-             'elsewhere': s.elsewhere, 'section': s.section} for s in steps]
+             'elsewhere': s.elsewhere, 'show': s.show, 'hide': s.hide,
+             'sample': s.sample_html(), 'section': s.section}
+            for s in steps]
     return json.dumps(said, ensure_ascii=False).replace('<', '\\u003c')
 
 
@@ -104,10 +129,10 @@ CSS = """
 .page-head > .page-head-words { flex: 1 1 auto; min-width: 0; }
 .tour-start {
   flex: none; display: inline-flex; align-items: center; gap: 8px;
-  white-space: nowrap; height: 32px; padding: 0 14px; margin-top: 2px; border-radius: 999px;
-  border: 1px solid var(--border-strong); background: var(--surface);
-  font-family: inherit; font-size: .78rem; font-weight: 550;
-  color: var(--text-muted); cursor: pointer;
+  white-space: nowrap; height: 32px; padding: 0 14px; margin-top: 2px;
+  border-radius: 999px; border: 1px solid var(--border-strong);
+  background: var(--surface); font-family: inherit; font-size: .78rem;
+  font-weight: 550; color: var(--text-muted); cursor: pointer;
   transition: border-color .15s, color .15s;
 }
 .tour-start:hover { border-color: var(--accent); color: var(--accent); }
@@ -117,11 +142,11 @@ CSS = """
 }
 
 .tour-root { position: fixed; inset: 0; z-index: 9000; }
+/* No transition: the script moves it every frame, so it is where its part
+   is now, not easing towards where the part was. */
 .tour-spot {
   position: fixed; border-radius: 10px; pointer-events: none;
   box-shadow: 0 0 0 9999px rgba(14, 22, 34, .58);
-  transition: left .32s ease, top .32s ease, width .32s ease,
-              height .32s ease;
 }
 .tour-spot::after {
   content: ''; position: absolute; inset: -4px; border-radius: 13px;
@@ -135,17 +160,18 @@ CSS = """
 }
 .tour-card {
   position: fixed; width: 368px; max-width: calc(100vw - 32px);
-  box-sizing: border-box; border-radius: 12px; overflow: hidden;
+  max-height: calc(100vh - 32px); overflow-y: auto;
+  box-sizing: border-box; border-radius: 12px;
   background: var(--surface); color: var(--text);
   box-shadow: 0 18px 48px rgba(14, 22, 34, .28),
               0 2px 6px rgba(14, 22, 34, .12);
-  transition: left .32s ease, top .32s ease, opacity .2s ease;
-  font-family: inherit;
+  transition: opacity .18s ease; font-family: inherit;
 }
+.tour-card.wide { width: 560px; }
 .tour-card.moving { opacity: 0; }
 .tour-bar { height: 4px; background: var(--surface-sunken); }
 .tour-bar > div {
-  height: 100%; background: var(--tour-colour); transition: width .32s ease;
+  height: 100%; background: var(--tour-colour); transition: width .3s ease;
 }
 .tour-inner { padding: 16px 18px 14px; }
 .tour-top { display: flex; align-items: center; gap: 8px; }
@@ -193,6 +219,21 @@ CSS = """
   font-weight: 700; font-style: italic; text-align: center;
   line-height: 16px; margin-top: 1px;
 }
+/* An example of a part that needs a read first, drawn with the page's own
+   classes. Looked at, not used: nothing in it can be clicked. */
+.tour-sample {
+  margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; background: var(--surface-sunken);
+}
+.tour-sample-tag {
+  padding: 5px 10px; font-size: .64rem; font-weight: 650;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint);
+  border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.tour-sample-body {
+  padding: 10px; pointer-events: none; user-select: none;
+  max-height: 260px; overflow: hidden; zoom: .85;
+}
 .tour-foot {
   display: flex; align-items: center; gap: 8px; margin-top: 10px;
 }
@@ -226,7 +267,9 @@ JS = """<script>
   if (window.meritTour) { return; }
   var T = window.meritTour = {};
   var steps = [], at = 0, key = '', root = null, spot = null, card = null;
-  var lit = null, frame = 0, opened = [];
+  var lit = null, frame = 0, opened = [], shown = null, turn = 0;
+  var now = null, from = null, since = 0, settled = false, placedFor = '';
+  var PAD = 8, GAP = 14, GLIDE = 260;
 
   function seen(k) {
     try { return localStorage.getItem('merit-tour:' + k) === 'seen'; }
@@ -249,6 +292,7 @@ JS = """<script>
     try { all = document.querySelectorAll(selector); }
     catch (e) { return null; }
     for (var i = 0; i < all.length; i++) {
+      if (root && root.contains(all[i])) { continue; }
       /* Inside a shut fold, other than its own heading, is hidden whatever
          size the browser reports for it. */
       var shut = all[i].closest('details:not([open])');
@@ -258,6 +302,12 @@ JS = """<script>
           getComputedStyle(all[i]).visibility !== 'hidden') { return all[i]; }
     }
     return null;
+  }
+  function press(selector) {
+    if (!selector) { return; }
+    var el = find(selector);
+    if (!el) { try { el = document.querySelector(selector); } catch (e) {} }
+    if (el) { el.click(); }
   }
 
   T.offer = function (k) {
@@ -271,29 +321,29 @@ JS = """<script>
     try { steps = JSON.parse(data.textContent); } catch (e) { return; }
     if (!steps.length) { return; }
     if (root) { close(); }
-    key = k; at = 0;
+    key = k; at = 0; now = null; from = null;
     root = make('div', 'tour-root');
     root.style.setProperty('--tour-colour', data.dataset.colour || '#1f3a5f');
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
     spot = make('div', 'tour-spot');
-    card = make('div', 'tour-card');
+    card = make('div', 'tour-card moving');
     root.appendChild(spot);
     root.appendChild(card);
     document.body.appendChild(root);
     document.addEventListener('keydown', keys, true);
-    window.addEventListener('resize', later);
-    window.addEventListener('scroll', later, true);
+    frame = requestAnimationFrame(follow);
     show();
   };
 
   function close() {
     if (!root) { return; }
     remember(key);
+    turn += 1;
+    unshow();
     refold();
+    cancelAnimationFrame(frame);
     document.removeEventListener('keydown', keys, true);
-    window.removeEventListener('resize', later);
-    window.removeEventListener('scroll', later, true);
     root.remove();
     root = spot = card = lit = null;
   }
@@ -308,15 +358,72 @@ JS = """<script>
 
   function keys(e) {
     if (!root) { return; }
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'ArrowRight' || e.key === 'Enter') {
-      e.preventDefault(); go(at + 1);
-    } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(at - 1); }
+    var k = e.key;
+    if (k === 'Escape') { close(); }
+    else if (k === 'ArrowRight' || k === 'Enter') { go(at + 1); }
+    else if (k === 'ArrowLeft') { go(at - 1); }
+    else { return; }
+    /* Kept from the page: Escape would also shut a window the tour opened,
+       and Enter would press whatever the window has focused. */
+    e.preventDefault();
+    e.stopPropagation();
   }
 
-  function later() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(place);
+  /* A part inside a fold that is shut: opened for its step, and shut again
+     when the tour moves on, so the page is left the way it was found. */
+  function unfold(selector) {
+    var first;
+    try { first = document.querySelector(selector); } catch (e) { return null; }
+    var shut = first && first.closest('details:not([open])');
+    while (shut) {
+      shut.open = true;
+      opened.push(shut);
+      shut = shut.parentElement &&
+             shut.parentElement.closest('details:not([open])');
+    }
+    return find(selector);
+  }
+  function refold() {
+    opened.forEach(function (d) { d.open = false; });
+    opened = [];
+  }
+  /* What a step's `show` opened, put back -- only if the tour opened it. */
+  function unshow() {
+    if (shown) { press(shown.hide); shown = null; }
+  }
+
+  function show() {
+    var step = steps[at], mine = ++turn;
+    refold();
+    if (shown && shown.show !== step.show) { unshow(); }
+    card.classList.add('moving');
+    lit = find(step.target) || unfold(step.target);
+    if (lit || !step.target) { ready(step); return; }
+    if (step.show && !shown) {
+      press(step.show);
+      shown = {show: step.show, hide: step.hide};
+    }
+    if (!shown) { ready(step); return; }
+    /* The window or the mode is drawn by the server: wait for it. */
+    var asked = Date.now();
+    (function wait() {
+      if (mine !== turn || !root) { return; }
+      lit = find(step.target) || unfold(step.target);
+      if (lit || Date.now() - asked > 2500) { ready(step); return; }
+      setTimeout(wait, 80);
+    })();
+  }
+
+  function ready(step) {
+    draw(step);
+    if (lit) {
+      lit.scrollIntoView({block: 'center', inline: 'nearest',
+                          behavior: 'smooth'});
+    }
+    from = now;
+    since = performance.now();
+    settled = false;
+    placedFor = '';
   }
 
   function draw(step) {
@@ -329,8 +436,9 @@ JS = """<script>
     var top = make('div', 'tour-top');
     top.appendChild(make('span', 'tour-count',
                          'Step ' + (at + 1) + ' of ' + steps.length));
-    if (step.section) { top.appendChild(make('span', 'tour-section',
-                                             step.section)); }
+    if (step.section) {
+      top.appendChild(make('span', 'tour-section', step.section));
+    }
     var x = make('button', 'tour-x', '\\u00d7');
     x.type = 'button';
     x.setAttribute('aria-label', 'End the tour');
@@ -347,6 +455,17 @@ JS = """<script>
       var list = make('ul', 'tour-points');
       step.points.forEach(function (p) { list.appendChild(make('li', '', p)); });
       inner.appendChild(list);
+    }
+    var example = step.target && !lit && step.sample;
+    card.classList.toggle('wide', !!example);
+    if (example) {
+      var box = make('div', 'tour-sample');
+      box.appendChild(make('div', 'tour-sample-tag', 'Example'));
+      var shows = make('div', 'tour-sample-body');
+      shows.setAttribute('aria-hidden', 'true');
+      shows.innerHTML = step.sample;
+      box.appendChild(shows);
+      inner.appendChild(box);
     }
     if (step.target && !lit && (step.absent || step.elsewhere)) {
       inner.appendChild(make('div', 'tour-absent',
@@ -382,66 +501,66 @@ JS = """<script>
     setTimeout(function () { if (next.isConnected) { next.focus(); } }, 0);
   }
 
-  /* A part inside a fold that is shut: opened for its step, and shut again
-     when the tour moves on, so the page is left the way it was found. */
-  function unfold(selector) {
-    var first;
-    try { first = document.querySelector(selector); } catch (e) { return null; }
-    var shut = first && first.closest('details:not([open])');
-    while (shut) {
-      shut.open = true;
-      opened.push(shut);
-      shut = shut.parentElement && shut.parentElement.closest('details:not([open])');
-    }
-    return find(selector);
-  }
-  function refold() {
-    opened.forEach(function (d) { d.open = false; });
-    opened = [];
+  /* Where the light should be this frame: round the part, as it is now. */
+  function wanted() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    if (lit && !lit.isConnected) { lit = find(steps[at].target); }
+    if (!lit) { return {l: vw / 2, t: vh / 2, w: 0, h: 0, none: true}; }
+    var r = lit.getBoundingClientRect();
+    var l = Math.max(4, r.left - PAD), t = Math.max(4, r.top - PAD);
+    var rr = Math.min(vw - 4, r.right + PAD);
+    var b = Math.min(vh - 4, r.bottom + PAD);
+    return {l: l, t: t, w: Math.max(0, rr - l), h: Math.max(0, b - t),
+            none: false};
   }
 
-  function show() {
-    var step = steps[at];
-    refold();
-    lit = find(step.target) || unfold(step.target);
-    card.classList.add('moving');
-    draw(step);
-    if (lit) {
-      lit.scrollIntoView({block: 'center', inline: 'nearest',
-                          behavior: 'smooth'});
-      setTimeout(function () { place(); card.classList.remove('moving'); },
-                 360);
-    } else {
-      place();
+  function follow(time) {
+    if (!root) { return; }
+    frame = requestAnimationFrame(follow);
+    var want = wanted(), at_ = want;
+    /* Glides from where it was over the first quarter second, towards
+       where the part is in this frame -- so a part that is still moving
+       (scrolling in, loading) is caught, not missed. */
+    if (from && time - since < GLIDE) {
+      var k = (time - since) / GLIDE;
+      k = 1 - Math.pow(1 - k, 3);
+      at_ = {l: from.l + (want.l - from.l) * k,
+             t: from.t + (want.t - from.t) * k,
+             w: from.w + (want.w - from.w) * k,
+             h: from.h + (want.h - from.h) * k, none: want.none};
+    }
+    now = at_;
+    spot.classList.toggle('none', want.none);
+    spot.style.left = at_.l + 'px'; spot.style.top = at_.t + 'px';
+    spot.style.width = at_.w + 'px'; spot.style.height = at_.h + 'px';
+    var said = [Math.round(want.l), Math.round(want.t), Math.round(want.w),
+                Math.round(want.h), card.offsetWidth, card.offsetHeight,
+                window.innerWidth, window.innerHeight].join(',');
+    if (said !== placedFor) { placedFor = said; place(want); }
+    if (!settled && time - since > GLIDE) {
+      settled = true;
       card.classList.remove('moving');
     }
   }
 
-  function place() {
-    if (!root) { return; }
-    var vw = window.innerWidth, vh = window.innerHeight, gap = 14, pad = 8;
+  /* One frame now, without waiting for the browser's next: for a page that
+     has just moved something under the light. */
+  T.frame = function () { if (root) { follow(performance.now()); } };
+
+  function place(s) {
+    var vw = window.innerWidth, vh = window.innerHeight;
     var cw = card.offsetWidth, ch = card.offsetHeight, left, top;
-    if (!lit || !lit.isConnected) {
-      spot.classList.add('none');
-      spot.style.left = (vw / 2) + 'px'; spot.style.top = (vh / 2) + 'px';
-      spot.style.width = '0px'; spot.style.height = '0px';
+    if (s.none) {
       left = (vw - cw) / 2; top = (vh - ch) / 2;
     } else {
-      spot.classList.remove('none');
-      var r = lit.getBoundingClientRect();
-      var sl = Math.max(4, r.left - pad), st = Math.max(4, r.top - pad);
-      var sr = Math.min(vw - 4, r.right + pad);
-      var sb = Math.min(vh - 4, r.bottom + pad);
-      spot.style.left = sl + 'px'; spot.style.top = st + 'px';
-      spot.style.width = Math.max(0, sr - sl) + 'px';
-      spot.style.height = Math.max(0, sb - st) + 'px';
+      var sr = s.l + s.w, sb = s.t + s.h;
       /* Below if it fits, then above, then beside, then over the bottom
          of the screen: the card must never cover the part it explains
          when there is anywhere else to put it. */
-      if (sb + gap + ch <= vh) { top = sb + gap; left = sl; }
-      else if (st - gap - ch >= 0) { top = st - gap - ch; left = sl; }
-      else if (sr + gap + cw <= vw) { left = sr + gap; top = st; }
-      else if (sl - gap - cw >= 0) { left = sl - gap - cw; top = st; }
+      if (sb + GAP + ch <= vh) { top = sb + GAP; left = s.l; }
+      else if (s.t - GAP - ch >= 0) { top = s.t - GAP - ch; left = s.l; }
+      else if (sr + GAP + cw <= vw) { left = sr + GAP; top = s.t; }
+      else if (s.l - GAP - cw >= 0) { left = s.l - GAP - cw; top = s.t; }
       else { left = (vw - cw) / 2; top = vh - ch - 16; }
     }
     card.style.left = Math.round(Math.min(Math.max(16, left),

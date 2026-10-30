@@ -1,128 +1,145 @@
 """
 The guided tour of the gap page, step by step; see ui/tour.py.
 
-Most of the right-hand column only exists after a read, so those steps say
-so when they are taken on an empty page: the tour is the same either way.
+The results only exist after a read, so their steps carry an example drawn
+by the page's own row and figure code from three made-up joints: what the
+card shows is what a read will show.
 """
+
+from datetime import datetime
 
 from ui.tour import Step
 
 AFTER_READ = 'Appears after "Read and compare" has finished.'
 
+
+def _joints():
+    from domain import comparison as compare
+    then, now = datetime(2025, 2, 11), datetime(2026, 2, 3)
+
+    def joint(n, serial, shifts, kind='Annual'):
+        return compare.Gap(
+            riser_id=f'tour-{n}', joint=f'DAQ-{n:03d}', serial=serial,
+            site='Deepwater Aquila',
+            latest=compare.Seen(f'b{n}', when=now, kind=kind),
+            previous=compare.Seen(f'a{n}', when=then, kind='Annual'),
+            shifts=shifts)
+
+    worse = compare.Shift('Box-End', 'Seal Area', 2, 4, compare.WORSE,
+                          notes='Pitting on seal face, 3 mm')
+    blocked = compare.Shift('Pin-End', 'Thread', 2, 0, compare.BLOCKED)
+    same = compare.Shift('Main Tube', 'Coating', 2, 2, compare.SAME)
+    better = compare.Shift('Box-End', 'Coating', 3, 2, compare.BETTER)
+    return [joint(14, '1105360-014', [worse, blocked, same]),
+            joint(7, '1105360-007', [better, same], kind='Major'),
+            joint(22, '1105360-022', [same])]
+
+
+def _rows() -> str:
+    from features.gap import page
+    joints = _joints()
+    rows = ''.join(page._row(g, False) for g in joints)
+    # The first one opened, as a click on it would open it.
+    rows = rows.replace('class="ig-row"', 'class="ig-row open"', 1)
+    return ('<div class="ig-rhead"><span></span><div>Joint</div>'
+            '<div>Then and now</div><div>Inspections</div>'
+            '<div>What moved</div><div>Worst of it</div><div></div></div>'
+            f'<div class="ig-scroll">{rows}</div>')
+
+
+def _figures() -> str:
+    return ('<div class="ig-stats">' + ''.join(
+        f'<div class="ig-stat"><div class="v">{v}</div>'
+        f'<div class="l">{label}</div></div>'
+        for v, label in ((41, 'Joints compared'), (6, 'With something worse'),
+                         (3, 'Parts not reached'), (2, 'Not compared')))
+        + '</div>')
+
+
 STEPS = (
     Step(
-        title='What changed on a rig since last time',
-        body='Merit shows inspections one at a time. This page puts each '
-             'joint\'s newest two inspections side by side and says what '
-             'moved, worst first, so "what is worse on this rig than it was?" '
-             'takes a minute instead of a morning.\n\n'
-             'It only reads. Nothing here writes to Merit or deletes anything.',
+        title='What got worse on a rig since last time',
+        body='Each joint\'s newest two inspections, compared part by part, '
+             'with the joints where something moved listed first. Use it to '
+             'find what needs attention before a campaign or to report on '
+             'one.\n\n'
+             'It only reads Merit.',
         points=('Choose the rigs',
                 'Read and compare',
-                'Look through the joints and untick any you don\'t want',
-                'Export what moved to Excel'),
+                'Check the joints, and leave out any you don\'t want',
+                'Export to Excel'),
     ),
     Step(
         section='Which rig',
         title='Choose the rigs',
         target='[data-tour="gap-rigs"]',
-        body='Type in the box to find a rig and tick it in the list. Each '
-             'chosen rig shows as a chip above; its × takes it off '
-             'again.',
-        points=('Several rigs can be compared in one go',
-                'Changing the rigs clears what was read, so the results '
-                'always match the rigs named here'),
+        body='Type to find a rig and tick it; several can be compared at '
+             'once. Changing the rigs clears the results, so they always '
+             'belong to the rigs named here.',
     ),
     Step(
         section='Which rig',
         title='Which inspections count',
         target='[data-tour="gap-confirmed"]',
-        body='Ticked, only confirmed inspections are compared. Untick it to '
-             'include drafts and pending ones too, when the newest '
-             'inspection on a rig hasn\'t been confirmed yet.',
-        points=('Rejected inspections are never used either way',),
+        body='Ticked, only confirmed inspections are paired. Untick it when '
+             'the newest inspection on a rig is still a draft or pending, or '
+             'those joints will be compared against an older pair. Rejected '
+             'inspections are never used.',
     ),
     Step(
         section='Read',
         title='Read and compare',
         target='[data-tour="gap-read"]',
-        body='Reads every inspection on the chosen rigs once, groups them by '
-             'joint and compares the newest two of each, part by part. The '
-             'count moves as the joints land.',
-        points=('Stop ends it part-way and keeps what was compared',
-                'Start over clears the results'),
+        body='Reads every inspection on the rigs once, then each joint\'s '
+             'newest two in full. Stop keeps what has been compared so far.',
     ),
     Step(
         section='Results',
         title='What came back',
         target='.ig-stats',
         absent=AFTER_READ,
-        body='Four numbers for the whole read. Hover any of them for exactly '
-             'what it counts.',
-        points=('Joints compared: joints with two qualifying inspections',
-                'With something worse: at least one part graded higher. '
-                'Higher is worse, 1 is no damage and 5 is severe',
-                'Parts not reached: graded before, grade 0 now. Nobody '
-                'looked at the part, so this is never good news',
-                'Not compared: joints with only one inspection, listed at '
-                'the foot of the export'),
+        sample=_figures,
+        body='The read in four numbers. Two need care:',
+        points=('Parts not reached: graded before, 0 now. Nobody could look '
+                'at the part, so this is never an improvement',
+                'Not compared: joints with only one qualifying inspection. '
+                'They are listed at the foot of the export so the report '
+                'does not read as covering the whole rig'),
     ),
     Step(
         section='Results',
         title='Joint by joint, worst first',
         target='.ig-row',
         absent=AFTER_READ,
-        body='One row per joint. Click a row to open it and see every part '
-             'that was compared, then and now.',
-        points=('Joint and serial number on the left',
-                'The two inspection dates, and the days between them',
-                'Which kinds of inspection were compared. Different kinds '
-                'are flagged, because a harder look can make a part seem '
-                'better',
-                'Badges: how many parts got worse, weren\'t reached, dropped '
-                'out or got better'),
-    ),
-    Step(
-        section='Results',
-        title='Open the inspections themselves',
-        target='.ig-span',
-        absent=AFTER_READ,
-        body='Each date opens that inspection\'s full record, photographs '
-             'included. The ⇆ between them opens both side by side.',
+        sample=_rows,
+        body='Click a row to open it: every part compared, with its grade '
+             'then and now and what the inspector wrote each time. Grades '
+             'run 1 (no damage) to 5 (severe).',
+        points=('A date opens that inspection\'s full record, photographs '
+                'included; ⇆ opens both side by side',
+                'Inspections in amber are different kinds, such as Annual '
+                'then Major. A harder look can make a part seem better',
+                '"Find a joint" narrows the list by joint or serial'),
     ),
     Step(
         section='Results',
         title='Leave joints out',
         target='.ig-rhead .ig-tick',
         absent=AFTER_READ,
-        body='Every joint starts ticked. Untick a row to leave it out of the '
-             'export; the tick in the heading leaves them all out or puts '
-             'them all back.',
-        points=('"Put back" appears once something is left out, and returns '
-                'every joint',),
-    ),
-    Step(
-        section='Results',
-        title='Find a joint',
-        target='[data-ig-look]',
-        absent=AFTER_READ,
-        body='Type a joint or serial number to narrow the list. It only '
-             'filters what is shown; ticks and the export are unchanged.',
+        body='Every joint starts ticked and goes in the export. Untick one '
+             'to leave it out; the tick in the heading does all of them, and '
+             '"Put back" returns any left out.',
     ),
     Step(
         section='Export',
         title='Export to Excel',
         target='[data-ig-export]',
         absent=AFTER_READ,
-        body='Writes every ticked joint to one sheet: what moved on each, '
-             'with the joints that had nothing to compare listed at the foot '
-             'so the report never reads as covering the whole rig when it '
-             'doesn\'t.',
+        body='One sheet of the ticked joints and what moved on each, with '
+             'the joints that had nothing to compare listed at the foot.',
     ),
     Step(
         title='That\'s the page',
-        body='Choose a rig and press "Read and compare" to start. The '
-             '"Take the tour" button by the page title brings this back '
-             'whenever you want it.',
+        body='Choose a rig and press "Read and compare" to start.',
     ),
 )
