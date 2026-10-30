@@ -159,7 +159,8 @@ def create_gap_page():
             with ui.element('div').classes('ig-col'):
                 _site_panel(state)
                 _read_panel(state)
-            state['right'] = ui.element('div').classes('ig-col')
+            state['right'] = ui.element('div').classes('ig-col') \
+                .props('data-tour=gap-results')
     _wire(state)
     _draw_find(state)
     _draw_right(state)

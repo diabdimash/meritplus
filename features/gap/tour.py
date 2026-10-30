@@ -35,25 +35,43 @@ def _joints():
             joint(22, '1105360-022', [same])]
 
 
-def _rows() -> str:
+def _results() -> str:
+    """
+    The right-hand column as a read leaves it: the figures panel and the
+    joints panel, laid out as `_figures` and `_rows` draw them, with each
+    row from the page's own `_row`.
+    """
     from features.gap import page
-    joints = _joints()
-    rows = ''.join(page._row(g, False) for g in joints)
+    rows = ''.join(page._row(g, False) for g in _joints())
     # The first one opened, as a click on it would open it.
     rows = rows.replace('class="ig-row"', 'class="ig-row open"', 1)
-    return ('<div class="ig-rhead"><span></span><div>Joint</div>'
-            '<div>Then and now</div><div>Inspections</div>'
-            '<div>What moved</div><div>Worst of it</div><div></div></div>'
-            f'<div class="ig-scroll">{rows}</div>')
-
-
-def _figures() -> str:
-    return ('<div class="ig-stats">' + ''.join(
+    figures = ''.join(
         f'<div class="ig-stat"><div class="v">{v}</div>'
         f'<div class="l">{label}</div></div>'
         for v, label in ((41, 'Joints compared'), (6, 'With something worse'),
                          (3, 'Parts not reached'), (2, 'Not compared')))
-        + '</div>')
+    return (
+        '<div class="panel w-full"><div class="ndt-panel-head">'
+        '<span class="ndt-panel-name">What came back</span>'
+        '<div class="ndt-panel-note">confirmed inspections only</div></div>'
+        f'<div class="ig-stats">{figures}</div></div>'
+        '<div class="panel w-full"><div class="ndt-panel-head">'
+        '<span class="ndt-panel-name">Joint by joint</span>'
+        '<span class="ndt-panel-note">a date opens that inspection &middot; '
+        '&#8646; opens both &middot; the row opens what moved</span>'
+        '<div class="ndt-panel-acts">'
+        '<input class="ndt-look" placeholder="Find a joint" tabindex="-1">'
+        '<div class="ig-head-acts"><button type="button" class="ig-act go" '
+        'data-ig-export tabindex="-1">Export to Excel</button></div></div>'
+        '</div>'
+        '<div class="ig-rhead"><button type="button" class="ig-tick" '
+        'tabindex="-1"><span class="ndt-tick on"></span></button>'
+        '<div>Joint</div><div>Then and now</div><div>Inspections</div>'
+        '<div>What moved</div><div>Worst of it</div><div></div></div>'
+        f'<div class="ig-scroll">{rows}</div></div>')
+
+
+RESULTS = '[data-tour="gap-results"]'
 
 
 STEPS = (
@@ -98,7 +116,8 @@ STEPS = (
         title='What came back',
         target='.ig-stats',
         absent=AFTER_READ,
-        sample=_figures,
+        sample=_results,
+        sample_at=RESULTS,
         body='The read in four numbers. Two need care:',
         points=('Parts not reached: graded before, 0 now. Nobody could look '
                 'at the part, so this is never an improvement',
@@ -111,7 +130,8 @@ STEPS = (
         title='Joint by joint, worst first',
         target='.ig-row',
         absent=AFTER_READ,
-        sample=_rows,
+        sample=_results,
+        sample_at=RESULTS,
         body='Click a row to open it: every part compared, with its grade '
              'then and now and what the inspector wrote each time. Grades '
              'run 1 (no damage) to 5 (severe).',
@@ -126,6 +146,8 @@ STEPS = (
         title='Leave joints out',
         target='.ig-rhead .ig-tick',
         absent=AFTER_READ,
+        sample=_results,
+        sample_at=RESULTS,
         body='Every joint starts ticked and goes in the export. Untick one '
              'to leave it out; the tick in the heading does all of them, and '
              '"Put back" returns any left out.',
@@ -135,6 +157,8 @@ STEPS = (
         title='Export to Excel',
         target='[data-ig-export]',
         absent=AFTER_READ,
+        sample=_results,
+        sample_at=RESULTS,
         body='One sheet of the ticked joints and what moved on each, with '
              'the joints that had nothing to compare listed at the foot.',
     ),

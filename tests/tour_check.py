@@ -89,6 +89,10 @@ def missing(made, steps: Sequence[Step]) -> List[str]:
     """
     out = []
     for s in steps:
+        # Where a sample is drawn has to be there before the part is.
+        if s.sample_at and not found(made, s.sample_at):
+            out.append(s.title)
+            continue
         if not s.target or s.absent:
             continue
         if s.show:

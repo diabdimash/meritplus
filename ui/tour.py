@@ -71,6 +71,14 @@ class Step:
     #: be a function, called when the page is drawn, so a tour can use its
     #: page's own drawing code without importing the page as it loads.
     sample: Union[str, Callable[[], str]] = ''
+    #: Where on the page the part appears once it exists, as a CSS selector:
+    #: the sample is drawn there, at the page's own width and among its own
+    #: panels, lit as the real part would be, and taken away after. Without
+    #: one the sample is shown in the card.
+    sample_at: str = ''
+    #: 'inside' draws the sample in place of what `sample_at` holds now (an
+    #: empty state, a placeholder); 'after' draws it just below `sample_at`.
+    sample_how: str = 'inside'
     #: A word or two over the heading, naming the part of the page this is in.
     section: str = ''
 
@@ -93,7 +101,8 @@ def as_json(steps: Sequence[Step]) -> str:
     said = [{'title': s.title, 'body': s.body, 'target': s.target or '',
              'points': list(s.points), 'absent': s.absent,
              'elsewhere': s.elsewhere, 'show': s.show, 'hide': s.hide,
-             'sample': s.sample_html(), 'section': s.section}
+             'sample': s.sample_html(), 'sample_at': s.sample_at,
+             'sample_how': s.sample_how, 'section': s.section}
             for s in steps]
     return json.dumps(said, ensure_ascii=False).replace('<', '\\u003c')
 
@@ -242,6 +251,14 @@ CSS = """
   height: 48px; background: linear-gradient(transparent,
                                             var(--surface-sunken));
 }
+/* A sample drawn in the page itself, where the real part will be. */
+.tour-example { position: relative; pointer-events: none; user-select: none; }
+.tour-example::before {
+  content: 'Example'; position: absolute; top: 6px; right: 8px; z-index: 2;
+  padding: 2px 8px; border-radius: 999px; font-size: .62rem;
+  font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: #fff; background: var(--tour-colour, #1f3a5f);
+}
 .tour-foot {
   display: flex; align-items: center; gap: 8px; margin-top: 10px;
 }
@@ -276,6 +293,7 @@ JS = """<script>
   var T = window.meritTour = {};
   var steps = [], at = 0, key = '', root = null, spot = null, card = null;
   var lit = null, frame = 0, opened = [], shown = null, turn = 0;
+  var example = null, example_ = false;
   var now = null, from = null, since = 0, settled = false, placedFor = '';
   var PAD = 8, GAP = 14, GLIDE = 260;
 
@@ -353,6 +371,7 @@ JS = """<script>
     if (!root) { return; }
     remember(key);
     turn += 1;
+    takeExample();
     unshow();
     refold();
     cancelAnimationFrame(frame);
@@ -407,6 +426,7 @@ JS = """<script>
 
   function show() {
     var step = steps[at], mine = ++turn;
+    takeExample();
     refold();
     if (shown && shown.show !== step.show) { unshow(); }
     card.classList.add('moving');
@@ -426,12 +446,61 @@ JS = """<script>
     })();
   }
 
-  function ready(step) {
-    draw(step);
-    if (lit) {
-      lit.scrollIntoView({block: 'center', inline: 'nearest',
-                          behavior: 'smooth'});
+  /* The sample drawn where the real part will be, in place of the empty
+     state that is there now, and taken out again when the tour moves on. */
+  function putExample(step) {
+    var at_ = find(step.sample_at);
+    if (!at_) { return null; }
+    var el = make('div', 'tour-example');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.setProperty('--tour-colour',
+                         root.style.getPropertyValue('--tour-colour'));
+    el.innerHTML = step.sample;
+    var hidden = [];
+    if (step.sample_how === 'after') {
+      at_.after(el);
+    } else {
+      Array.prototype.forEach.call(at_.children, function (child) {
+        hidden.push([child, child.style.display]);
+        child.style.display = 'none';
+      });
+      at_.appendChild(el);
     }
+    example = {el: el, hidden: hidden};
+    return el;
+  }
+  function takeExample() {
+    if (!example) { return; }
+    example.el.remove();
+    example.hidden.forEach(function (h) { h[0].style.display = h[1]; });
+    example = null;
+  }
+
+  /* Scrolled to where the card fits beside it. Centred, a part with room
+     for the card neither above nor below had the card laid over it; the
+     part goes as high as it needs to for the card to sit underneath. */
+  function bring(el) {
+    el.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    var vh = window.innerHeight, r = el.getBoundingClientRect();
+    var h = r.height + 2 * PAD, room = h + GAP + card.offsetHeight;
+    var top = room <= vh - 32 ? Math.max(16, (vh - room) / 2) : 16;
+    window.scrollBy({top: r.top - PAD - top, behavior: 'smooth'});
+  }
+
+  function ready(step) {
+    example_ = false;
+    if (!lit && step.target && step.sample && step.sample_at) {
+      var el = putExample(step), part = null;
+      /* The step's own part, where the example holds it -- the tick in a
+         header, the button in a bar -- or else the whole example. */
+      if (el) {
+        try { part = el.querySelector(step.target); } catch (e) {}
+        lit = part && part.getBoundingClientRect().height > 0 ? part : el;
+        example_ = true;
+      }
+    }
+    draw(step);
+    if (lit) { bring(lit); }
     from = now;
     since = performance.now();
     settled = false;
@@ -486,6 +555,10 @@ JS = """<script>
     if (step.target && !lit && (step.absent || step.elsewhere)) {
       inner.appendChild(make('div', 'tour-absent',
                              step.absent || step.elsewhere));
+    } else if (example_) {
+      inner.appendChild(make('div', 'tour-absent',
+        'What is lit is an example, with made-up data. ' +
+        (step.absent || step.elsewhere || '')));
     }
     var foot = make('div', 'tour-foot');
     var dots = make('div', 'tour-dots');

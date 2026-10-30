@@ -114,6 +114,19 @@ def test_a_step_that_opens_a_window_needs_its_opener_on_the_page():
     assert missing(made, steps) == ['no opener']
 
 
+def test_where_a_sample_is_drawn_must_be_on_the_page():
+    from nicegui import ui
+
+    def draw():
+        ui.element('div').classes('ig-col')
+    made = drawn(draw)
+    steps = (Step(title='here', body='.', target='.ig-row', absent='After.',
+                  sample='<div class="ig-row"></div>', sample_at='.ig-col'),
+             Step(title='nowhere', body='.', target='.ig-row', absent='After.',
+                  sample='<div class="ig-row"></div>', sample_at='.gone'))
+    assert missing(made, steps) == ['nowhere']
+
+
 def test_a_note_for_a_hidden_part_reaches_the_browser():
     said = json.loads(tour.as_json([Step(title='a', body='b', target='.x',
                                          elsewhere='On the Assets side.')]))
@@ -148,3 +161,6 @@ def test_every_page_has_a_tour(name, module):
                              step.sample_html(), re.I), \
             f'{name}: {step.title!r}'
         assert not step.hide or step.show, f'{name}: hide without show'
+        assert step.sample_how in ('inside', 'after'), f'{name}: {step.title!r}'
+        assert not step.sample_at or step.sample, \
+            f'{name}: {step.title!r} has a place for a sample and no sample'
