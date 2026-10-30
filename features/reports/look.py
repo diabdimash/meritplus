@@ -452,8 +452,9 @@ CSS = """
                        align-items: center; gap: 6px; flex-wrap: nowrap; }
 .rp-runbar .ndt-rigs > .ndt-chips { order: 2; flex: 0 1 auto; min-width: 0;
                                     flex-wrap: nowrap; overflow: hidden; }
-.rp-runbar .ndt-chips > div { display: flex; align-items: center; gap: 6px;
-                              flex-wrap: nowrap; min-width: 0; }
+.rp-runbar .ndt-rigs > .ndt-chips > div { display: flex; align-items: center;
+                              gap: 6px; flex-wrap: nowrap; flex: 0 1 auto;
+                              min-width: 0; }
 .rp-runbar .ndt-rigs > div:not(.ndt-chips) { order: 1; flex: none; }
 .rp-runbar .ndt-rig-empty { display: none; }
 .rp-runbar .ndt-rig { flex: 0 1 auto; min-width: 0; max-width: 170px;

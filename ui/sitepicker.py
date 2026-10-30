@@ -34,9 +34,18 @@ CSS = """
 .ndt-rig-opt[hidden], .ndt-rig-none[hidden], .ndt-rig-list[hidden] {
   display: none !important;
 }
-.ndt-rigs { position: relative; }
+.ndt-rigs { position: relative; min-width: 0; }
+/* The chips sit in the wrapper ui.html draws, and a flex item will not go
+   narrower than its widest chip unless told: a long rig name then ran out
+   past the card instead of ending in an ellipsis. */
+.ndt-rigs > .ndt-chips { min-width: 0; }
+.ndt-rigs > .ndt-chips > div {
+  display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto;
+  min-width: 0; max-width: 100%;
+}
 .ndt-rig {
   display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  min-width: 0; box-sizing: border-box;
   padding: 4px 8px 4px 10px; border-radius: 6px;
   background: var(--accent-soft); border: 1px solid #c7d5e5;
   font-size: .78rem; color: var(--accent);
