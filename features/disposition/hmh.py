@@ -12,6 +12,7 @@ from core.api_client import MeritAPIClient
 from core.job_manager import Job
 from config.settings import settings
 from core import cells
+from domain.catalog import ACCESS_NOT_PERMITTED_WORDS
 from domain.model import Inspection
 from core.files import reserve_unique_path
 from features.disposition import reading
@@ -235,32 +236,44 @@ class HMHDispositionModule:
         return 'Buoyant'
 
     def _determine_overall_condition(self, components: Dict) -> str:
-        """Determine overall condition status (Good/Moderate/Significant/Severe)"""
+        """
+        Determine overall condition status from the worst grade.
+
+        Good, Moderate, Significant or Severe for a worst of 1-5. A worst of
+        0 is Merit's "access not permitted", nothing could be looked at, and
+        a joint with no grade at all was not graded: neither is Good.
+        """
         max_condition = 0
-        
+        graded = False
+
         for comp_key, comp_val in components.items():
             for sub_key, sub_val in comp_val.get('subComponents', {}).items():
                 # Check BOTH field names: Box uses 'generalCondition', Pin/MainTube use 'condition'
-                condition_id = (
-                    sub_val.get('generalCondition', {}).get('id') or 
-                    sub_val.get('condition', {}).get('id') or 
-                    0
-                )
-                
+                said = [(sub_val.get(field) or {}).get('id')
+                        for field in ('generalCondition', 'condition')]
+                condition_id = next((i for i in said if i), None)
+                if condition_id is None and any(i == 0 or i == '0' for i in said):
+                    condition_id = 0
+
                 try:
                     condition_id = int(condition_id)
-                    if condition_id > max_condition:
-                        max_condition = condition_id
-                except:
-                    pass
-        
+                except (TypeError, ValueError):
+                    continue
+                graded = True
+                if condition_id > max_condition:
+                    max_condition = condition_id
+
         # Map condition ID to status (proper case, not caps)
+        if not graded:
+            return 'Not graded'
         if max_condition >= 5:
             return 'Severe'
         elif max_condition == 4:
             return 'Significant'
         elif max_condition == 3:
             return 'Moderate'
+        elif max_condition == 0:
+            return ACCESS_NOT_PERMITTED_WORDS
         else:
             return 'Good'
 
@@ -544,7 +557,12 @@ class HMHDispositionModule:
         elif condition == 'Severe':
             condition_cell.fill = PatternFill(start_color='000000', end_color='000000', fill_type='solid')
             condition_cell.font = Font(color='FFFFFF', bold=True)
-        
+        elif condition in (ACCESS_NOT_PERMITTED_WORDS, 'Not graded'):
+            # Grey, not green: nothing was seen, so nothing is accepted
+            # either -- the I to L markers stay blank for these.
+            condition_cell.fill = PatternFill(start_color='D9D9D9', end_color='D9D9D9', fill_type='solid')
+            condition_cell.font = Font(color='000000')
+
         # Format buoyancy cell (Column G) with color coding
         buoyancy_cell = ws.cell(row=row, column=7)
         buoyancy_cell.alignment = Alignment(horizontal='center', vertical='center')
