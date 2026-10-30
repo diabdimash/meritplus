@@ -113,7 +113,7 @@ def _filing_details(state: CosState, count: int, on_confirm,
     many = '' if count == 1 else 's'
 
     with ui.dialog() as dialog, ui.card().classes('p-0').style(
-            'width: 520px; max-width: 94vw;'):
+            'width: 520px; max-width: 94vw;').props('data-tour=cos-filing'):
         with ui.column().classes('w-full gap-0'):
             with ui.row().classes('w-full items-center justify-between no-wrap').style(
                     'padding: 16px 22px 14px; border-bottom: 1px solid var(--border);'):

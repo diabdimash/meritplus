@@ -55,26 +55,33 @@ def _render_actions(state: CosState, panels: dict):
             some = len(chosen) if has_rows else 0
             _action('Fill the gaps', 'auto_fix_normal',
                     lambda: _fill(state, panels, overwrite=False), has_rows,
-                    'Leave every cell that has something in it')
+                    'Leave every cell that has something in it') \
+                .props('data-tour=cos-fill')
             _action('Fill everything', 'auto_fix_high',
                     lambda: _fill(state, panels, overwrite=True), has_rows,
-                    'Recompute every column except the one naming the joint')
+                    'Recompute every column except the one naming the joint') \
+                .props('data-tour=cos-fill-all')
             _action('Add joint', 'add', lambda: _add_row(state), True,
-                    'A row to type into, with no spreadsheet')
+                    'A row to type into, with no spreadsheet') \
+                .props('data-tour=cos-add')
             _action('Blank sheet', 'file_download',
                     lambda: _download_template(state), True,
-                    'An empty workbook laid out the way this one reads them')
+                    'An empty workbook laid out the way this one reads them') \
+                .props('data-tour=cos-blank')
             _action('Download sheet', 'download',
                     lambda: _download_sheet(state), has_rows,
-                    'The whole workbook, with the gaps closed')
+                    'The whole workbook, with the gaps closed') \
+                .props('data-tour=cos-download-sheet')
             _primary(f'Generate {some} certificates' if some != 1
                      else 'Generate 1 certificate',
-                     'play_arrow', lambda: _generate(state, panels), has_rows)
+                     'play_arrow', lambda: _generate(state, panels), has_rows) \
+                .props('data-tour=cos-generate')
         else:
             picked = _picked_certificates(state)
             _primary(f'File {len(picked)} in Merit' if len(picked) != 1
                      else 'File 1 in Merit', 'cloud_upload',
-                     lambda: _upload(state, panels), bool(picked))
+                     lambda: _upload(state, panels), bool(picked)) \
+                .props('data-tour=cos-file-certificates')
 
 
 def _action(label, icon, on_click, enabled: bool, tip: str = ''):

@@ -250,3 +250,22 @@ def test_a_dragged_column_lands_before_or_after_the_one_it_is_dropped_on():
     assert page.placed(cols, 'd', 'a', after=False) == ('d', 'a', 'b', 'c')
     assert page.placed(cols, 'b', 'b', after=True) == cols
     assert page.placed(cols, 'z', 'a', after=True) == cols
+
+
+# -- the tour ---------------------------------------------------------------
+
+@pytest.mark.parametrize('own', [False, True],
+                         ids=['a-template-open', 'one-of-your-own-open'])
+def test_the_tour_lights_what_the_page_draws(own, tmp_path, monkeypatch):
+    from features.reports import tour
+    from page_tree import drawn_page
+    from tour_check import found, missing
+    monkeypatch.setattr(saved.settings, 'DATA_DIR', tmp_path)
+    if own:
+        saved.keep_new(a_report(name='Monthly'))
+    made = drawn_page(monkeypatch, page, page.create_reports_page)
+    assert missing(made, tour.STEPS) == []
+    # Said to be absent on reports with nothing to split, but drawn on
+    # these, both risers: a renamed anchor is caught here all the same.
+    split = next(s for s in tour.STEPS if s.title == 'Split rows')
+    assert found(made, split.target)

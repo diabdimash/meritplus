@@ -54,7 +54,7 @@ preview.py, and what the page holds in pagestate.py.
 from nicegui import ui
 
 from core import session, sites
-from features.reports import changes, look, running, saved, sheet_view
+from features.reports import changes, look, running, saved, sheet_view, tour
 from features.reports.pagestate import PageState
 from features.reports.sheet_view import DRAG_JS
 from ui import blocks, sitepicker
@@ -83,7 +83,7 @@ def create_reports_page():
 
     app_shell('Report Builder',
               'Pick what each row is and which columns it carries, then run '
-              'it across your rigs')
+              'it across your rigs', tour=tour.STEPS)
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + look.CSS
                      + '</style>')
     ui.add_body_html(sitepicker.JS)

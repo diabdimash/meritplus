@@ -44,8 +44,13 @@ class Step:
     #: Short lines listed under the body: the details worth one line each.
     points: Tuple[str, ...] = field(default_factory=tuple)
     #: Said instead of lighting anything when `target` is not on screen yet,
-    #: e.g. "Appears once the inspections have been read."
+    #: e.g. "Appears once the inspections have been read." A step with one is
+    #: not looked for by the tests, since an empty page has not got it.
     absent: str = ''
+    #: Said when `target` is drawn but not showing: under another choice,
+    #: another tab or another mode, e.g. 'Shown while "Generate" is chosen.'
+    #: Unlike `absent`, the tests still look for it on the page as it opens.
+    elsewhere: str = ''
     #: A word or two over the heading, naming the part of the page this is in.
     section: str = ''
 
@@ -64,7 +69,7 @@ def as_json(steps: Sequence[Step]) -> str:
     """
     said = [{'title': s.title, 'body': s.body, 'target': s.target or '',
              'points': list(s.points), 'absent': s.absent,
-             'section': s.section} for s in steps]
+             'elsewhere': s.elsewhere, 'section': s.section} for s in steps]
     return json.dumps(said, ensure_ascii=False).replace('<', '\\u003c')
 
 
@@ -221,7 +226,7 @@ JS = """<script>
   if (window.meritTour) { return; }
   var T = window.meritTour = {};
   var steps = [], at = 0, key = '', root = null, spot = null, card = null;
-  var lit = null, frame = 0;
+  var lit = null, frame = 0, opened = [];
 
   function seen(k) {
     try { return localStorage.getItem('merit-tour:' + k) === 'seen'; }
@@ -244,6 +249,10 @@ JS = """<script>
     try { all = document.querySelectorAll(selector); }
     catch (e) { return null; }
     for (var i = 0; i < all.length; i++) {
+      /* Inside a shut fold, other than its own heading, is hidden whatever
+         size the browser reports for it. */
+      var shut = all[i].closest('details:not([open])');
+      if (shut && !all[i].closest('summary')) { continue; }
       var r = all[i].getBoundingClientRect();
       if (r.width > 0 && r.height > 0 &&
           getComputedStyle(all[i]).visibility !== 'hidden') { return all[i]; }
@@ -281,6 +290,7 @@ JS = """<script>
   function close() {
     if (!root) { return; }
     remember(key);
+    refold();
     document.removeEventListener('keydown', keys, true);
     window.removeEventListener('resize', later);
     window.removeEventListener('scroll', later, true);
@@ -338,8 +348,9 @@ JS = """<script>
       step.points.forEach(function (p) { list.appendChild(make('li', '', p)); });
       inner.appendChild(list);
     }
-    if (step.target && !lit && step.absent) {
-      inner.appendChild(make('div', 'tour-absent', step.absent));
+    if (step.target && !lit && (step.absent || step.elsewhere)) {
+      inner.appendChild(make('div', 'tour-absent',
+                             step.absent || step.elsewhere));
     }
     var foot = make('div', 'tour-foot');
     var dots = make('div', 'tour-dots');
@@ -371,9 +382,28 @@ JS = """<script>
     setTimeout(function () { if (next.isConnected) { next.focus(); } }, 0);
   }
 
+  /* A part inside a fold that is shut: opened for its step, and shut again
+     when the tour moves on, so the page is left the way it was found. */
+  function unfold(selector) {
+    var first;
+    try { first = document.querySelector(selector); } catch (e) { return null; }
+    var shut = first && first.closest('details:not([open])');
+    while (shut) {
+      shut.open = true;
+      opened.push(shut);
+      shut = shut.parentElement && shut.parentElement.closest('details:not([open])');
+    }
+    return find(selector);
+  }
+  function refold() {
+    opened.forEach(function (d) { d.open = false; });
+    opened = [];
+  }
+
   function show() {
     var step = steps[at];
-    lit = find(step.target);
+    refold();
+    lit = find(step.target) || unfold(step.target);
     card.classList.add('moving');
     draw(step);
     if (lit) {

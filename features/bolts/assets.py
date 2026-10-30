@@ -151,7 +151,8 @@ def build(state: Dict, told=None):
     a['told'] = told
     with ui.element('div').classes('bi-cols') as cols:
         with ui.element('div').classes('bi-col'):
-            with ui.element('div').classes('panel w-full'):
+            with ui.element('div').classes('panel w-full') \
+                    .props('data-tour=bolts-assets-rigs'):
                 with ui.element('div').classes('ndt-panel-head'):
                     ui.html('<span class="ndt-panel-name">Which rigs</span>')
                     a['scope_note'] = ui.label('').classes('ndt-panel-note')
@@ -163,13 +164,15 @@ def build(state: Dict, told=None):
                             lambda chosen: _sites_changed(state, chosen))
                         a['picker'].draw()
                     a['read_el'] = ui.element('div')
-            with ui.element('div').classes('panel w-full'):
+            with ui.element('div').classes('panel w-full') \
+                    .props('data-tour=bolts-sheet'):
                 with ui.element('div').classes('ndt-panel-head'):
                     ui.html('<span class="ndt-panel-name">The sheet</span>')
                     a['sheet_note'] = ui.label('').classes('ndt-panel-note')
                 with ui.element('div').classes('bi-body'):
                     a['sheet_el'] = ui.element('div')
-        a['right'] = ui.element('div').classes('bi-col')
+        a['right'] = ui.element('div').classes('bi-col') \
+            .props('data-tour=bolts-assets-results')
     state['assets_cols'] = cols
     _wire(state)
     _draw_read(state)

@@ -22,7 +22,8 @@ from features.cos.state import (ACCENT, KIND, CosState, ResultsPanel, _busy,
 
 
 def _results_panel(state: CosState) -> ResultsPanel:
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=cos-results'):
         ui.label('Output').classes('panel-header')
         body = ui.column().classes('w-full gap-0')
     return ResultsPanel(body=body)
@@ -91,7 +92,8 @@ def _result_row(state: CosState, job, first: bool):
                         else 'File in Merit',
                         icon='cloud_upload',
                         on_click=lambda j=job: _file_generated(state, j))
-                    button.props('outline no-caps dense').style(
+                    button.props('outline no-caps dense '
+                                 'data-tour=cos-file-run').style(
                         f'color: {ACCENT}; height: 30px; padding: 0 12px;')
                     button.set_enabled(bool(picked))
                     if not picked:
@@ -100,7 +102,7 @@ def _result_row(state: CosState, job, first: bool):
                             if _filed_names(job) else 'Tick the ones to file')
                 ui.button(f'Download all ({len(documents)})', icon='download',
                           on_click=lambda d=documents, j=job: _download_all(d, j)) \
-                    .props('unelevated no-caps dense') \
+                    .props('unelevated no-caps dense data-tour=cos-download') \
                     .style(f'background: {ACCENT}; height: 30px; padding: 0 12px;')
 
         if job.status == JobStatus.RUNNING:

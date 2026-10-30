@@ -39,7 +39,7 @@ def draw(state: PageState):
             _draw_fold(state, report)
             return
         with ui.element('section').classes('rp-card') \
-                .props('aria-labelledby="what-h"'):
+                .props('aria-labelledby="what-h" data-tour=rp-builder'):
             with ui.element('div').classes('rp-card-head ruled'):
                 ui.html('<h2 id="what-h" class="rp-h">What the report is</h2>')
                 ui.html('<span class="rp-note">Greyed choices say why '
@@ -83,10 +83,16 @@ def edit_again(state: PageState):
     draw(state)
 
 
-def _clause(join: str, *, sub: bool = False, bad: bool = False):
-    """One line of the definition: the joining word, the controls, a remove."""
+def _clause(join: str, *, sub: bool = False, bad: bool = False,
+            tour: str = ''):
+    """
+    One line of the definition: the joining word, the controls, a remove.
+    `tour` names the line for the page's guided tour (tour.py).
+    """
     row = ui.element('div').classes(
         f'rp-clause{" sub" if sub else ""}{" bad" if bad else ""}')
+    if tour:
+        row.props(f'data-tour={tour}')
     with row:
         ui.html(f'<span class="rp-join">{escape(join)}</span>')
         what = ui.element('div').classes('rp-what')
@@ -100,7 +106,7 @@ def _hint(text: str):
 
 
 def _clause_spine(state: PageState, report: Report):
-    what, _ = _clause('One row per')
+    what, _ = _clause('One row per', tour='rp-spine')
     locked = is_locked(state)
     options = rules.spine_options()
     current = next((o for o in options if o.value == report.spine), None)
@@ -121,7 +127,8 @@ def _clause_spine(state: PageState, report: Report):
 def _clause_link(state: PageState, report: Report, link: Attach, first: bool):
     locked = is_locked(state)
     problem = rules.link_problem(report, link)
-    what, end = _clause('with' if first else 'and', bad=bool(problem))
+    what, end = _clause('with' if first else 'and', bad=bool(problem),
+                        tour='rp-link')
     reduces = rules.reduce_options(report, link.source)
     with what:
         token(next((o.label for o in reduces if o.value == link.reduce),
@@ -215,7 +222,7 @@ def _clause_add_link(state: PageState, report: Report):
     enabled = [o for o in options if o.enabled]
     if report.links and not enabled:
         return
-    what, _ = _clause('with' if not report.links else 'and')
+    what, _ = _clause('with' if not report.links else 'and', tour='rp-link')
     with what:
         add_menu('Link a record' if not report.links
                  else 'Link another record', options, None,
@@ -233,7 +240,7 @@ def _clause_split(state: PageState, report: Report):
     options = rules.split_options(report)
     if not options and not report.expand:
         return
-    what, end = _clause('split into', bad=bool(problem))
+    what, end = _clause('split into', bad=bool(problem), tour='rp-split')
     with what:
         if report.expand:
             current = next((o for o in options
@@ -274,7 +281,8 @@ def _clause_conditions(state: PageState, report: Report, place: str):
                  if c.option.enabled]
     if sub and not items and (locked or not choosable):
         return
-    what, _ = _clause(join, sub=sub, bad=bad)
+    what, _ = _clause(join, sub=sub, bad=bad,
+                      tour='rp-where' if place == ON_ROWS else '')
     with what:
         for at, rule in enumerate(items):
             _condition_chip(state, report, place, at, rule,

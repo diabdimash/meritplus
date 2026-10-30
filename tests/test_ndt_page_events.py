@@ -183,3 +183,42 @@ def test_corrections_made_on_the_page_are_kept_by_the_work(built):
     built.fire('ndt_fixdo', 'out')
     assert isinstance(built.work.edits, edits.Edits)
     assert built.work.edits.dropped == {'odd.txt'}
+
+
+# -- the guided tour --------------------------------------------------------
+
+def test_the_tour_lights_what_the_page_draws(monkeypatch):
+    """Every step said to be on the empty page is on the empty page."""
+    from page_tree import drawn_page
+    from tour_check import missing
+    from features.ndt import tour
+    mine = session.UserSession('ndt-tour')
+    monkeypatch.setattr(ui, 'run_javascript', lambda *a, **k: None)
+
+    def create():
+        # drawn_page stands in a session with no notes; this page keeps
+        # its work on a real one.
+        monkeypatch.setattr(session, 'current', lambda: mine)
+        page.create_ndt_page()
+
+    made = drawn_page(monkeypatch, page, create)
+    assert missing(made, tour.STEPS) == []
+
+
+def test_the_tour_lights_what_a_drop_brings_up(built):
+    """
+    The steps that wait for a drop find their part once there is one.
+
+    All but two: changing a Merit joint needs a rig to have been read, and
+    confirming needs something to have been filed.
+    """
+    from types import SimpleNamespace as Made
+    from tour_check import found
+    from features.ndt import tour
+    drop(built, WHOLE + ['odd.txt'])
+    made = Made(all=lambda: list(built.client.elements.values()))
+    later = {'[data-ndt-riser]', '[data-ndt-confirmme]'}
+    unlit = [s.title for s in tour.STEPS
+             if s.target and s.target not in later
+             and not found(made, s.target)]
+    assert unlit == []

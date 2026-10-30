@@ -27,7 +27,8 @@ def _sheet_source(state: CosState):
         await _load_sheet(state, event)
 
     with row('Joint list'):
-        with ui.element('div').classes('drop-zone w-full'):
+        with ui.element('div').classes('drop-zone w-full') \
+                .props('data-tour=cos-joint-list'):
             ui.upload(on_upload=receive, auto_upload=True, max_files=1,
                       label='Drop a spreadsheet, or browse') \
                 .props('accept=".xlsx,.xlsm" flat bordered hide-upload-btn') \

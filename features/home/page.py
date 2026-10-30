@@ -12,6 +12,7 @@ through a different shape, so the grid stays a grid.
 from nicegui import ui
 
 from features import registry
+from features.home import tour
 from ui.layout import app_shell, require_sign_in
 
 
@@ -22,7 +23,7 @@ def create_home_page():
 
     app_shell('Overview',
               'Tools for riser inspection reporting and certification',
-              current='/')
+              current='/', tour=tour.STEPS)
 
     # A responsive grid rather than a fixed three columns: cards keep a readable
     # width and a wide screen gains a column instead of stretching three cards
@@ -41,7 +42,8 @@ def _tool_card(feature):
     """
     available = feature.is_built
     card = ui.element('div').classes('panel w-full') \
-        .style('display: flex; flex-direction: column; height: 100%;')
+        .style('display: flex; flex-direction: column; height: 100%;') \
+        .props(f'data-tour={"home-tool" if available else "home-later"}')
 
     if available:
         card.style('cursor: pointer;')

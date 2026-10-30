@@ -94,8 +94,17 @@ def test_the_check_tells_a_drawn_part_from_a_missing_one():
     assert not found(made, '[data-tour="elsewhere"]')
     steps = (Step(title='there', body='.', target='.panel'),
              Step(title='later', body='.', target='.ig-row', absent='After.'),
-             Step(title='gone', body='.', target='.ig-row'))
-    assert missing(made, steps) == ['gone']
+             Step(title='gone', body='.', target='.ig-row'),
+             Step(title='hidden', body='.', target='.ig-row',
+                  elsewhere='In the other mode.'))
+    assert missing(made, steps) == ['gone', 'hidden'], \
+        'a part hidden by a mode is still looked for; one drawn later is not'
+
+
+def test_a_note_for_a_hidden_part_reaches_the_browser():
+    said = json.loads(tour.as_json([Step(title='a', body='b', target='.x',
+                                         elsewhere='On the Assets side.')]))
+    assert said[0]['elsewhere'] == 'On the Assets side.'
 
 
 # -- every page --------------------------------------------------------------

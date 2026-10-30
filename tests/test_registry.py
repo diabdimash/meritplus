@@ -77,3 +77,25 @@ def test_the_symbols_font_is_subset_not_the_whole_family():
     from ui import theme
     assert 'icon_names=' in theme.SYMBOLS
     assert 'Material+Symbols+Outlined' in theme.SYMBOLS
+
+
+# -- the overview's tour -----------------------------------------------------
+
+def test_the_overview_tour_lights_what_the_page_draws(monkeypatch):
+    """
+    The overview draws its cards from this list, so its tour is tested here:
+    every step said to be on the page from the start is drawn by it.
+    """
+    from features.home import page, tour
+    from page_tree import drawn_page
+    from tour_check import missing
+
+    made = drawn_page(monkeypatch, page, page.create_home_page)
+    assert missing(made, tour.STEPS) == []
+
+
+def test_the_overview_tour_names_every_tool_that_can_be_opened():
+    from features.home import tour
+    named = ' '.join(point for step in tour.STEPS for point in step.points)
+    for feature in registry.built():
+        assert feature.title in named, feature.title

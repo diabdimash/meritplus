@@ -34,7 +34,8 @@ def weld_slot(state: Page, found: gather.Gathering):
     welded = sum(1 for m in shown if m.joint.welds)
     reports = found.weld_reports
 
-    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+    with ui.element('div').classes('panel w-full').style('min-width: 0') \
+            .props('data-tour=ndt-welds'):
         ui.html('<div class="ndt-panel-head">'
                 '<span class="ndt-panel-name">Girth weld report</span>'
                 f'<span class="ndt-panel-note">'

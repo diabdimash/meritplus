@@ -49,6 +49,7 @@ from nicegui import ui
 
 from core import session
 from core.job_manager import job_manager, JobStatus
+from features.cos import tour
 from features.cos.actions import _render_actions
 from features.cos.existing import _existing_source, _render_certificates
 from features.cos.joint_list import _sheet_source
@@ -78,7 +79,8 @@ def create_cos_page():
         return
 
     app_shell('COS Generator',
-              'Certificates of service, from a joint list or from documents')
+              'Certificates of service, from a joint list or from documents',
+              tour=tour.STEPS)
 
     # Every key the page holds is a field of CosState, with what it starts
     # as; a name that is not one of them fails where it is written.
@@ -135,7 +137,8 @@ def _build(state: CosState) -> dict:
                 # sentence do not fit across a laptop, and a status message
                 # pushed off the end of the row is a status message nobody
                 # reads.
-                state.footer = ui.element('div').classes('w-full')
+                state.footer = ui.element('div').classes('w-full') \
+                    .props('data-tour=cos-footer')
 
     panels['table'] = ui.element('div').classes('w-full')
     with panels['table']:

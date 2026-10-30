@@ -1668,3 +1668,27 @@ def test_export_is_not_offered_before_anything_is_read():
     calls = []
     ws_controls._export_button({'do_export': lambda: calls.append(1)})
     ws_controls._export_button({'rigs': [], 'do_export': lambda: None})
+
+
+# -- the tour ----------------------------------------------------------------
+
+def test_the_tour_lights_what_the_page_draws(monkeypatch):
+    from features.analytics import page, tour
+    from page_tree import drawn_page
+    from tour_check import missing
+    made = drawn_page(monkeypatch, page, page.create_analytics_page)
+    assert missing(made, tour.STEPS) == []
+
+
+def test_what_the_tour_says_appears_later_is_there_once_it_does():
+    from features.analytics import tour
+    from tour_check import found
+    rack = drawn(lambda: workspace.draw(full_state(ws_picked='r-1')))
+    table = drawn(lambda: workspace.draw(full_state(ws_view='table')))
+    later = {'.ws-head-right .ws-btn.quiet': rack,
+             '.ws-link-row': rack, '.ws-key': rack,
+             '.ws-picked': rack, '.ws-shape': rack, '.ws-table': table}
+    steps = {s.target: s for s in tour.STEPS if s.absent}
+    assert set(later) <= set(steps), 'each is a step said to come later'
+    assert [target for target, made in later.items()
+            if not found(made, target)] == []

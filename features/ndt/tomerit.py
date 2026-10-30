@@ -25,7 +25,8 @@ def to_merit(state: Page):
     asked for: no joint is filed because it looked ready.
     """
     busy = state.work.busy or ''
-    with ui.element('div').classes('panel w-full').style('min-width: 0'):
+    with ui.element('div').classes('panel w-full').style('min-width: 0') \
+            .props('data-tour=ndt-tomerit'):
         ui.html('<div class="ndt-panel-head">'
                 '<span class="ndt-panel-name">File to Merit</span>'
                 f'<span class="ndt-panel-note">{markup.escape(tofile.note(state))}'

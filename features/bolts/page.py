@@ -40,7 +40,7 @@ from nicegui import ui
 from core import cells, session, sites
 from core.api_client import MeritAPIClient
 from core.logger import logger
-from features.bolts import assets, finder, look
+from features.bolts import assets, finder, look, tour
 from ui import blocks, sitepicker
 from ui.layout import app_shell, require_sign_in
 
@@ -151,7 +151,8 @@ def create_bolts_page():
         return
     app_shell('Bolts & Inserts',
               'Name a group of inspections precisely, then delete it. '
-              'Deleting cannot be undone.', current='/bolts')
+              'Deleting cannot be undone.', current='/bolts',
+              tour=tour.STEPS)
     ui.add_head_html('<style>' + blocks.CSS + sitepicker.CSS + '</style>'
                      + look.CSS)
     ui.add_body_html(sitepicker.JS + WIRING + assets.WIRING)
@@ -165,7 +166,8 @@ def create_bolts_page():
         with ui.element('div').classes('bi-cols') as cols:
             with ui.element('div').classes('bi-col'):
                 _form(state)
-            state['right'] = ui.element('div').classes('bi-col')
+            state['right'] = ui.element('div').classes('bi-col') \
+                .props('data-tour=bolts-results')
         state['insp_cols'] = cols
         assets.build(state, lambda: _draw_over(state))
         state['assets_cols'].set_visibility(False)
@@ -258,13 +260,13 @@ def _form(state: Dict):
             state['scope_note'] = ui.label('').classes('ndt-panel-note')
             state['reset_el'] = ui.element('span').classes('ndt-panel-acts')
         with ui.element('div').classes('bi-body'):
-            with ui.element('div'):
+            with ui.element('div').props('data-tour=bolts-rigs'):
                 ui.html('<div class="bi-label">Rigs</div>')
                 state['picker'] = sitepicker.Picker(
                     sites.options(), [],
                     lambda chosen: _sites_changed(state, chosen))
                 state['picker'].draw()
-            with ui.element('div'):
+            with ui.element('div').props('data-tour=bolts-dates'):
                 ui.html('<div class="bi-label">Inspected between</div>')
                 with ui.element('div').classes('bi-dates'):
                     form['since'] = _date_input()
@@ -278,7 +280,8 @@ def _form(state: Dict):
                     for label, days in PRESETS) + '</div>')
                 state['date_note'] = ui.html('')
 
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=bolts-narrow'):
         with ui.element('div').classes('ndt-panel-head'):
             ui.html('<span class="ndt-panel-name">Narrow the group</span>')
             state['rule_note'] = ui.label('').classes('ndt-panel-note')
@@ -292,7 +295,7 @@ def _form(state: Dict):
                         '<div class="bi-note faint">Separate several with a '
                         'comma. Leave empty for every serial.</div>')
 
-    state['find_el'] = ui.element('div')
+    state['find_el'] = ui.element('div').props('data-tour=bolts-find')
 
 
 def _date_input():

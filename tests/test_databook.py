@@ -111,3 +111,15 @@ def test_nothing_chosen_falls_back_to_the_ordinary_kind(uploader, tmp_path):
     uploader.create_data_book(riser_id='r', site_id='s', file_path=str(book),
                               document_number='book', attachment_type='')
     assert sent['attachment_type'] == '2'
+
+
+# -- the tour --------------------------------------------------------------
+
+def test_the_tour_lights_what_the_page_draws(monkeypatch):
+    """Every step said to be on the page from the start is drawn by it."""
+    from features.databook import page, tour
+    from page_tree import drawn_page
+    from tour_check import missing
+
+    made = drawn_page(monkeypatch, page, page.create_databook_page)
+    assert missing(made, tour.STEPS) == []

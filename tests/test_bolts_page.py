@@ -375,3 +375,13 @@ def test_the_sites_are_picked_with_the_shared_picker(monkeypatch):
     made = draw_page(monkeypatch).made
     assert len(made.with_prop('data-sp-picker')) == 2, 'one picker a half'
     assert made.of_type(ui.select) == []
+
+
+def test_the_tour_lights_what_the_page_draws(monkeypatch):
+    from features.bolts import tour
+    from tour_check import missing
+    made = draw_page(monkeypatch).made
+    # The Assets half is built with the page and hidden behind the switch:
+    # its steps carry `elsewhere`, which `missing` looks for all the same.
+    assert [s for s in tour.STEPS if s.elsewhere == tour.ASSETS]
+    assert missing(made, tour.STEPS) == []

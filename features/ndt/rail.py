@@ -26,7 +26,7 @@ def card(state: Page, step: str, name: str, key: str, done: bool = False):
     because the rail is built once and the page redraws around it. Written in,
     it would say "none chosen" for the rest of the session.
     """
-    with ui.element('div').classes('ndt-card'):
+    with ui.element('div').classes('ndt-card').props(f'data-tour=ndt-{key}'):
         with ui.element('div').classes('ndt-card-head'):
             # The step number is kept as its own element for the same
             # reason the note is: the rail is built once and the page redraws

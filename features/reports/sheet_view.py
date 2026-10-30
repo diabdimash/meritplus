@@ -95,7 +95,7 @@ def draw(state: PageState):
     made = current_result(state)
     problems = rules.column_problems(report)
     with spot, ui.element('section').classes('rp-card') \
-            .props('aria-labelledby="sheet-h"'):
+            .props('aria-labelledby="sheet-h" data-tour=rp-sheet'):
         with ui.element('div').classes('rp-card-head'):
             many = len(report.columns)
             ui.html(f'<div class="flex items-baseline gap-2"><h2 id='

@@ -37,7 +37,8 @@ SHEET_COLS = ('26px ' + ' '.join(width for _, _, width in SHOWN)
 
 
 def _table_panel(state: CosState) -> TablePanel:
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full') \
+            .props('data-tour=cos-joints'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             heading = ui.label('Joints').classes('panel-header') \

@@ -47,7 +47,7 @@ NiceGUI. This module composes the page; each part of it is drawn by its own:
 from nicegui import ui
 
 from core import session
-from features.ndt import (answer, correcting, dropzone, excel, pagestate, rail, roster, runs, style, wiring)
+from features.ndt import (answer, correcting, dropzone, excel, pagestate, rail, roster, runs, style, tour, wiring)
 from ui import sitepicker
 from ui.layout import app_shell, require_sign_in
 
@@ -58,7 +58,8 @@ def create_ndt_page():
         return
 
     app_shell('NDT File Loader',
-              'Scans sorted onto the joints they belong to, and filed')
+              'Scans sorted onto the joints they belong to, and filed',
+              tour=tour.STEPS)
 
     # The work is held on the browser's session rather than in this closure,
     # so a reconnect finds it again. A NiceGUI page that loses its socket is

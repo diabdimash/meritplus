@@ -28,7 +28,8 @@ from core.api_client import MeritAPIClient
 from core.logger import logger
 from core import files
 from features.analytics import (
-    export, joint_icon, merit, questions, riser_facts, workflow, workspace)
+    export, joint_icon, merit, questions, riser_facts, tour, workflow,
+    workspace)
 from ui import inspection_form
 from ui import palette
 from ui.layout import app_shell, require_sign_in
@@ -43,7 +44,8 @@ def create_analytics_page():
         return
 
     app_shell('Analytics Dashboard',
-              'What needs doing, and how the fleet is standing')
+              'What needs doing, and how the fleet is standing',
+              tour=tour.STEPS)
 
     state = {
         'rigs': [],        # questions.RigStanding, once read

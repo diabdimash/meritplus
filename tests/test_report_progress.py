@@ -87,3 +87,25 @@ def test_a_job_from_another_page_is_not_in_this_list(results):
         assert page._jobs(results) == []
     finally:
         job_manager.jobs.pop(other.id, None)
+
+
+# -- the tour --------------------------------------------------------------
+
+def test_the_tour_lights_what_the_page_draws(monkeypatch):
+    """Every step said to be on the page from the start is drawn by it."""
+    from types import SimpleNamespace
+
+    from core import session
+    from features.disposition import tour
+    from page_tree import drawn_page
+    from tour_check import missing
+
+    def create():
+        # Bound already, so drawing the page builds no client for Merit.
+        monkeypatch.setattr(session, 'current', lambda: SimpleNamespace(
+            id='a-browser', auth=None,
+            disposition_module=object(), hmh_module=object()))
+        page.create_disposition_page()
+
+    made = drawn_page(monkeypatch, page, create)
+    assert missing(made, tour.STEPS) == []

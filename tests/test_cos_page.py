@@ -233,3 +233,13 @@ def test_a_dialog_opened_again_replaces_the_one_before(drawn):
     codes_editor._edit_codes(state)
     assert state.codes_dialog is not first
     assert elements(client, ui.dialog) == [state.codes_dialog]
+
+
+# -- the tour ------------------------------------------------------------------
+
+def test_the_tour_lights_what_the_page_draws(drawn):
+    from features.cos import tour
+    from tour_check import missing
+    client, _state = drawn
+    made = SimpleNamespace(all=lambda: list(client.elements.values()))
+    assert missing(made, tour.STEPS) == []

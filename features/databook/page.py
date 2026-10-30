@@ -25,7 +25,7 @@ from core import files, session, sites
 from core.api_client import MeritAPIClient
 from core.job_manager import job_manager, JobStatus
 from core.logger import logger
-from features.databook import identify
+from features.databook import identify, tour
 from features.databook.uploader import (DATA_BOOK_TYPES,
                                         DEFAULT_DATA_BOOK_TYPE,
                                         DataBookUploader)
@@ -61,7 +61,8 @@ def create_databook_page():
         return
 
     app_shell('Databook Uploader',
-              'Data books, filed against the joints they belong to')
+              'Data books, filed against the joints they belong to',
+              tour=tour.STEPS)
 
     state = {
         'rows': [],          # one per file: path, name, match, status
@@ -104,7 +105,8 @@ def _build(state: dict) -> dict:
 # ------------------------------------------------------------- the rig
 
 def _rig_fields(state: dict):
-    with row('Rig'):
+    with row('Rig') as here:
+        here.props('data-tour=db-rig')
         state['site'] = ui.select(options=sites.options(), with_input=True) \
             .props('outlined dense hide-bottom-space use-input options-dense') \
             .classes('w-full')
@@ -158,7 +160,8 @@ def _file_fields(state: dict):
     hint('PDFs, named however they came. A zip is opened and every PDF in it '
          'is taken, so a whole rig can be dropped at once.')
 
-    with row('Filed as'):
+    with row('Filed as') as here:
+        here.props('data-tour=db-type')
         try:
             remembered = str(app.storage.user.get(DOC_TYPE_KEY) or '')
         except Exception:
@@ -175,7 +178,8 @@ def _file_fields(state: dict):
              'Re-Manufacture, which is the particular kind rather than the '
              'ordinary one.')
 
-    with row('Look inside'):
+    with row('Look inside') as here:
+        here.props('data-tour=db-inside')
         state['read_inside'] = ui.switch(
             'Read the first pages when the name says nothing', value=True)
         hint('A file called Scan_0042 is identified from what is printed on '
@@ -344,7 +348,7 @@ def _clashing(state: dict) -> Dict[str, List[str]]:
 # ------------------------------------------------------------- the table
 
 def _table_panel(state: dict) -> dict:
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full').props('data-tour=db-table'):
         with ui.row().classes('w-full items-center justify-between no-wrap') \
                 .style('padding: 11px 18px; border-bottom: 1px solid var(--border);'):
             ui.label('Data books').classes('panel-header') \
@@ -542,7 +546,8 @@ def _render_actions(state: dict, panels: dict):
              and state['rows'][i]['status'] != 'filed']
 
     with holder:
-        with ui.element('div').classes('panel w-full'):
+        with ui.element('div').classes('panel w-full') \
+                .props('data-tour=db-actions'):
             with ui.element('div').classes('panel-body'):
                 section('Check and file', 3, _filed_everything(state))
                 if state['busy']:
@@ -561,7 +566,8 @@ def _render_actions(state: dict, panels: dict):
                         ui.element('div').style('flex: 1;')
                         _primary(f'File {len(ready)} in Merit' if ready
                                  else 'File in Merit', 'cloud_upload',
-                                 lambda: _file_them(state, panels), bool(ready))
+                                 lambda: _file_them(state, panels), bool(ready)) \
+                            .props('data-tour=db-file')
 
 
 def _busy_line(what: str):
@@ -758,7 +764,7 @@ async def _run_filing(state, panels, indices, site_id, issued_by, auth, owner,
 # ------------------------------------------------------------- results
 
 def _results_panel(state: dict) -> dict:
-    with ui.element('div').classes('panel w-full'):
+    with ui.element('div').classes('panel w-full').props('data-tour=db-runs'):
         ui.label('Runs').classes('panel-header')
         body = ui.column().classes('w-full gap-0')
     return {'body': body}

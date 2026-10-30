@@ -59,7 +59,9 @@ def draw_shelves(state: PageState):
     with spot:
         for title, items in (('Your reports', theirs),
                              ('Templates', built)):
-            with ui.element('div').classes('rp-shelf'):
+            with ui.element('div').classes('rp-shelf').props(
+                    'data-tour=rp-own' if title == 'Your reports'
+                    else 'data-tour=rp-templates'):
                 ui.html(f'<div class="rp-shelf-head"><span class="rp-shelf-'
                         f'name">{title}</span><span class="rp-shelf-count">'
                         f'{len(items)}</span></div>')

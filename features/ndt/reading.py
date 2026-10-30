@@ -57,9 +57,9 @@ def draw_setup(state: Page):
                      step='3', done=True):
         ui.html('<div class="ndt-sub">How joints are labelled</div>')
         _shape(state)
-        with ui.element('div').classes('ndt-block'):
+        with ui.element('div').classes('ndt-block').props('data-tour=ndt-folders'):
             _ignore(state, shape)
-        with ui.element('div').classes('ndt-block'):
+        with ui.element('div').classes('ndt-block').props('data-tour=ndt-levels'):
             _structure(state, found)
 
 
