@@ -65,7 +65,7 @@ def test_it_opens_with_what_it_is(book):
     page = book()['What this is']
     said = {row[0]: row[1] for row in page.iter_rows(values_only=True) if row[0]}
     assert said['Rigs'] == 'Deepwater Aquila'
-    assert said['Joints read'] == '1'
+    assert said['Joints'] == '1'
     assert 'Analytics export' in said['Merit Plus']
 
 
@@ -165,7 +165,7 @@ def test_the_filters_that_were_on_are_written_down(book):
 def test_no_filters_says_so_rather_than_saying_nothing(book):
     page = book(chosen={})['What this is']
     said = {row[0]: row[1] for row in page.iter_rows(values_only=True) if row[0]}
-    assert 'everything read is here' in said['Filters']
+    assert 'every joint read is here' in said['Filters']
 
 
 def test_a_scrapped_joint_is_in_the_joints_sheet_but_not_the_work_list():

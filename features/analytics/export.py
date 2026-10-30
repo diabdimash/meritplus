@@ -58,13 +58,20 @@ def _cover(book: Workbook, rigs, chosen: Dict, now: datetime):
         ('Merit Plus', 'Analytics export'),
         ('Written', now.strftime('%d %b %Y at %H:%M')),
         ('Rigs', ', '.join(rig.name for rig in rigs) or 'none'),
-        ('Joints read', str(sum(len(rig.joints) for rig in rigs))),
+        ('Joints', str(sum(len(rig.joints) for rig in rigs))),
     ]
-    for name, value in (chosen or {}).items():
-        if value:
-            said.append((f'Filter: {name}', _readable(name, value)))
-    if not any((chosen or {}).values()):
-        said.append(('Filters', 'none: everything read is here'))
+    # What the page was narrowed by, in its own words, and the two settings
+    # that change what counts as due without narrowing anything.
+    settings_only = ('Soon means', 'As at')
+    narrowing = {name: value for name, value in (chosen or {}).items()
+                 if value and name not in settings_only}
+    for name, value in narrowing.items():
+        said.append((f'Filter: {name}', _readable(name, value)))
+    if not narrowing:
+        said.append(('Filters', 'none: every joint read is here'))
+    for name in settings_only:
+        if (chosen or {}).get(name):
+            said.append((name, str(chosen[name])))
     said.append(('', ''))
     said.append(('Note', 'These sheets hold exactly what the page showed, '
                          'filters and all. Read them beside the dashboard, '
@@ -93,7 +100,7 @@ def _readable(name: str, value) -> str:
     return str(value)
 
 
-def _joints_sheet(book: Workbook, rigs, now: datetime):
+def _joints_sheet(book: Workbook, rigs, now: datetime, soon=None):
     """Every joint on screen, with both dates and both scales."""
     page = _sheet(book, 'Joints',
                   ['Rig', 'Customer', 'Joint', 'Serial', 'State', 'Condition',
@@ -110,16 +117,16 @@ def _joints_sheet(book: Workbook, rigs, now: datetime):
                 rig.name, joint.account, joint.joint_number, joint.serial,
                 joint.state_name, joint.condition_name,
                 joint.issued, joint.expires,
-                questions.STATE_WORDS[joint.certificate_state(now)],
+                questions.STATE_WORDS[joint.certificate_state(now, soon)],
                 joint.next_inspection, joint.inspection_type,
-                questions.DUE_WORDS[joint.inspection_state(now)],
+                questions.DUE_WORDS[joint.inspection_state(now, soon)],
                 (soonest - now).days if soonest else None,
             ])
             _dated(page, row, (7, 8, 10))
     return page
 
 
-def _due_sheet(book: Workbook, rigs, records, now: datetime):
+def _due_sheet(book: Workbook, rigs, records, now: datetime, soon=None):
     """
     Everything owed, whatever kind, latest first.
 
@@ -132,7 +139,7 @@ def _due_sheet(book: Workbook, rigs, records, now: datetime):
                    'When', 'Days'],
                   [20, 26, 14, 22, 34, 13, 14, 8])
     row = 1
-    for item in todo.gather(rigs, records, now):
+    for item in todo.gather(rigs, records, now, soon=soon):
         row += 1
         cells.append(page, [
             item.kind, item.rig, item.joint, item.serial, item.detail,
@@ -162,9 +169,14 @@ def _workflow_sheet(book: Workbook, records, now: datetime):
 
 def write(destination, rigs: Sequence, records: Sequence = (),
           chosen: Optional[Dict] = None,
-          now: Optional[datetime] = None) -> Path:
+          now: Optional[datetime] = None, *, soon=None,
+          asof: Optional[datetime] = None) -> Path:
     """
     Write the workbook. Returns where it went.
+
+    `asof` and `soon` are the page's: the day it is placing the fleet at
+    and how far ahead "soon" reaches. Left out, the due list counted soon
+    as sixty days whatever the page said, and so disagreed with its strip.
 
     Sheets are only made for what there is: a run with nothing stuck gets no
     empty workflow sheet, because an empty sheet reads as "nothing on file"
@@ -176,17 +188,18 @@ def write(destination, rigs: Sequence, records: Sequence = (),
     no longer reads the library at all.
     """
     now = now or datetime.now()
+    at = asof or now
     destination = Path(destination)
     book = Workbook()
 
     _cover(book, rigs, chosen or {}, now)
-    _joints_sheet(book, rigs, now)
-    _due_sheet(book, rigs, records, now)
+    _joints_sheet(book, rigs, at, soon)
+    _due_sheet(book, rigs, records, at, soon)
     # Only where there is something to put in it. A sheet called "Not moving"
     # holding nothing reads as nothing on file rather than nothing stuck, which
     # is the opposite of the truth and the better news of the two.
-    if workflow.stuck(records, now):
-        _workflow_sheet(book, records, now)
+    if workflow.stuck(records, at):
+        _workflow_sheet(book, records, at)
     destination.parent.mkdir(parents=True, exist_ok=True)
     book.save(str(destination))
     return destination

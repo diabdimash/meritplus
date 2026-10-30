@@ -17,6 +17,8 @@ import json
 import pathlib
 from datetime import datetime, timedelta
 
+from types import SimpleNamespace
+
 import pytest
 
 from features.analytics import questions as q
@@ -189,69 +191,73 @@ def test_a_scheduled_inspection_still_reads_as_scheduled():
     assert joint(inspect_days=300).inspection_date_known is True
 
 
-# -- the filters, which narrow what was already read -----------------------
+# -- the export holds what the card shows ---------------------------------
 
-def _state(rigs, **filters):
-    return {'rigs': list(rigs), 'filters': filters}
-
-
-def test_nothing_chosen_narrows_nothing():
-    from features.analytics import page
-    one = rig(joints=[joint(), joint()])
-    assert page._rigs_shown(_state([one])) == [one]
+def _card(rigs, **narrowed):
+    return {'rigs': list(rigs), 'records': [], **narrowed}
 
 
-def test_a_customer_filter_keeps_only_that_customer():
-    from features.analytics import page
-    from dataclasses import replace
-    theirs = replace(joint(number='a'), account='Noble')
-    ours = joint(number='b')
-    shown = page._rigs_shown(_state([rig(joints=[theirs, ours])],
-                                    customers=['Noble']))
-    assert [j.label for j in shown[0].joints] == ['a']
+def _numbers(rigs):
+    return [j.joint_number for one in rigs for j in one.joints]
 
 
-def test_a_condition_filter_keeps_only_those_grades():
-    from features.analytics import page
-    one = rig(joints=[joint(condition=SEVERE, number='bad'),
-                      joint(condition=MODERATE, number='ok')])
-    shown = page._rigs_shown(_state([one], conditions=[SEVERE]))
-    assert [j.label for j in shown[0].joints] == ['bad']
+def test_with_nothing_narrowed_the_export_holds_every_joint_read():
+    from features.analytics.workspace import common
+    every = rig(joints=[joint(number='a', inspect_days=10),
+                        joint(number='b', inspect_days=200)])
+    rigs, _records, said = common.on_screen(_card([every]))
+    assert _numbers(rigs) == ['a', 'b']
+    assert 'Condition' not in said
 
 
-def test_a_state_filter_keeps_only_those_states():
-    from features.analytics import page
-    one = rig(joints=[joint(state=ACTIVE, number='live'),
-                      joint(state=PRESERVED, number='stored')])
-    shown = page._rigs_shown(_state([one], states=[PRESERVED]))
-    assert [j.label for j in shown[0].joints] == ['stored']
+def test_the_export_holds_only_the_joints_the_card_is_showing():
+    """
+    It held every joint read, under a note saying it held exactly what the
+    page showed: it read a second set of filters nothing had set since the
+    page was rebuilt.
+    """
+    from features.analytics.workspace import common
+    every = rig(joints=[joint(number='bad', condition=SEVERE, inspect_days=10),
+                        joint(number='ok', condition=MODERATE,
+                              inspect_days=10)])
+    rigs, _records, said = common.on_screen(_card([every], ws_condition=SEVERE))
+    assert _numbers(rigs) == ['bad']
+    assert said['Condition'] == q.condition_words(SEVERE)
 
 
-def test_filters_compose():
-    """All at once, not one at a time."""
-    from features.analytics import page
-    one = rig(joints=[joint(state=ACTIVE, condition=SEVERE, number='both'),
-                      joint(state=ACTIVE, condition=MODERATE, number='wrong grade'),
-                      joint(state=PRESERVED, condition=SEVERE, number='wrong state')])
-    shown = page._rigs_shown(_state([one], states=[ACTIVE], conditions=[SEVERE]))
-    assert [j.label for j in shown[0].joints] == ['both']
+def test_a_rig_unticked_since_the_read_is_not_exported():
+    from features.analytics.workspace import common
+    kept, dropped = rig('Kept', [joint(number='k')]), rig('Gone', [joint()])
+    dropped = RigStanding(site_id='s-2', name='Gone', joints=dropped.joints)
+    rigs, _records, _said = common.on_screen(
+        _card([kept, dropped], sites=SimpleNamespace(value=['s-1'])))
+    assert [one.name for one in rigs] == ['Kept']
 
 
-def test_a_rig_left_with_nothing_is_still_a_rig():
-    """Dropping it would make the fleet look smaller than it is."""
-    from features.analytics import page
-    one = rig(joints=[joint(condition=MODERATE)])
-    shown = page._rigs_shown(_state([one], conditions=[SEVERE]))
-    assert len(shown) == 1 and shown[0].joints == []
-
-
-def test_filtering_does_not_touch_what_was_read():
+def test_narrowing_does_not_touch_what_was_read():
     """Read once, narrowed locally: changing a filter is not another request."""
-    from features.analytics import page
-    one = rig(joints=[joint(condition=SEVERE), joint(condition=MODERATE)])
-    held = _state([one], conditions=[SEVERE])
-    page._rigs_shown(held)
+    from features.analytics.workspace import common
+    every = rig(joints=[joint(condition=SEVERE), joint(condition=MODERATE,
+                                                       number='B-2')])
+    held = _card([every], ws_condition=SEVERE)
+    common.on_screen(held)
     assert len(held['rigs'][0].joints) == 2
+
+
+def test_the_workbook_says_what_the_page_was_narrowed_by(tmp_path):
+    import openpyxl
+    from features.analytics import export
+    from features.analytics.workspace import common
+    every = rig(joints=[joint(number='bad', condition=SEVERE, inspect_days=10)])
+    rigs, records, said = common.on_screen(
+        _card([every], ws_condition=SEVERE, ws_soon=30))
+    out = export.write(tmp_path / 'x.xlsx', rigs, records, said, soon=30)
+    cover = {row[0]: row[1] for row in
+             openpyxl.load_workbook(out)['What this is'].iter_rows(
+                 values_only=True) if row[0]}
+    assert cover['Filter: Condition'] == q.condition_words(SEVERE)
+    assert cover['Soon means'] == 'within 30 days'
+    assert cover['Joints'] == '1'
 
 
 # -- a joint that has been inspected is not overdue ------------------------

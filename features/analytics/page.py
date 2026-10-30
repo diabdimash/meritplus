@@ -536,8 +536,6 @@ async def _fetch(state: dict, picked: List[Dict], auth, api):
             state['rigs'] = questions.apply_inspections(state['rigs'],
                                                         state['records'])
         state['read_at'] = datetime.now()
-        with api.timing.span('Building filters'):
-            _build_filters(state)
 
         # Every joint's length and buoyancy, learned in the background a
         # batch at a time. The riser row does not carry either, and asking
@@ -604,90 +602,6 @@ async def _ask_merit(state: dict, auth, picked: List[Dict], api):
     _draw(state)
 
 
-# ------------------------------------------------------------- filters
-
-
-def _build_filters(state: dict):
-    """
-    Work out what there is to filter by, from what came back.
-
-    Offered rather than fixed: a customer with nothing on these rigs is not
-    worth a checkbox, and a filter with one option is furniture.
-    """
-    customers, types, states, conditions = set(), set(), set(), set()
-    for rig in state['rigs']:
-        for joint in rig.joints:
-            if joint.account:
-                customers.add(joint.account)
-            if joint.inspection_type:
-                types.add(joint.inspection_type)
-            if joint.state is not None:
-                states.add(joint.state)
-            if joint.condition is not None:
-                conditions.add(joint.condition)
-    state['offer'] = {
-        'customers': sorted(customers),
-        'types': sorted(types),
-        'states': sorted(states),
-        'conditions': sorted(conditions),
-    }
-
-
-def _passes(joint, chosen: dict, now) -> bool:
-    """
-    Whether a joint survives the filters.
-
-    Built around when it next needs something rather than what it is made of.
-    A condition filter answers "how damaged is the fleet", which is one view's
-    question; every other view is asking "what is coming and when", and the
-    filters have to be able to say that.
-    """
-    if not joint.mentions(chosen.get('search') or ''):
-        return False
-    if chosen.get('customers') and joint.account not in chosen['customers']:
-        return False
-    if chosen.get('standing') and joint.standing(now) not in chosen['standing']:
-        return False
-    if not joint.within(now, chosen.get('within_days') or None):
-        return False
-    if chosen.get('types') and joint.inspection_type not in chosen['types']:
-        return False
-    if chosen.get('states') and joint.state not in chosen['states']:
-        return False
-    if chosen.get('conditions') and joint.condition not in chosen['conditions']:
-        return False
-    return True
-
-
-def _rigs_shown(state: dict):
-    """
-    The rigs as the filters leave them.
-
-    Filtering happens here rather than at Merit: everything was read once, so
-    narrowing costs nothing and changing a filter is instant instead of another
-    dozen requests.
-    """
-    chosen = state.get('filters') or {}
-    if not any(chosen.values()):
-        return state['rigs']
-    now = datetime.now()
-    narrowed = []
-    for rig in state['rigs']:
-        kept = [joint for joint in rig.joints if _passes(joint, chosen, now)]
-        narrowed.append(questions.RigStanding(
-            site_id=rig.site_id, name=rig.name, account=rig.account,
-            joints=kept, error=rig.error))
-    return narrowed
-
-
-def _records_shown(state: dict):
-    chosen = state.get('filters') or {}
-    records = state.get('records') or []
-    if not chosen.get('customers'):
-        return records
-    return [one for one in records if one.account in chosen['customers']]
-
-
 async def _export(state: dict):
     """
     Write what is on screen to a workbook and hand it over.
@@ -703,7 +617,7 @@ async def _export(state: dict):
     the coroutine to NiceGUI, which awaits it in the page's slot, so the
     download still reaches this browser.
     """
-    rigs = _rigs_shown(state)
+    rigs, records, narrowing = workspace.common.on_screen(state)
     if not rigs:
         state['note'].text = 'Nothing to export yet'
         return
@@ -711,8 +625,10 @@ async def _export(state: dict):
         folder = settings.OUTPUTS_DIR / 'analytics'
         stamp = datetime.now().strftime('%Y%m%d_%H%M')
         out = files.reserve_unique_path(folder, f'Merit analytics {stamp}.xlsx')
-        await asyncio.to_thread(export.write, out, rigs, _records_shown(state),
-                                dict(state.get('filters') or {}))
+        await asyncio.to_thread(
+            export.write, out, rigs, records, narrowing,
+            soon=workspace.common._soon(state),
+            asof=workspace.common._asof(state))
         ui.download.file(out, out.name)
         state['note'].text = f'Exported {out.name}'
     except Exception as exc:

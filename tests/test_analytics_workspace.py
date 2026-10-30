@@ -309,6 +309,22 @@ def test_a_joint_with_no_due_date_survives_until_a_date_is_asked_about():
     assert ws_common._shown({'ws_month': 0}, [one], now) == []
 
 
+def test_an_inventory_cell_keeps_only_its_state_at_its_condition():
+    """
+    The grid's hint always said a click kept only those joints. The click
+    drew a chip and narrowed nothing.
+    """
+    now = datetime.now()
+    hit, other_grade, other_state = (placed(condition=4), placed(condition=2),
+                                     placed(condition=4))
+    other_state.joint.state_name = 'Preserved'
+    kept = ws_common._shown({'ws_cell': ['Active', 4]},
+                            [hit, other_grade, other_state], now)
+    assert kept == [hit]
+    assert ws_common._any_filter({'ws_cell': ['Active', 4]}), \
+        'and reset is offered to undo it'
+
+
 def test_only_unfit_keeps_the_joints_that_cannot_go_back():
     now = datetime.now()
     every = [placed(fit=True), placed(fit=False)]
@@ -1618,7 +1634,6 @@ def test_a_read_does_not_fetch_the_document_library(monkeypatch):
                         lambda *a: read.append('records') or [])
     monkeypatch.setattr(page.questions, 'apply_inspections',
                         lambda rigs, _records: rigs)
-    monkeypatch.setattr(page, '_build_filters', lambda _state: None)
     monkeypatch.setattr(page, '_draw', lambda _state: None)
 
     async def nothing(*_a, **_k):

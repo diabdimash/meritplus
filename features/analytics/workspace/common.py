@@ -6,6 +6,7 @@ which is fatal inside a table and wrong inside a flex row, so everything here
 that emits markup goes through it and the wrapper is told to disappear.
 """
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import List, Sequence
 
@@ -74,8 +75,15 @@ def _shown(state: dict, placed: Sequence, asof: datetime) -> List:
     grade = state.get('ws_condition')
     month = state.get('ws_month')
     within = state.get('ws_within')
+    # A cell of the inventory grid: one state at one condition. Its hint
+    # always said a click kept only those joints; until this it only drew a
+    # chip saying so.
+    cell = state.get('ws_cell')
     out = []
     for one in placed:
+        if cell and (_state_word(one.joint) != cell[0]
+                     or one.joint.condition != cell[1]):
+            continue
         if wanted is not None:
             inside = one.joint.riser_id in wanted
             # "Settled" is the one segment defined by absence, so it keeps
@@ -122,7 +130,64 @@ def _any_filter(state: dict) -> bool:
                 or state.get('ws_month') is not None
                 or state.get('ws_within') is not None
                 or state.get('ws_only') is not None
+                or state.get('ws_cell')
                 or state.get('ws_unfit'))
+
+
+def on_screen(state: dict):
+    """
+    What the card is showing, for the export: the rigs with only the joints
+    every filter leaves, the records about those joints, and what the
+    narrowing was, in words, for the workbook's first sheet.
+
+    From `_shown`, the one place the card decides what is showing. The
+    export read a second set of filters nothing had set since the page was
+    rebuilt, and held every joint ever read under a note saying it held
+    exactly what the page showed.
+    """
+    asof = _asof(state)
+    rigs = _rigs_shown(state)
+    shown = _shown(state, _read(state, asof), asof) if rigs else []
+    kept = {one.joint.riser_id for one in shown}
+    narrowed = [replace(rig, joints=[j for j in rig.joints
+                                     if j.riser_id in kept])
+                for rig in rigs]
+    records = [one for one in state.get('records') or []
+               if one.riser_id in kept]
+    return narrowed, records, _narrowing_words(state, asof)
+
+
+def _narrowing_words(state: dict, asof: datetime) -> dict:
+    from features.analytics.workspace.strip import _job_words
+    said = {}
+    if state.get('ws_job'):
+        said['What is owed'] = _job_words(state['ws_job'])
+    if state.get('ws_condition') is not None:
+        grade = state['ws_condition']
+        said['Condition'] = questions.condition_words(grade) or str(grade)
+    if state.get('ws_cell'):
+        kept, grade = state['ws_cell']
+        said['Inventory'] = (f'{kept}, '
+                             f'{questions.condition_words(grade) or grade}')
+    if state.get('ws_month') is not None:
+        month = state['ws_month']
+        if month == -1:
+            said['Due'] = 'overdue'
+        else:
+            # The inverse of _month_index.
+            year, at = divmod(asof.month - 1 + month, 12)
+            said['Due'] = datetime(asof.year + year, at + 1, 1).strftime(
+                '%B %Y')
+    if state.get('ws_within') is not None:
+        said['Due within'] = f'{state["ws_within"]} days'
+    if state.get('ws_only') is not None:
+        said["Merit's figure"] = state.get('ws_only_words') or 'chosen'
+    if state.get('ws_unfit'):
+        said['Fit to return'] = 'only joints not fit to return'
+    if state.get('ws_days'):
+        said['As at'] = asof.strftime('%d %b %Y')
+    said['Soon means'] = f'within {_soon(state)} days'
+    return said
 
 
 def _html(markup: str):

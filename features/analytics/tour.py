@@ -238,21 +238,18 @@ STEPS = (
     ),
     Step(
         section='Read',
-        title='Export: everything read, not what is showing',
+        title='Export what is showing',
         target='.ws-head-right .ws-btn.quiet',
         absent=AFTER_READ,
-        body='Saves an Excel workbook of the last Read. It writes nothing to '
-             'Merit.\n\n'
-             'Whatever its tooltip and the note on its first sheet say, it holds '
-             'every '
-             'joint on every rig in the last Read. The strip, the condition '
-             'chips, the month, a Merit figure, "Not fit to return" and rigs '
-             'unticked since are all ignored. Narrow it in Excel if you need '
-             'part of the fleet.',
-        points=('Sheets: What this is, Joints, Everything to do, and Not '
-                'moving when any records have stalled',
-                'Everything to do counts "soon" as 60 days, whatever the page '
-                'is set to'),
+        body='Saves an Excel workbook of the joints the card is showing: '
+             'whatever the strip, the condition chips, an inventory cell, the '
+             'month, a Merit figure or "Not fit to return" leave, on the rigs '
+             'still ticked. Reset first for the whole fleet. It writes '
+             'nothing to Merit.',
+        points=('The first sheet says what it was narrowed by, the "soon" '
+                'horizon and the as-at date, which the other sheets use too',
+                'Sheets: What this is, Joints, Everything to do, and Not '
+                'moving when any records have stalled'),
     ),
     Step(
         section='Read',
@@ -301,8 +298,9 @@ STEPS = (
              'number and press Enter.',
         points=('Not fit to return: only joints that cannot go back to '
                 'service',
-                'reset clears the strip, condition, month, Merit figure and '
-                'Not fit to return. Merit\'s filters are left alone',
+                'reset clears the strip, condition, inventory cell, month, '
+                'Merit figure and Not fit to return. Merit\'s filters are left '
+                'alone',
                 'By joint number or By urgency; Rack or Table, and in the '
                 'table Split by rig'),
     ),
@@ -317,10 +315,10 @@ STEPS = (
         body='Every joint on the ticked rigs, before any narrowing, counted '
              'by state and condition. The colour says how bad, the shade how '
              'many.\n\n'
-             'Clicking a cell only marks it with a chip by the panel '
-             'buttons. Despite the hint over the grid, it narrows nothing: the '
-             'strip, the timeline and the fleet stay as they were. Use the '
-             'condition chips to narrow.',
+             'Click a cell to keep only those joints everywhere on the card, '
+             'such as every active joint at condition 4. A chip by the panel '
+             'buttons names it; click the cell again, or the chip\'s \u00d7, '
+             'to clear it.',
     ),
     Step(
         section='Panels',

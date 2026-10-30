@@ -46,7 +46,7 @@ def test_the_analytics_workbook_is_built_in_a_worker(monkeypatch, tmp_path):
     from features.analytics import page
     built, handed = [], []
 
-    def write(out, rigs, records, chosen):
+    def write(out, rigs, records, chosen, **_settings):
         built.append(threading.current_thread())
         return out
 
@@ -54,8 +54,8 @@ def test_the_analytics_workbook_is_built_in_a_worker(monkeypatch, tmp_path):
     monkeypatch.setattr(page.settings, 'OUTPUTS_DIR', tmp_path)
     monkeypatch.setattr(page, 'ui', SimpleNamespace(download=SimpleNamespace(
         file=lambda path, name: handed.append(threading.current_thread()))))
-    state = {'rigs': [SimpleNamespace(joints=[])], 'records': [],
-             'filters': {}, 'note': SimpleNamespace(text='')}
+    state = {'rigs': [page.questions.RigStanding(site_id='s', name='Rig')],
+             'records': [], 'note': SimpleNamespace(text='')}
 
     async def run():
         await page._export(state)
