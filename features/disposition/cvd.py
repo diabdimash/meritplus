@@ -3,6 +3,7 @@ Disposition Module - Main Orchestrator
 Coordinates the entire disposition workflow
 """
 
+import threading
 from typing import List, Dict
 from pathlib import Path
 from core.logger import logger
@@ -17,6 +18,12 @@ from features.disposition.images import ImageHandler
 from features.disposition.statistics import ReportStatistics, components_of
 from config.settings import settings
 from datetime import datetime
+
+#: One report with photos downloading and building its workbook at a time,
+#: across every user. Each holds a rig's photos; two at once is what ran the
+#: server out of memory on 12 Nov 2026. A second waits, and says so.
+PHOTO_REPORTS = threading.BoundedSemaphore(1)
+
 
 class DispositionModule:
     """
@@ -140,6 +147,7 @@ class DispositionModule:
         """
         # Owned by this job: downloads land here and only this job deletes it.
         image_handler = self._job_image_handler(job)
+        holding = False
 
         try:
             job.progress.update(0, 100, "Starting disposition report...")
@@ -243,6 +251,11 @@ class DispositionModule:
             
 
             if include_images:
+                if not PHOTO_REPORTS.acquire(blocking=False):
+                    job.progress.update(
+                        75, 100, "Waiting for another report with photos")
+                    PHOTO_REPORTS.acquire()
+                holding = True
                 job.progress.update(75, 100, "Downloading images...")
                 logger.info("Downloading images for all inspections")
 
@@ -303,3 +316,5 @@ class DispositionModule:
             # downloaded photos, and its directory would otherwise be left
             # behind. Full-resolution images run to hundreds of MB per report.
             image_handler.cleanup()
+            if holding:
+                PHOTO_REPORTS.release()

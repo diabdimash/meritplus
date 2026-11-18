@@ -10,7 +10,7 @@ from ui import theme
 from ui.login import create_login_page
 from core.logger import setup_logger
 from config.settings import settings
-from core import connections, housekeeping
+from core import connections, housekeeping, watchdog
 
 # Setup logging
 logger = setup_logger()
@@ -31,6 +31,8 @@ def init_app():
     # there is no loop yet, which is why the previous attempt at this sat
     # commented out while three things accumulated with nothing removing them.
     app.on_startup(housekeeping.start)
+    # And ended if it ever stops answering, so the host starts a new one.
+    app.on_startup(watchdog.start)
 
     # One log line when this process starts and one whenever a browser
     # is forgotten, because those are the two reasons a page reloads

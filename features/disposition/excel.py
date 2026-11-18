@@ -183,7 +183,10 @@ class ExcelGenerator:
             for sub_key, sub_val, detailed_conditions in subs:
                 main_cid = sub_val.get('condition', {}).get('id', 0)
                 nm = sub_val.get('name', sub_key)
-                notes = sub_val.get('notes', '')
+                # `or`, not a default: Merit sends "notes": null for a part
+                # nobody wrote about, and None.strip() threw away the whole
+                # joint's sheet -- a customer workbook missing a joint.
+                notes = sub_val.get('notes') or ''
                 
                 # Build condition text
                 condition_text += f"--- {comp_name} ---\n Condition {main_cid}:\n{nm}"
@@ -278,8 +281,7 @@ class ExcelGenerator:
     def _add_resized_image_to_sheet(self, sheet, image_filename, row, col):
         """Insert a thumbnail in (row, col)"""
         from PIL import Image as PILImage
-        import io
-        
+
         path = self.images_dir / image_filename
         if not path.exists():
             return row
@@ -289,14 +291,15 @@ class ExcelGenerator:
             return row
         
         try:
-            img = PILImage.open(path)
-            original_width, original_height = img.size
-            
-            bio = io.BytesIO()
-            img.save(bio, format="PNG")
-            bio.seek(0)
-            ximg = Image(bio)
-            
+            # From the file, not re-encoded into memory. It was saved as a PNG
+            # in a buffer the workbook held until it was written: a camera
+            # JPEG became thirty megabytes of PNG, two thousand of them per
+            # report. openpyxl reads a file it is given only when it saves,
+            # one at a time, and images.shrink has already made it small.
+            with PILImage.open(path) as img:
+                original_width, original_height = img.size
+            ximg = Image(str(path))
+
             # Resize for display
             display_width = 100
             display_height = 100
