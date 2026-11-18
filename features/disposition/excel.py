@@ -291,11 +291,12 @@ class ExcelGenerator:
             return row
         
         try:
-            # From the file, not re-encoded into memory. It was saved as a PNG
-            # in a buffer the workbook held until it was written: a camera
-            # JPEG became thirty megabytes of PNG, two thousand of them per
-            # report. openpyxl reads a file it is given only when it saves,
-            # one at a time, and images.shrink has already made it small.
+            # The photo as Merit holds it, at full resolution, from the file.
+            # It was saved as a PNG in a buffer the workbook held until it was
+            # written: a five megabyte camera JPEG became thirty megabytes of
+            # PNG in memory, two thousand of them per report, and on 12 Nov
+            # 2026 that took the server down. openpyxl reads a file it is
+            # given only while it saves, one at a time.
             with PILImage.open(path) as img:
                 original_width, original_height = img.size
             ximg = Image(str(path))

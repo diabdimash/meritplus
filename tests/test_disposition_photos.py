@@ -4,9 +4,10 @@ A Transocean report with photos, and the server it runs on.
 On 12 Nov 2026 two such reports -- some 2,750 photos from Merit, five
 megabytes apiece -- ran the server out of memory: each photo was re-encoded
 as a full-size PNG and held until the workbook was saved, and the app stood
-dead for six days. Here: photos are made small as they arrive, the workbook
-does not copy them into memory, one photo report runs at a time, and a part
-with no notes no longer costs its joint a sheet.
+dead for six days. Here: photos go into the workbook at full resolution from
+their files rather than copied into memory, without the camera's rotation tag
+the PNG used to drop, one photo report runs at a time, and a part with no
+notes no longer costs its joint a sheet.
 """
 import io
 import threading
@@ -27,45 +28,59 @@ from features.disposition.cvd import DispositionModule
 
 from test_disposition_golden import FakeMerit, _module
 
+#: The camera's "held this way up" tag, and the value for "turned right".
+ORIENTATION, TURNED = 0x0112, 6
 
-def _photo(path: Path, size=(4000, 3000), kind='JPEG', mode='RGB'):
-    PILImage.new(mode, size, (90, 120, 150, 255)[:len(mode)]).save(
-        path, format=kind)
+
+def _photo(path: Path, size=(4000, 3000)):
+    """A camera photo: a JPEG with the camera's tags, rotation among them."""
+    img = PILImage.effect_noise(size, 64).convert('RGB')
+    tags = PILImage.Exif()
+    tags[ORIENTATION] = TURNED
+    img.save(path, format='JPEG', quality=90, exif=tags)
     return path
 
 
-# -- a photo is made small as it lands --------------------------------------
-
-def test_a_camera_photo_is_shrunk_to_a_size_anybody_looks_at(tmp_path):
-    big = _photo(tmp_path / 'a.jpg')
-    before = big.stat().st_size
-    images.shrink(big)
-    with PILImage.open(big) as img:
-        assert max(img.size) == images.LONGEST_SIDE
-        assert img.size == (1600, 1200), 'the same shape'
-        assert img.format == 'JPEG'
-    assert big.stat().st_size < before
+def _pixels(path):
+    with PILImage.open(path) as img:
+        return img.size, img.tobytes()
 
 
-def test_a_photo_already_small_is_left_alone(tmp_path):
-    small = _photo(tmp_path / 'b.jpg', size=(800, 600))
-    held = small.read_bytes()
-    images.shrink(small)
-    assert small.read_bytes() == held
+# -- a photo keeps every pixel and loses only its tags -----------------------
+
+def test_a_photo_keeps_its_full_resolution_and_every_pixel(tmp_path):
+    photo = _photo(tmp_path / 'a.jpg')
+    before = _pixels(photo)
+    images.without_camera_tags(photo)
+    assert _pixels(photo) == before, 'not shrunk, not re-compressed'
 
 
-def test_a_png_with_transparency_stays_a_png(tmp_path):
-    clear = _photo(tmp_path / 'c.png', size=(3000, 2000), kind='PNG',
-                   mode='RGBA')
-    images.shrink(clear)
-    with PILImage.open(clear) as img:
-        assert img.format == 'PNG' and max(img.size) == images.LONGEST_SIDE
+def test_the_cameras_rotation_tag_is_taken_out(tmp_path):
+    photo = _photo(tmp_path / 'b.jpg')
+    with PILImage.open(photo) as img:
+        assert img.getexif().get(ORIENTATION) == TURNED
+    images.without_camera_tags(photo)
+    with PILImage.open(photo) as img:
+        assert img.getexif().get(ORIENTATION) is None, \
+            'shown the way up it always was, as the PNG showed it'
 
 
-def test_a_file_that_cannot_be_shrunk_is_kept_as_it_came(tmp_path):
-    odd = tmp_path / 'd.jpg'
+def test_a_photo_with_no_tags_is_left_byte_for_byte(tmp_path):
+    plain = tmp_path / 'c.jpg'
+    PILImage.new('RGB', (300, 200), (90, 120, 150)).save(plain, format='JPEG')
+    held = plain.read_bytes()
+    images.without_camera_tags(plain)
+    assert plain.read_bytes() == held
+
+
+def test_anything_but_a_jpeg_is_left_as_it_came(tmp_path):
+    png, odd = tmp_path / 'd.png', tmp_path / 'e.jpg'
+    PILImage.new('RGBA', (300, 200)).save(png, format='PNG')
     odd.write_bytes(b'not a picture')
-    images.shrink(odd)
+    held = png.read_bytes()
+    images.without_camera_tags(png)
+    images.without_camera_tags(odd)
+    assert png.read_bytes() == held
     assert odd.read_bytes() == b'not a picture'
 
 
@@ -114,7 +129,8 @@ def _run(module, **more):
         include_images=True, confirmed_only=False, **more)
 
 
-def test_the_workbook_carries_the_photos_small(outputs, monkeypatch):
+def test_the_workbook_carries_each_photo_at_full_resolution(outputs,
+                                                           monkeypatch):
     module, _fake = _module(DispositionModule)
     fetched = _with_photos(module, monkeypatch)
     path = _run(module)
@@ -128,12 +144,13 @@ def test_the_workbook_carries_the_photos_small(outputs, monkeypatch):
     for blob in stored:
         with PILImage.open(io.BytesIO(blob)) as kept:
             if max(kept.size) > 600:
-                photos.append((kept.format, kept.size, len(blob)))
+                photos.append((kept.format, kept.size,
+                               kept.getexif().get(ORIENTATION)))
     assert photos, 'and put in the workbook'
-    for kind, size, weight in photos:
-        assert kind == 'JPEG', 'not re-encoded as a PNG'
-        assert max(size) <= images.LONGEST_SIDE
-        assert weight < 1_000_000
+    for kind, size, turned in photos:
+        assert size == (4000, 3000), 'as large as the camera took it'
+        assert kind == 'JPEG', 'not converted to a PNG'
+        assert turned is None, 'and the right way up, as before'
 
 
 def test_a_second_photo_report_waits_for_the_first(outputs, monkeypatch):

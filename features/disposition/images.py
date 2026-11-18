@@ -3,7 +3,6 @@ Image Handler for disposition module
 Handles image download, validation, and processing
 """
 
-import io
 import os
 import shutil
 from pathlib import Path
@@ -12,14 +11,6 @@ from PIL import Image as PILImage, UnidentifiedImageError
 from core.logger import logger
 from core.api_client import MeritAPIClient
 from config.settings import settings
-
-#: The longest side a photo is kept at. The workbook shows it at 100 px, and
-#: this is enough to stay sharp when somebody enlarges one to their screen.
-#: Kept at the size Merit holds them -- five megabytes apiece -- a report of
-#: two thousand photos was ten gigabytes on disk and, re-encoded as PNG for
-#: the workbook, more memory than the server had: on 12 Nov 2026 two such
-#: reports at once took the app down for six days.
-LONGEST_SIDE = 1600
 
 
 class ImageHandler:
@@ -67,7 +58,7 @@ class ImageHandler:
                 if self.api.download_file(file_id, str(output_path)):
                     # Validate image
                     if self.validate_image(output_path):
-                        shrink(output_path)
+                        without_camera_tags(output_path)
                         downloaded.append(filename)
                         logger.debug(f"Downloaded: {filename} for {sub_component_name}")
                     else:
@@ -116,34 +107,50 @@ class ImageHandler:
             logger.error(f"Error cleaning up images: {str(e)}")
 
 
-def shrink(path: Path) -> None:
+#: A JPEG's own markers: start of image, start of the picture data, and the
+#: block the camera's tags travel in.
+START, PICTURE, TAGS = b'\xff\xd8', 0xDA, 0xE1
+EXIF = b'Exif\x00\x00'
+
+
+def without_camera_tags(path: Path) -> None:
     """
-    Make a downloaded photo no larger than it will ever be looked at.
+    Take the camera's tags out of a JPEG, leaving the picture as it was.
 
-    In place, as soon as it lands, so neither the download folder nor the
-    workbook ever holds a full-size copy. A JPEG stays a JPEG; anything else
-    becomes one, unless it is a PNG with transparency to keep. Orientation
-    is left as it was: the workbook never applied the camera's rotation tag,
-    and doing so now would turn photos the customer is used to.
+    Photos go into the workbook at full resolution, small on the page, for
+    whoever needs to enlarge one. They used to be converted to PNG on the
+    way, which kept every pixel but dropped the camera's tags -- among them
+    the one saying which way up the camera was held. Put in unconverted, a
+    JPEG would carry that tag, and Excel turning photos the customer has
+    always seen one way would be a change nobody asked for.
 
-    A photo that cannot be shrunk is left as it came, rather than lost.
+    So the tag block is cut out of the file as bytes: the image data is not
+    decoded or re-compressed, and loses nothing. Its location and the like
+    go with it, which a customer's workbook never needed. Anything that is
+    not a well-formed JPEG is left exactly as it came.
     """
     try:
-        with PILImage.open(path) as img:
-            kind = img.format
-            if max(img.size) <= LONGEST_SIDE and kind == 'JPEG':
-                return
-            # Decoded at a fraction of its size where the format allows,
-            # rather than whole and then thrown away.
-            img.draft('RGB', (LONGEST_SIDE, LONGEST_SIDE))
-            img.thumbnail((LONGEST_SIDE, LONGEST_SIDE))
-            keep_png = kind == 'PNG' and img.mode in ('RGBA', 'LA', 'P')
-            out = io.BytesIO()
-            if keep_png:
-                img.save(out, format='PNG', optimize=True)
-            else:
-                img.convert('RGB').save(out, format='JPEG', quality=85,
-                                        optimize=True)
-        path.write_bytes(out.getvalue())
-    except Exception as exc:                                  # noqa: BLE001
-        logger.warning(f"Could not shrink {path.name}: {exc}")
+        data = path.read_bytes()
+    except OSError:
+        return
+    if data[:2] != START:
+        return
+    out, at, cut = bytearray(START), 2, False
+    while at + 4 <= len(data) and data[at] == 0xFF:
+        marker = data[at + 1]
+        if marker == 0xFF:                       # padding between segments
+            at += 1
+            continue
+        if marker == PICTURE:                    # the picture itself: keep
+            out += data[at:]
+            break
+        length = int.from_bytes(data[at + 2:at + 4], 'big')
+        if marker == TAGS and data[at + 4:at + 10] == EXIF:
+            cut = True
+        else:
+            out += data[at:at + 2 + length]
+        at += 2 + length
+    else:
+        return                                   # not shaped as expected
+    if cut:
+        path.write_bytes(bytes(out))
