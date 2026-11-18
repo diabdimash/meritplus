@@ -15,6 +15,7 @@ import zipfile
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import openpyxl
 import pytest
@@ -246,3 +247,45 @@ def test_a_loop_that_keeps_beating_is_left_running(monkeypatch):
     began = time.monotonic()
     watchdog._watch(0.2, lambda: ended.append(time.monotonic() - began))
     assert ended and ended[0] >= 0.29, 'not while it was beating'
+
+
+# -- a report the disk cannot hold is stopped before it starts ----------------
+
+def test_a_report_too_big_for_the_disk_stops_before_downloading(outputs,
+                                                                monkeypatch):
+    module, _fake = _module(DispositionModule)
+    fetched = _with_photos(module, monkeypatch)
+    sized = FakeMerit._detail
+
+    def five_megabytes_each(self, inspection_id):
+        made = sized(self, inspection_id)
+        for component in made['components'].values():
+            for sub in component.get('subComponents', {}).values():
+                for one in sub.get('attachments') or []:
+                    one['sizeInBytes'] = 5 * 1024 ** 2
+        return made
+
+    monkeypatch.setattr(FakeMerit, '_detail', five_megabytes_each)
+    monkeypatch.setattr(cvd.shutil, 'disk_usage',
+                        lambda _p: SimpleNamespace(free=1024 ** 3))
+    with pytest.raises(Exception, match='Not enough room on the server'):
+        _run(module)
+    assert fetched == [], 'nothing was downloaded'
+    assert cvd.PHOTO_REPORTS.acquire(blocking=False), 'the next one can run'
+    cvd.PHOTO_REPORTS.release()
+
+
+def test_the_room_needed_is_the_photos_twice_over_and_some_spare(tmp_path,
+                                                                 monkeypatch):
+    subs = [{'attachments': [
+        {'originalFilename': 'a.jpg', 'sizeInBytes': 3 * 1024 ** 3},
+        {'originalFilename': 'report.pdf', 'sizeInBytes': 50 * 1024 ** 3}]}]
+    need = 2 * 3 * 1024 ** 3 + cvd.SPARE_BYTES
+    monkeypatch.setattr(cvd.shutil, 'disk_usage',
+                        lambda _p: SimpleNamespace(free=need))
+    assert cvd.room_for_photos(subs, tmp_path) == 3 * 1024 ** 3, \
+        'only photos count'
+    monkeypatch.setattr(cvd.shutil, 'disk_usage',
+                        lambda _p: SimpleNamespace(free=need - 1))
+    with pytest.raises(Exception, match='3.0 GB'):
+        cvd.room_for_photos(subs, tmp_path)

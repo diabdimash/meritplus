@@ -3,6 +3,8 @@ Disposition Module - Main Orchestrator
 Coordinates the entire disposition workflow
 """
 
+import os
+import shutil
 import threading
 from typing import List, Dict
 from pathlib import Path
@@ -23,6 +25,41 @@ from datetime import datetime
 #: across every user. Each holds a rig's photos; two at once is what ran the
 #: server out of memory on 12 Nov 2026. A second waits, and says so.
 PHOTO_REPORTS = threading.BoundedSemaphore(1)
+
+#: Room kept free beyond what a photo report needs, for everything else the
+#: server writes while it runs.
+SPARE_BYTES = 1024 ** 3
+
+
+def room_for_photos(subs, folder: Path) -> int:
+    """
+    Stop a photo report before it starts if the disk cannot hold it.
+
+    Merit gives each photo's size, so what a report will need is known before
+    a byte is fetched: the photos, then a workbook about as large again,
+    because photos do not compress. Run out of room half way and the report
+    fails an hour in, having filled the disk for everything else as well.
+    Returns the photos' total size.
+    """
+    photos = sum(
+        int(one.get('sizeInBytes') or 0)
+        for sub in subs for one in (sub.get('attachments') or [])
+        if os.path.splitext(str(one.get('originalFilename') or ''))[1].lower()
+        in settings.IMAGE_EXTENSIONS)
+    needed = 2 * photos + SPARE_BYTES
+    free = shutil.disk_usage(folder).free
+    if needed > free:
+        raise Exception(
+            f"Not enough room on the server for this report's photos: they "
+            f"come to {_gb(photos)}, and the photos and the workbook together "
+            f"need {_gb(needed)}, with {_gb(free)} free. Choose fewer rigs or "
+            f"a shorter period, raise the notes grade, or untick photos.")
+    logger.info(f"Photos for this report: {_gb(photos)}, {_gb(free)} free")
+    return photos
+
+
+def _gb(size: int) -> str:
+    return f"{size / 1024 ** 3:.1f} GB"
 
 
 class DispositionModule:
@@ -256,19 +293,24 @@ class DispositionModule:
                         75, 100, "Waiting for another report with photos")
                     PHOTO_REPORTS.acquire()
                 holding = True
+                wanted = [
+                    (sub_key, sub_val)
+                    for detail_data in inspection_details
+                    for _comp, sub_key, sub_val, _detailed
+                    in self.processor.get_qualifying_subcomponents(
+                        detail_data['data']['inspection'].get('components', {}),
+                        sub_component_condition)]
+                # Checked after taking the turn, so a report that waited is
+                # measured against the disk the one before it left.
+                room_for_photos([sub for _key, sub in wanted],
+                                image_handler.output_dir)
                 job.progress.update(75, 100, "Downloading images...")
                 logger.info("Downloading images for all inspections")
 
-                for idx, detail_data in enumerate(inspection_details):
-                    components = detail_data['data']['inspection'].get('components', {})
-                    qualifying_subs = self.processor.get_qualifying_subcomponents(
-                        components, sub_component_condition
-                    )
-                    
-                    for comp_key, sub_key, sub_val, detailed_conditions in qualifying_subs:
-                        attachments = sub_val.get('attachments', [])
-                        downloaded = image_handler.download_attachments(attachments, sub_key)
-                        logger.info(f"Downloaded {len(downloaded)} images for {sub_key}")
+                for sub_key, sub_val in wanted:
+                    attachments = sub_val.get('attachments', [])
+                    downloaded = image_handler.download_attachments(attachments, sub_key)
+                    logger.info(f"Downloaded {len(downloaded)} images for {sub_key}")
             else:
                 logger.info("Skipping image download (include_images=False)")
 
